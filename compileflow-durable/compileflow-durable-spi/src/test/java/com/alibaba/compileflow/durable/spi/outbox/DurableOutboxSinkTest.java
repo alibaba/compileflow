@@ -15,7 +15,7 @@ package com.alibaba.compileflow.durable.spi.outbox;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

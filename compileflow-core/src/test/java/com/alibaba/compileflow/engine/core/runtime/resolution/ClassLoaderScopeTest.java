@@ -21,20 +21,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessRuntimeManager;
-import com.alibaba.compileflow.engine.ProcessToolingService;
+import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.core.runtime.NoOpProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
 import com.alibaba.compileflow.engine.core.runtime.cache.DefaultProcessRuntimeCache;
+import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache.Installation;
 import com.alibaba.compileflow.engine.core.runtime.loading.ProcessRuntimeLoader;
+import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,8 +63,10 @@ class ClassLoaderScopeTest {
         ClassLoader cl = getClass().getClassLoader();
         // Seed cache with a runtime compiled by the engine's fixed loader
         ProcessRuntimeRequest cachedRequest = versioned("default", "order.process", "v1", "<flow/>");
-        cache.install(bindingKey(cachedRequest), null,
-                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(cachedRequest, cl)));
+        cache.installAndRetainBatch(List.of(
+                        new Installation(bindingKey(cachedRequest),
+                                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(cachedRequest, cl)))),
+                "test-owner");
         localRoutingState.getInstalledVersionState().markInstalled("default", "order.process", "v1");
 
         ProcessRuntimeResolver resolver = new ProcessRuntimeResolver(cache, runtimeLoader, localRoutingState);
@@ -74,7 +77,6 @@ class ClassLoaderScopeTest {
         // Fast path returns cached runtime without any compilation
         assertThat(result).isSameAs(TEST_RUNTIME);
         assertThat(runtimeLoader.syncCount.get()).isZero();
-        assertThat(runtimeLoader.asyncCount.get()).isZero();
     }
 
     /**
@@ -96,7 +98,7 @@ class ClassLoaderScopeTest {
 
     @Test
     void publicRuntimeOperationsUseTheEngineClassLoader() {
-        for (Class<?> api : List.of(ProcessRuntimeManager.class, ProcessToolingService.class)) {
+        for (Class<?> api : List.of(ProcessRuntimeManager.class, ProcessTooling.class)) {
             assertThat(api.getMethods()).noneMatch(method -> Arrays
                 .asList(method.getParameterTypes())
                 .contains(ClassLoader.class));
@@ -107,7 +109,6 @@ class ClassLoaderScopeTest {
         private static final ProcessRuntimeIdentity.PipelineIdentity PIPELINE_IDENTITY =
                 ProcessRuntimeIdentity.newPipelineIdentity();
         final AtomicInteger syncCount = new AtomicInteger();
-        final AtomicInteger asyncCount = new AtomicInteger();
         volatile ClassLoader lastSyncClassLoader;
 
         private static ProcessRuntimeEntry entry(ProcessDefinitionSnapshot definition, ClassLoader classLoader) {
@@ -115,22 +116,10 @@ class ClassLoaderScopeTest {
         }
 
         @Override
-        public CompletableFuture<ProcessRuntimeEntry> loadAsync(ProcessRuntimeRequest request, ClassLoader cl,
-                ProcessRuntimeEntry expectedEntry) {
-            asyncCount.incrementAndGet();
-            return CompletableFuture.completedFuture(entry(resolve(request, cl), cl));
-        }
-
-        @Override
-        public ProcessRuntimeEntry loadSync(ProcessRuntimeRequest request, ClassLoader cl) {
+        public ProcessRuntimeEntry loadExactSync(ProcessRuntimeRequest request, ClassLoader cl) {
             syncCount.incrementAndGet();
             lastSyncClassLoader = cl;
             return entry(resolve(request, cl), cl);
-        }
-
-        @Override
-        public ProcessRuntimeEntry loadExactSync(ProcessRuntimeRequest request, ClassLoader cl) {
-            return loadSync(request, cl);
         }
 
         @Override
@@ -143,7 +132,8 @@ class ClassLoaderScopeTest {
         }
 
         @Override
-        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader cl) {
+        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader cl,
+                ProcessSemanticCompilation preparedCompilation) {
             return entry(definition, cl);
         }
 

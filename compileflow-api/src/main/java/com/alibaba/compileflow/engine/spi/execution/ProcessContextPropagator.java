@@ -13,6 +13,10 @@
  */
 package com.alibaba.compileflow.engine.spi.execution;
 
+import com.alibaba.compileflow.common.extension.Extension;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
+
 /**
  * Propagates application ambient context across ProcessEngine-owned thread boundaries.
  *
@@ -23,13 +27,19 @@ package com.alibaba.compileflow.engine.spi.execution;
  * drop its delivery according to that observer's documented failure contract.
  *
  * <p>This SPI does not propagate CompileFlow execution state and is never persisted or restored by
- * Durable execution. The application or dependency-injection container owns the propagator and
- * everything captured by it; ProcessEngine does not close supplied collaborators.
+ * Durable execution. Framework-created propagators belong to
+ * their engine and are closed on shutdown when they implement AutoCloseable. Captured snapshots
+ * and scopes retain the invocation lifecycle defined by this interface.
  *
  * @author yusu
  */
 @FunctionalInterface
-public interface ProcessContextPropagator {
+public interface ProcessContextPropagator extends Extension<ExtensionContext> {
+    /**
+     * Operation code used by the extension framework.
+     */
+    String EXT_CODE = "com.alibaba.compileflow.engine.spi.execution.ProcessContextPropagator.capture";
+
     /**
      * Returns a propagator that carries no application context.
      *
@@ -44,6 +54,7 @@ public interface ProcessContextPropagator {
      *
      * @return immutable, concurrently reusable snapshot
      */
+    @ExtensionPoint(code = EXT_CODE)
     Snapshot capture();
 
     /**

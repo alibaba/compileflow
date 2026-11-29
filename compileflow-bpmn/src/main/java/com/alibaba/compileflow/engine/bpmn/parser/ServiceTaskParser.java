@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class ServiceTaskParser extends AbstractBpmnElementParser<ServiceTask> {
+class ServiceTaskParser extends AbstractBpmnElementParser<ServiceTask> {
     @Override
     protected ServiceTask doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         ServiceTask serviceTask = new ServiceTask();

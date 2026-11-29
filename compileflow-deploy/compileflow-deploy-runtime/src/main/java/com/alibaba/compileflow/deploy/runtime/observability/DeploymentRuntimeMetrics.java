@@ -16,6 +16,7 @@ package com.alibaba.compileflow.deploy.runtime.observability;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -29,6 +30,9 @@ public final class DeploymentRuntimeMetrics {
     private final LongAdder[][] aliasConvergenceAttempts =
             counters(AttemptOutcome.values().length, AliasConvergenceReason.values().length);
     private final ConcurrentHashMap<DeploymentErrorCode, LongAdder> errorByCode = new ConcurrentHashMap<>();
+    private final LongAdder authorityPollFailures = new LongAdder();
+    private final LongAdder authorityPollSuccesses = new LongAdder();
+    private final AtomicLong lastSuccessfulAuthorityPollEpochMillis = new AtomicLong();
 
     /**
      * Creates an independent metrics registry with all counters initialized to zero.
@@ -162,6 +166,32 @@ public final class DeploymentRuntimeMetrics {
     public long getErrorCount(DeploymentErrorCode errorCode) {
         LongAdder counter = errorByCode.get(errorCode);
         return counter == null ? 0L : counter.sum();
+    }
+
+    /**
+     * Records the outcome of a complete authority polling pass, not runtime installation.
+     */
+    public void recordAuthorityPoll(AttemptOutcome outcome) {
+        if (Objects.requireNonNull(outcome, "outcome") == AttemptOutcome.SUCCESS) {
+            lastSuccessfulAuthorityPollEpochMillis.set(System.currentTimeMillis());
+            authorityPollSuccesses.increment();
+        } else {
+            authorityPollFailures.increment();
+        }
+    }
+
+    public long authorityPollCount(AttemptOutcome outcome) {
+        return (Objects.requireNonNull(outcome, "outcome") == AttemptOutcome.SUCCESS
+                ? authorityPollSuccesses
+                : authorityPollFailures)
+            .sum();
+    }
+
+    /**
+     * Epoch milliseconds of the last completely successful pass, or zero before the first success.
+     */
+    public long getLastSuccessfulAuthorityPollEpochMillis() {
+        return lastSuccessfulAuthorityPollEpochMillis.get();
     }
 
     /**

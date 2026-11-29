@@ -1,69 +1,69 @@
 # CompileFlow glossary
 
-Use these terms consistently throughout the English documentation. Java type names, enum values, property keys, and
-HTTP fields retain their source spelling.
+Terms used in CompileFlow documentation. Java type names, enum values, property keys, and HTTP fields keep their spelling from the source code.
 
-## Engine And Compilation
+## Engine and compilation
 
-| Term                 | Meaning                                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Process engine       | Long-lived, multi-frontend `ProcessEngine`                                                                   |
-| Process reference    | Reference to an exact published Version or a published Alias                                                 |
-| Process definition   | Explicit inline or classpath content                                                                         |
-| Preflight            | Parse, validate, and optionally prepare a cached exact runtime, without Version binding or Alias publication |
-| Warm-up              | Prepare an explicit definition in the engine cache                                                           |
-| Compile-then-execute | Generate and compile Java before running a process                                                           |
-| Generated runtime    | Engine-owned compiled process class and runtime wrapper                                                      |
-| Runtime identity     | Engine-local exact compilation identity (`ProcessRuntimeIdentity`)                                           |
-| Runtime cache        | Bounded cache of prepared runtimes                                                                           |
-| Invocation ID        | Stable identifier for one accepted invocation                                                                |
-| Process execution    | Execution details returned with an outcome                                                                   |
+| Term | Meaning |
+| --- | --- |
+| Process engine | The `ProcessEngine` an application uses to execute flows, usually reused across requests |
+| Process reference | Selects an exact Version or names a published Alias that selects the Version |
+| Process definition | Describes a flow's nodes, variables, and connections, supplied as inline content or a classpath resource |
+| Preflight | Parses and validates a root definition and can check whether the selected execution mode can prepare it; does not retain a newly prepared runtime or install a version |
+| Warm-up | Prepares an executable process in advance and puts it in the engine cache, without creating a process-code or Version binding |
+| Compile-then-execute | Converts a flow to Java, compiles it, and then calls the generated code |
+| Generated runtime | The compiled process class and the wrapper the engine uses to execute it |
+| Runtime identity | An internal key used to match a cached process to its definition and execution environment; valid only within one engine |
+| Runtime cache | Holds prepared processes for reuse; its capacity is limited, so an evicted process may need to be prepared again |
+| Invocation ID | A stable identifier for one accepted call, used to associate its result and records |
+| Process execution | Process and invocation identifiers, an optional exact Version, start and end times, and an optional reached trigger entry returned with a result |
 
-## Routing And Deployment
+## Routing and deployment
 
-| Term              | Meaning                                                     |
-| ----------------- | ----------------------------------------------------------- |
-| Version           | Immutable published process identity                        |
-| Alias             | Named stable/candidate route for an environment             |
-| Stable version    | Default version selected by an Alias                        |
-| Candidate version | Version receiving canary traffic                            |
-| Rollout           | Revision-checked operation that changes Alias traffic       |
-| Canary            | Weighted traffic to a candidate version                     |
-| Promote           | Make the candidate the sole stable version                  |
-| Abort             | Restore the stable route captured by an active canary       |
-| Rollback          | New rollout to a baseline captured by a completed rollout   |
-| Routing key       | Request metadata used for deterministic cohort selection    |
-| Route revision    | Monotonic concurrency token for one Alias route             |
-| Control plane     | Authoritative publication, route, rollout, and outbox state |
-| Runtime           | Runtime installation and published execution                |
+| Term | Meaning |
+| --- | --- |
+| Version | Identifies fixed process content; the publishing authority or local binding owner must never reassign the same identifier to different content |
+| Alias | A named route that selects a process version and may include both stable and candidate versions |
+| Stable version | The default version in an Alias route |
+| Candidate version | A version being evaluated alongside the stable version during a canary rollout |
+| Rollout | Changes an Alias's traffic allocation, checking the route revision when submitted |
+| Canary | Evaluates a candidate alongside the stable version, using a named targeting policy or the default weighted selection |
+| Promote | Makes the candidate the only stable version |
+| Retire Alias | Stops new admissions that observe the retired route, without deleting Versions or cancelling admitted executions; runtime nodes converge according to deployment topology |
+| Abort | Restores the stable route saved when the active canary began |
+| Rollback | Creates a new rollout to the baseline saved by a completed rollout, without changing historical rollout records |
+| Routing key | A value used to group requests in default percentage selection. With the same route configuration and key, that selector chooses the same version; named policies can also read the key |
+| Route revision | A number that increases with each route change; updates use it to check whether another operation has changed the route |
+| Control plane | The components that publish versions, change Alias routes, and store rollout records; manage Outbox state when routing delivery is enabled |
+| Runtime | In deployment documentation, the components that install and execute published flows |
 
-## Convergence And Reliability
+## State synchronization and reliability
 
-| Term                 | Meaning                                                                       |
-| -------------------- | ----------------------------------------------------------------------------- |
-| Desired state        | Newest authoritative Alias state observed by a runtime                        |
-| Local-ready state    | Alias state whose required runtimes are installed locally                     |
-| Runtime installation | Resolve, verify, compile, and retain an exact version                         |
-| Transactional outbox | Delivery record committed with authoritative state                            |
-| Reconciliation       | Repair a projection from authoritative state                                  |
-| Tombstone            | Revisioned removal that prevents stale state resurrection                     |
-| Dead letter          | Delivery or execution exhausted after bounded attempts                        |
-| Fencing token        | Lease-specific token that must match at commit time and rejects stale workers |
-| At-least-once        | Retry model that can repeat external side effects                             |
+| Term | Meaning |
+| --- | --- |
+| Desired state | The latest Alias route a node has observed from authoritative storage or its routing projection; required versions may not yet be installed |
+| Local-ready state | An Alias route whose required versions are installed and executable on the current node |
+| Runtime installation | Reads and verifies an exact Version, prepares it for execution, and retains it for local calls |
+| Transactional outbox | Stores a state change and its delivery record in the same database transaction, then delivers the record later |
+| Reconciliation | In Deploy, checks route and artifact projections against committed records. Automatic repair can fill missing projections or update route projections whose namespace, process code, and alias match the committed record and whose revision is lower; other conflicts are reported without overwriting the projection |
+| Tombstone | A revisioned deletion record that prevents a delayed update from restoring a deleted route |
+| Dead letter | A delivery or execution record whose automatic retries have stopped, for example after retry exhaustion or an operator abandons delivery |
+| Fencing token | Identifies a lease. Once the lease expires or is replaced, its token cannot authorize new work or progress commits. It cannot stop an external operation already in progress |
+| At-least-once | Messages or operations may be repeated by retries; receivers must handle duplicates |
 
-## Durable Execution
+## Durable execution
 
 For Run, Wait, Effect, Journal, Outbox, checkpoint, and result terminology, see [Durable terminology](architecture/terminology.md).
 
-## Process Structure
+## Process structure
 
-| Term              | Meaning                                                              |
-| ----------------- | -------------------------------------------------------------------- |
-| Split gateway     | Gateway with one incoming and multiple outgoing transitions          |
-| Join gateway      | Gateway with multiple incoming and one outgoing transition           |
-| Branch frame      | Isolated generated-process state for one concurrent branch           |
-| Continuation      | Shared path generated once after branch convergence                  |
-| Invocation policy | Retry, timeout, and failure handling for one synchronous action call |
-| Trigger entry     | Named entry for a new trigger invocation, not a Durable checkpoint   |
-| Process variable  | Typed value declared by the process definition                       |
-| Routing attribute | Policy input kept separate from process variables                    |
+| Term | Meaning |
+| --- | --- |
+| Split gateway | A gateway with one incoming transition and several outgoing transitions |
+| Join gateway | A gateway with several incoming transitions and one outgoing transition |
+| Branch frame | State kept separately for one concurrent branch in the generated process code |
+| Continuation | In code generation, the shared path generated once after branches join; distinct from the recovery state saved by Durable |
+| Invocation policy | Retry, timeout, and failure-handling rules for one synchronous action call |
+| Trigger entry | A named entry for a new `trigger(...)` invocation, with an optional event selector; does not resume a Durable Run |
+| Process variable | An input, output, or intermediate value with a type declared in the flow |
+| Routing attribute | Input to version-selection rules, passed separately from process variables |

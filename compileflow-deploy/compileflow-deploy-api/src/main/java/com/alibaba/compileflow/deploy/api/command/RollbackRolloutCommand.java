@@ -31,11 +31,11 @@ public final class RollbackRolloutCommand {
      * Creates a command that records a new rollout toward a captured baseline.
      *
      * @param sourceRolloutId       rollout whose baseline is restored
+     * @param expectedAliasRevision current Alias revision expected by the caller
      * @param idempotencyKey        caller-owned idempotency key for the new rollout
-     * @param expectedAliasRevision current alias revision expected by the caller
      * @param actor                 authenticated actor requesting rollback
      */
-    public RollbackRolloutCommand(String sourceRolloutId, String idempotencyKey, long expectedAliasRevision,
+    public RollbackRolloutCommand(String sourceRolloutId, long expectedAliasRevision, String idempotencyKey,
             String actor) {
         this.sourceRolloutId = RolloutConstraints.requireId(sourceRolloutId, "sourceRolloutId");
         this.idempotencyKey = RolloutConstraints.requireIdempotencyKey(idempotencyKey);

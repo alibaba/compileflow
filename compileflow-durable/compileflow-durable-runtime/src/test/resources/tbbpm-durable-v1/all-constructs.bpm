@@ -8,15 +8,15 @@
     </start>
 
     <autoTask id="prepare" name="Replayable action" g="60,0,120,48">
-        <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+        <action type="class" execution="replayable" class="java.lang.String" method="toString">
         </action>
         <transition to="script"/>
     </autoTask>
 
     <scriptTask id="script" name="Script-shaped action node" g="210,0,140,48">
-        <action type="script" execution="replayable" language="qlexpress">
+        <action type="script" execution="replayable" language="java">
             <output dataType="java.lang.String" target="result"/>
-            <code>'fixture'</code>
+            <code>return "fixture";</code>
         </action>
         <transition to="route"/>
     </scriptTask>
@@ -27,7 +27,7 @@
     </exclusive>
 
     <autoTask id="fallback" name="Fallback action" g="510,280,120,48">
-        <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+        <action type="class" execution="replayable" class="java.lang.String" method="toString">
         </action>
         <transition to="routeJoin"/>
     </autoTask>
@@ -47,7 +47,7 @@
         </exclusive>
         <break id="stop" name="Break" g="820,40,88,48"/>
         <autoTask id="append" name="Loop action" g="820,140,100,48">
-            <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+            <action type="class" execution="replayable" class="java.lang.String" method="toString">
             </action>
             <transition to="loopEnd"/>
         </autoTask>
@@ -64,13 +64,13 @@
     </parallel>
 
     <autoTask id="parallelLeft" name="Parallel left" g="1050,80,100,48">
-        <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+        <action type="class" execution="replayable" class="java.lang.String" method="toString">
         </action>
         <transition to="parallelJoin"/>
     </autoTask>
 
     <autoTask id="parallelRight" name="Parallel right" g="1050,160,100,48">
-        <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+        <action type="class" execution="replayable" class="java.lang.String" method="toString">
         </action>
         <transition to="parallelJoin"/>
     </autoTask>
@@ -86,19 +86,19 @@
     </inclusive>
 
     <autoTask id="inclusiveLeft" name="Inclusive left" g="1340,40,100,48">
-        <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+        <action type="class" execution="replayable" class="java.lang.String" method="toString">
         </action>
         <transition to="inclusiveJoin"/>
     </autoTask>
 
     <autoTask id="inclusiveRight" name="Inclusive right" g="1340,120,100,48">
-        <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+        <action type="class" execution="replayable" class="java.lang.String" method="toString">
         </action>
         <transition to="inclusiveJoin"/>
     </autoTask>
 
     <autoTask id="inclusiveFallback" name="Inclusive fallback" g="1340,200,100,48">
-        <action type="java" execution="replayable" class="java.lang.String" method="valueOf">
+        <action type="class" execution="replayable" class="java.lang.String" method="toString">
         </action>
         <transition to="inclusiveJoin"/>
     </autoTask>
@@ -115,9 +115,9 @@
         <transition to="event"/>
     </waitTask>
 
-    <waitEventTask id="event" name="Typed wait" event="approved" g="1330,0,100,48">
+    <waitTask id="event" name="Typed wait" event="approved" g="1330,0,100,48">
         <transition to="child"/>
-    </waitEventTask>
+    </waitTask>
 
     <bpmCall id="child" name="Durable Child" code="durable.protocol.child" version="v1"
             g="1410,0,120,48">

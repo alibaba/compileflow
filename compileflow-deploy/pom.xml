@@ -23,15 +23,15 @@
         <module>compileflow-deploy-testkit</module>
         <module>compileflow-deploy-control-plane</module>
         <module>compileflow-deploy-runtime</module>
-        <module>compileflow-deploy-jdbc</module>
-        <module>compileflow-deploy-postgresql</module>
-        <module>compileflow-deploy-mysql</module>
-        <module>compileflow-deploy-spring-boot-autoconfigure</module>
-        <module>compileflow-deploy-spring-boot-autoconfigure-postgresql</module>
-        <module>compileflow-deploy-spring-boot-autoconfigure-mysql</module>
-        <module>compileflow-deploy-spring-boot-starter</module>
-        <module>compileflow-deploy-spring-boot-starter-postgresql</module>
-        <module>compileflow-deploy-spring-boot-starter-mysql</module>
+        <module>storage/compileflow-deploy-jdbc</module>
+        <module>storage/compileflow-deploy-postgresql</module>
+        <module>storage/compileflow-deploy-mysql</module>
+        <module>spring-boot/compileflow-deploy-spring-boot-autoconfigure</module>
+        <module>spring-boot/compileflow-deploy-spring-boot-autoconfigure-postgresql</module>
+        <module>spring-boot/compileflow-deploy-spring-boot-autoconfigure-mysql</module>
+        <module>spring-boot/compileflow-deploy-spring-boot-starter</module>
+        <module>spring-boot/compileflow-deploy-spring-boot-starter-postgresql</module>
+        <module>spring-boot/compileflow-deploy-spring-boot-starter-mysql</module>
     </modules>
 
 </project>

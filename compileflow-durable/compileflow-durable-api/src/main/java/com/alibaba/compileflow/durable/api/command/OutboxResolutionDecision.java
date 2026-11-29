@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.durable.api.command;
 
 /**
- * Operator decision for one failed Outbox delivery.
+ * Operator decision for resolving an Outbox event.
  *
  * @author yusu
  */

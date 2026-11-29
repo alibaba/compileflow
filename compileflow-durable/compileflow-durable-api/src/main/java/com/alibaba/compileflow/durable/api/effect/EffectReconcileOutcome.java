@@ -20,6 +20,10 @@ package com.alibaba.compileflow.durable.api.effect;
  * ProcessEngine execution returns an Effect Action's existing business result directly;
  * only a Process-owned reconcile Action returns this evidence value.</p>
  *
+ * <p>A reconcile Action reports evidence about the existing external operation. It must not
+ * initiate or retry that business operation: another execution requires a new DISPATCH lease.
+ * Reconciliation therefore retains the authority generation of the operation it inspects.</p>
+ *
  * @param <R> original Effect Action return type
  *
  * @author yusu

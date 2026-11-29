@@ -7,23 +7,74 @@ This guide covers local evaluation and production deployment of the Workbench we
 
 ## Components
 
-| Component                      | Role                                                             |
-| ------------------------------ | ---------------------------------------------------------------- |
-| `apps/web`                     | Static Workbench frontend.                                       |
-| `apps/dev-gateway`             | Loopback development status and preview mock.                    |
-| `compileflow-workbench-server` | Java API, persistence, execution worker, and deployment control. |
-| PostgreSQL or MySQL            | Supported Server database.                                       |
+| Component           | Role                                                             |
+| ------------------- | ---------------------------------------------------------------- |
+| `web`               | Static Workbench frontend.                                       |
+| `dev-gateway`       | Loopback development capabilities and preview mock.              |
+| `server`            | Java API, persistence, execution worker, and deployment control. |
+| PostgreSQL or MySQL | Supported Server database.                                       |
 
-The frontend and Server must use the same CompileFlow version. The OpenAPI description under `docs/specs/openapi` is the
-wire contract between them.
+Deploy the frontend and Server from the same CompileFlow release. The OpenAPI document under `docs/specs/openapi` defines the requests and responses they exchange.
+
+The commands below use the default `PROCESS` host with `EMBEDDED` topology. The built-in `PROCESS` Server requires routing Outbox administration, so choose `EMBEDDED` or `DISTRIBUTED` for this host. For persisted Run execution, use the `durable` Spring profile and
+`AUTHORITY` deployment topology described in the [Durable Workbench guide](server/docs/DURABLE_WORKBENCH.md).
+Durable preview requires a separate PREVIEW Server, Store, worker group, credentials, and integrations.
 
 ## Prerequisites
 
 - Java 17, 21, or 25; Java 17 is the build baseline.
-- Node.js 24 LTS and the repository-pinned pnpm version.
+- Node.js 26 LTS and the repository-pinned pnpm version.
 - PostgreSQL 16, 17, or 18, or MySQL 8.4 for a database-backed Server.
+- Docker with Compose to run the local all-in-one stack.
 
 H2 is a test database only. Do not use it to validate a production deployment.
+
+## Run locally
+
+From `compileflow-workbench/`, install dependencies with `pnpm install --frozen-lockfile`. The all-in-one stack starts PostgreSQL, Workbench Server, and the built web application with local development settings:
+
+```bash
+pnpm up:all-in-one
+```
+
+If you do not provide `COMPILEFLOW_WORKBENCH_DATABASE_PASSWORD` through the environment or `.env`, the script uses OpenSSL to generate a local password and saves it to `.env`. Set the variable yourself if OpenSSL is unavailable. Do not commit the generated file.
+
+Open `http://127.0.0.1:4173`. Stop the stack with `docker compose -f docker-compose.all-in-one.yml down`; omit `-v` to
+retain the database volume. Keep the password used when the volume was first initialized: changing the environment variable does not change the existing PostgreSQL role's password. If authentication fails, restore the correct credential or change it through PostgreSQL administration. Delete the volume only when its data is disposable.
+
+To run Web and Server separately, follow the [Server quick start](server/README.md), then start
+Web in real mode:
+
+```bash
+VITE_COMPILEFLOW_OPERATE_MODE=real pnpm --filter @compileflow/workbench-web dev
+```
+
+The Server's `dev` profile applies the packaged database migrations at startup. In production, apply migrations before starting the Server, using a separate database account authorized to change the schema.
+
+## Verify container delivery
+
+With Docker Engine, Docker Compose, and Python 3 available, run from this directory:
+
+```bash
+python3 scripts/verify-container-delivery.py
+```
+
+This builds all four Dockerfiles through the two Compose templates, checks application health, bundled web assets,
+non-root users, and the Java compiler module, then removes its disposable projects and database volumes. It uses
+generated test credentials outside the build contexts and random loopback ports; existing local stacks and their
+volumes are not used. Build/startup logs and the result are saved under `test-results/container-delivery/`.
+
+## Local storage
+
+Both `docker-compose.yml` and `docker-compose.all-in-one.yml` mount the `compileflow_pg_data` named volume at
+`/var/lib/postgresql`. The PostgreSQL 18 image defaults to `PGDATA=/var/lib/postgresql/18/docker`, so a new database
+is stored under `18/docker` inside that volume. PostgreSQL 18 and later use a version-specific data directory and
+therefore require the parent mount.
+
+Use a dedicated named volume and mount it at `/var/lib/postgresql`, not at the version-specific data directory. Both
+templates use the same volume key within a Compose project, so switching templates continues to use the same database.
+Run `docker compose down` to stop the stack while retaining data. The `-v` option permanently deletes the volume and
+must be used only when the local database is intentionally disposable.
 
 ## Build the web app
 
@@ -41,53 +92,19 @@ users; never store credentials or private keys in them.
 For local authoring, start the development gateway using the command in `package.json`. Configure its port and log
 level with the documented `COMPILEFLOW_DEV_GATEWAY_*` variables. The gateway is only for local development and testing.
 
-## Run locally
-
-The all-in-one stack starts PostgreSQL, Workbench Server, and the built web application with local development settings:
-
-```bash
-export COMPILEFLOW_WORKBENCH_DATABASE_PASSWORD='your-local-postgres-password'
-pnpm up:all-in-one
-```
-
-Open `http://127.0.0.1:4173`. Stop the stack with `docker compose -f docker-compose.all-in-one.yml down`; omit `-v` to
-retain the database volume.
-
-To run Web and Server separately, follow the [Server quick start](../compileflow-workbench-server/README.md), then start
-Web in real mode:
-
-```bash
-VITE_COMPILEFLOW_OPERATE_MODE=real pnpm --filter @compileflow/workbench-web dev
-```
-
-The Server `dev` profile applies the packaged migrations to its local database. Production deployments apply migrations
-before Server startup through a separately authorized database identity.
-
-## Local storage
-
-Both `docker-compose.yml` and `docker-compose.all-in-one.yml` mount the `compileflow_pg_data` named volume at
-`/var/lib/postgresql`. The PostgreSQL 18 image defaults to `PGDATA=/var/lib/postgresql/18/docker`, so a new database
-is stored under `18/docker` inside that volume. PostgreSQL 18 and later use a version-specific data directory and
-therefore require the parent mount.
-
-Use a dedicated named volume and mount it at `/var/lib/postgresql`, not at the version-specific data directory. Both
-templates use the same volume key within a Compose project, so switching templates continues to use the same database.
-Run `docker compose down` to stop the stack while retaining data. The `-v` option permanently deletes the volume and
-must be used only when the local database is intentionally disposable.
-
 ## Production topology
 
 Use a private network between the browser gateway and Server. Put TLS termination, authentication, authorization, rate
 limits, and request-size limits at the trusted ingress. The Server API key authenticates the gateway service; it does
 not identify individual users.
 
-The minimum production arrangement is:
+Set up production in this order:
 
-1. Serve the built web assets from a static server or trusted gateway.
-2. Run one or more matching Workbench Server instances with one configured database.
-3. Apply and verify the exact packaged migrations before enabling traffic.
-4. Configure the Server API key or trusted authentication integration through environment or secret management.
-5. Restrict access to the database and deployment data to the Server roles that need it.
+1. Prepare the database and restrict access to the Server roles that need it.
+2. Apply and verify the exact packaged migrations.
+3. Configure the Server API key and service principal through environment or secret management.
+4. Start one or more matching Workbench Server instances with that database.
+5. Serve the built web assets from a static server or trusted gateway.
 6. Expose health and metrics only to the monitoring network.
 
 For multiple Server instances, use one shared supported database and configure deployment and runtime roles
@@ -100,9 +117,9 @@ local storage, or source control. A trusted gateway authenticates users, strips 
 `Authorization`, and forwarded identity headers, and injects the private Server credential only on the upstream request.
 Use TLS and rotate the credential through secret management.
 
-Do not trust an actor, user, or role supplied only by a browser header. Per-user authorization requires a trusted
-authenticated gateway or an application-specific integration that establishes identity before the request reaches the
-Server.
+Do not trust an actor, user, or role supplied only by a browser header. The gateway must authorize each user's request
+and keep any required user audit records. With the built-in API-key authentication, Server audit records identify the
+configured service principal, not an individual browser user.
 
 Browser requests use relative, same-origin paths; there is no public API base URL build variable. Configure production
 upstream routing at the trusted gateway. `VITE_COMPILEFLOW_DEBUG` controls browser debug logging and should remain
@@ -112,38 +129,36 @@ disabled in production.
 
 Before admitting traffic, verify:
 
-- the Server process becomes ready only after Flyway validates the database schema;
+- the Server process becomes ready only after Flyway migration checks and the configured database initialization checks pass;
 - Flyway reports the expected migration baseline with no pending migrations;
 - engine preflight and one representative execution succeed;
 - deployment control-plane and runtime health are available for the enabled roles;
-- asynchronous invocation health has no unexplained dead letters or expired leases;
+- on a `PROCESS` host, asynchronous invocation health has no unexplained dead letters or expired leases;
 - logs, metrics, and alerts do not contain process payloads, routing keys, API keys, or lease tokens.
 
-After a publish or rollout, verify both the control-plane revision and the effective version observed by a real execution. In distributed mode, runtime readiness is asynchronous; a successful control-plane command alone does not prove that every worker has installed the version.
+After changing an Alias route on a `PROCESS` host, confirm the saved revision and wait for local readiness on each node that will serve traffic. Then run a representative request and check the reported Version. In distributed mode, nodes install versions asynchronously; a successful command confirms the control-plane change, but some nodes may still be loading the version.
 
-## Configuration ownership
+## Configuration references
 
-Keep configuration in the layer that owns it:
+Use the following references for each part of the deployment:
 
-| Concern                         | Reference                                                                         |
-| ------------------------------- | --------------------------------------------------------------------------------- |
-| Engine and Deploy properties    | [Configuration guide](../docs/en/configuration.md)                                |
-| Server properties and auth mode | [Server guide](../compileflow-workbench-server/README.md) and configuration guide |
-| Web build-time inputs           | `apps/web/.env.example` and the configuration guide                               |
-| Gateway development inputs      | `apps/dev-gateway/.env.example`                                                   |
-| HTTP fields                     | committed OpenAPI description under `docs/specs/openapi`                          |
+| Concern                         | Reference                                                |
+| ------------------------------- | -------------------------------------------------------- |
+| Engine and Deploy properties    | [Configuration guide](../docs/en/configuration.md)       |
+| Server properties and auth mode | [Server guide](server/README.md) and configuration guide |
+| Web build-time inputs           | `web/.env.example` and the configuration guide           |
+| Gateway development inputs      | `dev-gateway/.env.example`                               |
+| HTTP fields                     | committed OpenAPI description under `docs/specs/openapi` |
 
-Keep deployment manifests aligned with these configuration sources. The generated OpenAPI document defines the wire
-contract between Workbench Web and Server; the Workbench HTTP API is intended for this product integration rather than
-as a general-purpose engine API.
+Use these references when writing deployment manifests. Workbench's HTTP API connects its own frontend and Server; applications embedding the engine should use the Java API.
 
 ## Operational boundaries
 
 - Publish immutable process versions; do not edit stored version content.
-- Treat stale route revisions as concurrency failures and reread authority before retrying.
-- Do not bypass schema admission, authentication, digest verification, or local-ready checks.
-- Schema validation is fail-closed; the Server does not become ready with pending or inconsistent migrations.
-- Database backups and retention are owned by the database operations policy.
+- If a route revision is stale, another operation has changed it. Read the current route before deciding whether to retry.
+- Keep schema validation, authentication, digest verification, and local-readiness checks enabled.
+- The Server will not become ready while migrations are pending or inconsistent.
+- Define database backups and retention in your operations policy.
 - Asynchronous invocation and attempt records have no supported purge API. Include their growth in database capacity,
   backup, and retention planning; do not delete those tables directly.
 

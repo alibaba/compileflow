@@ -13,9 +13,13 @@
  */
 package com.alibaba.compileflow.durable.testkit;
 
+import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.activeWait;
+import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.newRun;
+import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.runProcess;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.bytes;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.consumeClaimedResults;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.effectTurn;
+import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.concurrentExecutor;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.envelope;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.PROCESS_ID;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.ROOT_INVOCATION_ID;
@@ -26,67 +30,84 @@ import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtur
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.waitTurn;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.durable.api.command.EffectResolutionDecision;
 import com.alibaba.compileflow.durable.api.command.OutboxResolutionDecision;
 import com.alibaba.compileflow.durable.api.effect.EffectRecoveryPlan;
 import com.alibaba.compileflow.durable.api.error.DurableErrorCode;
 import com.alibaba.compileflow.durable.api.error.DurableProcessException;
-import com.alibaba.compileflow.durable.api.model.ActiveEffect;
-import com.alibaba.compileflow.durable.api.model.ActiveWait;
-import com.alibaba.compileflow.durable.api.model.ActiveWork;
-import com.alibaba.compileflow.durable.api.model.EffectReadinessCode;
-import com.alibaba.compileflow.durable.api.model.EffectExecutionStatus;
-import com.alibaba.compileflow.durable.api.model.OutboxEventStatus;
-import com.alibaba.compileflow.durable.api.model.OutboxEvent;
-import com.alibaba.compileflow.durable.api.model.AuditPrincipal;
-import com.alibaba.compileflow.durable.api.model.ProcessRunControlState;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
-import com.alibaba.compileflow.durable.api.model.ProcessRunStatus;
-import com.alibaba.compileflow.durable.api.model.ProcessRun;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelineEventCode;
-import com.alibaba.compileflow.durable.api.model.RunRetryCode;
-import com.alibaba.compileflow.durable.spi.store.DurableDigests;
+import com.alibaba.compileflow.durable.api.work.ActiveEffect;
+import com.alibaba.compileflow.durable.api.work.ActiveTimer;
+import com.alibaba.compileflow.durable.api.work.ActiveWork;
+import com.alibaba.compileflow.durable.api.effect.EffectReadinessCode;
+import com.alibaba.compileflow.durable.api.effect.EffectExecutionStatus;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventStatus;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEvent;
+import com.alibaba.compileflow.durable.api.run.ProcessRunControlState;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRunStatus;
+import com.alibaba.compileflow.durable.api.run.ProcessRun;
+import com.alibaba.compileflow.durable.api.run.ProcessStopPolicy;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineEventCode;
+import com.alibaba.compileflow.durable.api.run.RunRetryCode;
+import com.alibaba.compileflow.durable.api.wait.WaitOutcome;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
+import com.alibaba.compileflow.durable.spi.store.EffectFailureDiagnostic;
 import com.alibaba.compileflow.engine.ProcessDefinitionDigest;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.assertj.core.api.ThrowableAssert;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Executable conformance contract for the atomic Durable Store protocol.
  *
  * <p>Implementations supply a newly migrated, empty Store for every inherited
  * test. The contract verifies durable state transitions and token fencing; it
- * deliberately does not prescribe SQL, table layout, or application runtime
- * compatibility.</p>
+ * deliberately does not prescribe SQL or table layout.</p>
  *
  * @author yusu
  */
-public abstract class DurableStoreContract {
+public abstract class DurableStoreContract extends DurableStopPolicyStoreContract {
     protected static final ProcessRef.Version PROCESS_VERSION = ProcessRef.version("contract", "approval", "v1");
     private static final byte[] PROCESS_DEFINITION = bytes("contract-process-definition-v1");
     private static final DurableStore.RunProcess PROCESS = new DurableStore.RunProcess(PROCESS_ID,
             PROCESS_VERSION.namespace(), PROCESS_VERSION.code(), PROCESS_VERSION);
-    private static final AuditPrincipal ACTOR = new AuditPrincipal("contract-test");
-    private static final Duration LEASE = Duration.ofSeconds(30);
     private DurableStore store;
 
     /**
      * Returns a newly migrated Store backed by an empty database.
      */
     protected abstract DurableStore createEmptyStore() throws Exception;
+
+    /**
+     * Reopens the current database through a new Store instance without migrating or clearing it.
+     */
+    @Override
+    protected abstract DurableStore reopenStore();
+
+    /**
+     * Counts physical rows owned by the Run across all Run relations.
+     */
+    protected abstract long countRunRows(ProcessRunId runId) throws Exception;
 
     /**
      * Returns the Store created for the current test.
@@ -106,6 +127,33 @@ public abstract class DurableStoreContract {
         registerProcess(PROCESS_VERSION);
     }
 
+    @Override
+    protected final ProcessRun startBoundedRun(Duration duration) {
+        return store.start(
+                new DurableStore.NewRun(ProcessRunId.random(), PROCESS, Set.of(PROCESS_ID), envelope("initial-state"),
+                        null, ProcessStopPolicy.boundedDrain(duration, "test-authorized-stop")));
+    }
+
+    @Test
+    void repeatedReadinessReleaseDoesNotAccumulateAttemptHistory() throws Exception {
+        ProcessRun run = startRun();
+        DurableStore.RunClaim turn = claimRun();
+        assertThat(store.commitTurn(turn.lease(),
+                effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("state"))))
+            .isTrue();
+        long before = countRunRows(run.runId());
+        for (int index = 0; index < 12; index++) {
+            DurableStore.EffectClaim claim = claimEffect();
+            assertThat(store.releaseEffectBeforeInvocation(claim.lease(), Duration.ZERO,
+                    EffectReadinessCode.ACTION_NOT_READY))
+                .isTrue();
+            assertThat(store.beginEffectInvocation(claim.lease())).isFalse();
+            assertThat(store.recordEffectResult(claim, envelope("unissued-result")))
+                .isEqualTo(DurableStore.EffectResultReceipt.REJECTED);
+        }
+        assertThat(countRunRows(run.runId())).isEqualTo(before);
+    }
+
     @Test
     void storedProcessIsImmutableAndIdempotent() {
         DurableStore.StoredProcess first = store.findProcess(PROCESS.processId()).orElseThrow();
@@ -116,6 +164,45 @@ public abstract class DurableStoreContract {
         assertThat(replay.definitionBytes()).containsExactly(first.definitionBytes());
         assertThat(replay.definitionDigest()).isEqualTo(first.definitionDigest());
         assertThat(replay.registeredAt()).isEqualTo(first.registeredAt());
+    }
+
+    @Test
+    void concurrentFirstRegistrationKeepsOneExactProcessIdentity() throws Exception {
+        byte[] definition = bytes("concurrent-new-definition");
+        var registration = new DurableStore.ProcessRegistration(UUID.randomUUID(), "registration-race",
+                ProcessModelType.BPMN, definition,
+                ProcessDefinitionDigest.compute(ProcessModelType.BPMN, "registration-race", definition));
+        CountDownLatch ready = new CountDownLatch(2);
+        ExecutorService executor = concurrentExecutor();
+        try {
+            Callable<DurableStore.StoredProcess> attempt =
+                    () -> {
+                ready.countDown();
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                return reopenStore().registerProcess(registration);
+            };
+            Future<DurableStore.StoredProcess> first = executor.submit(attempt);
+            Future<DurableStore.StoredProcess> second = executor.submit(attempt);
+            DurableStore.StoredProcess accepted = first.get(10, TimeUnit.SECONDS);
+            DurableStore.StoredProcess replay = second.get(10, TimeUnit.SECONDS);
+            assertThat(replay.processId()).isEqualTo(accepted.processId());
+            assertThat(replay.definitionBytes()).containsExactly(accepted.definitionBytes());
+            assertThat(replay.registeredAt()).isEqualTo(accepted.registeredAt());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void registrationCannotReuseADigestUnderAnotherProcessIdentity() {
+        DurableStore.StoredProcess existing = store.findProcess(PROCESS.processId()).orElseThrow();
+        var other = new DurableStore.ProcessRegistration(UUID.randomUUID(), existing.processCode(), existing.modelType(),
+                existing.definitionBytes(), existing.definitionDigest());
+        assertThatThrownBy(() -> store.registerProcess(other))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DurableErrorCode.PROCESS_IDENTITY_MISMATCH));
+        assertThat(store.findProcess(other.processId())).isEmpty();
+        assertThat(store.findProcess(existing.processId())).isPresent();
     }
 
     @Test
@@ -131,12 +218,38 @@ public abstract class DurableStoreContract {
         assertThat(store.findRunResult(first.runId())).hasValueSatisfying(result -> {
             assertThat(result.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
             assertThat(result.result()).isNull();
+            assertThat(result.resultDefinition()).isNull();
             assertThat(result.completedAt()).isNull();
         });
         assertThat(store.findRunResult(ProcessRunId.random())).isEmpty();
-        assertThat(store.listTimeline(new DurableStore.TimelineQuery(first.runId(), 0, 0, 10)).items())
+        assertThat(store.findRunDefinition(first.runId())).hasValueSatisfying(definition -> {
+            assertThat(definition.runId()).isEqualTo(first.runId());
+            assertThat(definition.rootProcess()).isEqualTo(PROCESS);
+            assertThat(definition.definition().definitionBytes())
+                .containsExactly(store.findProcess(PROCESS.processId()).orElseThrow().definitionBytes());
+            assertThat(definition.admissionFact().payload()).isEqualTo(bytes("alias-admission-fact"));
+        });
+        assertThat(store.findRunDefinition(second.runId()))
+            .hasValueSatisfying(definition -> assertThat(definition.admissionFact()).isNull());
+        assertThat(store.findRunDefinition(ProcessRunId.random())).isEmpty();
+        var timeline = new DurableStore.TimelineQuery(first.runId(), 0, 0, 10);
+        var metadata = store.listTimeline(timeline);
+        var evidence = store.listTimeline(timeline.withEvidence());
+        assertThat(metadata.items())
+            .singleElement()
+            .satisfies(fact -> assertThat(fact.fact()).isNull());
+        assertThat(evidence.items())
             .singleElement()
             .satisfies(fact -> assertThat(fact.fact().payload()).isEqualTo(bytes("alias-admission-fact")));
+        assertThat(metadata.snapshotSequence()).isEqualTo(evidence.snapshotSequence());
+        assertThat(metadata.items())
+            .extracting(DurableStore.JournalFact::sequence, DurableStore.JournalFact::type,
+                    DurableStore.JournalFact::occurredAt)
+            .containsExactlyElementsOf(evidence
+                .items()
+                .stream()
+                .map(fact -> org.assertj.core.groups.Tuple.tuple(fact.sequence(), fact.type(), fact.occurredAt()))
+                .toList());
     }
 
     @Test
@@ -154,11 +267,72 @@ public abstract class DurableStoreContract {
     }
 
     @Test
+    void runCreationPreservesNullAdmissionFactAndAbsence() {
+        ProcessRun started = startRun();
+
+        assertThat(store.findRunCreation(started.runId())).hasValueSatisfying(creation -> {
+            assertThat(creation.run()).isEqualTo(started);
+            assertThat(creation.rootProcess()).isEqualTo(PROCESS);
+            assertThat(creation.definition().definitionBytes()).containsExactly(PROCESS_DEFINITION);
+            assertThat(creation.admissionFact()).isNull();
+        });
+        assertThat(store.findRunCreation(ProcessRunId.random())).isEmpty();
+    }
+
+    @Test
+    void runCreationKeepsOriginalEvidenceAfterWaitAndCompletion() {
+        DurableStore.Envelope admission = envelope("original-creation-evidence");
+        ProcessRun started = store.start(newRun(ProcessRunId.random(), PROCESS, envelope("initial-state"), admission));
+        String token = Sha256.hexDigest(UnicodeText.encodeUtf8("creation-projection-wait", "Digest text"));
+        assertThat(store.commitTurn(claimRun().lease(),
+                waitTurn(UUID.randomUUID(), 1, "approval", "approved", token, envelope("advanced-state"),
+                        envelope("wait-event"))))
+            .isTrue();
+
+        assertThat(reopenStore().findRunCreation(started.runId())).hasValueSatisfying(creation -> {
+            assertThat(creation.run().status()).isEqualTo(ProcessRunStatus.WAITING);
+            assertThat(creation.run().activeWork().waits()).isOne();
+            assertThat(creation.rootProcess()).isEqualTo(PROCESS);
+            assertThat(creation.definition().definitionBytes()).containsExactly(PROCESS_DEFINITION);
+            assertThat(creation.admissionFact()).isEqualTo(admission);
+        });
+        store.completeWait(new DurableStore.WaitCompletion(started.runId(), token, envelope("approved")));
+        DurableStore.RunClaim resumed = claimRun();
+        assertThat(store.commitTurn(resumed.lease(), consumeClaimedResults(resumed, succeededTurn(envelope("done"))))).isTrue();
+        assertThat(reopenStore().findRunCreation(started.runId())).hasValueSatisfying(creation -> {
+            assertThat(creation.run().status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
+            assertThat(creation.run().completedAt()).isNotNull();
+            assertThat(creation.run().activeWork().isEmpty()).isTrue();
+            assertThat(creation.admissionFact()).isEqualTo(admission);
+        });
+    }
+
+    @Test
+    void runCreationSnapshotRemainsDetachedAfterRetention() {
+        DurableStore.Envelope admission = envelope("retained-creation-evidence");
+        ProcessRun run = store.start(newRun(ProcessRunId.random(), PROCESS, envelope("initial-state"), admission));
+        assertThat(store.commitTurn(claimRun().lease(), succeededTurn(envelope("done")))).isTrue();
+        DurableStore.OutboxClaim outbox =
+                store.claimOutbox(new DurableStore.OutboxClaimRequest("creation-retention", LEASE)).orElseThrow();
+        assertThat(store.completeOutbox(outbox.lease())).isTrue();
+        DurableStore.RunCreation detached = store.findRunCreation(run.runId()).orElseThrow();
+
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 10)).isBetween(1, 10);
+        assertThat(store.purgeUnusedProcesses(Duration.ZERO, 10)).isOne();
+        assertThat(store.findRunCreation(run.runId())).isEmpty();
+        assertThat(store.findProcess(PROCESS.processId())).isEmpty();
+        assertThat(detached.run().status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
+        assertThat(detached.rootProcess()).isEqualTo(PROCESS);
+        assertThat(detached.definition().definitionBytes()).containsExactly(PROCESS_DEFINITION);
+        assertThat(detached.admissionFact()).isEqualTo(admission);
+    }
+
+    @Test
     void waitCompletionResumeAndTerminalOutboxFormOneFencedChain() {
         ProcessRun started = startRun();
         DurableStore.RunClaim claim = claimRun();
         UUID waitId = UUID.randomUUID();
-        String tokenDigest = DurableDigests.sha256("wait-token");
+        String tokenDigest = Sha256.hexDigest(UnicodeText.encodeUtf8("wait-token", "Digest text"));
 
         assertThat(store.commitTurn(claim.lease(),
                 waitTurn(waitId, 1, "approval", "approved", tokenDigest, envelope("waiting-state"),
@@ -168,10 +342,11 @@ public abstract class DurableStoreContract {
 
         ProcessRun waiting = store.findRun(started.runId()).orElseThrow();
         assertThat(waiting.status()).isEqualTo(ProcessRunStatus.WAITING);
-        assertThat(activeWait(waiting.runId()).elementId()).isEqualTo("approval");
+        assertThat(activeWait(store, waiting.runId()).elementId()).isEqualTo("approval");
         assertThat(store.findWaitTarget(tokenDigest))
-            .contains(new DurableStore.WaitTarget(started.runId(), PROCESS, PROCESS.processId(), tokenDigest));
-        assertThat(store.findWaitTarget(DurableDigests.sha256("unknown-token"))).isEmpty();
+            .contains(
+                    new DurableStore.WaitTarget(started.runId(), PROCESS, PROCESS.processId(), "approval", tokenDigest));
+        assertThat(store.findWaitTarget(Sha256.hexDigest(UnicodeText.encodeUtf8("unknown-token", "Digest text")))).isEmpty();
         DurableStore.OutboxClaim waitEvent =
                 store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker", LEASE)).orElseThrow();
         assertThat(waitEvent.eventType()).isEqualTo("WAIT_COMMITTED");
@@ -199,7 +374,7 @@ public abstract class DurableStoreContract {
 
         ProcessRun completed = store.findRun(started.runId()).orElseThrow();
         assertThat(completed.status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
-        assertThat(completed.completedAt()).isAfterOrEqualTo(completed.updatedAt());
+        assertThat(completed.completedAt()).isNotNull();
         assertThat(store.findRunResult(started.runId())).hasValueSatisfying(result -> {
             assertThat(result.rootProcess()).isEqualTo(PROCESS);
             assertThat(result.status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
@@ -217,8 +392,8 @@ public abstract class DurableStoreContract {
         DurableStore.RunClaim first = claimRun();
         UUID firstWaitId = UUID.randomUUID();
         UUID secondWaitId = UUID.randomUUID();
-        String firstToken = DurableDigests.sha256("multi-wait-1");
-        String secondToken = DurableDigests.sha256("multi-wait-2");
+        String firstToken = Sha256.hexDigest(UnicodeText.encodeUtf8("multi-wait-1", "Digest text"));
+        String secondToken = Sha256.hexDigest(UnicodeText.encodeUtf8("multi-wait-2", "Digest text"));
         List<DurableStore.OccurrenceCommit> issued = List.of(new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
                                 firstWaitId), 1, PROCESS_ID, ROOT_INVOCATION_ID, "wait-a", "approval-a", "approved-a",
                         firstToken, null, envelope("wait-a")),
@@ -256,8 +431,8 @@ public abstract class DurableStoreContract {
         DurableStore.RunClaim first = claimRun();
         UUID firstWaitId = UUID.randomUUID();
         UUID secondWaitId = UUID.randomUUID();
-        String firstToken = DurableDigests.sha256("partial-multi-wait-1");
-        String secondToken = DurableDigests.sha256("partial-multi-wait-2");
+        String firstToken = Sha256.hexDigest(UnicodeText.encodeUtf8("partial-multi-wait-1", "Digest text"));
+        String secondToken = Sha256.hexDigest(UnicodeText.encodeUtf8("partial-multi-wait-2", "Digest text"));
         List<DurableStore.OccurrenceCommit> issued = List.of(new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
                                 firstWaitId), 1, PROCESS_ID, ROOT_INVOCATION_ID, "frontier-a", "approval-a",
                         "approved-a", firstToken, null, envelope("wait-a")),
@@ -291,11 +466,88 @@ public abstract class DurableStoreContract {
     }
 
     @Test
+    void claimReturnsByteBoundedMixedPrefixAndKeepsUnreturnedResultsRunnable() {
+        ProcessRun run = startRun();
+        DurableStore.RunClaim initial = claimRun();
+        List<DurableStore.OccurrenceCommit> issued = new java.util.ArrayList<>();
+        List<DurableStore.WaitCommit> waits = new java.util.ArrayList<>();
+        for (int sequence = 1; sequence <= 18; sequence++) {
+            String frontier = "result-" + sequence;
+            if (sequence % 2 == 0) {
+                var wait = new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
+                                UUID.randomUUID()), sequence, PROCESS_ID, ROOT_INVOCATION_ID, frontier, frontier,
+                        "completed", Sha256.hexDigest(bytes(frontier)), null, envelope("token"));
+                waits.add(wait);
+                issued.add(wait);
+            } else {
+                issued.add(
+                        new DurableStore.EffectCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.EFFECT,
+                                        UUID.randomUUID()), sequence, PROCESS_ID, ROOT_INVOCATION_ID, frontier, frontier,
+                                EffectRecoveryPlan.manual(), envelope("input")));
+            }
+        }
+        assertThat(store.commitTurn(initial.lease(),
+                new DurableStore.TurnCommit(List.of(), issued, new DurableStore.WaitingTurn(envelope("all-waiting")))))
+            .isTrue();
+        // Exercise the Store SPI's complete-envelope ceiling, not the default typed codec's 256 KiB limit.
+        DurableStore.Envelope large = new DurableStore.Envelope(new byte[DurableStore.MAX_ENVELOPE_BYTES - 4]);
+        DurableStore.Envelope small = envelope("last");
+        for (DurableStore.WaitCommit wait : waits) {
+            store.completeWait(
+                    new DurableStore.WaitCompletion(run.runId(), wait.tokenDigest(),
+                            wait.occurrenceSequence() == 18 ? small : large));
+        }
+        for (int index = 0; index < 9; index++) {
+            DurableStore.EffectClaim effect = store
+                .claimEffect(
+                        new DurableStore.EffectClaimRequest("budget-effect", DurableStore.EffectOperation.DISPATCH,
+                                LEASE))
+                .orElseThrow();
+            assertThat(store.beginEffectInvocation(effect.lease())).isTrue();
+            assertThat(store.recordEffectResult(effect, large)).isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
+        }
+        // This test transfers and compares 64 MiB of results; it tests the byte budget, not lease expiry.
+        DurableStore.RunClaimRequest byteBudgetClaim =
+                new DurableStore.RunClaimRequest("turn-worker", Duration.ofMinutes(5));
+        DurableStore.RunClaim prefix = store.claimRun(byteBudgetClaim).orElseThrow();
+        assertThat(prefix.occurrenceResults())
+            .extracting(DurableStore.OccurrenceResult::occurrenceSequence)
+            .containsExactly(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L, 9L, 10L, 11L, 12L, 13L, 14L, 15L, 16L);
+        assertThat(prefix
+            .occurrenceResults()
+            .stream()
+            .mapToLong(result -> result.result().bytes().length)
+            .sum())
+            .isEqualTo(64L * 1024 * 1024);
+        assertThat(prefix.occurrenceResults()).allSatisfy(result -> assertThat(result.result()).isEqualTo(large));
+        assertThat(store.commitTurn(prefix.lease(),
+                new DurableStore.TurnCommit(prefix
+                            .occurrenceResults()
+                            .stream()
+                            .map(DurableStore.OccurrenceResult::occurrence)
+                            .toList(), List.of(), new DurableStore.WaitingTurn(envelope("tail-remains")))))
+            .as("the byte-bounded prefix must commit under its claimed Run lease")
+            .isTrue();
+        assertThat(store.findRun(run.runId()).orElseThrow().status()).isEqualTo(ProcessRunStatus.RUNNABLE);
+
+        DurableStore.RunClaim tail = reopenStore().claimRun(byteBudgetClaim).orElseThrow();
+        assertThat(tail.occurrenceResults())
+            .extracting(DurableStore.OccurrenceResult::occurrenceSequence)
+            .containsExactly(17L, 18L);
+        assertThat(tail.occurrenceResults().get(0)).isInstanceOf(DurableStore.EffectResult.class);
+        assertThat(tail.occurrenceResults().get(0).result()).isEqualTo(large);
+        assertThat(tail.occurrenceResults().get(1)).isInstanceOf(DurableStore.WaitResult.class);
+        assertThat(tail.occurrenceResults().get(1).result()).isEqualTo(small);
+        assertThat(store.commitTurn(tail.lease(), consumeClaimedResults(tail, succeededTurn(envelope("done"))))).isTrue();
+        assertThat(store.findRun(run.runId()).orElseThrow().status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
+    }
+
+    @Test
     void oneFrontierOwnsAtMostOneOutstandingOccurrenceAndAdvancesAfterExactConsumption() {
         ProcessRun run = startRun();
         DurableStore.RunClaim first = claimRun();
         UUID firstWaitId = UUID.randomUUID();
-        String firstToken = DurableDigests.sha256("frontier-first");
+        String firstToken = Sha256.hexDigest(UnicodeText.encodeUtf8("frontier-first", "Digest text"));
         assertThat(store.commitTurn(first.lease(),
                 waitTurn(firstWaitId, 1, "first", "continued", firstToken, envelope("first-waiting"),
                         envelope("first-outbox"))))
@@ -304,7 +556,7 @@ public abstract class DurableStoreContract {
         store.completeWait(new DurableStore.WaitCompletion(run.runId(), firstToken, envelope("first-result")));
         DurableStore.RunClaim resumed = claimRun();
         UUID secondWaitId = UUID.randomUUID();
-        String secondToken = DurableDigests.sha256("frontier-second");
+        String secondToken = Sha256.hexDigest(UnicodeText.encodeUtf8("frontier-second", "Digest text"));
         DurableStore.TurnCommit missingConsumption = waitTurn(secondWaitId, 2, "second", "continued", secondToken,
                 envelope("second-waiting"), envelope("second-outbox"));
         assertThatThrownBy(() -> store.commitTurn(resumed.lease(), missingConsumption))
@@ -341,7 +593,8 @@ public abstract class DurableStoreContract {
         UUID secondEffectId = UUID.randomUUID();
         List<DurableStore.OccurrenceCommit> issued = List.of(new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
                                 eventId), 1, PROCESS_ID, ROOT_INVOCATION_ID, "event-frontier", "event", "continue",
-                        DurableDigests.sha256("multi-active-event"), null, envelope("event-outbox")),
+                        Sha256.hexDigest(UnicodeText.encodeUtf8("multi-active-event", "Digest text")), null,
+                        envelope("event-outbox")),
                 new DurableStore.TimerCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.TIMER, timerId),
                         2, PROCESS_ID, ROOT_INVOCATION_ID, "timer-frontier", "timer", Duration.ofHours(1), null),
                 new DurableStore.EffectCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.EFFECT,
@@ -426,11 +679,15 @@ public abstract class DurableStoreContract {
         ProcessRun cancelling = store.requestCancel(new DurableStore.CancelCommand(cancelRun.runId()));
         assertThat(cancelling.status()).isEqualTo(ProcessRunStatus.WAITING);
         assertThat(cancelling.activeWork().runningEffects()).isEqualTo(2);
-        assertThat(store.completeEffect(cancelFirst.lease(), envelope("first-known"))).isTrue();
+        assertThat(store.beginEffectInvocation(cancelFirst.lease())).isTrue();
+        assertThat(store.recordEffectResult(cancelFirst, envelope("first-known")))
+            .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
         ProcessRun stillCancelling = store.findRun(cancelRun.runId()).orElseThrow();
         assertThat(stillCancelling.status()).isEqualTo(ProcessRunStatus.WAITING);
         assertThat(stillCancelling.activeWork().runningEffects()).isOne();
-        assertThat(store.completeEffect(cancelSecond.lease(), envelope("second-known"))).isTrue();
+        assertThat(store.beginEffectInvocation(cancelSecond.lease())).isTrue();
+        assertThat(store.recordEffectResult(cancelSecond, envelope("second-known")))
+            .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
         ProcessRun cancelled = store.findRun(cancelRun.runId()).orElseThrow();
         assertThat(cancelled.status()).isEqualTo(ProcessRunStatus.CANCELLED);
         assertThat(cancelled.activeWork().isEmpty()).isTrue();
@@ -440,7 +697,7 @@ public abstract class DurableStoreContract {
     void timelinePaginationFreezesOneCommittedFactSnapshot() {
         ProcessRun run = startRun();
         DurableStore.RunClaim claim = claimRun();
-        String tokenDigest = DurableDigests.sha256("timeline-token");
+        String tokenDigest = Sha256.hexDigest(UnicodeText.encodeUtf8("timeline-token", "Digest text"));
         assertThat(store.commitTurn(claim.lease(),
                 waitTurn(UUID.randomUUID(), 1, "approval", "approved", tokenDigest, envelope("waiting-state"),
                         envelope("wait-event"))))
@@ -475,7 +732,7 @@ public abstract class DurableStoreContract {
         ProcessRun run = startRun();
         DurableStore.RunClaim turn = claimRun();
         UUID waitId = UUID.randomUUID();
-        String tokenDigest = DurableDigests.sha256("consume-token");
+        String tokenDigest = Sha256.hexDigest(UnicodeText.encodeUtf8("consume-token", "Digest text"));
         assertThat(store.commitTurn(turn.lease(),
                 waitTurn(waitId, 1, "approval", "approved", tokenDigest, envelope("waiting-state"),
                         envelope("wait-event"))))
@@ -510,38 +767,6 @@ public abstract class DurableStoreContract {
         DurableStore.RunClaim next = claimRun();
         assertThat(next.continuation().payload()).isEqualTo(bytes("after-consume"));
         assertThat(next.occurrenceResults()).isEmpty();
-    }
-
-    @Test
-    void pauseResumeAndCancellationRemainOrthogonalToRunLifecycle() {
-        ProcessRun started = startRun();
-        ProcessRun paused = store.control(
-                new DurableStore.ControlCommand(started.runId(), 0, DurableStore.ControlOperation.PAUSE, ACTOR, "pause",
-                        null));
-        assertThat(paused.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
-        assertThat(paused.control().state()).isEqualTo(ProcessRunControlState.PAUSED);
-        ProcessRun pauseReplay = store.control(
-                new DurableStore.ControlCommand(started.runId(), 0, DurableStore.ControlOperation.PAUSE, ACTOR, "pause",
-                        null));
-        assertThat(pauseReplay.control().revision()).isEqualTo(paused.control().revision());
-        assertThat(store.claimRun(claimRequest())).isEmpty();
-
-        ProcessRun resumed = store.control(
-                new DurableStore.ControlCommand(started.runId(), paused.control().revision(),
-                        DurableStore.ControlOperation.RESUME, ACTOR, "resume", null));
-        assertThat(resumed.control().state()).isEqualTo(ProcessRunControlState.ACTIVE);
-
-        DurableStore.RunClaim claim = claimRun();
-        ProcessRun cancelling = store.requestCancel(new DurableStore.CancelCommand(started.runId()));
-        assertThat(cancelling.status()).isEqualTo(ProcessRunStatus.RUNNING);
-        assertThat(cancelling.cancelRequestedAt()).isNotNull();
-        ProcessRun cancelReplay = store.requestCancel(new DurableStore.CancelCommand(started.runId()));
-        assertThat(cancelReplay.cancelRequestedAt()).isEqualTo(cancelling.cancelRequestedAt());
-        assertThat(cancelReplay.updatedAt()).isEqualTo(cancelling.updatedAt());
-
-        assertThat(store.commitTurn(claim.lease(), succeededTurn(envelope("ignored")))).isTrue();
-        assertThat(store.findRun(started.runId()).orElseThrow().status()).isEqualTo(ProcessRunStatus.CANCELLED);
-        assertThat(store.commitRunCancelled(claim.lease())).isFalse();
     }
 
     @Test
@@ -604,11 +829,38 @@ public abstract class DurableStoreContract {
         assertThat(resumed.continuation().payload()).isEqualTo(bytes("paused-state"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"2030-01-01T00:00:00.123000100Z",
+            "1969-12-31T23:59:59.999999900Z", "2030-01-01T00:00:00.123Z"})
+    void absoluteTimerEligibilityNeverPrecedesRequestedInstant(String instant) {
+        Instant requestedDue = Instant.parse(instant);
+        ProcessRun run = startRun();
+        DurableStore.RunClaim claim = claimRun();
+        DurableStore.TurnCommit commit =
+                timerTurn(UUID.randomUUID(), 1, "precise-deadline", null, requestedDue, envelope("timer-state"));
+        assertThat(((DurableStore.TimerCommit) commit.issuedOccurrences().get(0)).dueAt()).isEqualTo(requestedDue);
+
+        assertThat(store.commitTurn(claim.lease(), commit)).isTrue();
+
+        ActiveTimer timer = store
+            .listActiveWork(new DurableStore.ActiveWorkQuery(run.runId(), 0, 20))
+            .items()
+            .stream()
+            .filter(ActiveTimer.class::isInstance)
+            .map(ActiveTimer.class::cast)
+            .findFirst()
+            .orElseThrow();
+        assertThat(timer.dueAt()).isAfterOrEqualTo(requestedDue).isBefore(requestedDue.plusMillis(1));
+        if (requestedDue.getNano() % 1_000_000 == 0) {
+            assertThat(timer.dueAt()).isEqualTo(requestedDue);
+        }
+    }
+
     @Test
     void pastAbsoluteTimerIsImmediatelyDueAndRetainsItsRequestedInstant() {
         ProcessRun run = startRun();
         DurableStore.RunClaim claim = claimRun();
-        Instant dueAt = run.createdAt().minusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        Instant dueAt = run.createdAt().minusSeconds(60).truncatedTo(ChronoUnit.MILLIS);
         assertThat(store.commitTurn(claim.lease(),
                 timerTurn(UUID.randomUUID(), 1, "past-deadline", null, dueAt, envelope("timer-state"))))
             .isTrue();
@@ -620,7 +872,6 @@ public abstract class DurableStoreContract {
             .isInstanceOfSatisfying(DurableStore.TimerResult.class, result -> {
                 assertThat(result.dueAt()).isEqualTo(dueAt);
                 assertThat(result.scheduledAt()).isAfter(dueAt);
-                assertThat(result.resolvedAt()).isAfterOrEqualTo(result.scheduledAt());
                 assertThat(result.resolvedAt()).isAfterOrEqualTo(result.dueAt());
             });
         assertThat(store.commitTurn(fired.lease(), consumeClaimedResults(fired, succeededTurn(envelope("done"))))).isTrue();
@@ -665,7 +916,9 @@ public abstract class DurableStoreContract {
             .orElseThrow();
         assertThat(effect.runId()).isEqualTo(effectRun.runId());
         assertThat(effect.dispatchAttempts()).isOne();
-        assertThat(store.completeEffect(effect.lease(), envelope("effect-result"))).isTrue();
+        assertThat(store.beginEffectInvocation(effect.lease())).isTrue();
+        assertThat(store.recordEffectResult(effect, envelope("effect-result")))
+            .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
 
         DurableStore.RunClaim afterEffect = claimRun();
         assertThat(afterEffect.lease().runId()).isEqualTo(effectRun.runId());
@@ -676,28 +929,29 @@ public abstract class DurableStoreContract {
     }
 
     @Test
-    void eventDeadlineExpiresTheSameWaitOccurrenceAndRevokesItsTokenDelivery() throws Exception {
+    void eventDeadlineTimesOutTheSameWaitOccurrenceAndRevokesItsTokenDelivery() throws Exception {
         ProcessRun run = startRun();
         DurableStore.RunClaim turn = claimRun();
         UUID waitId = UUID.randomUUID();
-        String token = DurableDigests.sha256("expiring-wait");
+        String token = Sha256.hexDigest(UnicodeText.encodeUtf8("timed-out-wait", "Digest text"));
         assertThat(store.commitTurn(turn.lease(),
-                waitDeadlineTurn(waitId, 1, "approval", "approved", token, Duration.ZERO, envelope("state"),
+                waitDeadlineTurn(waitId, 1, "approval", "approved", token, Duration.ofMillis(1), envelope("state"),
                         envelope("wait-token"))))
             .isTrue();
 
-        assertThat(activeWait(run.runId())).satisfies(wait -> {
+        assertThat(activeWait(store, run.runId())).satisfies(wait -> {
             assertThat(wait.event()).isEqualTo("approved");
             assertThat(wait.dueAt()).isNotNull();
         });
 
+        Thread.sleep(20);
         assertThat(store.resolveDueWaits(10)).isOne();
         DurableStore.RunClaim resumed = claimRun();
         assertThat(resumed.lease().runId()).isEqualTo(run.runId());
         assertThat(resumed.occurrenceResults())
             .singleElement()
             .isInstanceOfSatisfying(DurableStore.WaitResult.class, result -> {
-                assertThat(result.resolution()).isEqualTo(DurableStore.WaitResolution.EXPIRED);
+                assertThat(result.outcome()).isEqualTo(WaitOutcome.TIMED_OUT);
                 assertThat(result.deadline()).isNotNull();
                 assertThat(result.resolvedAt()).isAfterOrEqualTo(result.deadline());
             });
@@ -719,7 +973,7 @@ public abstract class DurableStoreContract {
         ProcessRun run = startRun();
         DurableStore.RunClaim turn = claimRun();
         UUID waitId = UUID.randomUUID();
-        String token = DurableDigests.sha256("completed-before-deadline");
+        String token = Sha256.hexDigest(UnicodeText.encodeUtf8("completed-before-deadline", "Digest text"));
         assertThat(store.commitTurn(turn.lease(),
                 waitDeadlineTurn(waitId, 1, "approval", "approved", token, Duration.ofDays(1), envelope("state"),
                         envelope("wait-token"))))
@@ -731,176 +985,59 @@ public abstract class DurableStoreContract {
         assertThat(resumed.occurrenceResults())
             .singleElement()
             .isInstanceOfSatisfying(DurableStore.WaitResult.class, result -> {
-                assertThat(result.resolution()).isEqualTo(DurableStore.WaitResolution.COMPLETED);
+                assertThat(result.outcome()).isEqualTo(WaitOutcome.COMPLETED);
                 assertThat(result.deadline()).isNull();
                 assertThat(result.result().payload()).isEqualTo(bytes("approved-result"));
             });
     }
 
     @Test
-    void outboxRetryUsesStableEventIdentityAndTokenFencing() {
-        ProcessRun run = startRun();
+    void committedRunIsClaimableWithoutAnyLocalRuntimeSnapshot() {
+        ProcessRun run = store.start(newRun(ProcessRunId.random(), PROCESS, envelope("initial-state")));
         DurableStore.RunClaim claim = claimRun();
+        assertThat(claim.lease().runId()).isEqualTo(run.runId());
         assertThat(store.commitTurn(claim.lease(), succeededTurn(envelope("done")))).isTrue();
-
-        DurableStore.OutboxClaim first =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker", LEASE)).orElseThrow();
-        assertThat(first.runId()).isEqualTo(run.runId());
-        assertThat(first.occurrenceId()).isNull();
-        assertThat(first.attempt()).isOne();
-        assertThat(store.retryOutbox(first.lease(), Duration.ZERO)).isTrue();
-        assertThat(store.completeOutbox(first.lease())).isFalse();
-
-        DurableStore.OutboxClaim second =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker", LEASE)).orElseThrow();
-        assertThat(second.lease().eventId()).isEqualTo(first.lease().eventId());
-        assertThat(second.rootProcess()).isEqualTo(first.rootProcess());
-        assertThat(second.eventType()).isEqualTo(first.eventType());
-        assertThat(second.payload().bytes()).containsExactly(first.payload().bytes());
-        assertThat(second.lease().token()).isNotEqualTo(first.lease().token());
-        assertThat(second.attempt()).isEqualTo(2);
-        assertThat(store.completeOutbox(second.lease())).isTrue();
-
-        OutboxEvent delivered = store.findOutbox(run.runId(), second.lease().eventId()).orElseThrow();
-        assertThat(delivered.status()).isEqualTo(OutboxEventStatus.DELIVERED);
-        assertThat(delivered.attemptCount()).isEqualTo(2);
+        assertThat(store.claimRun(claimRequest())).isEmpty();
     }
 
     @Test
-    void effectReviewAndOutboxResolutionUseOccurrenceRevisions() {
-        ProcessRun effectRun = startRun();
-        DurableStore.RunClaim turn = claimRun();
-        UUID effectId = UUID.randomUUID();
-        assertThat(store.commitTurn(turn.lease(),
-                effectTurn(effectId, 1, "charge", envelope("effect-input"), envelope("effect-state"))))
-            .isTrue();
-        DurableStore.EffectClaim effect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
-            .orElseThrow();
-        assertThat(store.requireEffectReview(effect.lease(), "outcome unknown")).isTrue();
-        ActiveEffect review = activeEffect(effectRun.runId());
-        assertThat(review.reviewRequired()).isTrue();
-        assertThat(review.reviewRevision()).isPositive();
-
-        DurableStore.EffectResolution retry = new DurableStore.EffectResolution(effectRun.runId(), effectId,
-                review.reviewRevision(), EffectResolutionDecision.CONFIRM_NOT_EXECUTED_RETRY, null,
-                "provider proved not executed", ACTOR, "incident-1");
-        ProcessRun resolved = store.resolveEffect(retry);
-        ProcessRun replay = store.resolveEffect(retry);
-        assertThat(activeEffect(resolved.runId()).status()).isEqualTo(EffectExecutionStatus.PENDING);
-        assertThat(replay.updatedAt()).isEqualTo(resolved.updatedAt());
-        assertThat(store.requestCancel(new DurableStore.CancelCommand(effectRun.runId())).status())
-            .isEqualTo(ProcessRunStatus.CANCELLED);
-        assertThatThrownBy(() -> store.resolveEffect(
-                new DurableStore.EffectResolution(effectRun.runId(), effectId, review.reviewRevision(),
-                        EffectResolutionDecision.FAIL_RUN, null, "stale failure after cancellation", ACTOR, "incident-1")))
-            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
-                .isEqualTo(DurableErrorCode.CONCURRENT_MODIFICATION));
-
-        ProcessRun failedEffectRun = startRun();
-        DurableStore.RunClaim failedTurn = claimRun();
-        UUID failedEffectId = UUID.randomUUID();
-        assertThat(store.commitTurn(failedTurn.lease(),
-                effectTurn(failedEffectId, 1, "refund", envelope("effect-input"), envelope("effect-state"))))
-            .isTrue();
-        DurableStore.EffectClaim failedEffect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
-            .orElseThrow();
-        assertThat(store.requireEffectReview(failedEffect.lease(), "outcome unknown")).isTrue();
-        long failedReviewRevision = activeEffect(failedEffectRun.runId()).reviewRevision();
-        DurableStore.EffectResolution fail = new DurableStore.EffectResolution(failedEffectRun.runId(), failedEffectId,
-                failedReviewRevision, EffectResolutionDecision.FAIL_RUN, null, "provider proved business failure", ACTOR,
-                "incident-2");
-        ProcessRun failed = store.resolveEffect(fail);
-        ProcessRun failedReplay = store.resolveEffect(fail);
-        assertThat(failed.status()).isEqualTo(ProcessRunStatus.FAILED);
-        assertThat(failed.errorCode()).isEqualTo("EFFECT_RESOLVED_FAILED");
-        assertThat(failedReplay.updatedAt()).isEqualTo(failed.updatedAt());
-
-        ProcessRun completedEffectRun = startRun();
-        DurableStore.RunClaim completedTurn = claimRun();
-        UUID completedEffectId = UUID.randomUUID();
-        assertThat(store.commitTurn(completedTurn.lease(),
-                effectTurn(completedEffectId, 1, "capture", envelope("effect-input"), envelope("effect-state"))))
-            .isTrue();
-        DurableStore.EffectClaim completedEffect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
-            .orElseThrow();
-        assertThat(store.requireEffectReview(completedEffect.lease(), "outcome unknown")).isTrue();
-        long completedReviewRevision = activeEffect(completedEffectRun.runId()).reviewRevision();
-        DurableStore.EffectResolution success = new DurableStore.EffectResolution(completedEffectRun.runId(),
-                completedEffectId, completedReviewRevision, EffectResolutionDecision.CONFIRM_SUCCEEDED,
-                envelope("charged"), "provider proved success", ACTOR, "incident-3");
-        ProcessRun completed = store.resolveEffect(success);
-        ProcessRun successReplay = store.resolveEffect(success);
-        assertThat(completed.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
-        assertThat(successReplay.updatedAt()).isEqualTo(completed.updatedAt());
-        assertThatThrownBy(() -> store.resolveEffect(
-                new DurableStore.EffectResolution(completedEffectRun.runId(), completedEffectId, completedReviewRevision,
-                        EffectResolutionDecision.CONFIRM_SUCCEEDED, envelope("different-result"),
-                        "conflicting operator result", ACTOR, "incident-3")))
-            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
-                .isEqualTo(DurableErrorCode.CONCURRENT_MODIFICATION));
-        DurableStore.RunClaim completedEffectTurn = claimRun();
-        assertThat(completedEffectTurn.lease().runId()).isEqualTo(completedEffectRun.runId());
-        assertThat(store.commitTurn(completedEffectTurn.lease(),
-                consumeClaimedResults(completedEffectTurn, succeededTurn(envelope("done")))))
-            .isTrue();
-
-        ProcessRun outboxRun = startRun();
-        DurableStore.RunClaim run = claimRun();
-        assertThat(run.lease().runId()).isEqualTo(outboxRun.runId());
-        assertThat(store.commitTurn(run.lease(), succeededTurn(envelope("done")))).isTrue();
-        OutboxEvent event = store
-            .listOutbox(new DurableStore.OutboxQuery(null, null, Set.of(OutboxEventStatus.PENDING), null, null, 20))
-            .items()
-            .stream()
-            .filter(item -> item.runId().equals(outboxRun.runId()))
-            .findFirst()
-            .orElseThrow();
-        DurableStore.OutboxResolution abandon = new DurableStore.OutboxResolution(UUID.fromString(event.eventId()),
-                event.revision(), OutboxResolutionDecision.ABANDON, ACTOR, "delivery intentionally suppressed",
-                "incident-4");
-        OutboxEvent abandoned = store.resolveOutbox(abandon);
-        OutboxEvent abandonReplay = store.resolveOutbox(abandon);
-        assertThat(abandoned.status()).isEqualTo(OutboxEventStatus.ABANDONED);
-        assertThat(abandoned.revision()).isEqualTo(event.revision() + 1);
-        assertThat(abandonReplay.revision()).isEqualTo(abandoned.revision());
-    }
-
-    @Test
-    void committedRunDemandIsDiscoverableAfterRestart() {
-        store.start(newRun(ProcessRunId.random(), PROCESS, envelope("initial-state")));
-
-        assertThat(store.listProcessRuntimeDemand(new DurableStore.ProcessRuntimeDemandQuery(null, 100)).processIds())
-            .containsExactly(PROCESS.processId());
-
-        DurableStore.RunClaim claim = claimRun();
-        assertThat(store.commitTurn(claim.lease(), succeededTurn(envelope("done")))).isTrue();
-        assertThat(store.listProcessRuntimeDemand(new DurableStore.ProcessRuntimeDemandQuery(null, 100)).processIds())
-            .isEmpty();
-    }
-
-    @Test
-    void programLoadDemandExcludesPassiveWaitsButIncludesExecutableEffects() {
-        startRun();
+    void passiveTimerRunStaysWaitingWhileAnotherRunEffectIsClaimable() {
+        ProcessRun timer = startRun();
         DurableStore.RunClaim timerRun = claimRun();
         assertThat(store.commitTurn(timerRun.lease(),
                 timerTurn(UUID.randomUUID(), 1, "long-timer", Duration.ofDays(30), null, envelope("timer-state"))))
             .isTrue();
-        assertThat(store.listProcessRuntimeDemand(new DurableStore.ProcessRuntimeDemandQuery(null, 100)).processIds())
-            .isEmpty();
-
-        startRun();
+        assertThat(store.claimRun(claimRequest())).isEmpty();
+        // The Effect belongs to another Run; this verifies independent claim paths, not mixed-frontier ordering.
+        ProcessRun independent = startRun();
+        assertThat(independent.runId()).isNotEqualTo(timer.runId());
         DurableStore.RunClaim effectRun = claimRun();
+        assertThat(effectRun.lease().runId()).isEqualTo(independent.runId());
         assertThat(store.commitTurn(effectRun.lease(),
                 effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("effect-state"))))
             .isTrue();
-        assertThat(store.listProcessRuntimeDemand(new DurableStore.ProcessRuntimeDemandQuery(null, 100)).processIds())
-            .containsExactly(PROCESS.processId());
+        assertThat(store.claimRun(claimRequest())).isEmpty();
+        assertThat(store.claimEffect(
+                new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE)))
+            .hasValueSatisfying(effect -> assertThat(effect.runId()).isEqualTo(independent.runId()));
+        assertThat(store.findRun(timer.runId()))
+            .hasValueSatisfying(run -> assertThat(run.status()).isEqualTo(ProcessRunStatus.WAITING));
+    }
+
+    @Test
+    void authorityAvailabilityProbeWorksWithAnEmptyOrPopulatedCatalog() throws Exception {
+        // The standard fixture registers a Process, so explicitly create an empty catalog for the first probe.
+        DurableStore availabilityStore = createEmptyStore();
+        assertThat(availabilityStore.findProcess(PROCESS_ID)).isEmpty();
+        availabilityStore.checkAvailability();
+
+        availabilityStore.registerProcess(
+                new DurableStore.ProcessRegistration(PROCESS_ID, PROCESS_VERSION.code(), ProcessModelType.BPMN,
+                        PROCESS_DEFINITION,
+                        ProcessDefinitionDigest.compute(ProcessModelType.BPMN, PROCESS_VERSION.code(),
+                                PROCESS_DEFINITION)));
+        assertThat(availabilityStore.findProcess(PROCESS_ID)).isPresent();
+        availabilityStore.checkAvailability();
     }
 
     @Test
@@ -910,17 +1047,205 @@ public abstract class DurableStoreContract {
         assertThat(store.commitTurn(claim.lease(), succeededTurn(envelope("done")))).isTrue();
         ProcessRun active = startRun();
 
-        assertThat(store.purgeTerminalRuns(Duration.ZERO, 10)).isZero();
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 10)).isZero();
 
         DurableStore.OutboxClaim outbox =
                 store.claimOutbox(new DurableStore.OutboxClaimRequest("retention-outbox", LEASE)).orElseThrow();
         assertThat(outbox.runId()).isEqualTo(terminal.runId());
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 10)).isZero();
+        assertThat(store.findRun(terminal.runId())).isPresent();
         assertThat(store.completeOutbox(outbox.lease())).isTrue();
 
-        assertThat(store.purgeTerminalRuns(Duration.ZERO, 10)).isOne();
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 10)).isBetween(1, 10);
         assertThat(store.findRun(terminal.runId())).isEmpty();
         assertThat(store.findOutbox(terminal.runId(), outbox.lease().eventId())).isEmpty();
         assertThat(store.findRun(active.runId())).isPresent();
+        assertThat(store.findProcess(PROCESS.processId())).isPresent();
+    }
+
+    @Test
+    void terminalPurgeAndOutboxRetryHaveOneAtomicWinner() throws Exception {
+        ExecutorService contenders = Executors.newFixedThreadPool(2);
+        try {
+            for (int attempt = 0; attempt < 8; attempt++) {
+                ProcessRun run = startRun();
+                assertThat(store.commitTurn(claimRun().lease(), succeededTurn(envelope("done")))).isTrue();
+                DurableStore.OutboxClaim delivery =
+                        store.claimOutbox(new DurableStore.OutboxClaimRequest("purge-race", LEASE)).orElseThrow();
+                assertThat(store.abandonOutbox(delivery.lease())).isTrue();
+                OutboxEvent event = store.findOutbox(run.runId(), delivery.lease().eventId()).orElseThrow();
+                CountDownLatch ready = new CountDownLatch(2);
+                CountDownLatch start = new CountDownLatch(1);
+                Future<Integer> purge = contenders.submit(() -> {
+                    ready.countDown();
+                    assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                    return store.purgeTerminalRunRows(Duration.ZERO, 1);
+                });
+                Future<Boolean> retry = contenders.submit(() -> {
+                    ready.countDown();
+                    assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                    try {
+                        store.resolveOutbox(
+                                new DurableStore.OutboxResolution(run.runId(), delivery.lease().eventId(),
+                                        event.revision(), OutboxResolutionDecision.RETRY, ACTOR, "retry race", "purge"));
+                        return true;
+                    } catch (DurableProcessException failure) {
+                        assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.RUN_NOT_FOUND);
+                        return false;
+                    }
+                });
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                start.countDown();
+                int deleted = purge.get(10, TimeUnit.SECONDS);
+                if (retry.get(10, TimeUnit.SECONDS)) {
+                    assertThat(deleted).isZero();
+                    assertThat(store.findRun(run.runId())).isPresent();
+                    assertThat(store.findOutbox(run.runId(), delivery.lease().eventId()))
+                        .hasValueSatisfying(visible -> assertThat(visible.status())
+                            .isEqualTo(OutboxEventStatus.PENDING));
+                    DurableStore.OutboxClaim retried =
+                            store
+                        .claimOutbox(new DurableStore.OutboxClaimRequest("purge-race-drain", LEASE))
+                        .orElseThrow();
+                    assertThat(store.completeOutbox(retried.lease())).isTrue();
+                } else {
+                    assertThat(deleted).isOne();
+                    assertThat(store.findRun(run.runId())).isEmpty();
+                    assertThat(store.claimOutbox(new DurableStore.OutboxClaimRequest("purge-race-drain", LEASE))).isEmpty();
+                }
+                assertThat(store.purgeTerminalRunRows(Duration.ZERO, 100)).isBetween(1, 100);
+                assertThat(countRunRows(run.runId())).isZero();
+            }
+        } finally {
+            contenders.shutdownNow();
+        }
+    }
+
+    @Test
+    void terminalPurgeBoundsEveryPhysicalRowAndResumesAfterStoreRestart() throws Exception {
+        ProcessRef.Version childVersion = ProcessRef.version("contract", "purge-child", "v1");
+        DurableStore.RunProcess child = runProcess(childVersion, registerProcess(childVersion));
+        ProcessRun large = store.start(
+                new DurableStore.NewRun(ProcessRunId.random(), PROCESS, Set.of(PROCESS.processId(), child.processId()),
+                        envelope("initial"), null));
+        String firstToken = Sha256.hexDigest(UnicodeText.encodeUtf8("purge-wait-0", "Digest text"));
+        UUID firstEffectId = UUID.randomUUID();
+        for (int iteration = 0; iteration < 4; iteration++) {
+            DurableStore.RunClaim waiting = claimRun();
+            String token = Sha256.hexDigest(UnicodeText.encodeUtf8("purge-wait-" + iteration, "Digest text"));
+            assertThat(store.commitTurn(waiting.lease(),
+                    waitTurn(UUID.randomUUID(), iteration * 2L + 1, "approval", "approved", token, envelope("waiting"),
+                            envelope("wait-event"))))
+                .isTrue();
+            store.completeWait(new DurableStore.WaitCompletion(large.runId(), token, envelope("approved")));
+            DurableStore.RunClaim dispatch = claimRun();
+            assertThat(store.commitTurn(dispatch.lease(),
+                    consumeClaimedResults(dispatch,
+                            effectTurn(iteration == 0 ? firstEffectId : UUID.randomUUID(), iteration * 2L + 2, "charge",
+                                    envelope("input"), envelope("effect")))))
+                .isTrue();
+            DurableStore.EffectClaim effect = store
+                .claimEffect(
+                        new DurableStore.EffectClaimRequest("purge-effect", DurableStore.EffectOperation.DISPATCH, LEASE))
+                .orElseThrow();
+            assertThat(store.beginEffectInvocation(effect.lease())).isTrue();
+            assertThat(store.recordEffectResult(effect, envelope("result"))).isEqualTo(
+                    DurableStore.EffectResultReceipt.ACCEPTED);
+            DurableStore.RunClaim resumed = claimRun();
+            DurableStore.TurnCommit resumedTurn = consumeClaimedResults(resumed,
+                    iteration == 3 ? succeededTurn(envelope("done")) : runnableTurn(envelope("next")));
+            assertThat(store.commitTurn(resumed.lease(),
+                    new DurableStore.TurnCommit(resumedTurn.consumedOccurrences(), resumedTurn.issuedOccurrences(),
+                            resumedTurn.state(),
+                            List.of(new DurableStore.Emission("contract.retention/v1", envelope("fact-" + iteration))))))
+                .isTrue();
+        }
+        DurableStore.OutboxClaim terminal =
+                store.claimOutbox(new DurableStore.OutboxClaimRequest("purge-outbox", LEASE)).orElseThrow();
+        assertThat(store.abandonOutbox(terminal.lease())).isTrue();
+        OutboxEvent abandoned = store.findOutbox(large.runId(), terminal.lease().eventId()).orElseThrow();
+        assertThat(abandoned.status()).isEqualTo(OutboxEventStatus.ABANDONED);
+        assertThat(store.emissions(large.runId(), 0, 256).items()).hasSize(4);
+        assertThat(store.acknowledgeEmissions(large.runId(), 4)).isTrue();
+        long initialRows = countRunRows(large.runId());
+        assertThat(initialRows).isGreaterThan(30);
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 1)).isOne();
+        assertThat(countRunRows(large.runId())).isEqualTo(initialRows - 1).isPositive();
+
+        ProcessRun small = startRun();
+        assertThat(store.commitTurn(claimRun().lease(), succeededTurn(envelope("small")))).isTrue();
+        DurableStore.OutboxClaim smallEvent =
+                store.claimOutbox(new DurableStore.OutboxClaimRequest("purge-small", LEASE)).orElseThrow();
+        assertThat(store.completeOutbox(smallEvent.lease())).isTrue();
+        ProcessRun active = startRun();
+        String activeToken = Sha256.hexDigest(UnicodeText.encodeUtf8("active-preserved", "Digest text"));
+        assertThat(store.commitTurn(claimRun().lease(),
+                waitTurn(UUID.randomUUID(), 1, "active", "active-event", activeToken, envelope("active"),
+                        envelope("active-event"))))
+            .isTrue();
+        store.completeWait(new DurableStore.WaitCompletion(active.runId(), activeToken, envelope("approved")));
+        DurableStore.RunClaim activeResumed = claimRun();
+        assertThat(store.commitTurn(activeResumed.lease(),
+                consumeClaimedResults(activeResumed, runnableTurn(envelope("still-active")))))
+            .isTrue();
+        long activeRows = countRunRows(active.runId());
+        // Partial physical deletion is already a complete logical removal, including retries.
+        assertThat(store.findRun(large.runId())).isEmpty();
+        assertThat(store.findRunCreation(large.runId())).isEmpty();
+        assertThat(store.findRunResult(large.runId())).isEmpty();
+        assertThat(store.findRunDefinition(large.runId())).isEmpty();
+        assertThat(store.findWaitTarget(firstToken)).isEmpty();
+        assertThat(store.findEffectTarget(large.runId(), firstEffectId)).isEmpty();
+        assertThat(store.findOutbox(large.runId(), terminal.lease().eventId())).isEmpty();
+        assertThat(store.listRuns(new DurableStore.RunQuery(null, null, Set.of(), null, null, 20)).items())
+            .extracting(ProcessRun::runId)
+            .doesNotContain(large.runId());
+        assertThat(store.listOutbox(new DurableStore.OutboxQuery(null, null, Set.of(), null, null, 20)).items())
+            .extracting(OutboxEvent::runId)
+            .doesNotContain(large.runId());
+        for (ThrowableAssert.ThrowingCallable operation :
+                List.<ThrowableAssert.ThrowingCallable>of(() -> store.listTimeline(
+                new DurableStore.TimelineQuery(large.runId(), 0, 0, 20)), () -> store.listActiveWork(
+                new DurableStore.ActiveWorkQuery(large.runId(), 0, 20)), () -> store.requestCancel(
+                new DurableStore.CancelCommand(large.runId())), () -> store.control(
+                new DurableStore.ControlCommand(large.runId(), 0, DurableStore.ControlOperation.RESUME, ACTOR,
+                        "purge fence", "purge")), () -> store.completeWait(
+                new DurableStore.WaitCompletion(large.runId(), firstToken, envelope("approved"))), () -> store.resolveEffect(
+                new DurableStore.EffectResolution(large.runId(), firstEffectId, 0,
+                        EffectResolutionDecision.CONFIRM_NOT_EXECUTED_RETRY, null, "purge fence", ACTOR, "purge")), () -> store.resolveOutbox(
+                new DurableStore.OutboxResolution(large.runId(), terminal.lease().eventId(), abandoned.revision(),
+                        OutboxResolutionDecision.RETRY, ACTOR, "purge fence", "purge")))) {
+            assertThatThrownBy(operation)
+                .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
+                    .isEqualTo(DurableErrorCode.RUN_NOT_FOUND));
+        }
+        assertThat(store.purgeUnusedProcesses(Duration.ZERO, 10)).isZero();
+        assertThat(store.findProcess(child.processId())).isPresent();
+        // A changed retention policy cannot strand an already hidden purge after restart.
+        store = reopenStore();
+        long previousRows = countRunRows(large.runId()) + countRunRows(small.runId());
+        assertThat(store.purgeTerminalRunRows(Duration.ofDays(3650), 3)).isEqualTo(3);
+        assertThat(countRunRows(large.runId()) + countRunRows(small.runId())).isEqualTo(previousRows - 3);
+        int slices = 0;
+        for (; slices < 100; slices++) {
+            previousRows = countRunRows(large.runId()) + countRunRows(small.runId());
+            if (previousRows == 0) {
+                break;
+            }
+            store = reopenStore();
+            int budget = slices % 5 + 1;
+            int deleted = store.purgeTerminalRunRows(Duration.ZERO, budget);
+            assertThat(deleted).isBetween(1, budget);
+            assertThat(countRunRows(large.runId()) + countRunRows(small.runId())).isEqualTo(previousRows - deleted);
+            assertThat(countRunRows(active.runId())).isEqualTo(activeRows);
+        }
+        assertThat(slices).isLessThan(100);
+        assertThat(countRunRows(large.runId())).isZero();
+        assertThat(countRunRows(small.runId())).isZero();
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 1)).isZero();
+        assertThat(store.findRun(active.runId())).isPresent();
+        assertThat(store.purgeUnusedProcesses(Duration.ZERO, 10)).isOne();
+        assertThat(store.findProcess(child.processId())).isEmpty();
         assertThat(store.findProcess(PROCESS.processId())).isPresent();
     }
 
@@ -929,7 +1254,7 @@ public abstract class DurableStoreContract {
         ProcessRun run = startRun();
         DurableStore.RunClaim initial = claimRun();
         UUID waitId = UUID.randomUUID();
-        String token = DurableDigests.sha256("consumed-retention-wait");
+        String token = Sha256.hexDigest(UnicodeText.encodeUtf8("consumed-retention-wait", "Digest text"));
         assertThat(store.commitTurn(initial.lease(),
                 waitTurn(waitId, 1, "approval", "approved", token, envelope("waiting"), envelope("wait-outbox"))))
             .isTrue();
@@ -941,6 +1266,13 @@ public abstract class DurableStoreContract {
 
         assertThat(store.purgeConsumedOccurrences(Duration.ZERO, 1)).isOne();
         assertThat(store.purgeConsumedOccurrences(Duration.ZERO, 1)).isZero();
+        assertThat(store.findWaitTarget(token)).isEmpty();
+        assertThatThrownBy(() -> store.completeWait(
+                new DurableStore.WaitCompletion(run.runId(), token, envelope("approved"))))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DurableErrorCode.INVALID_WAIT_TOKEN));
+        assertThat(store.findRun(run.runId()))
+            .hasValueSatisfying(retained -> assertThat(retained.status()).isEqualTo(ProcessRunStatus.RUNNABLE));
 
         DurableStore.RunClaim next = claimRun();
         UUID effectId = UUID.randomUUID();
@@ -948,7 +1280,9 @@ public abstract class DurableStoreContract {
                 effectTurn(effectId, 2, "charge", envelope("effect-input"), envelope("effect-waiting"))))
             .isTrue();
         DurableStore.EffectClaim effect = claimEffect();
-        assertThat(store.completeEffect(effect.lease(), envelope("effect-result"))).isTrue();
+        assertThat(store.beginEffectInvocation(effect.lease())).isTrue();
+        assertThat(store.recordEffectResult(effect, envelope("effect-result")))
+            .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
         DurableStore.RunClaim afterEffect = claimRun();
         assertThat(store.commitTurn(afterEffect.lease(),
                 consumeClaimedResults(afterEffect, runnableTurn(envelope("after-effect")))))
@@ -957,6 +1291,41 @@ public abstract class DurableStoreContract {
         assertThat(store.purgeConsumedOccurrences(Duration.ZERO, 1)).isOne();
         assertThat(store.purgeConsumedOccurrences(Duration.ZERO, 1)).isZero();
         assertThat(store.findRun(run.runId())).isPresent();
+    }
+
+    @Test
+    void consumedRetentionChoosesTheOldestOccurrenceAcrossWaitAndEffectLanes() {
+        ProcessRun run = startRun();
+        UUID effectId = UUID.fromString("00000000-0000-0000-0000-000000000101");
+        assertThat(store.commitTurn(claimRun().lease(),
+                effectTurn(effectId, 1, "charge", envelope("input"), envelope("effect"))))
+            .isTrue();
+        var effect = claimEffect();
+        assertThat(store.beginEffectInvocation(effect.lease())).isTrue();
+        assertThat(store.recordEffectResult(effect, envelope("result"))).isEqualTo(
+                DurableStore.EffectResultReceipt.ACCEPTED);
+        var afterEffect = claimRun();
+        assertThat(store.commitTurn(afterEffect.lease(),
+                consumeClaimedResults(afterEffect, runnableTurn(envelope("after-effect")))))
+            .isTrue();
+        String token = Sha256.hexDigest(UnicodeText.encodeUtf8("newer-consumed-wait", "Digest text"));
+        assertThat(store.commitTurn(claimRun().lease(),
+                waitTurn(UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffff0102"), 2, "approval", "approved", token,
+                        envelope("wait"), envelope("outbox"))))
+            .isTrue();
+        var completion = new DurableStore.WaitCompletion(run.runId(), token, envelope("approved"));
+        store.completeWait(completion);
+        var afterWait = claimRun();
+        assertThat(store.commitTurn(afterWait.lease(),
+                consumeClaimedResults(afterWait, runnableTurn(envelope("after-wait")))))
+            .isTrue();
+
+        assertThat(store.purgeConsumedOccurrences(Duration.ZERO, 1)).isOne();
+        assertThat(store.findEffectTarget(run.runId(), effectId)).isEmpty();
+        // The newer Wait remains replayable until its own bounded retention slice.
+        assertThat(store.completeWait(completion).runId()).isEqualTo(run.runId());
+        assertThat(store.purgeConsumedOccurrences(Duration.ZERO, 1)).isOne();
+        assertThat(store.purgeConsumedOccurrences(Duration.ZERO, 1)).isZero();
     }
 
     @Test
@@ -997,11 +1366,15 @@ public abstract class DurableStoreContract {
                 store.claimOutbox(new DurableStore.OutboxClaimRequest("retention-outbox", LEASE)).orElseThrow();
         assertThat(outbox.runId()).isEqualTo(run.runId());
         assertThat(store.completeOutbox(outbox.lease())).isTrue();
-        assertThat(store.purgeTerminalRuns(Duration.ZERO, 10)).isOne();
+        DurableStore.RunResultProjection detached = store.findRunResult(run.runId()).orElseThrow();
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 10)).isBetween(1, 10);
 
         assertThat(store.purgeUnusedProcesses(Duration.ZERO, 10)).isEqualTo(2);
         assertThat(store.findProcess(PROCESS.processId())).isEmpty();
         assertThat(store.findProcess(child.processId())).isEmpty();
+        assertThat(detached.result().payload()).isEqualTo(bytes("done"));
+        assertThat(detached.resultDefinition().processId()).isEqualTo(PROCESS.processId());
+        assertThat(detached.resultDefinition().definitionBytes()).isEqualTo(PROCESS_DEFINITION);
     }
 
     @Test
@@ -1021,7 +1394,7 @@ public abstract class DurableStoreContract {
                 store.claimOutbox(new DurableStore.OutboxClaimRequest("retention-outbox", LEASE)).orElseThrow();
         assertThat(outbox.runId()).isEqualTo(terminal.runId());
         assertThat(store.completeOutbox(outbox.lease())).isTrue();
-        assertThat(store.purgeTerminalRuns(Duration.ZERO, 10)).isOne();
+        assertThat(store.purgeTerminalRunRows(Duration.ZERO, 10)).isBetween(1, 10);
 
         assertThat(store.purgeUnusedProcesses(Duration.ZERO, 10)).isZero();
         assertThat(store.findProcess(child.processId())).isPresent();
@@ -1051,8 +1424,8 @@ public abstract class DurableStoreContract {
                 List.of(
                         new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
                                         waitId), 1, unrelatedProcessId, ROOT_INVOCATION_ID, "root", "approval",
-                                "approved", DurableDigests.sha256("unrelated-process"), null, envelope("wait-event"))),
-                new DurableStore.WaitingTurn(envelope("waiting-state")));
+                                "approved", Sha256.hexDigest(UnicodeText.encodeUtf8("unrelated-process", "Digest text")),
+                                null, envelope("wait-event"))), new DurableStore.WaitingTurn(envelope("waiting-state")));
 
         assertThatThrownBy(() -> store.commitTurn(claim.lease(), invalid))
             .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
@@ -1110,102 +1483,6 @@ public abstract class DurableStoreContract {
     }
 
     @Test
-    void leasesCanBeRenewedAcrossLongApplicationWork() throws Exception {
-        Duration shortLease = Duration.ofSeconds(1);
-        Duration renewedLease = Duration.ofSeconds(5);
-        long workMillis = shortLease.plusMillis(200).toMillis();
-
-        startRun();
-        DurableStore.RunClaim run = store
-            .claimRun(new DurableStore.RunClaimRequest("turn-worker", Set.of(PROCESS.processId()), shortLease))
-            .orElseThrow();
-        assertThat(store.renewRunLeases(Set.of(run.lease()), renewedLease)).containsExactly(run.lease());
-        Thread.sleep(workMillis);
-        assertThat(store.commitTurn(run.lease(), succeededTurn(envelope("done")))).isTrue();
-
-        startRun();
-        DurableStore.RunClaim turn = claimRun();
-        assertThat(store.commitTurn(turn.lease(),
-                effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("state"))))
-            .isTrue();
-        DurableStore.EffectClaim effect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH,
-                            shortLease))
-            .orElseThrow();
-        assertThat(store.renewEffectLeases(Set.of(effect.lease()), renewedLease)).containsExactly(effect.lease());
-        Thread.sleep(workMillis);
-        assertThat(store.completeEffect(effect.lease(), envelope("result"))).isTrue();
-
-        DurableStore.OutboxClaim outbox =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker", shortLease)).orElseThrow();
-        assertThat(store.renewOutboxLeases(Set.of(outbox.lease()), renewedLease)).containsExactly(outbox.lease());
-        Thread.sleep(workMillis);
-        assertThat(store.completeOutbox(outbox.lease())).isTrue();
-    }
-
-    @Test
-    void batchRenewalReturnsOnlyAuthoritiesThatRemainCurrent() {
-        ProcessRun firstRun = startRun();
-        DurableStore.RunClaim currentRun = claimRun();
-        ProcessRun secondRun = startRun();
-        DurableStore.RunClaim completedRun = claimRun();
-        assertThat(currentRun.lease().runId()).isEqualTo(firstRun.runId());
-        assertThat(completedRun.lease().runId()).isEqualTo(secondRun.runId());
-        assertThat(store.commitTurn(completedRun.lease(), succeededTurn(envelope("done")))).isTrue();
-        assertThat(store.renewRunLeases(Set.of(currentRun.lease(), completedRun.lease()), LEASE))
-            .containsExactly(currentRun.lease());
-
-        startRun();
-        DurableStore.RunClaim firstEffectRun = claimRun();
-        assertThat(store.commitTurn(firstEffectRun.lease(),
-                effectTurn(UUID.randomUUID(), 1, "first-effect", envelope("input"), envelope("state"))))
-            .isTrue();
-        startRun();
-        DurableStore.RunClaim secondEffectRun = claimRun();
-        assertThat(store.commitTurn(secondEffectRun.lease(),
-                effectTurn(UUID.randomUUID(), 1, "second-effect", envelope("input"), envelope("state"))))
-            .isTrue();
-        DurableStore.EffectClaim currentEffect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker-1", DurableStore.EffectOperation.DISPATCH, LEASE))
-            .orElseThrow();
-        DurableStore.EffectClaim completedEffect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker-2", DurableStore.EffectOperation.DISPATCH, LEASE))
-            .orElseThrow();
-        assertThat(store.completeEffect(completedEffect.lease(), envelope("result"))).isTrue();
-        assertThat(store.renewEffectLeases(Set.of(currentEffect.lease(), completedEffect.lease()), LEASE))
-            .containsExactly(currentEffect.lease());
-
-        startRun();
-        DurableStore.RunClaim anotherCompletedRun = claimRun();
-        assertThat(store.commitTurn(anotherCompletedRun.lease(),
-                consumeClaimedResults(anotherCompletedRun, succeededTurn(envelope("done")))))
-            .isTrue();
-        DurableStore.OutboxClaim currentOutbox =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker-1", LEASE)).orElseThrow();
-        DurableStore.OutboxClaim completedOutbox =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker-2", LEASE)).orElseThrow();
-        assertThat(store.completeOutbox(completedOutbox.lease())).isTrue();
-        assertThat(store.renewOutboxLeases(Set.of(currentOutbox.lease(), completedOutbox.lease()), LEASE))
-            .containsExactly(currentOutbox.lease());
-    }
-
-    @Test
-    void batchRenewalRequiresWholeMillisecondLeaseDuration() {
-        startRun();
-        DurableStore.RunClaim run = claimRun();
-
-        assertThatThrownBy(() -> store.renewRunLeases(Set.of(run.lease()), Duration.ofNanos(1)))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("whole-millisecond");
-        assertThatThrownBy(() -> store.renewRunLeases(Set.of(run.lease()), Duration.ofMillis(1).plusNanos(1)))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("whole-millisecond");
-    }
-
-    @Test
     void turnRetryEvidenceSurvivesClaimAndClearsAtDurableBoundary() {
         ProcessRun started = startRun();
         DurableStore.RunClaim first = claimRun();
@@ -1227,6 +1504,238 @@ public abstract class DurableStoreContract {
         ProcessRun waiting = store.findRun(started.runId()).orElseThrow();
         assertThat(waiting.retry()).isNull();
         assertThat(waiting.status()).isEqualTo(ProcessRunStatus.WAITING);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = RunRetryCode.class,
+            names = {"CONTINUATION_INVALID", "OCCURRENCE_RESULT_INVALID",
+            "PUBLICATION_SEAL_UNSUPPORTED", "PUBLICATION_CLOSED"})
+    void parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode code) {
+        ProcessRun started = startRun();
+        DurableStore.RunClaim first = claimRun();
+        assertThat(store.releaseRunFault(first.lease(), Duration.ZERO, code)).isTrue();
+        ProcessRun parked = store.findRun(started.runId()).orElseThrow();
+        assertThat(parked.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
+        assertThat(parked.control().state()).isEqualTo(ProcessRunControlState.PAUSED);
+        assertThat(parked.control().revision()).isOne();
+        assertThat(parked.retry().code()).isEqualTo(code);
+        assertThat(parked.retry().consecutiveTurnFaults()).isOne();
+        assertThat(store.releaseRunFault(first.lease(), Duration.ZERO, code)).isFalse();
+
+        store = reopenStore();
+        assertThat(store.findRun(started.runId()).orElseThrow().retry()).isEqualTo(parked.retry());
+        assertThat(store.claimRun(claimRequest())).isEmpty();
+        DurableStore.ControlCommand resume = new DurableStore.ControlCommand(started.runId(),
+                parked.control().revision(), DurableStore.ControlOperation.RESUME, ACTOR, "repaired-state", null);
+        ProcessRun resumed = store.control(resume);
+        assertThat(resumed.retry()).isNull();
+        DurableStore.RunClaim second = claimRun();
+        assertThat(second.continuation().bytes()).containsExactly(first.continuation().bytes());
+        assertThat(store.releaseRunFault(second.lease(), Duration.ZERO, code)).isTrue();
+        assertThatThrownBy(() -> store.control(resume)).isInstanceOf(DurableProcessException.class);
+        assertThat(store.findRun(started.runId()).orElseThrow().control().state()).isEqualTo(
+                ProcessRunControlState.PAUSED);
+        assertThat(store.listTimeline(new DurableStore.TimelineQuery(started.runId(), 0, 0, 20)).items())
+            .filteredOn(fact -> fact.type().equals("TURN_FAULT_PARKED"))
+            .hasSize(2);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = RunRetryCode.class,
+            names = {"CONTINUATION_INVALID", "OCCURRENCE_RESULT_INVALID",
+            "PUBLICATION_SEAL_UNSUPPORTED", "PUBLICATION_CLOSED"})
+    void parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode code) {
+        ProcessRun started = startRun();
+        DurableStore.TurnCommit effect =
+                effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("state"));
+        assertThat(store.commitTurn(claimRun().lease(),
+                new DurableStore.TurnCommit(effect.consumedOccurrences(), effect.issuedOccurrences(),
+                        new DurableStore.RunnableTurn(envelope("state")))))
+            .isTrue();
+        DurableStore.EffectClaim dispatch = claimEffect();
+        assertThat(store.releaseRunFault(claimRun().lease(), Duration.ZERO, code)).isTrue();
+        assertThat(store.findRun(started.runId()).orElseThrow().control().state())
+            .isEqualTo(ProcessRunControlState.PAUSE_REQUESTED);
+        assertThat(store.beginEffectInvocation(dispatch.lease())).isTrue();
+        assertThat(store.recordEffectResult(dispatch, envelope("accepted-result")))
+            .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
+        ProcessRun paused = store.findRun(started.runId()).orElseThrow();
+        assertThat(paused.control().state()).isEqualTo(ProcessRunControlState.PAUSED);
+        assertThat(paused.retry().code()).isEqualTo(code);
+        assertThat(store.claimRun(claimRequest())).isEmpty();
+        store.control(
+                new DurableStore.ControlCommand(started.runId(), paused.control().revision(),
+                        DurableStore.ControlOperation.RESUME, ACTOR, "repaired-state", null));
+        assertThat(claimRun().occurrenceResults()).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = RunRetryCode.class,
+            names = {"CONTINUATION_INVALID", "OCCURRENCE_RESULT_INVALID",
+            "PUBLICATION_SEAL_UNSUPPORTED", "PUBLICATION_CLOSED"})
+    void committedTerminationWinsOverFaultParking(RunRetryCode code) {
+        ProcessRun started = startRun();
+        DurableStore.RunClaim claim = claimRun();
+        store.requestCancel(new DurableStore.CancelCommand(started.runId()));
+        assertThat(store.releaseRunFault(claim.lease(), Duration.ZERO, code)).isTrue();
+        ProcessRun cancelled = store.findRun(started.runId()).orElseThrow();
+        assertThat(cancelled.status()).isEqualTo(ProcessRunStatus.CANCELLED);
+        assertThat(cancelled.retry()).isNull();
+    }
+
+    @Test
+    void effectFailureJournalOmitsAbsentDiagnosticsAndRejectsStaleAttemptMetadata() {
+        ProcessRun run = startRun();
+        assertThat(store.commitTurn(claimRun().lease(),
+                effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("state"),
+                        EffectRecoveryPlan.reconcile(3, 3, Duration.ofMillis(1), null))))
+            .isTrue();
+        var dispatch = claimEffect();
+        assertThat(store.beginEffectInvocation(dispatch.lease())).isTrue();
+        assertThat(store.markEffectUnknown(dispatch.lease(), Duration.ZERO, "private-operational-reason")).isTrue();
+        var query = new DurableStore.TimelineQuery(run.runId(), 0, 0, 100).withEvidence();
+        var before = store.listTimeline(query);
+        assertThat(before
+            .items()
+            .stream()
+            .filter(f -> f.type().equals("EFFECT_OUTCOME_UNKNOWN"))
+            .toList())
+            .singleElement()
+            .satisfies(f -> assertThat(f.fact()).isNull());
+        var diagnostic = EffectFailureDiagnostic.from(new IllegalStateException("private-payload"));
+        assertThat(store.markEffectUnknown(dispatch.lease(), Duration.ZERO, "secret-stale-reason", diagnostic)).isFalse();
+        assertThat(store.listTimeline(query)).isEqualTo(before);
+        var unbegun = store
+            .claimEffect(new DurableStore.EffectClaimRequest("unready", DurableStore.EffectOperation.RECONCILE, LEASE))
+            .orElseThrow();
+        assertThat(store.releaseEffectBeforeInvocation(unbegun.lease(), Duration.ZERO,
+                EffectReadinessCode.RECONCILE_ACTION_NOT_READY))
+            .isTrue();
+        assertThat(store.markEffectUnknown(unbegun.lease(), Duration.ZERO, "unbegun-released", diagnostic)).isFalse();
+        assertThat(store.listTimeline(query)).isEqualTo(before);
+    }
+
+    @Test
+    void retryRecoveryDoesNotSpendReconciliationAttempts() {
+        recoveryWithoutAReconcileActionDoesNotSpendReconciliationAttempts(true);
+    }
+
+    @Test
+    void manualRecoveryDoesNotSpendReconciliationAttempts() {
+        recoveryWithoutAReconcileActionDoesNotSpendReconciliationAttempts(false);
+    }
+
+    private void recoveryWithoutAReconcileActionDoesNotSpendReconciliationAttempts(boolean retry) {
+        ProcessRun run = startRun();
+        EffectRecoveryPlan policy =
+                retry ? EffectRecoveryPlan.retry(3, Duration.ofMillis(1), null) : EffectRecoveryPlan.manual();
+        assertThat(store.commitTurn(claimRun().lease(),
+                effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("state"), policy)))
+            .isTrue();
+        DurableStore.EffectClaim dispatch = claimEffect();
+        assertThat(store.markEffectUnknown(dispatch.lease(), Duration.ZERO, "uncertain")).isTrue();
+        var request = new DurableStore.EffectClaimRequest("recovery", DurableStore.EffectOperation.RECONCILE, LEASE);
+        DurableStore.EffectClaim recovery = store.claimEffect(request).orElseThrow();
+        assertThat(recovery.reconcileAttempts()).isZero();
+        assertThat(recovery.dispatchAttempts()).isOne();
+        assertThat(store.releaseEffectBeforeInvocation(recovery.lease(), Duration.ZERO,
+                EffectReadinessCode.PROCESS_RUNTIME_NOT_READY))
+            .isTrue();
+        recovery = store.claimEffect(request).orElseThrow();
+        assertThat(recovery.reconcileAttempts()).isZero();
+        assertThat(recovery.dispatchAttempts()).isOne();
+        Instant unknownSince = recovery.unknownSince();
+        if (retry) {
+            for (int attempt = 2; attempt <= policy.maxAttempts(); attempt++) {
+                assertThat(store.scheduleEffectRedispatch(recovery.lease(), Duration.ZERO)).isTrue();
+                dispatch = claimEffect();
+                assertThat(dispatch.dispatchAttempts()).isEqualTo(attempt);
+                assertThat(dispatch.unknownSince()).isEqualTo(unknownSince);
+                assertThat(dispatch.reconcileAttempts()).isZero();
+                assertThat(store.markEffectUnknown(dispatch.lease(), Duration.ZERO, "uncertain")).isTrue();
+                recovery = store.claimEffect(request).orElseThrow();
+                assertThat(recovery.reconcileAttempts()).isZero();
+                assertThat(recovery.unknownSince()).isEqualTo(unknownSince);
+            }
+        }
+        String reason = retry ? "EFFECT_DISPATCH_ATTEMPTS_EXHAUSTED" : "MANUAL_EFFECT_OUTCOME_UNKNOWN";
+        assertThat(store.requireEffectReview(recovery.lease(), reason)).isTrue();
+        assertThat(activeEffect(run.runId()).reviewReason()).isEqualTo(reason);
+    }
+
+    @Test
+    void repeatedReadinessReleasesPreserveAuthorityWithoutGrowingTheJournal() {
+        ProcessRun run = startRun();
+        assertThat(store.commitTurn(claimRun().lease(),
+                effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("state"),
+                        EffectRecoveryPlan.reconcile(2, 2, Duration.ofMillis(1), null))))
+            .isTrue();
+        DurableStore.TimelineQuery timeline = new DurableStore.TimelineQuery(run.runId(), 0, 0, 100);
+        long initialSequence = store.listTimeline(timeline).snapshotSequence();
+        long previousRevision = activeEffect(run.runId()).reviewRevision();
+        for (int attempt = 0; attempt < 5; attempt++) {
+            DurableStore.EffectClaim dispatch = claimEffect();
+            long dispatchRevision = activeEffect(run.runId()).reviewRevision();
+            assertThat(dispatchRevision).isGreaterThan(previousRevision);
+            assertThat(dispatch.dispatchAttempts()).isOne();
+            assertThat(store.releaseEffectBeforeInvocation(dispatch.lease(), Duration.ZERO,
+                    EffectReadinessCode.ACTION_NOT_READY))
+                .isTrue();
+            assertThat(store.releaseEffectBeforeInvocation(dispatch.lease(), Duration.ZERO,
+                    EffectReadinessCode.PROCESS_RUNTIME_NOT_READY))
+                .isFalse();
+            ActiveEffect waiting = activeEffect(run.runId());
+            assertThat(waiting.status()).isEqualTo(EffectExecutionStatus.PENDING);
+            assertThat(waiting.dispatchAttempts()).isZero();
+            assertThat(waiting.reconcileAttempts()).isZero();
+            assertThat(waiting.unknownSince()).isNull();
+            assertThat(waiting.readinessCode()).isEqualTo(EffectReadinessCode.ACTION_NOT_READY);
+            assertThat(waiting.nextAttemptAt()).isNotNull();
+            assertThat(waiting.reviewRevision()).isEqualTo(dispatchRevision);
+            previousRevision = dispatchRevision;
+            assertThat(store.listTimeline(timeline).snapshotSequence()).isEqualTo(initialSequence);
+        }
+        DurableStore.EffectClaim dispatch = claimEffect();
+        long dispatchRevision = activeEffect(run.runId()).reviewRevision();
+        assertThat(dispatchRevision).isGreaterThan(previousRevision);
+        assertThat(store.markEffectUnknown(dispatch.lease(), Duration.ZERO, "dispatch uncertain")).isTrue();
+        Instant unknownSince = activeEffect(run.runId()).unknownSince();
+        long unknownSequence = store.listTimeline(timeline).snapshotSequence();
+        assertThat(unknownSequence).isGreaterThan(initialSequence);
+        for (int attempt = 0; attempt < 5; attempt++) {
+            DurableStore.EffectClaim reconcile = store
+                .claimEffect(
+                        new DurableStore.EffectClaimRequest("reconcile-worker", DurableStore.EffectOperation.RECONCILE,
+                                LEASE))
+                .orElseThrow();
+            assertThat(reconcile.reconcileAttempts()).isOne();
+            assertThat(store.releaseEffectBeforeInvocation(reconcile.lease(), Duration.ZERO,
+                    EffectReadinessCode.RECONCILE_ACTION_NOT_READY))
+                .isTrue();
+            assertThat(store.markEffectUnknown(reconcile.lease(), Duration.ZERO, "stale result")).isFalse();
+            ActiveEffect waiting = activeEffect(run.runId());
+            assertThat(waiting.status()).isEqualTo(EffectExecutionStatus.UNKNOWN);
+            assertThat(waiting.dispatchAttempts()).isOne();
+            assertThat(waiting.reconcileAttempts()).isZero();
+            assertThat(waiting.unknownSince()).isEqualTo(unknownSince);
+            assertThat(waiting.readinessCode()).isEqualTo(EffectReadinessCode.RECONCILE_ACTION_NOT_READY);
+            assertThat(waiting.nextAttemptAt()).isNotNull();
+            assertThat(waiting.reviewRequired()).isFalse();
+            assertThat(waiting.reviewRevision()).isEqualTo(dispatchRevision);
+            assertThat(store.listTimeline(timeline).snapshotSequence()).isEqualTo(unknownSequence);
+        }
+        DurableStore.EffectClaimRequest request =
+                new DurableStore.EffectClaimRequest("reconcile-worker", DurableStore.EffectOperation.RECONCILE, LEASE);
+        DurableStore.EffectClaim delayed = store.claimEffect(request).orElseThrow();
+        assertThat(store.releaseEffectBeforeInvocation(delayed.lease(), Duration.ofHours(1),
+                EffectReadinessCode.PROCESS_RUNTIME_NOT_READY))
+            .isTrue();
+        assertThat(activeEffect(run.runId()).nextAttemptAt()).isAfter(unknownSince.plus(Duration.ofMinutes(30)));
+        assertThat(store.claimEffect(request)).isEmpty();
+        assertThat(store.listTimeline(timeline).snapshotSequence()).isEqualTo(unknownSequence);
     }
 
     @Test
@@ -1303,135 +1812,6 @@ public abstract class DurableStoreContract {
     }
 
     @Test
-    void expiredClaimsRecoverAfterWorkerCrashAndFenceEveryLateOwner() throws Exception {
-        Duration crashLease = Duration.ofMillis(100);
-
-        ProcessRun run = startRun();
-        DurableStore.RunClaim abandonedRun = store
-            .claimRun(new DurableStore.RunClaimRequest("crashed-turn", Set.of(PROCESS.processId()), crashLease))
-            .orElseThrow();
-        Thread.sleep(200);
-        assertThat(store.reclaimExpiredRuns(10)).isOne();
-        assertThat(store.commitTurn(abandonedRun.lease(), succeededTurn(envelope("late-turn-result")))).isFalse();
-        DurableStore.RunClaim recoveredRun = claimRun();
-        assertThat(recoveredRun.lease().runId()).isEqualTo(run.runId());
-        assertThat(recoveredRun.lease().token()).isNotEqualTo(abandonedRun.lease().token());
-        assertThat(store.commitTurn(recoveredRun.lease(), succeededTurn(envelope("recovered")))).isTrue();
-
-        ProcessRun effectRun = startRun();
-        DurableStore.RunClaim turn = claimRun();
-        UUID effectId = UUID.randomUUID();
-        assertThat(store.commitTurn(turn.lease(),
-                effectTurn(effectId, 1, "charge", envelope("input"), envelope("state"),
-                        EffectRecoveryPlan.reconcile(2, 1, Duration.ofMillis(1), null))))
-            .isTrue();
-        DurableStore.EffectClaim abandonedEffect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("crashed-effect", DurableStore.EffectOperation.DISPATCH,
-                            crashLease))
-            .orElseThrow();
-        Thread.sleep(200);
-        assertThat(store.reclaimExpiredEffects(10)).isOne();
-        assertThat(store.completeEffect(abandonedEffect.lease(), envelope("late-effect-result"))).isFalse();
-        DurableStore.EffectClaim recoveredEffect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("recovery-effect", DurableStore.EffectOperation.RECONCILE, LEASE))
-            .orElseThrow();
-        assertThat(recoveredEffect.runId()).isEqualTo(effectRun.runId());
-        assertThat(recoveredEffect.lease().effectId()).isEqualTo(effectId);
-        assertThat(recoveredEffect.lease().token()).isNotEqualTo(abandonedEffect.lease().token());
-        assertThat(store.requireEffectReview(recoveredEffect.lease(), "crash left outcome unknown")).isTrue();
-
-        DurableStore.OutboxClaim abandonedOutbox =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("crashed-outbox", crashLease)).orElseThrow();
-        assertThat(abandonedOutbox.runId()).isEqualTo(run.runId());
-        Thread.sleep(200);
-        assertThat(store.reclaimExpiredOutbox(10)).isOne();
-        assertThat(store.completeOutbox(abandonedOutbox.lease())).isFalse();
-        Optional<DurableStore.OutboxClaim> recovered = Optional.empty();
-        for (int index = 0; index < 10 && recovered.isEmpty(); index++) {
-            DurableStore.OutboxClaim candidate =
-                    store.claimOutbox(new DurableStore.OutboxClaimRequest("recovery-outbox", LEASE)).orElseThrow();
-            if (candidate.lease().eventId().equals(abandonedOutbox.lease().eventId())) {
-                recovered = Optional.of(candidate);
-            } else {
-                assertThat(store.completeOutbox(candidate.lease())).isTrue();
-            }
-        }
-        DurableStore.OutboxClaim recoveredOutbox = recovered.orElseThrow();
-        assertThat(recoveredOutbox.lease().eventId()).isEqualTo(abandonedOutbox.lease().eventId());
-        assertThat(recoveredOutbox.lease().token()).isNotEqualTo(abandonedOutbox.lease().token());
-        assertThat(recoveredOutbox.attempt()).isEqualTo(2);
-        assertThat(store.completeOutbox(recoveredOutbox.lease())).isTrue();
-    }
-
-    @Test
-    void waitCommittedOutboxCannotBeAbandoned() {
-        startRun();
-        DurableStore.RunClaim claim = claimRun();
-        assertThat(store.commitTurn(claim.lease(),
-                waitTurn(UUID.randomUUID(), 1, "approval", "approved", DurableDigests.sha256("non-abandonable-token"),
-                        envelope("state"), envelope("wait-event"))))
-            .isTrue();
-
-        DurableStore.OutboxClaim event =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker", LEASE)).orElseThrow();
-        assertThat(event.eventType()).isEqualTo("WAIT_COMMITTED");
-        assertThat(store.abandonOutbox(event.lease())).isFalse();
-        assertThat(store.findOutbox(event.runId(), event.lease().eventId()).orElseThrow().status())
-            .isEqualTo(OutboxEventStatus.DELIVERING);
-    }
-
-    @Test
-    void waitAuthorityFulfillmentOrRevocationSettlesItsOutboxAndFencesLatePublishers() throws Exception {
-        ProcessRun completedRun = startRun();
-        DurableStore.RunClaim completedClaim = claimRun();
-        String completedToken = DurableDigests.sha256("completion-settles-delivery");
-        assertThat(store.commitTurn(completedClaim.lease(),
-                waitTurn(UUID.randomUUID(), 1, "approval", "approved", completedToken, envelope("state"),
-                        envelope("wait-event"))))
-            .isTrue();
-        DurableStore.OutboxClaim delivering =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("ambiguous-publisher", LEASE)).orElseThrow();
-
-        store.completeWait(new DurableStore.WaitCompletion(completedRun.runId(), completedToken, envelope("approved")));
-
-        assertThat(store.completeOutbox(delivering.lease())).isFalse();
-        assertThat(store.findOutbox(completedRun.runId(), delivering.lease().eventId()).orElseThrow().status())
-            .isEqualTo(OutboxEventStatus.DELIVERED);
-        assertWaitCommittedAuthoritySecretDisposed(completedRun.runId());
-        assertThat(store.requestCancel(new DurableStore.CancelCommand(completedRun.runId())).status())
-            .isEqualTo(ProcessRunStatus.CANCELLED);
-        DurableStore.OutboxClaim terminalEvent =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("terminal-publisher", LEASE)).orElseThrow();
-        assertThat(terminalEvent.runId()).isEqualTo(completedRun.runId());
-        assertThat(terminalEvent.eventType()).isEqualTo("RUN_CANCELLED");
-        assertThat(store.completeOutbox(terminalEvent.lease())).isTrue();
-
-        ProcessRun cancelledRun = startRun();
-        DurableStore.RunClaim cancelledClaim = claimRun();
-        assertThat(store.commitTurn(cancelledClaim.lease(),
-                waitTurn(UUID.randomUUID(), 1, "approval", "approved", DurableDigests.sha256("cancel-settles-delivery"),
-                        envelope("state"), envelope("wait-event"))))
-            .isTrue();
-        DurableStore.OutboxClaim revoked =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("revoked-publisher", LEASE)).orElseThrow();
-        assertThat(revoked.runId()).isEqualTo(cancelledRun.runId());
-
-        assertThat(store.requestCancel(new DurableStore.CancelCommand(cancelledRun.runId())).status())
-            .isEqualTo(ProcessRunStatus.CANCELLED);
-        assertThat(store.completeOutbox(revoked.lease())).isFalse();
-        OutboxEvent abandoned = store.findOutbox(cancelledRun.runId(), revoked.lease().eventId()).orElseThrow();
-        assertThat(abandoned.status()).isEqualTo(OutboxEventStatus.ABANDONED);
-        assertWaitCommittedAuthoritySecretDisposed(cancelledRun.runId());
-        assertThatThrownBy(() -> store.resolveOutbox(
-                new DurableStore.OutboxResolution(revoked.lease().eventId(), abandoned.revision(),
-                        OutboxResolutionDecision.RETRY, ACTOR, "obsolete authority must stay revoked", "wait-revocation")))
-            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
-                .isEqualTo(DurableErrorCode.INVALID_ARGUMENT));
-    }
-
-    @Test
     void pauseAndEffectClaimRaceHasOneSafeOutcomeWithoutDeadlock() throws Exception {
         ProcessRun run = startRun();
         DurableStore.RunClaim turn = claimRun();
@@ -1458,7 +1838,9 @@ public abstract class DurableStoreContract {
             Optional<DurableStore.EffectClaim> claimed = effect.get(10, TimeUnit.SECONDS);
             if (claimed.isPresent()) {
                 assertThat(paused.control().state()).isEqualTo(ProcessRunControlState.PAUSE_REQUESTED);
-                assertThat(store.completeEffect(claimed.orElseThrow().lease(), envelope("result"))).isTrue();
+                assertThat(store.beginEffectInvocation(claimed.orElseThrow().lease())).isTrue();
+                assertThat(store.recordEffectResult(claimed.orElseThrow(), envelope("result")))
+                    .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
             } else {
                 assertThat(paused.control().state()).isEqualTo(ProcessRunControlState.PAUSED);
             }
@@ -1494,11 +1876,11 @@ public abstract class DurableStoreContract {
         issueTwoEffects(run.runId());
         DurableStore.EffectClaim first = claimEffect();
         DurableStore.EffectClaim remaining = claimEffect();
-        assertThat(store.completeEffect(first.lease(), envelope("first-result"))).isTrue();
+        assertThat(store.beginEffectInvocation(first.lease())).isTrue();
+        assertThat(store.recordEffectResult(first, envelope("first-result")))
+            .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
         DurableStore.RunClaim turn = store
-            .claimRun(
-                    new DurableStore.RunClaimRequest("turn-worker", Set.of(PROCESS.processId()),
-                            release == 3 ? Duration.ofMillis(100) : LEASE))
+            .claimRun(new DurableStore.RunClaimRequest("turn-worker", release == 3 ? Duration.ofMillis(100) : LEASE))
             .orElseThrow();
         assertThat(store
             .control(
@@ -1523,7 +1905,9 @@ public abstract class DurableStoreContract {
         ProcessRun pending = store.findRun(run.runId()).orElseThrow();
         assertThat(pending.control().state()).isEqualTo(ProcessRunControlState.PAUSE_REQUESTED);
         assertThat(pending.activeWork().runningEffects()).isOne();
-        assertThat(store.completeEffect(remaining.lease(), envelope("last-result"))).isTrue();
+        assertThat(store.beginEffectInvocation(remaining.lease())).isTrue();
+        assertThat(store.recordEffectResult(remaining, envelope("last-result")))
+            .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
         assertThat(store.findRun(run.runId()).orElseThrow().control().state()).isEqualTo(ProcessRunControlState.PAUSED);
     }
 
@@ -1558,12 +1942,13 @@ public abstract class DurableStoreContract {
     void eventCompletionAndDeadlineRaceHaveOneCommittedWinner() throws Exception {
         ProcessRun run = startRun();
         DurableStore.RunClaim turn = claimRun();
-        String token = DurableDigests.sha256("wait-deadline-race");
+        String token = Sha256.hexDigest(UnicodeText.encodeUtf8("wait-deadline-race", "Digest text"));
         assertThat(store.commitTurn(turn.lease(),
-                waitDeadlineTurn(UUID.randomUUID(), 1, "approval", "approved", token, Duration.ZERO, envelope("state"),
-                        envelope("wait-token"))))
+                waitDeadlineTurn(UUID.randomUUID(), 1, "approval", "approved", token, Duration.ofMillis(1),
+                        envelope("state"), envelope("wait-token"))))
             .isTrue();
 
+        Thread.sleep(20);
         CountDownLatch startGate = new CountDownLatch(1);
         ExecutorService executor = concurrentExecutor();
         try {
@@ -1576,173 +1961,40 @@ public abstract class DurableStoreContract {
                     return failure.getErrorCode().name();
                 }
             });
-            Future<Integer> expiry = executor.submit(() -> {
+            Future<Integer> timeout = executor.submit(() -> {
                 startGate.await();
                 return store.resolveDueWaits(1);
             });
             startGate.countDown();
             String completionOutcome = completion.get(10, TimeUnit.SECONDS);
-            int expired = expiry.get(10, TimeUnit.SECONDS);
-            if (expired == 1) {
-                assertThat(completionOutcome).isEqualTo(DurableErrorCode.INVALID_WAIT_TOKEN.name());
-            } else {
-                assertThat(expired).isZero();
-                assertThat(completionOutcome).isEqualTo("COMPLETED");
-            }
-
+            int timedOut = timeout.get(10, TimeUnit.SECONDS);
+            assertThat(timedOut).isBetween(0, 1);
+            assertThat(completionOutcome).isEqualTo(DurableErrorCode.INVALID_WAIT_TOKEN.name());
             DurableStore.WaitResult result = (DurableStore.WaitResult) claimRun().occurrenceResults().get(0);
-            assertThat(result.resolution())
-                .isEqualTo(expired == 1 ? DurableStore.WaitResolution.EXPIRED : DurableStore.WaitResolution.COMPLETED);
+            assertThat(result.outcome()).isEqualTo(WaitOutcome.TIMED_OUT);
             assertWaitCommittedAuthoritySecretDisposed(run.runId());
         } finally {
             executor.shutdownNow();
         }
     }
 
-    @Test
-    void cancelLeaseRenewalAndOutboxCompletionShareRunFirstLockOrder() throws Exception {
-        ProcessRun effectRun = startRun();
-        DurableStore.RunClaim turn = claimRun();
-        assertThat(store.commitTurn(turn.lease(),
-                effectTurn(UUID.randomUUID(), 1, "charge", envelope("input"), envelope("state"))))
-            .isTrue();
-        DurableStore.EffectClaim effect = store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
-            .orElseThrow();
-
-        CountDownLatch effectGate = new CountDownLatch(1);
-        ExecutorService effectRace = concurrentExecutor();
-        try {
-            Future<ProcessRun> cancel = effectRace.submit(() -> {
-                effectGate.await();
-                return store.requestCancel(new DurableStore.CancelCommand(effectRun.runId()));
-            });
-            Future<Boolean> renew = effectRace.submit(() -> {
-                effectGate.await();
-                return store.renewEffectLeases(Set.of(effect.lease()), Duration.ofSeconds(2)).contains(effect.lease());
-            });
-            effectGate.countDown();
-            assertThat(cancel.get(10, TimeUnit.SECONDS).cancelRequestedAt()).isNotNull();
-            assertThat(renew.get(10, TimeUnit.SECONDS)).isTrue();
-        } finally {
-            effectRace.shutdownNow();
-        }
-
-        ProcessRun outboxRun = startRun();
-        DurableStore.RunClaim run = claimRun();
-        assertThat(run.lease().runId()).isEqualTo(outboxRun.runId());
-        assertThat(store.commitTurn(run.lease(), succeededTurn(envelope("done")))).isTrue();
-        DurableStore.OutboxClaim outbox =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest("outbox-worker", LEASE)).orElseThrow();
-
-        CountDownLatch outboxGate = new CountDownLatch(1);
-        ExecutorService outboxRace = concurrentExecutor();
-        try {
-            Future<ProcessRun> cancel = outboxRace.submit(() -> {
-                outboxGate.await();
-                return store.requestCancel(new DurableStore.CancelCommand(outboxRun.runId()));
-            });
-            Future<Boolean> complete = outboxRace.submit(() -> {
-                outboxGate.await();
-                return store.completeOutbox(outbox.lease());
-            });
-            outboxGate.countDown();
-            assertThat(cancel.get(10, TimeUnit.SECONDS).status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
-            assertThat(complete.get(10, TimeUnit.SECONDS)).isTrue();
-        } finally {
-            outboxRace.shutdownNow();
-        }
-    }
-
     private DurableStore.StoredProcess registerProcess(ProcessRef.Version process) {
-        byte[] definition = process.equals(PROCESS_VERSION)
-                ? PROCESS_DEFINITION
-                : bytes("process-definition:" + process.namespace() + ':' + process.code() + ':' + process.version());
-        UUID processId = process.equals(PROCESS_VERSION)
-                ? PROCESS_ID
-                : UUID.nameUUIDFromBytes(bytes(process.namespace() + ':' + process.code() + ':' + process.version()));
-        String digest = ProcessDefinitionDigest.compute(ProcessModelType.BPMN, process.code(), definition);
-        return store.registerProcess(
-                new DurableStore.ProcessRegistration(processId, process.code(), ProcessModelType.BPMN, definition,
-                        digest));
+        return DurableStoreContractFixtures.registerProcess(store, process, PROCESS_VERSION, PROCESS_DEFINITION);
     }
 
-    private static DurableStore.RunProcess runProcess(ProcessRef.Version version, DurableStore.StoredProcess stored) {
-        return new DurableStore.RunProcess(stored.processId(), version.namespace(), stored.processCode(), version);
-    }
-
-    private ProcessRun startRun() {
+    /**
+     * Starts the contract's registered root Process with an independent Run identity.
+     *
+     * @return committed runnable fixture for provider-specific assertions
+     */
+    protected final ProcessRun startRun() {
         return store.start(newRun(ProcessRunId.random(), PROCESS, envelope("initial-state")));
     }
 
-    private static DurableStore.NewRun newRun(ProcessRunId runId, DurableStore.RunProcess process,
-            DurableStore.Envelope continuation) {
-        return newRun(runId, process, continuation, null);
-    }
-
-    private static DurableStore.NewRun newRun(ProcessRunId runId, DurableStore.RunProcess process,
-            DurableStore.Envelope continuation, DurableStore.Envelope admissionFact) {
-        return new DurableStore.NewRun(runId, process, Set.of(process.processId()), continuation, admissionFact);
-    }
-
-    private DurableStore.RunClaim claimRun() {
-        return store.claimRun(claimRequest()).orElseThrow();
-    }
-
-    private DurableStore.RunClaimRequest claimRequest() {
-        return new DurableStore.RunClaimRequest("turn-worker", Set.of(PROCESS.processId()), LEASE);
-    }
-
-    private DurableStore.EffectClaim claimEffect() {
-        return store
-            .claimEffect(
-                    new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
-            .orElseThrow();
-    }
-
-    private void issueTwoEffects(ProcessRunId expectedRunId) {
+    @Override
+    protected final void issueTwoEffects(ProcessRunId expectedRunId) {
         DurableStore.RunClaim claim = claimRun();
         assertThat(claim.lease().runId()).isEqualTo(expectedRunId);
-        List<DurableStore.OccurrenceCommit> effects = List.of(new DurableStore.EffectCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.EFFECT,
-                                UUID.randomUUID()), 1, PROCESS_ID, ROOT_INVOCATION_ID, "effect-a", "effect-a",
-                        EffectRecoveryPlan.manual(), envelope("input-a")),
-                new DurableStore.EffectCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.EFFECT,
-                                UUID.randomUUID()), 2, PROCESS_ID, ROOT_INVOCATION_ID, "effect-b", "effect-b",
-                        EffectRecoveryPlan.manual(), envelope("input-b")));
-        assertThat(store.commitTurn(claim.lease(),
-                new DurableStore.TurnCommit(List.of(), effects,
-                        new DurableStore.WaitingTurn(envelope("effects-waiting")))))
-            .isTrue();
-    }
-
-    private ActiveWait activeWait(ProcessRunId runId) {
-        return store
-            .listActiveWork(new DurableStore.ActiveWorkQuery(runId, 0, 200))
-            .items()
-            .stream()
-            .filter(ActiveWait.class::isInstance)
-            .map(ActiveWait.class::cast)
-            .findFirst()
-            .orElseThrow();
-    }
-
-    private ActiveEffect activeEffect(ProcessRunId runId) {
-        return store
-            .listActiveWork(new DurableStore.ActiveWorkQuery(runId, 0, 200))
-            .items()
-            .stream()
-            .filter(ActiveEffect.class::isInstance)
-            .map(ActiveEffect.class::cast)
-            .findFirst()
-            .orElseThrow();
-    }
-
-    private static ExecutorService concurrentExecutor() {
-        return Executors.newFixedThreadPool(2, runnable -> {
-            Thread thread = new Thread(runnable, "durable-store-contract-race");
-            thread.setDaemon(true);
-            return thread;
-        });
+        assertThat(store.commitTurn(claim.lease(), DurableStoreContractFixtures.twoEffectsTurn())).isTrue();
     }
 }

@@ -20,7 +20,10 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Cache of compiled process runtimes keyed by local runtime identity.
+ * Cache of engine-local process runtimes keyed by exact runtime identity.
+ *
+ * <p>Each active version binding identifies one immutable runtime construction. Multiple bindings
+ * may share the same runtime identity and retain it independently.
  *
  * @author yusu
  */
@@ -33,17 +36,11 @@ public interface ProcessRuntimeCache {
 
     boolean conflictsWithImmutableBinding(String bindingKey, ProcessRuntimeIdentity runtimeIdentity);
 
-    InstallResult install(String bindingKey, ProcessRuntimeEntry expectedEntry, ProcessRuntimeEntry newEntry);
-
     InstallResult installAndRetainBatch(List<Installation> installations, String ownerId);
 
     boolean retain(String bindingKey, String ownerId);
 
     ReleaseResult release(String bindingKey, String ownerId);
-
-    boolean invalidateIfUnretained(String bindingKey);
-
-    void invalidate(String bindingKey);
 
     void invalidateAll();
 
@@ -61,10 +58,10 @@ public interface ProcessRuntimeCache {
         INVALIDATED
     }
 
-    record Installation(String bindingKey, ProcessRuntimeEntry expectedEntry, ProcessRuntimeEntry newEntry) {
+    record Installation(String bindingKey, ProcessRuntimeEntry runtime) {
         public Installation {
             bindingKey = SemanticText.requireIdentity(bindingKey, "bindingKey");
-            Objects.requireNonNull(newEntry, "newEntry");
+            Objects.requireNonNull(runtime, "runtime");
         }
     }
 }

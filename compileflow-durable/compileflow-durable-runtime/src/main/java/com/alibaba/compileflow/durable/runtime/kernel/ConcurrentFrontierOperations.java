@@ -35,19 +35,20 @@ public final class ConcurrentFrontierOperations {
     public static List<FrontierSnapshot> fork(FrontierSnapshot parent, String splitId, String joinId,
             List<BranchActivation> selectedActivations) {
         FrontierSnapshot source = Objects.requireNonNull(parent, "parent");
-        String split = requireText(splitId, "splitId");
-        String join = requireText(joinId, "joinId");
-        List<BranchActivation> branches =
-                BranchActivation.immutableSorted(selectedActivations, "selectedActivations", 1, 256);
-        List<FrontierSnapshot> children = new ArrayList<>(branches.size());
-        for (BranchActivation branch : branches) {
-            ConcurrentBranchFrame frame = new ConcurrentBranchFrame(source.frontierId(), split, join, branch,
-                    source.variables(), new LinkedHashSet<>(branches));
+        List<BranchActivation> selected = Objects.requireNonNull(selectedActivations, "selectedActivations");
+        Set<BranchActivation> distinct = new LinkedHashSet<>(selected);
+        if (distinct.size() != selected.size()) {
+            throw new InvalidDurableStateException("selectedActivations must contain distinct activation ordinals");
+        }
+        ConcurrentFork fork = new ConcurrentFork(source.frontierId(), splitId, joinId, source.variables(), distinct);
+        List<FrontierSnapshot> children = new ArrayList<>(fork.selectedActivations().size());
+        for (BranchActivation branch : fork.selectedActivations()) {
+            ConcurrentBranchFrame frame = new ConcurrentBranchFrame(fork, branch);
             List<BranchFrame> ancestry = new ArrayList<>(source.branchFrames());
             ancestry.add(frame);
             children.add(
                     new FrontierSnapshot(frame.frontierId(), ResumePoint.beforeElement(branch.branchStartId()),
-                            source.variables(), source.scopeFrames(), ancestry));
+                            source.variables(), source.scopeFrames(), ancestry, null));
         }
         return List.copyOf(children);
     }
@@ -70,7 +71,7 @@ public final class ConcurrentFrontierOperations {
                 ancestry.set(top, concurrent.recordWrites(writes));
             }
         }
-        return new FrontierSnapshot(source.frontierId(), resumePoint, state, scopeFrames, ancestry);
+        return new FrontierSnapshot(source.frontierId(), resumePoint, state, scopeFrames, ancestry, null);
     }
 
     public static FrontierSnapshot parkAtJoin(FrontierSnapshot frontier, String joinId, Map<String, Object> variables,
@@ -79,7 +80,7 @@ public final class ConcurrentFrontierOperations {
             throw new IllegalArgumentException("Only a structured concurrent branch may park at a join");
         }
         ConcurrentBranchFrame branch = top(frontier);
-        if (!branch.joinId().equals(requireText(joinId, "joinId"))) {
+        if (!branch.fork().joinId().equals(requireText(joinId, "joinId"))) {
             throw new IllegalArgumentException("Branch arrived at a join other than its declared convergence");
         }
         return progress(frontier, ResumePoint.atJoin(joinId), variables, scopeFrames, writtenVariables);
@@ -104,12 +105,9 @@ public final class ConcurrentFrontierOperations {
         if (ordered.isEmpty()) {
             throw new IllegalArgumentException("A join requires at least one selected branch");
         }
-        ConcurrentBranchFrame owner = top(ordered.get(0));
+        ConcurrentFork owner = top(ordered.get(0)).fork();
         List<BranchFrame> parentAncestry = prefix(ordered.get(0));
         List<ScopeFrame> parentScopes = ordered.get(0).scopeFrames();
-        Map<String, Object> merged = new LinkedHashMap<>(owner.baselineVariables());
-        Map<String, FrontierId> writers = new LinkedHashMap<>();
-        Set<String> mergedWrites = new LinkedHashSet<>();
         Set<BranchActivation> arrivedBranches = new LinkedHashSet<>();
         for (FrontierSnapshot sibling : ordered) {
             ConcurrentBranchFrame branch = top(sibling);
@@ -118,20 +116,27 @@ public final class ConcurrentFrontierOperations {
                 throw new IllegalArgumentException("A structured join received the same branch more than once");
             }
             for (String variable : branch.writtenVariables()) {
-                FrontierId previous = writers.putIfAbsent(variable, sibling.frontierId());
-                if (previous != null) {
-                    throw new IllegalArgumentException(
-                            "Concurrent branches wrote the same Process variable '" + variable + "'");
-                }
-                if (!sibling.variables().containsKey(variable) || !merged.containsKey(variable)) {
+                if (!sibling.variables().containsKey(variable) || !owner.baselineVariables().containsKey(variable)) {
                     throw new IllegalArgumentException("Concurrent branch write is outside the Process state schema");
                 }
-                merged.put(variable, sibling.variables().get(variable));
-                mergedWrites.add(variable);
             }
         }
         if (!arrivedBranches.equals(owner.selectedActivations())) {
             throw new IllegalArgumentException("Structured join is missing one or more selected branches");
+        }
+        // Validate every sibling before classifying a write conflict as a Process-owned failure.
+        Map<String, Object> merged = new LinkedHashMap<>(owner.baselineVariables());
+        Map<String, FrontierId> writers = new LinkedHashMap<>();
+        Set<String> mergedWrites = new LinkedHashSet<>();
+        for (FrontierSnapshot sibling : ordered) {
+            for (String variable : top(sibling).writtenVariables()) {
+                FrontierId previous = writers.putIfAbsent(variable, sibling.frontierId());
+                if (previous != null) {
+                    throw new VariableWriteConflict(variable);
+                }
+                merged.put(variable, sibling.variables().get(variable));
+                mergedWrites.add(variable);
+            }
         }
         if (!parentAncestry.isEmpty() && !mergedWrites.isEmpty()) {
             int parentTop = parentAncestry.size() - 1;
@@ -140,20 +145,21 @@ public final class ConcurrentFrontierOperations {
             }
         }
         return new FrontierSnapshot(owner.parentFrontierId(), ResumePoint.beforeElement(next), merged, parentScopes,
-                parentAncestry);
+                parentAncestry, null);
     }
 
     /**
-     * Returns a new frontier set with this complete sibling group merged, or unchanged while siblings remain.
+     * Completes one join arrival, retaining consumed results if concurrent writes cause a deterministic
+     * Process failure. Structural state errors remain exceptions.
      */
-    public static List<FrontierSnapshot> mergeReadyGroup(List<FrontierSnapshot> frontiers, FrontierSnapshot member,
-            String nextElementId) {
+    public static MachineTurnResult completeJoin(List<FrontierSnapshot> frontiers, FrontierSnapshot member,
+            String nextElementId, List<OccurrenceKey> consumed) {
         List<FrontierSnapshot> current = List.copyOf(Objects.requireNonNull(frontiers, "frontiers"));
         FrontierSnapshot arrival = Objects.requireNonNull(member, "member");
         if (!arrival.resumePoint().isAtJoin()) {
             throw new IllegalArgumentException("Join group member must be parked at a join");
         }
-        ConcurrentBranchFrame owner = top(arrival);
+        ConcurrentFork owner = top(arrival).fork();
         List<FrontierSnapshot> siblings = current
             .stream()
             .filter(frontier -> belongsTo(frontier, owner))
@@ -162,49 +168,80 @@ public final class ConcurrentFrontierOperations {
         for (FrontierSnapshot sibling : siblings) {
             directBranches.add(top(sibling).activation());
         }
-        if (!directBranches.equals(owner.selectedActivations())
-                || siblings.stream().anyMatch(sibling -> !sibling.resumePoint().equals(arrival.resumePoint()))) {
-            return current;
+        List<FrontierSnapshot> result = current;
+        if (directBranches.equals(owner.selectedActivations())
+                && siblings.stream().allMatch(sibling -> sibling.resumePoint().equals(arrival.resumePoint()))) {
+            final FrontierSnapshot merged;
+            try {
+                merged = join(siblings, arrival.resumePoint().elementId(), nextElementId);
+            } catch (VariableWriteConflict conflict) {
+                return new MachineTurnResult(new FrontierStepResult.Failed("CONCURRENT_VARIABLE_WRITE_CONFLICT",
+                                conflict.getMessage()), arrival.frontierId(), null, consumed);
+            }
+            result = new ArrayList<>(current.size() - siblings.size() + 1);
+            result.addAll(current);
+            result.removeIf(frontier -> belongsTo(frontier, owner));
+            result.add(merged);
         }
-        FrontierSnapshot merged = join(siblings, arrival.resumePoint().elementId(), nextElementId);
-        List<FrontierSnapshot> result = new ArrayList<>(current.size() - siblings.size() + 1);
-        result.addAll(current);
-        result.removeAll(siblings);
-        result.add(merged);
-        return List.copyOf(result);
+        return new MachineTurnResult(new FrontierStepResult.Advanced(), arrival.frontierId(),
+                new ContinuationSnapshot(result), consumed);
     }
 
-    private static boolean belongsTo(FrontierSnapshot candidate, ConcurrentBranchFrame owner) {
+    private static final class VariableWriteConflict extends IllegalArgumentException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+
+        private VariableWriteConflict(String variable) {
+            super("Concurrent branches wrote the same Process variable '" + variable + "'");
+        }
+    }
+
+    private static boolean belongsTo(FrontierSnapshot candidate, ConcurrentFork owner) {
         if (candidate.branchFrames().isEmpty()) {
             return false;
         }
-        ConcurrentBranchFrame branch = top(candidate);
-        return branch.parentFrontierId().equals(owner.parentFrontierId()) && branch.splitId().equals(owner.splitId())
-                && branch.joinId().equals(owner.joinId())
-                && branch.selectedActivations().equals(owner.selectedActivations());
+        BranchFrame frame = candidate.branchFrames().get(candidate.branchFrames().size() - 1);
+        return frame instanceof ConcurrentBranchFrame branch && branch.fork() == owner;
     }
 
-    private static void validateSibling(FrontierSnapshot sibling, ConcurrentBranchFrame branch,
-            ConcurrentBranchFrame owner, List<BranchFrame> expectedParentAncestry, List<ScopeFrame> expectedScopes,
-            String joinId) {
+    private static void validateSibling(FrontierSnapshot sibling, ConcurrentBranchFrame branch, ConcurrentFork owner,
+            List<BranchFrame> expectedParentAncestry, List<ScopeFrame> expectedScopes, String joinId) {
         if (!sibling.resumePoint().equals(ResumePoint.atJoin(joinId))) {
             throw new IllegalArgumentException("Every sibling must be parked at the same structured join");
         }
-        if (!branch.parentFrontierId().equals(owner.parentFrontierId()) || !branch.splitId().equals(owner.splitId())
-                || !branch.joinId().equals(owner.joinId())
-                || !branch.selectedActivations().equals(owner.selectedActivations())) {
+        if (branch.fork() != owner) {
             throw new IllegalArgumentException("Join siblings must belong to one split occurrence");
         }
-        if (!prefix(sibling).equals(expectedParentAncestry)) {
+        if (!sameParentAncestry(sibling, expectedParentAncestry)) {
             throw new IllegalArgumentException("Join siblings must have identical parent ancestry");
         }
         if (!sameScopeCoordinates(sibling.scopeFrames(), expectedScopes)) {
             throw new IllegalArgumentException("Join siblings must restore the same parent scope coordinates");
         }
-        if (!sibling.variables().keySet().equals(owner.baselineVariables().keySet())
-                || !branch.baselineVariables().keySet().equals(owner.baselineVariables().keySet())) {
+        if (!sibling.variables().keySet().equals(owner.baselineVariables().keySet())) {
             throw new IllegalArgumentException("Join sibling state does not match its split baseline schema");
         }
+    }
+
+    private static boolean sameParentAncestry(FrontierSnapshot sibling, List<BranchFrame> expected) {
+        List<BranchFrame> actual = sibling.branchFrames();
+        if (actual.size() != expected.size() + 1) {
+            return false;
+        }
+        for (int index = 0; index < expected.size(); index++) {
+            BranchFrame left = actual.get(index);
+            BranchFrame right = expected.get(index);
+            if (left instanceof ConcurrentBranchFrame branch) {
+                if (!(right instanceof ConcurrentBranchFrame other) || branch.fork() != other.fork()
+                        || !branch.activation().equals(other.activation())
+                        || !branch.writtenVariables().equals(other.writtenVariables())) {
+                    return false;
+                }
+            } else if (!left.equals(right)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean sameScopeCoordinates(List<ScopeFrame> actual, List<ScopeFrame> expected) {

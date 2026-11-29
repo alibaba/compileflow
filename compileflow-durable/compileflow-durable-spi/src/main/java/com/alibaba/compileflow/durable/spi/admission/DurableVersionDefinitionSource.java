@@ -27,7 +27,12 @@ import java.util.Optional;
  * <p>Implementations must be thread-safe. External I/O must be bounded and preserve interruption.
  * Absence or failure fails admission without fallback to another definition authority. The
  * application or dependency-injection container owns the source lifecycle. Run recovery never
- * consults this source.
+ * consults this source.</p>
+ *
+ * <p>For a given Version, every successful lookup must return the same definition and exact call
+ * bindings, including across engine restarts, cache eviction, and retention. Changed content requires
+ * a different Version. The source owns this invariant; the Durable engine snapshots admitted content
+ * and does not maintain a permanent Version-to-definition registry.</p>
  *
  * @author yusu
  */
@@ -67,8 +72,11 @@ public interface DurableVersionDefinitionSource {
             for (Map.Entry<String, ProcessRef.Version> entry : Objects
                 .requireNonNull(callBindings, "callBindings")
                 .entrySet()) {
-                bindings.put(ProcessIdentifiers.requireNodeId(entry.getKey()),
-                        Objects.requireNonNull(entry.getValue(), "callBindings contains null"));
+                String callSite = ProcessIdentifiers.requireNodeId(entry.getKey());
+                ProcessRef.Version target = Objects.requireNonNull(entry.getValue(), "callBindings contains null");
+                if (bindings.putIfAbsent(callSite, target) != null) {
+                    throw new IllegalArgumentException("callBindings contains duplicate call site: " + callSite);
+                }
             }
             callBindings = Map.copyOf(bindings);
         }

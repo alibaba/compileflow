@@ -22,6 +22,15 @@ class ExecutionPolicySpiTest {
     private static final String SOURCE_DIGEST = "a".repeat(64);
 
     @Test
+    void preservesV1InvocationKeyEncoding() {
+        // Independent SHA-256 vector covers UTF-16 lengths, UTF-8 encoding and unpadded Base64 URL output.
+        ActionExecutionContext action = new ActionExecutionContext("request:42", "commerce", "order.pay",
+                ProcessModelType.TBBPM, SOURCE_DIGEST, "支付😀", 3L, 2);
+
+        assertThat(action.getInvocationKey()).isEqualTo("cfai_MP3e-WH2zWu-ot6Qt2ZaL8dCdd1dkBL4veaFZpi7Qe8");
+    }
+
+    @Test
     void exposesValidatedImmutableFailureDetails() {
         IllegalStateException cause = new IllegalStateException("failed");
         ActionExecutionContext action = new ActionExecutionContext("process-1", "default", "order.process",

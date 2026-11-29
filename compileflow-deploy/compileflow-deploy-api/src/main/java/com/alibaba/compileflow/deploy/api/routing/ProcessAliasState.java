@@ -39,7 +39,7 @@ public final class ProcessAliasState {
      * Creates an immutable Alias state view.
      *
      * @param ref                 exact Alias reference
-     * @param stableVersion       required stable version
+     * @param stableVersion       stable version, or null for retirement
      * @param candidateVersion    optional candidate version
      * @param candidateWeightBps optional candidate traffic weight in {@code 1..9999} basis points
      * @param aliasRevision       positive authoritative revision
@@ -55,7 +55,7 @@ public final class ProcessAliasState {
      * Creates an immutable Alias state view with optional named targeting.
      *
      * @param ref                 exact Alias reference
-     * @param stableVersion       required stable version
+     * @param stableVersion       stable version, or null for retirement
      * @param candidateVersion    optional candidate version
      * @param candidateWeightBps optional candidate traffic weight in {@code 1..9999} basis points
      * @param targeting           optional named targeting policy configuration
@@ -66,7 +66,7 @@ public final class ProcessAliasState {
     public ProcessAliasState(ProcessRef.Alias ref, ProcessRef.Version stableVersion, ProcessRef.Version candidateVersion,
             Integer candidateWeightBps, AliasTargeting targeting, long aliasRevision, String actor, Instant updatedAt) {
         this.ref = Objects.requireNonNull(ref, "ref");
-        this.stableVersion = requireSameProcess(ref, stableVersion, "stableVersion");
+        this.stableVersion = stableVersion == null ? null : requireSameProcess(ref, stableVersion, "stableVersion");
         this.candidateVersion = candidateVersion == null
                 ? null
                 : requireSameProcess(ref, candidateVersion, "candidateVersion");
@@ -90,10 +90,19 @@ public final class ProcessAliasState {
     /**
      * Returns the stable version.
      *
-     * @return stable version
+     * @return stable version, or {@code null} for a retired Alias
      */
     public ProcessRef.Version getStableVersion() {
         return stableVersion;
+    }
+
+    /**
+     * Returns whether this Alias has no active route. Its revision remains authoritative.
+     *
+     * @return true if the Alias is retired
+     */
+    public boolean isRetired() {
+        return stableVersion == null;
     }
 
     /**
@@ -161,6 +170,9 @@ public final class ProcessAliasState {
 
     private void validate() {
         boolean hasCandidate = candidateVersion != null;
+        if (isRetired() && hasCandidate) {
+            throw new IllegalArgumentException("A retired Alias cannot have a candidate");
+        }
         if (hasCandidate != (candidateWeightBps != null)) {
             throw new IllegalArgumentException("candidateVersion and candidateWeightBps must both be present or absent");
         }

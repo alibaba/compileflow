@@ -22,6 +22,7 @@ import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasRoute;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
+import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingContext;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy;
 import java.util.Map;
 import java.util.Optional;
@@ -137,8 +138,7 @@ class AliasAdmissionTest {
             }
 
             @Override
-            public Optional<ProcessAliasTarget> target(
-                    com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingContext context) {
+            public Optional<ProcessAliasTarget> target(ProcessAliasTargetingContext context) {
                 assertThat(context.getParameters()).containsEntry("required-region", "eu");
                 return "eu".equals(context.getAttributes().get("region"))
                         ? Optional.of(ProcessAliasTarget.STABLE)

@@ -13,8 +13,9 @@
  */
 package com.alibaba.compileflow.durable.runtime.machine;
 
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import com.alibaba.compileflow.engine.core.java.compiler.GeneratedCodeFileManager;
-import com.alibaba.compileflow.engine.core.type.DataTypes;
+import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionSource;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
@@ -40,13 +41,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
 import javax.lang.model.element.RecordComponentElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.tools.Diagnostic;
@@ -201,7 +202,7 @@ final class DurableJavaExpressionValidator implements DurableExpressionValidator
         SourcePositions positions = Trees.instance(task).getSourcePositions();
         long start = positions.getStartPosition(unit, returned.getExpression());
         long end = positions.getEndPosition(unit, returned.getExpression());
-        String expected = '(' + expression + ')';
+        String expected = JavaExpressionSource.parenthesized(expression);
         if (start < 0 || end < start || end > source.length()
                 || !source.substring((int) start, (int) end).equals(expected)) {
             problems.add("Expression source span does not match the exact declared source");
@@ -216,7 +217,7 @@ final class DurableJavaExpressionValidator implements DurableExpressionValidator
             .stream()
             .filter(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)
             .map(diagnostic -> "javac error at " + diagnostic.getLineNumber() + ':' + diagnostic.getColumnNumber()
-                    + ": " + diagnostic.getMessage(Locale.ROOT))
+                    + ": " + diagnostic.getMessage(Locale.ROOT).replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]", " "))
             .forEach(problems::add);
     }
 
@@ -227,32 +228,24 @@ final class DurableJavaExpressionValidator implements DurableExpressionValidator
             .map(entry -> entry.getValue() + ' ' + entry.getKey())
             .reduce((left, right) -> left + ", " + right)
             .orElse("");
-        return "final class " + CLASS_NAME + " { static " + returnType + " evaluate(" + parameters + ") { return ("
-                + expression + "); } }";
+        return "final class " + CLASS_NAME + " { static " + returnType + " evaluate(" + parameters + ") { return "
+                + JavaExpressionSource.parenthesized(expression) + "; } }";
     }
 
     private static String requireIdentifier(String value) {
         String identifier = Objects.requireNonNull(value, "identifier");
-        if (!SourceVersion.isIdentifier(identifier) || SourceVersion.isKeyword(identifier)) {
+        if (!JavaNames.isIdentifier(identifier)) {
             throw new IllegalArgumentException("Invalid Java expression slot: " + identifier);
         }
         return identifier;
     }
 
     private static String requireTypeName(String value) {
-        final String type;
         try {
-            type = DataTypes.getRawTypeName(Objects.requireNonNull(value, "type"));
+            return DurableJavaTypeNames.sourceName(Objects.requireNonNull(value, "type"), contextClassLoader());
         } catch (RuntimeException invalid) {
             throw new IllegalArgumentException("Invalid Java expression slot type: " + value, invalid);
         }
-        if (type.isEmpty()
-                || !(type.equals("boolean") || type.equals("byte") || type.equals("short") || type.equals("int")
-                || type.equals("long") || type.equals("float") || type.equals("double") || type.equals("char")
-                || type.matches("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*(\\[\\])?"))) {
-            throw new IllegalArgumentException("Invalid Java expression slot type: " + type);
-        }
-        return type;
     }
 
     private static ClassLoader contextClassLoader() {
@@ -332,6 +325,14 @@ final class DurableJavaExpressionValidator implements DurableExpressionValidator
                 return null;
             }
             Element element = trees.getElement(getCurrentPath());
+            if (element != null && element.getKind() == ElementKind.ENUM_CONSTANT) {
+                Element qualifier = trees.getElement(new TreePath(getCurrentPath(), node.getExpression()));
+                if (!(qualifier instanceof TypeElement type) || type.getKind() != ElementKind.ENUM
+                        || !element.getEnclosingElement().equals(type)) {
+                    problems.add("Enum constants must be qualified by their declaring enum type");
+                }
+                return null;
+            }
             if (element == null) {
                 problems.add("Unresolved member selection");
             } else if (element.getKind() == ElementKind.FIELD) {
@@ -374,8 +375,8 @@ final class DurableJavaExpressionValidator implements DurableExpressionValidator
                     && !isNull(node.getLeftOperand()) && !isNull(node.getRightOperand())) {
                 TypeMirror left = trees.getTypeMirror(new TreePath(getCurrentPath(), node.getLeftOperand()));
                 TypeMirror right = trees.getTypeMirror(new TreePath(getCurrentPath(), node.getRightOperand()));
-                if (!isPrimitive(left) || !isPrimitive(right)) {
-                    problems.add("Reference ==/!= is allowed only for null checks");
+                if ((!isPrimitive(left) || !isPrimitive(right)) && !isSameEnumType(left, right)) {
+                    problems.add("Reference ==/!= requires a null check or the same concrete enum type");
                     return null;
                 }
             }
@@ -409,6 +410,12 @@ final class DurableJavaExpressionValidator implements DurableExpressionValidator
                     .anyMatch(component -> component.contentEquals(name));
             }
             return name.matches("get[A-Z].*") || name.matches("is[A-Z].*");
+        }
+
+        private static boolean isSameEnumType(TypeMirror left, TypeMirror right) {
+            return left instanceof DeclaredType leftType && right instanceof DeclaredType rightType
+                    && leftType.asElement().getKind() == ElementKind.ENUM
+                    && leftType.asElement().equals(rightType.asElement());
         }
 
         private static boolean isPrimitive(TypeMirror type) {

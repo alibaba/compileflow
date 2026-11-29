@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.program;
 
+import com.alibaba.compileflow.durable.api.validation.DurableScheduleTime;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryCompletion;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchActivation;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchFrame;
@@ -20,7 +21,6 @@ import com.alibaba.compileflow.durable.runtime.kernel.ProcessCallRequest;
 import com.alibaba.compileflow.durable.runtime.kernel.ConcurrentBranchFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperations;
 import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
-import com.alibaba.compileflow.durable.runtime.kernel.EffectRequest;
 import com.alibaba.compileflow.durable.runtime.kernel.ForEachFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperations;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierSnapshot;
@@ -37,7 +37,6 @@ import com.alibaba.compileflow.durable.runtime.kernel.ScopeFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.SemanticCheckpoint;
 import com.alibaba.compileflow.durable.runtime.kernel.TimerRequest;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
-import com.alibaba.compileflow.durable.runtime.kernel.WaitRequest;
 import com.alibaba.compileflow.durable.runtime.kernel.WhileFrame;
 import com.alibaba.compileflow.durable.runtime.machine.BoundExpression;
 import com.alibaba.compileflow.durable.runtime.machine.DurableExpressionEvaluator;
@@ -70,7 +69,6 @@ public final class DurableMachineInterpreter implements DurableProgram {
     private static final String PARALLEL_END_PREFIX = "\0parallel-end:";
     private final DurableMachinePlan machinePlan;
     private final DurableExpressionEvaluator expressions;
-    private final Set<String> stateFields;
     private final String entryNodeId;
     private final ClassLoader classLoader;
 
@@ -82,7 +80,6 @@ public final class DurableMachineInterpreter implements DurableProgram {
             ClassLoader classLoader) {
         this.machinePlan = Objects.requireNonNull(machinePlan, "machinePlan");
         this.expressions = Objects.requireNonNull(expressions, "expressions");
-        this.stateFields = Set.copyOf(machinePlan.semanticPlan().getVariables().keySet());
         this.entryNodeId = machinePlan.entryNodeId();
         this.classLoader = Objects.requireNonNull(classLoader, "classLoader");
     }
@@ -125,7 +122,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
         ResumePoint point = active.resumePoint();
         if (point.isStart()) {
             requireNoResolvedOccurrence(resolved, "START");
-            initialize(state);
+            context.initializeState(state);
             outcome = advanceFrontier(entryNodeId, state, frames, writes, activeConcurrentJoin(active), budget, context);
         } else if (point.isBeforeElement() || point.isBeforeIterationBody()) {
             requireNoResolvedOccurrence(resolved, point.kind().name());
@@ -162,7 +159,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
                         frames);
             }
             if (!budget.tryConsumeStep()) {
-                return new FrontierStepResult.Yielded(SemanticCheckpoint.beforeElement(nodeId, frames), state);
+                return new FrontierStepResult.Yielded(SemanticCheckpoint.beforeExecution(nodeId, frames), state);
             }
             if (machinePlan.isConcurrentJoin(nodeId) && nodeId.equals(activeConcurrentJoin)) {
                 return new FrontierStepResult.AtJoin(nodeId, state, frames);
@@ -175,12 +172,15 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 if (!frames.isEmpty()) {
                     throw new IllegalArgumentException("Root end reached with active control frames");
                 }
-                return new FrontierStepResult.Completed(output(state), state);
+                return new FrontierStepResult.Completed(context.processOutput(state), state);
             } else if (step instanceof DurableMachinePlan.Step.Replayable replayable) {
-                invokeReplayable(nodeId, state, frames, writes, context);
+                FrontierStepResult.Failed failure = invokeReplayable(nodeId, state, frames, writes, context);
+                if (failure != null) {
+                    return failure;
+                }
                 nodeId = resolveNext(replayable.next(), state, frames, writes);
-            } else if (step instanceof DurableMachinePlan.Step.Await) {
-                return wait(nodeId, state, frames, context);
+            } else if (step instanceof DurableMachinePlan.Step.Await await) {
+                return wait(nodeId, await.deadlineExpression(), state, frames, context);
             } else if (step instanceof DurableMachinePlan.Step.Timer timer) {
                 return timer(nodeId, timer.scheduleExpression(), state, frames);
             } else if (step instanceof DurableMachinePlan.Step.Effect) {
@@ -230,7 +230,8 @@ public final class DurableMachineInterpreter implements DurableProgram {
     private MachineTurnResult completeTurn(FrontierSnapshot active, List<FrontierSnapshot> frontiers,
             FrontierStepResult outcome, Set<String> writes, List<OccurrenceKey> consumed, TurnBudget budget) {
         if (outcome instanceof FrontierStepResult.Completed || outcome instanceof FrontierStepResult.Failed) {
-            if (!active.branchFrames().isEmpty() || !frontiers.isEmpty()) {
+            if (outcome instanceof FrontierStepResult.Completed
+                    && (!active.branchFrames().isEmpty() || !frontiers.isEmpty())) {
                 throw new IllegalStateException("A concurrent branch cannot terminate the Process");
             }
             return new MachineTurnResult(outcome, active.frontierId(), null, consumed);
@@ -257,8 +258,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
             FrontierSnapshot parked = ConcurrentFrontierOperations.parkAtJoin(active, atJoin.joinId(), atJoin.state(),
                     atJoin.scopeFrames(), writes);
             frontiers.add(parked);
-            frontiers = new ArrayList<>(ConcurrentFrontierOperations.mergeReadyGroup(frontiers, parked, atJoin.joinId()));
-            return advanced(active, frontiers, consumed);
+            return ConcurrentFrontierOperations.completeJoin(frontiers, parked, atJoin.joinId(), consumed);
         }
         if (outcome instanceof FrontierStepResult.Advanced) {
             throw new IllegalStateException("Machine realization returned an internal coordinator outcome");
@@ -288,17 +288,11 @@ public final class DurableMachineInterpreter implements DurableProgram {
         }
         String nodeId = point.elementId();
         OperationPlan operation = machinePlan.semanticPlan().requireNode(nodeId).operation();
-        if (completion instanceof BoundaryCompletion.WaitCompleted completed) {
-            AwaitPlan await = (AwaitPlan) operation;
-            if (await.event() != null && !await.event().equals(completed.event())) {
-                throw new IllegalArgumentException("Wait event does not match boundary");
-            }
-            FrontierExecutionOperations.applyUpdates(state, completed.payload(), stateFields);
-            writes.addAll(completed.payload().keySet());
-        } else if (completion instanceof BoundaryCompletion.WaitExpired) {
-            if (!(operation instanceof AwaitPlan await) || await.timeout() == null) {
-                throw new IllegalArgumentException("Wait does not declare a timeout");
-            }
+        if (completion instanceof BoundaryCompletion.WaitCompleted
+                || completion instanceof BoundaryCompletion.WaitTimedOut) {
+            Map<String, Object> updates = context.mapWaitResult(nodeId, completion);
+            context.applyStateUpdates(state, updates);
+            writes.addAll(updates.keySet());
         } else if (completion instanceof BoundaryCompletion.TimerFired) {
             if (!(operation instanceof TimerPlan)) {
                 throw new IllegalArgumentException("AFTER_TIMER requires a Timer operation");
@@ -307,14 +301,14 @@ public final class DurableMachineInterpreter implements DurableProgram {
             if (!(operation instanceof ActionPlan)) {
                 throw new IllegalArgumentException("AFTER_EFFECT requires an Effect operation");
             }
-            FrontierExecutionOperations.applyUpdates(state, succeeded.output(), stateFields);
+            context.applyStateUpdates(state, succeeded.output());
             writes.addAll(succeeded.output().keySet());
         } else if (completion instanceof BoundaryCompletion.ProcessReturned returned) {
             if (!(operation instanceof ProcessCallPlan)) {
                 throw new IllegalArgumentException("PROCESS_CALL completion requires a ProcessCall operation");
             }
             Map<String, Object> updates = context.mapProcessCallOutput(nodeId, returned.output());
-            FrontierExecutionOperations.applyUpdates(state, updates, stateFields);
+            context.applyStateUpdates(state, updates);
             writes.addAll(updates.keySet());
         } else {
             throw new IllegalArgumentException("Unsupported successful boundary completion: " + completion);
@@ -345,33 +339,54 @@ public final class DurableMachineInterpreter implements DurableProgram {
         }
     }
 
-    private FrontierStepResult.Waiting wait(String nodeId, Map<String, Object> state, List<ScopeFrame> frames,
-            DurableExecutionContext context) throws Exception {
-        AwaitPlan await = (AwaitPlan) machinePlan.semanticPlan().requireNode(nodeId).operation();
-        WaitRequest request = new WaitRequest(nodeId, await.event(), await.timeout(),
-                context.describeWait(nodeId, FrontierExecutionOperations.readOnlyState(state), frames));
-        return new FrontierStepResult.Waiting(request, SemanticCheckpoint.afterElement(nodeId, frames), state);
+    private FrontierStepResult wait(String nodeId, BoundExpression deadlineExpression, Map<String, Object> state,
+            List<ScopeFrame> frames, DurableExecutionContext context) throws Exception {
+        if (deadlineExpression == null) {
+            return context.enterWait(nodeId, state, frames);
+        }
+        return switch (deadlineExpression.resultKind()) {
+            case DURATION -> context.enterWait(nodeId, state, frames,
+                    evaluateDuration(deadlineExpression, state, frames));
+            case INSTANT -> context.enterWait(nodeId, state, frames,
+                    expressions.evaluateInstant(deadlineExpression, state, lexical(frames)));
+            case BOOLEAN -> throw new IllegalStateException("Unexpected boolean Wait deadline at " + nodeId);
+        };
     }
 
-    private FrontierStepResult.TimerWaiting timer(String nodeId, BoundExpression schedule, Map<String, Object> state,
+    private FrontierStepResult timer(String nodeId, BoundExpression schedule, Map<String, Object> state,
             List<ScopeFrame> frames) {
         TimerPlan timer = (TimerPlan) machinePlan.semanticPlan().requireNode(nodeId).operation();
-        TimerRequest request = switch (timer.kind()) {
-            case DURATION_LITERAL -> TimerRequest.after(nodeId, Duration.parse(timer.value()));
-            case DURATION_EXPRESSION -> TimerRequest.after(nodeId, evaluateDuration(schedule, state, frames));
-            case WAKE_AT_LITERAL -> TimerRequest.at(nodeId, Instant.parse(timer.value()));
-            case WAKE_AT_EXPRESSION -> TimerRequest.at(nodeId,
-                    expressions.evaluateInstant(schedule, state, lexical(frames)));
+        Duration duration = switch (timer.kind()) {
+            case DURATION_LITERAL -> Duration.parse(timer.value());
+            case DURATION_EXPRESSION -> evaluateDuration(schedule, state, frames);
+            default -> null;
         };
-        return new FrontierStepResult.TimerWaiting(request, SemanticCheckpoint.afterElement(nodeId, frames), state);
+        Instant wakeAt = switch (timer.kind()) {
+            case WAKE_AT_LITERAL -> Instant.parse(timer.value());
+            case WAKE_AT_EXPRESSION -> expressions.evaluateInstant(schedule, state, lexical(frames));
+            default -> null;
+        };
+        try {
+            TimerRequest request = switch (timer.kind()) {
+                case DURATION_LITERAL, DURATION_EXPRESSION -> TimerRequest.after(nodeId, duration);
+                case WAKE_AT_LITERAL, WAKE_AT_EXPRESSION -> TimerRequest.at(nodeId, wakeAt);
+            };
+            return new FrontierStepResult.TimerWaiting(request, SemanticCheckpoint.afterElement(nodeId, frames), state);
+        } catch (DurableScheduleTime.InvalidValueException invalid) {
+            return new FrontierStepResult.Failed(DurableScheduleTime.FAILURE_CODE, invalid.getMessage());
+        }
     }
 
-    private FrontierStepResult.EffectWaiting effect(String nodeId, Map<String, Object> state, List<ScopeFrame> frames,
+    private FrontierStepResult effect(String nodeId, Map<String, Object> state, List<ScopeFrame> frames,
             DurableExecutionContext context) {
-        EffectRequest request =
+        var request =
                 context.materializeEffectRequest(nodeId, FrontierExecutionOperations.readOnlyState(state),
                         lexical(frames));
-        return new FrontierStepResult.EffectWaiting(request, SemanticCheckpoint.afterElement(nodeId, frames), state);
+        if (request.failure() != null) {
+            return request.failure();
+        }
+        return new FrontierStepResult.EffectWaiting(request.value(), SemanticCheckpoint.afterElement(nodeId, frames),
+                state);
     }
 
     private FrontierStepResult.ProcessCallRequested processCall(String nodeId, Map<String, Object> state,
@@ -382,15 +397,18 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 state);
     }
 
-    private void invokeReplayable(String nodeId, Map<String, Object> state, List<ScopeFrame> frames, Set<String> writes,
-            DurableExecutionContext context) throws Exception {
-        FrontierExecutionOperations.applyUpdates(state,
-                context.invokeReplayable(nodeId, FrontierExecutionOperations.readOnlyState(state), lexical(frames)),
-                stateFields);
+    private FrontierStepResult.Failed invokeReplayable(String nodeId, Map<String, Object> state, List<ScopeFrame> frames,
+            Set<String> writes, DurableExecutionContext context) throws Exception {
+        var output = context.invokeReplayable(nodeId, FrontierExecutionOperations.readOnlyState(state), lexical(frames));
+        if (output.failure() != null) {
+            return output.failure();
+        }
+        context.applyStateUpdates(state, output.value());
         ActionPlan action = (ActionPlan) machinePlan.semanticPlan().requireNode(nodeId).operation();
         if (action.output() != null) {
             writes.add(action.output().target());
         }
+        return null;
     }
 
     private String choose(String nodeId, DurableMachinePlan.Step.ChooseOne choose, Map<String, Object> state,
@@ -426,11 +444,12 @@ public final class DurableMachineInterpreter implements DurableProgram {
     private IterationEntry enterIteration(String iterationId, DurableMachinePlan.Iteration iteration,
             Map<String, Object> state, List<ScopeFrame> frames, Set<String> writes) {
         if (iteration instanceof DurableMachinePlan.Iteration.While loop) {
+            frames.add(new WhileFrame(iterationId, 0));
             if (loop.timing() == IterationPlan.ConditionTiming.BEFORE
                     && !evaluateBoolean(loop.condition(), state, frames)) {
+                FrontierExecutionOperations.popTopFrame(frames, iterationId);
                 return IterationEntry.next(resolveNext(loop.exit(), state, frames, writes));
             }
-            frames.add(new WhileFrame(iterationId, 0));
             return IterationEntry.next(bodyStart(iterationId, loop.body()));
         }
         if (iteration instanceof DurableMachinePlan.Iteration.ForEach loop) {
@@ -444,7 +463,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 return IterationEntry.next(resolveNext(loop.exit(), state, frames, writes));
             }
             if (loop.execution() == IterationPlan.Execution.PARALLEL) {
-                return IterationEntry.outcome(new FrontierStepResult.ForkedEach(iterationId, snapshot, state, frames));
+                return IterationEntry.outcome(new FrontierStepResult.ForkedEach(iterationId, state, frames));
             }
             frames.add(new ForEachFrame(iterationId, 0, snapshot));
             resetSequentialOutput(loop, state, writes);
@@ -463,12 +482,14 @@ public final class DurableMachineInterpreter implements DurableProgram {
             if (action.execution() == ActionExecution.EFFECT) {
                 return OperationResult.outcome(effect(iterationId, state, frames, context));
             }
-            invokeReplayable(iterationId, state, frames, writes, context);
-            return OperationResult.next(
-                    resolveNext(new DurableMachinePlan.Next.AdvanceIteration(iterationId), state, frames, writes));
+            FrontierStepResult.Failed failure = invokeReplayable(iterationId, state, frames, writes, context);
+            return failure != null
+                    ? OperationResult.outcome(failure)
+                    : OperationResult.next(
+                            resolveNext(new DurableMachinePlan.Next.AdvanceIteration(iterationId), state, frames, writes));
         }
         if (operation instanceof AwaitPlan) {
-            return OperationResult.outcome(wait(iterationId, state, frames, context));
+            return OperationResult.outcome(wait(iterationId, body.scheduleExpression(), state, frames, context));
         }
         if (operation instanceof TimerPlan) {
             return OperationResult.outcome(timer(iterationId, body.scheduleExpression(), state, frames));
@@ -523,14 +544,16 @@ public final class DurableMachineInterpreter implements DurableProgram {
         if (iteration instanceof DurableMachinePlan.Iteration.While loop) {
             WhileFrame frame = (WhileFrame) FrontierExecutionOperations.requireTopFrame(frames, iterationId);
             int nextPosition = frame.position() + 1;
+            if (loop.limitBehavior() == IterationPlan.LimitBehavior.STOP && loop.maxIterations() != null
+                    && nextPosition >= loop.maxIterations()) {
+                FrontierExecutionOperations.popTopFrame(frames, iterationId);
+                return resolveNext(loop.exit(), state, frames, writes);
+            }
             FrontierExecutionOperations.replaceTopFrame(frames, iterationId, new WhileFrame(iterationId, nextPosition));
             if (evaluateBoolean(loop.condition(), state, frames)) {
-                if (loop.maxIterations() != null && nextPosition >= loop.maxIterations()) {
-                    if (loop.limitBehavior() == IterationPlan.LimitBehavior.FAIL) {
-                        return FrontierStepResult.WHILE_FAILURE_PREFIX + iterationId;
-                    }
-                    FrontierExecutionOperations.popTopFrame(frames, iterationId);
-                    return resolveNext(loop.exit(), state, frames, writes);
+                if (loop.limitBehavior() == IterationPlan.LimitBehavior.FAIL && loop.maxIterations() != null
+                        && nextPosition >= loop.maxIterations()) {
+                    return FrontierStepResult.WHILE_FAILURE_PREFIX + iterationId;
                 }
                 return bodyStart(iterationId, loop.body());
             }
@@ -617,7 +640,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
         DurableMachinePlan.Iteration.ForEach loop = requireParallelForEach(forked.loopId());
         return MultiInstanceFrontierOperations.start(frontiers, parent, forked.loopId(),
                 bodyStart(forked.loopId(), loop.body()), loop.collectionVariable(), loop.collectionOwnerIterationId(),
-                loop.outputSourceVariable(), () -> outputSourceInitialValue(loop), forked.snapshot(), maxActive);
+                loop.outputSourceVariable(), () -> outputSourceInitialValue(loop), maxActive);
     }
 
     private List<FrontierSnapshot> issueMultiInstance(List<FrontierSnapshot> frontiers, FrontierSnapshot controller,
@@ -683,67 +706,9 @@ public final class DurableMachineInterpreter implements DurableProgram {
         return FrontierExecutionOperations.immutableLexical(result);
     }
 
-    private void initialize(Map<String, Object> state) {
-        for (ProcessSemanticPlan.VariablePlan variable : machinePlan.semanticPlan().getVariables().values()) {
-            if (!state.containsKey(variable.name())) {
-                state.put(variable.name(), defaultValue(variable));
-            }
-        }
-    }
-
     private Object defaultValue(ProcessSemanticPlan.VariablePlan variable) {
-        Class<?> declared = DataTypes.getJavaClass(variable.dataType(), classLoader);
-        String value = variable.defaultValue();
-        if (value == null
-                || value.isBlank() && declared != String.class && declared != char.class && declared != Character.class) {
-            if (!declared.isPrimitive()) {
-                return null;
-            }
-            if (declared == boolean.class) {
-                return false;
-            }
-            if (declared == char.class) {
-                return '\0';
-            }
-            if (declared == byte.class) {
-                return (byte) 0;
-            }
-            if (declared == short.class) {
-                return (short) 0;
-            }
-            if (declared == int.class) {
-                return 0;
-            }
-            if (declared == long.class) {
-                return 0L;
-            }
-            if (declared == float.class) {
-                return 0F;
-            }
-            return 0D;
-        }
-        if (declared == String.class) {
-            return value;
-        }
-        if (declared == char.class || declared == Character.class) {
-            if (value.length() != 1) {
-                throw new IllegalArgumentException("A char default must contain one character");
-            }
-            return value.charAt(0);
-        }
-        return DataTypes.transfer(value, DataTypes.getWrapperClass(declared));
-    }
-
-    private Map<String, Object> output(Map<String, Object> state) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        machinePlan
-            .semanticPlan()
-            .getVariables()
-            .values()
-            .stream()
-            .filter(variable -> variable.role() == ProcessSemanticPlan.VariableRole.RETURN)
-            .forEach(variable -> result.put(variable.name(), state.get(variable.name())));
-        return result;
+        return DataTypes.parseDefaultValue(DataTypes.getJavaClass(variable.dataType(), classLoader),
+                variable.defaultValue());
     }
 
     private static Object currentValue(ScopeFrame frame) {
@@ -765,7 +730,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
     private static String activeConcurrentJoin(FrontierSnapshot frontier) {
         List<BranchFrame> ancestry = frontier.branchFrames();
         if (!ancestry.isEmpty() && ancestry.get(ancestry.size() - 1) instanceof ConcurrentBranchFrame concurrent) {
-            return concurrent.joinId();
+            return concurrent.fork().joinId();
         }
         return null;
     }

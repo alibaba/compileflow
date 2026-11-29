@@ -47,7 +47,8 @@ class InterpretedProcessRuntimeEligibilityCheckerTest {
 
         assertThatThrownBy(() -> InterpretedProcessRuntimeEligibilityChecker.validate(semantics, invoker))
             .isInstanceOf(CompileFlowException.class)
-            .hasMessageContaining("Action implementation is unavailable");
+            .hasMessageContaining("node 'task'")
+            .hasMessageContaining("No script executor is registered for language 'missing'");
     }
 
     private static ProcessSemanticPlan.NodePlan node(String id, ProcessSemanticPlan.NodeKind kind, String target,

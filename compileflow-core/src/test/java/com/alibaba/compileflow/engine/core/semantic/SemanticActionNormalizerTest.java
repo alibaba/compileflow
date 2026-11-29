@@ -24,6 +24,7 @@ import com.alibaba.compileflow.engine.core.model.action.ReconcileAction;
 import com.alibaba.compileflow.engine.core.model.action.ReconcileInput;
 import com.alibaba.compileflow.engine.core.model.mapping.InputMapping;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +33,7 @@ class SemanticActionNormalizerTest {
     void lowersEffectIdBindingToTypedSemanticSource() {
         Action action = effectAction();
         InputMapping effectId = new InputMapping();
-        effectId.setSource("__cf_effect_id");
+        effectId.setMetadata("effectId");
         effectId.setTarget("effectId");
         effectId.setDataType(String.class.getName());
         action.addInputMapping(effectId);
@@ -49,14 +50,14 @@ class SemanticActionNormalizerTest {
     void rejectsEffectAttemptAsBusinessInput() {
         Action action = effectAction();
         InputMapping attempt = new InputMapping();
-        attempt.setSource("__cf_effect_attempt");
+        attempt.setMetadata("effectAttempt");
         attempt.setTarget("attempt");
         attempt.setDataType(Integer.class.getName());
         action.addInputMapping(attempt);
 
         assertThatThrownBy(() -> SemanticActionNormalizer.normalize(action, Map.of()))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("Unsupported Effect metadata input source '__cf_effect_attempt'");
+            .hasMessage("Unsupported Effect metadata 'effectAttempt'");
     }
 
     @Test
@@ -72,11 +73,11 @@ class SemanticActionNormalizerTest {
     @Test
     void rejectsReconcileInputOutsideThePersistedEffectRequest() {
         Action action = new Action();
-        action.setType(ActionType.JAVA);
+        action.setType(ActionType.CLASS);
         action.setClassName("example.Effect");
         action.setExecution(ActionExecution.EFFECT);
         ReconcileAction reconcile = new ReconcileAction();
-        reconcile.setType(ActionType.JAVA);
+        reconcile.setType(ActionType.CLASS);
         reconcile.setClassName("example.Reconcile");
         ReconcileInput input = new ReconcileInput();
         input.setSource("missing_request_field");
@@ -99,17 +100,17 @@ class SemanticActionNormalizerTest {
     @Test
     void excludesInjectedEffectMetadataTargetsFromThePersistedRequest() {
         Action action = new Action();
-        action.setType(ActionType.JAVA);
+        action.setType(ActionType.CLASS);
         action.setClassName("example.Effect");
         action.setExecution(ActionExecution.EFFECT);
         InputMapping effectId = new InputMapping();
-        effectId.setSource("__cf_effect_id");
+        effectId.setMetadata("effectId");
         effectId.setTarget("effectId");
         effectId.setDataType(String.class.getName());
         action.addInputMapping(effectId);
 
         ReconcileAction reconcile = new ReconcileAction();
-        reconcile.setType(ActionType.JAVA);
+        reconcile.setType(ActionType.CLASS);
         reconcile.setClassName("example.Reconcile");
         ReconcileInput input = new ReconcileInput();
         input.setSource("effectId");
@@ -129,9 +130,92 @@ class SemanticActionNormalizerTest {
             .hasMessage("Reconcile input references unknown Effect request field 'effectId'");
     }
 
+    @Test
+    void rejectsAmbiguousOrAbsentInputSources() {
+        for (int selection : new int[] {0, 3, 5, 6, 7}) {
+            Action action = effectAction();
+            InputMapping input = new InputMapping();
+            input.setTarget("request");
+            input.setDataType(String.class.getName());
+            if ((selection & 1) != 0) {
+                input.setSource("request");
+            }
+            if ((selection & 2) != 0) {
+                input.setValue("");
+            }
+            if ((selection & 4) != 0) {
+                input.setMetadata("effectId");
+            }
+            action.addInputMapping(input);
+            assertThatThrownBy(() -> SemanticActionNormalizer.normalize(action, Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("exactly one");
+        }
+    }
+
+    @Test
+    void rejectsEngineReservedInputSources() {
+        for (String source : List.of("_cf$state", "__cf_metadata")) {
+            Action action = effectAction();
+            InputMapping input = new InputMapping();
+            input.setTarget("id");
+            input.setDataType(String.class.getName());
+            input.setSource(source);
+            action.addInputMapping(input);
+
+            assertThatThrownBy(() -> SemanticActionNormalizer.normalize(action, Map.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("input source uses an engine-reserved name");
+        }
+    }
+
+    @Test
+    void preservesBusinessExpressionsAndLiteralValues() {
+        for (String source : List.of("customer.id", "customer.__cf_metadata")) {
+            Action action = effectAction();
+            InputMapping input = new InputMapping();
+            input.setTarget("id");
+            input.setDataType(String.class.getName());
+            input.setSource(source);
+            action.addInputMapping(input);
+
+            assertThat(SemanticActionNormalizer.normalize(action, Map.of()).inputs())
+                .singleElement()
+                .extracting(ActionPlan.Input::source)
+                .isEqualTo(new ActionPlan.InputSource.Expression(source));
+        }
+        Action action = effectAction();
+        InputMapping input = new InputMapping();
+        input.setTarget("value");
+        input.setDataType(String.class.getName());
+        input.setValue("__cf_metadata");
+        action.addInputMapping(input);
+
+        assertThat(SemanticActionNormalizer.normalize(action, Map.of()).inputs())
+            .singleElement()
+            .extracting(ActionPlan.Input::source)
+            .isEqualTo(new ActionPlan.InputSource.Literal("__cf_metadata"));
+    }
+
+    @Test
+    void rejectsEffectMetadataOnReplayableAction() {
+        Action action = effectAction();
+        action.setExecution(ActionExecution.REPLAYABLE);
+        action.setEffectPolicy(null);
+        InputMapping input = new InputMapping();
+        input.setTarget("id");
+        input.setDataType(String.class.getName());
+        input.setMetadata("effectId");
+        action.addInputMapping(input);
+
+        assertThatThrownBy(() -> SemanticActionNormalizer.normalize(action, Map.of()))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("requires execution=EFFECT");
+    }
+
     private static Action effectAction() {
         Action action = new Action();
-        action.setType(ActionType.JAVA);
+        action.setType(ActionType.CLASS);
         action.setClassName("example.Effect");
         action.setExecution(ActionExecution.EFFECT);
         EffectPolicy policy = new EffectPolicy();

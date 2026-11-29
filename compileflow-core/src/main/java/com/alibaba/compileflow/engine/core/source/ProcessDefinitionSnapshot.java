@@ -13,11 +13,11 @@
  */
 package com.alibaba.compileflow.engine.core.source;
 
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import java.util.Arrays;
 import java.util.Objects;
-import org.apache.commons.codec.digest.DigestUtils;
 
 /**
  * Exact immutable UTF-8 process-definition snapshot used by digesting, parsing, and runtime loading.
@@ -61,9 +61,9 @@ public final class ProcessDefinitionSnapshot {
             byte[] bytes, String sourceDescription) {
         String processCode = Objects.requireNonNull(code, "code");
         byte[] snapshot = Arrays.copyOf(Objects.requireNonNull(bytes, "bytes"), bytes.length);
-        String content = ProcessText.decodeUtf8(snapshot, "Process definition for code=" + processCode);
+        String content = UnicodeText.decodeUtf8(snapshot, "Process definition for code=" + processCode);
         return new ProcessDefinitionSnapshot(modelType, namespace, processCode, version, snapshot, content,
-                DigestUtils.sha256Hex(snapshot), Objects.requireNonNull(sourceDescription, "sourceDescription"));
+                Sha256.hexDigest(snapshot), Objects.requireNonNull(sourceDescription, "sourceDescription"));
     }
 
     /**

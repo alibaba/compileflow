@@ -14,6 +14,10 @@
 package com.alibaba.compileflow.deploy.runtime.artifact;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
+import com.alibaba.compileflow.deploy.api.error.DeploymentException;
+import java.util.List;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
 import com.alibaba.compileflow.engine.ProcessDefinition;
@@ -30,6 +34,27 @@ class ProjectionStoreArtifactResolverTest {
     private static final Duration OPERATION_TIMEOUT = Duration.ofSeconds(1);
 
     @Test
+    void distinguishesAbsentProjectionFromCorruptExistingContent() throws Exception {
+        var store = new InMemoryDeploymentProjectionStore();
+        String prefix = "compileflow.process.";
+        var ref = ProcessRef.version("default", "demo.flow", "v1");
+        String key = ProcessArtifactKeys.versioned(prefix, ref.namespace(), ref.code(), ref.version());
+        var resolver = new ProjectionStoreArtifactResolver(store, prefix, OPERATION_TIMEOUT);
+
+        assertThatThrownBy(() -> resolver.resolve(ref))
+            .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DeploymentErrorCode.VERSION_NOT_FOUND));
+        String previous = null;
+        for (String corrupt : List.of("", " \t\n", "not-json")) {
+            assertThat(store.compareAndSet(key, previous, corrupt, "application/json", OPERATION_TIMEOUT)).isTrue();
+            assertThatThrownBy(() -> resolver.resolve(ref))
+                .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
+                    .isEqualTo(DeploymentErrorCode.INVALID_ARGUMENT));
+            previous = corrupt;
+        }
+    }
+
+    @Test
     void shouldResolveContentAndDigestFromProjectionStorePayload() throws Exception {
         InMemoryDeploymentProjectionStore ch = new InMemoryDeploymentProjectionStore();
         String prefix = "compileflow.process.";
@@ -37,10 +62,9 @@ class ProjectionStoreArtifactResolverTest {
         String contentKey = ProcessArtifactKeys.versioned(prefix, key.namespace(), key.code(), key.version());
 
         String content = "<definitions/>";
-        String digest = ProcessArtifactDigest.compute(ProcessDefinition.inline(ProcessModelType.BPMN, "demo.flow",
-                        content), Map.of());
-        String payload =
-                ProcessArtifactCodec.artifactJson("default", "demo.flow", "v1", ProcessModelType.BPMN, content, digest);
+        var definition = ProcessDefinition.inline(ProcessModelType.BPMN, key.code(), content);
+        String digest = ProcessArtifactDigest.compute(definition, Map.of());
+        String payload = ProcessArtifactCodec.artifactJson(new ProcessArtifact(key, definition, digest));
         assertThat(ch.compareAndSet(contentKey, null, payload, "json", OPERATION_TIMEOUT)).isTrue();
 
         ProjectionStoreArtifactResolver resolver = new ProjectionStoreArtifactResolver(ch, prefix, OPERATION_TIMEOUT);

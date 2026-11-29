@@ -40,13 +40,11 @@ final class InterpretedProcessRuntimeEligibilityChecker {
     }
 
     private static void validateAction(String nodeId, ActionPlan action, ProcessActionInvoker actionInvoker) {
-        if (!actionInvoker.isStructurallyReady(action)) {
-            throw invalid(nodeId, "Action implementation is unavailable to the Process interpreter");
+        try {
+            actionInvoker.validate(action);
+        } catch (RuntimeException | LinkageError failure) {
+            throw new CompileFlowException(ErrorCode.CF_VALIDATION_005,
+                    "Interpreted ProcessRuntime cannot execute node '" + nodeId + "': " + failure.getMessage(), failure);
         }
-    }
-
-    private static CompileFlowException invalid(String nodeId, String detail) {
-        return new CompileFlowException(ErrorCode.CF_VALIDATION_005,
-                "Interpreted ProcessRuntime cannot execute node '" + nodeId + "': " + detail);
     }
 }

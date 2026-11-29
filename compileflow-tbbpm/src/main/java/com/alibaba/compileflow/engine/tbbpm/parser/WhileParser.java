@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.WhileNode;
 /**
  * XML parser for {@code while}.
  */
-public final class WhileParser extends AbstractTbbpmElementParser<WhileNode> {
+final class WhileParser extends AbstractTbbpmElementParser<WhileNode> {
     @Override
     protected WhileNode doParse(XmlSource source, ParseContext context) {
         WhileNode node = new WhileNode();
@@ -33,7 +33,7 @@ public final class WhileParser extends AbstractTbbpmElementParser<WhileNode> {
         String maxIterations = source.getString(TbbpmModelConstants.ATTRIBUTE_MAX_ITERATIONS);
         if (maxIterations != null) {
             try {
-                node.setMaxIterations(Integer.valueOf(maxIterations));
+                node.setMaxIterations(parseXmlInteger(maxIterations));
             } catch (NumberFormatException invalid) {
                 throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
                         "while maxIterations must be a 32-bit integer: " + maxIterations, invalid);

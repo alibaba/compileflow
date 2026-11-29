@@ -7,7 +7,7 @@
         <transition to="task"/>
     </start>
     <autoTask id="task" g="60,0,120,40">
-        <action type="java"
+        <action type="class"
                     class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
                     method="returnLateValueAfterInterruption">
                 <output dataType="java.lang.String" target="result"/>

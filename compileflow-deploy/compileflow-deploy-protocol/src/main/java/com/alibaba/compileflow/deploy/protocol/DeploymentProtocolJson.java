@@ -52,7 +52,10 @@ final class DeploymentProtocolJson {
      * @return compact JSON
      */
     static String write(Object value) {
-        return MAPPER.writeValueAsString(value);
+        String json = MAPPER.writeValueAsString(value);
+        // Validate the final representation with the same constraints used by every reader.
+        MAPPER.readTree(json);
+        return json;
     }
 
     /**

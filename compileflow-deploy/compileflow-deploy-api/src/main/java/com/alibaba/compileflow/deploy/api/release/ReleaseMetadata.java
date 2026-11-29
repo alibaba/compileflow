@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.api.release;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -50,6 +50,9 @@ public final class ReleaseMetadata {
         Map<String, String> copy = new LinkedHashMap<>();
         long utf8Bytes = 0L;
         for (Map.Entry<String, String> entry : source.entrySet()) {
+            if (copy.size() >= MAX_ENTRIES) {
+                throw new IllegalArgumentException("metadata must not contain more than " + MAX_ENTRIES + " entries");
+            }
             String key = ProcessIdentifiers.requireExactIdentity(entry.getKey(), "metadata key", MAX_KEY_CHARACTERS);
             if (key.startsWith(ReleaseMetadataKeys.RESERVED_PREFIX) && !ReleaseMetadataKeys.isSupportedReservedKey(key)) {
                 throw new IllegalArgumentException(
@@ -59,14 +62,16 @@ public final class ReleaseMetadata {
             if (value == null) {
                 throw new IllegalArgumentException("metadata value must not be null");
             }
-            ProcessText.requireUnicode(value, "metadata value");
+            UnicodeText.requireUnicode(value, "metadata value");
             requireMaximumCharacters(value, "metadata value", MAX_VALUE_CHARACTERS);
             utf8Bytes += key.getBytes(StandardCharsets.UTF_8).length;
             utf8Bytes += value.getBytes(StandardCharsets.UTF_8).length;
             if (utf8Bytes > MAX_UTF8_BYTES) {
                 throw new IllegalArgumentException("metadata must not exceed " + MAX_UTF8_BYTES + " UTF-8 bytes");
             }
-            copy.put(key, value);
+            if (copy.putIfAbsent(key, value) != null) {
+                throw new IllegalArgumentException("metadata keys must be distinct under value equality");
+            }
         }
         return Collections.unmodifiableMap(copy);
     }

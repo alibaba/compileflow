@@ -16,39 +16,48 @@ package com.alibaba.compileflow.engine.test.quality.boundary;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessResult;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import org.junit.jupiter.api.Test;
+import java.util.Set;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class StructuredGatewayDifferentialTest {
     private static final long SEED = 20_260_808L;
     private static final int GRAPH_COUNT = 12;
-    private static final int ROUTES_PER_GRAPH = 16;
 
-    @Test
-    void generatedStructuredGraphsMatchIndependentTokenOracle() {
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(ProcessRuntimeMode.class)
+    void generatedStructuredGraphsMatchIndependentTokenOracle(ProcessRuntimeMode mode) {
         Random random = new Random(SEED);
-        try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
+        try (ProcessEngine engine =
+                ProcessEngineFactory.create(ProcessEngineTestFactory.builder().runtimeMode(mode).build())) {
             for (int graphIndex = 0; graphIndex < GRAPH_COUNT; graphIndex++) {
                 ModelBuilder model = new ModelBuilder("test.gateway.differential." + graphIndex);
                 Region root = model.choice(random, 0, 5);
                 ProcessDefinition definition =
                         ProcessDefinition.inline(ProcessModelType.TBBPM, model.code, model.render(root));
 
-                String javaSource = engine.tooling().generateJavaCode(definition);
-                for (String mergeMarker : root.mergeMarkers()) {
-                    assertThat(occurrences(javaSource, mergeMarker))
-                        .as("seed=%s graph=%s marker=%s", SEED, graphIndex, mergeMarker)
-                        .isEqualTo(1);
+                if (mode == ProcessRuntimeMode.COMPILED) {
+                    String javaSource = engine.tooling().generateJavaCode(definition);
+                    for (String mergeMarker : root.mergeMarkers()) {
+                        assertThat(occurrences(javaSource, mergeMarker))
+                            .as("seed=%s graph=%s marker=%s", SEED, graphIndex, mergeMarker)
+                            .isEqualTo(1);
+                    }
                 }
 
-                for (int route = 0; route < ROUTES_PER_GRAPH; route++) {
+                Set<String> visitedNodes = new HashSet<>();
+                for (int route : root.routeWitnesses()) {
                     ProcessResult<Map<String, Object>> result = engine.execute(definition, Map.of("route", route));
 
                     assertThat(result.isSuccess())
@@ -57,7 +66,15 @@ class StructuredGatewayDifferentialTest {
                     assertThat(result.getOutput().get("trace"))
                         .as("seed=%s graph=%s route=%s", SEED, graphIndex, route)
                         .isEqualTo(root.trace(route));
+                    visitedNodes.addAll(List.of(((String) result.getOutput().get("trace")).split("\\|")));
                 }
+                assertThat(visitedNodes)
+                    .as("Every generated leaf must execute: seed=%s graph=%s", SEED, graphIndex)
+                    .containsAll(model.nodes
+                        .keySet()
+                        .stream()
+                        .filter(id -> id.startsWith("leaf"))
+                        .toList());
             }
         }
     }
@@ -70,7 +87,8 @@ class StructuredGatewayDifferentialTest {
         return count;
     }
 
-    private record Region(String entryId, String exitId, TraceOracle oracle, List<String> mergeMarkers) {
+    private record Region(String entryId, String exitId, TraceOracle oracle, List<String> mergeMarkers,
+            List<Integer> routeWitnesses) {
         String trace(int route) {
             return oracle.trace(route);
         }
@@ -92,7 +110,8 @@ class StructuredGatewayDifferentialTest {
         }
 
         private Region choice(Random random, int depth, int maxDepth) {
-            int bit = nextBit++ % Integer.SIZE;
+            int bit = nextBit++;
+            assertThat(bit).as("Generated decisions must use distinct route bits").isLessThan(Integer.SIZE);
             NodeSpec split = add(NodeKind.EXCLUSIVE, "split");
             Region left = region(random, depth + 1, maxDepth);
             Region right = region(random, depth + 1, maxDepth);
@@ -109,9 +128,13 @@ class StructuredGatewayDifferentialTest {
             mergeMarkers.addAll(left.mergeMarkers);
             mergeMarkers.addAll(right.mergeMarkers);
             mergeMarkers.add(mergeMarker);
+            List<Integer> routeWitnesses = new ArrayList<>(left.routeWitnesses);
+            for (int route : right.routeWitnesses) {
+                routeWitnesses.add(route | (1 << bit));
+            }
             return new Region(split.id, merge.id,
                     route -> ((route & (1 << bit)) == 0 ? left.trace(route) : right.trace(route)) + mergeMarker,
-                    List.copyOf(mergeMarkers));
+                    List.copyOf(mergeMarkers), List.copyOf(routeWitnesses));
         }
 
         private Region region(Random random, int depth, int maxDepth) {
@@ -121,7 +144,7 @@ class StructuredGatewayDifferentialTest {
             NodeSpec leaf = add(NodeKind.SCRIPT_TASK, "leaf");
             String marker = "|" + leaf.id;
             leaf.marker = marker;
-            return new Region(leaf.id, leaf.id, route -> marker, List.of());
+            return new Region(leaf.id, leaf.id, route -> marker, List.of(), List.of(0));
         }
 
         private NodeSpec add(NodeKind kind, String prefix) {

@@ -17,6 +17,8 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +28,7 @@ import org.openjdk.jmh.annotations.Fork;
 import org.openjdk.jmh.annotations.Measurement;
 import org.openjdk.jmh.annotations.Mode;
 import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
@@ -37,12 +40,13 @@ import org.openjdk.jmh.annotations.Warmup;
  *
  * <p>Each fork creates an engine before timing and performs exactly one measured
  * execution without a warmup invocation. The measurement includes resource loading,
- * XML parsing, model validation, Java code generation, JDK compilation, generated
- * class loading, and process execution. It excludes JVM process startup and engine
- * construction.
+ * XML parsing, model validation, runtime preparation, and process execution. The
+ * compiled mode also generates, compiles, and loads the process class; interpreted
+ * mode still prepares expressions and registered scripts as required. It excludes
+ * JVM process startup and engine construction.
  *
  * <p>This is intentionally distinct from application startup and from the steady-state
- * cached-runtime path measured by {@link CompileFlowExecuteBenchmark}.
+ * cached-runtime path measured by {@link TbbpmExecuteBenchmark}.
  *
  * @author yusu
  */
@@ -53,6 +57,11 @@ import org.openjdk.jmh.annotations.Warmup;
 @Measurement(iterations = 1, batchSize = 1)
 @Fork(value = 10)
 public class CompileFlowFirstExecutionBenchmark {
+    /**
+     * Runtime strategy for the same definition and input.
+     */
+    @Param({"COMPILED", "INTERPRETED"})
+    public ProcessRuntimeMode runtimeMode;
     private ProcessEngine engine;
     private ProcessDefinition source;
 
@@ -61,7 +70,7 @@ public class CompileFlowFirstExecutionBenchmark {
      */
     @Setup
     public void setup() {
-        this.engine = ProcessEngineFactory.create();
+        this.engine = ProcessEngineFactory.create(ProcessEngineConfig.builder().runtimeMode(runtimeMode).build());
         this.source = ProcessDefinition.classpath(ProcessModelType.TBBPM, "bpm.sample.hello", "flows/hello.bpm");
     }
 

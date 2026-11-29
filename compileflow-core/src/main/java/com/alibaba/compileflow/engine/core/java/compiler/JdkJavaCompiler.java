@@ -19,16 +19,15 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler.CompilationTask;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
 import javax.tools.StandardJavaFileManager;
-import javax.tools.StandardLocation;
 import javax.tools.ToolProvider;
 
 /**
@@ -41,7 +40,7 @@ public final class JdkJavaCompiler implements JavaCompiler {
      * Creates a compiler and fails immediately when the runtime omits {@code jdk.compiler}.
      */
     public JdkJavaCompiler() {
-        requireCompilerModule();
+        systemCompiler();
     }
 
     private static ClassLoader effectiveParentClassLoader(JavaCompileOptions options) {
@@ -71,18 +70,17 @@ public final class JdkJavaCompiler implements JavaCompiler {
                 + "compilation (java.version=" + System.getProperty("java.version") + ")");
     }
 
-    private static javax.tools.JavaCompiler systemCompiler() {
+    /**
+     * Obtains the system compiler required by generated source and Java declaration analysis.
+     *
+     * @return the compiler supplied by the runtime image
+     */
+    public static javax.tools.JavaCompiler systemCompiler() {
         javax.tools.JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
             throw missingCompiler();
         }
         return compiler;
-    }
-
-    private static void requireCompilerModule() {
-        if (ToolProvider.getSystemJavaCompiler() == null) {
-            throw missingCompiler();
-        }
     }
 
     private static CompileFlowException compilationFailure(DiagnosticCollector<JavaFileObject> diagnostics) {
@@ -116,20 +114,8 @@ public final class JdkJavaCompiler implements JavaCompiler {
     }
 
     @Override
-    public void compile(List<JavaSource> javaSources, ClassOutput classOutput, JavaCompileOptions options)
-            throws Exception {
-        List<JavaSource> sources = List.copyOf(Objects.requireNonNull(javaSources, "javaSources must not be null"));
-        if (sources.isEmpty()) {
-            throw new IllegalArgumentException("javaSources must not be empty");
-        }
-        LinkedHashSet<String> binaryNames = new LinkedHashSet<>();
-        for (JavaSource source : sources) {
-            JavaSource unit = Objects.requireNonNull(source, "javaSources must not contain null");
-            if (!binaryNames.add(unit.getTargetFullClassName())) {
-                throw new IllegalArgumentException("Duplicate Java source unit: " + unit.getTargetFullClassName());
-            }
-        }
-        ClassOutput output = Objects.requireNonNull(classOutput, "classOutput must not be null");
+    public CompiledClasses compile(JavaSource javaSource, JavaCompileOptions options) throws Exception {
+        JavaSource source = Objects.requireNonNull(javaSource, "javaSource must not be null");
         JavaCompileOptions compileOptions = Objects.requireNonNull(options, "options must not be null");
 
         javax.tools.JavaCompiler compiler = systemCompiler();
@@ -137,17 +123,15 @@ public final class JdkJavaCompiler implements JavaCompiler {
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         try (StandardJavaFileManager standard =
                 compiler.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
-            standard.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of());
             GeneratedCodeFileManager files =
                     new GeneratedCodeFileManager(standard, effectiveParentClassLoader(compileOptions));
-            List<JavaFileObject> sourceFiles =
-                    sources.stream().map(SourceFileObject::new).map(JavaFileObject.class::cast).toList();
-            javax.tools.JavaCompiler.CompilationTask task =
+            List<JavaFileObject> sourceFiles = List.of(new SourceFileObject(source));
+            CompilationTask task =
                     compiler.getTask(null, files, diagnostics, compilerOptions(compileOptions), null, sourceFiles);
             if (!Boolean.TRUE.equals(task.call())) {
                 throw compilationFailure(diagnostics);
             }
-            files.writeClasses(output);
+            return files.compiledClasses();
         } catch (CompileFlowException failure) {
             throw failure;
         } catch (IOException failure) {

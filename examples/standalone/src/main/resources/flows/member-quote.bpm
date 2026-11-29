@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="example.memberQuote" name="Member quote">
+    <var name="units" dataType="java.lang.Integer" inOutType="param"/>
+    <var name="unitPriceCents" dataType="java.lang.Integer" inOutType="param"/>
+    <var name="member" dataType="java.lang.Boolean" inOutType="param" defaultValue="false"/>
+    <var name="shippingCents" dataType="java.lang.Integer" inOutType="param" defaultValue="0"/>
+    <var name="goodsCents" dataType="java.lang.Integer" inOutType="inner"/>
+    <var name="totalCents" dataType="java.lang.Integer" inOutType="return"/>
+
+    <start id="start" g="0,100,32,32"><transition to="subtotal"/></start>
+    <autoTask id="subtotal" name="Calculate subtotal" g="70,92,140,48">
+        <action type="class" class="com.alibaba.compileflow.examples.standalone.PricingService" method="quote">
+            <input target="discountPercent" value="0" dataType="java.lang.Integer"/>
+            <input target="units" source="units" dataType="java.lang.Integer"/>
+            <input target="unitPriceCents" source="unitPriceCents" dataType="java.lang.Integer"/>
+            <output target="goodsCents" dataType="java.lang.Integer"/>
+        </action>
+        <transition to="eligible"/>
+    </autoTask>
+    <exclusive id="eligible" name="Member discount?" g="255,92,48,48">
+        <transition to="discount" condition="Boolean.TRUE.equals(member) &amp;&amp; goodsCents &gt;= 1000"/>
+        <transition to="merge"/>
+    </exclusive>
+    <autoTask id="discount" name="Apply 10% discount" g="350,0,150,48">
+        <action type="bean" bean="memberPricing" class="com.alibaba.compileflow.examples.standalone.PricingService" method="quote">
+            <input target="units" value="1" dataType="java.lang.Integer"/>
+            <input target="unitPriceCents" source="goodsCents" dataType="java.lang.Integer"/>
+            <input target="discountPercent" value="10" dataType="java.lang.Integer"/>
+            <output target="goodsCents" dataType="java.lang.Integer"/>
+        </action>
+        <transition to="merge"/>
+    </autoTask>
+    <exclusive id="merge" g="540,92,48,48"><transition to="total"/></exclusive>
+    <scriptTask id="total" name="Add shipping" g="630,92,120,48">
+        <action type="script" language="java">
+            <input target="goods" source="goodsCents" dataType="java.lang.Integer"/>
+            <input target="shipping" source="shippingCents" dataType="java.lang.Integer"/>
+            <output target="totalCents" dataType="java.lang.Integer"/>
+            <code>return Math.addExact(goods, shipping);</code>
+        </action>
+        <transition to="end"/>
+    </scriptTask>
+    <end id="end" g="800,100,32,32"/>
+</bpm>

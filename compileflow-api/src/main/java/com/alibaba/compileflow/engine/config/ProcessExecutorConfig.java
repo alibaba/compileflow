@@ -25,12 +25,15 @@ import java.util.Objects;
 public final class ProcessExecutorConfig {
     private static final int DEFAULT_RUNTIME_LOAD_MAX_PENDING = 4;
     private static final int DEFAULT_ACTION_TIMEOUT_MAX_PENDING = 0;
+    private static final int DEFAULT_PARALLEL_COORDINATOR_MAX_PENDING = 0;
     private static final Duration DEFAULT_ACTION_TIMEOUT_CANCELLATION_GRACE_PERIOD = Duration.ofSeconds(2);
     private static final Duration DEFAULT_PARALLEL_CANCELLATION_GRACE_PERIOD = Duration.ofSeconds(2);
     private final int runtimeLoadMaxConcurrency;
     private final int runtimeLoadMaxPending;
     private final int actionTimeoutMaxConcurrency;
     private final int actionTimeoutMaxPending;
+    private final int parallelCoordinatorMaxConcurrency;
+    private final int parallelCoordinatorMaxPending;
     private final Duration actionTimeoutCancellationGracePeriod;
     private final Duration parallelCancellationGracePeriod;
 
@@ -39,6 +42,8 @@ public final class ProcessExecutorConfig {
         this.runtimeLoadMaxPending = builder.runtimeLoadMaxPending;
         this.actionTimeoutMaxConcurrency = builder.actionTimeoutMaxConcurrency;
         this.actionTimeoutMaxPending = builder.actionTimeoutMaxPending;
+        this.parallelCoordinatorMaxConcurrency = builder.parallelCoordinatorMaxConcurrency;
+        this.parallelCoordinatorMaxPending = builder.parallelCoordinatorMaxPending;
         this.actionTimeoutCancellationGracePeriod = builder.actionTimeoutCancellationGracePeriod;
         this.parallelCancellationGracePeriod = builder.parallelCancellationGracePeriod;
     }
@@ -59,6 +64,15 @@ public final class ProcessExecutorConfig {
      */
     public static int defaultActionTimeoutMaxConcurrency() {
         return Math.max(4, Runtime.getRuntime().availableProcessors());
+    }
+
+    /**
+     * Returns the bounded default number of independently coordinated parallel groups.
+     *
+     * @return between four and sixty-four concurrent outer parallel groups
+     */
+    public static int defaultParallelCoordinatorMaxConcurrency() {
+        return Math.max(4, Math.min(64, Runtime.getRuntime().availableProcessors()));
     }
 
     /**
@@ -121,6 +135,25 @@ public final class ProcessExecutorConfig {
     }
 
     /**
+     * Returns the maximum concurrent outer parallel groups owned by this engine.
+     * Nested groups reuse their admitted coordination domain; this is not a branch limit.
+     *
+     * @return positive parallel coordinator capacity
+     */
+    public int getParallelCoordinatorMaxConcurrency() {
+        return parallelCoordinatorMaxConcurrency;
+    }
+
+    /**
+     * Returns the bounded number of outer parallel groups waiting for admission.
+     *
+     * @return pending group capacity, or zero for immediate overload rejection
+     */
+    public int getParallelCoordinatorMaxPending() {
+        return parallelCoordinatorMaxPending;
+    }
+
+    /**
      * Returns how long a timed-out or cancelled action waits for the worker to
      * stop before the execution fails closed.
      *
@@ -140,27 +173,28 @@ public final class ProcessExecutorConfig {
         return parallelCancellationGracePeriod;
     }
 
-    private ValidationResult validate() {
-        ValidationResult runtimeConcurrency =
-                ProcessConfigValidator.validatePositive(runtimeLoadMaxConcurrency, "executor.runtimeLoadMaxConcurrency");
-        ValidationResult result = ProcessConfigValidator.combine(runtimeConcurrency,
-                ProcessConfigValidator.validateNonNegative(runtimeLoadMaxPending, "executor.runtimeLoadMaxPending"),
-                ProcessConfigValidator.validatePositive(actionTimeoutMaxConcurrency,
-                        "executor.actionTimeoutMaxConcurrency"),
-                ProcessConfigValidator.validateNonNegative(actionTimeoutMaxPending, "executor.actionTimeoutMaxPending"));
-        result = result.merge(ProcessConfigValidator.validateNonNegativeDurationMillis(actionTimeoutCancellationGracePeriod,
-                "executor.actionTimeoutCancellationGracePeriod"));
-        result = result.merge(ProcessConfigValidator.validateNonNegativeDurationMillis(parallelCancellationGracePeriod,
-                "executor.parallelCancellationGracePeriod"));
-        return result;
+    private void validate() {
+        ProcessConfigValidator validation = new ProcessConfigValidator();
+        validation.validatePositive(runtimeLoadMaxConcurrency, "executor.runtimeLoadMaxConcurrency");
+        validation.validateNonNegative(runtimeLoadMaxPending, "executor.runtimeLoadMaxPending");
+        validation.validatePositive(actionTimeoutMaxConcurrency, "executor.actionTimeoutMaxConcurrency");
+        validation.validateNonNegative(actionTimeoutMaxPending, "executor.actionTimeoutMaxPending");
+        validation.validatePositive(parallelCoordinatorMaxConcurrency, "executor.parallelCoordinatorMaxConcurrency");
+        validation.validateNonNegative(parallelCoordinatorMaxPending, "executor.parallelCoordinatorMaxPending");
+        validation.validateNonNegativeDurationMillis(actionTimeoutCancellationGracePeriod,
+                "executor.actionTimeoutCancellationGracePeriod");
+        validation.validateNonNegativeDurationMillis(parallelCancellationGracePeriod,
+                "executor.parallelCancellationGracePeriod");
+        validation.throwIfInvalid();
     }
 
     @Override
     public String toString() {
         return "ProcessExecutorConfig{runtimeLoad=" + runtimeLoadMaxConcurrency + "/pending=" + runtimeLoadMaxPending
                 + ", actionTimeout=" + actionTimeoutMaxConcurrency + "/pending=" + actionTimeoutMaxPending
-                + "/cancellation=" + actionTimeoutCancellationGracePeriod + ", parallelCancellation="
-                + parallelCancellationGracePeriod + '}';
+                + "/cancellation=" + actionTimeoutCancellationGracePeriod + ", parallelCoordinator="
+                + parallelCoordinatorMaxConcurrency + "/pending=" + parallelCoordinatorMaxPending
+                + ", parallelCancellation=" + parallelCancellationGracePeriod + '}';
     }
 
     /**
@@ -171,6 +205,8 @@ public final class ProcessExecutorConfig {
         private int runtimeLoadMaxPending = DEFAULT_RUNTIME_LOAD_MAX_PENDING;
         private int actionTimeoutMaxConcurrency = defaultActionTimeoutMaxConcurrency();
         private int actionTimeoutMaxPending = DEFAULT_ACTION_TIMEOUT_MAX_PENDING;
+        private int parallelCoordinatorMaxConcurrency = defaultParallelCoordinatorMaxConcurrency();
+        private int parallelCoordinatorMaxPending = DEFAULT_PARALLEL_COORDINATOR_MAX_PENDING;
         private Duration actionTimeoutCancellationGracePeriod = DEFAULT_ACTION_TIMEOUT_CANCELLATION_GRACE_PERIOD;
         private Duration parallelCancellationGracePeriod = DEFAULT_PARALLEL_CANCELLATION_GRACE_PERIOD;
 
@@ -224,6 +260,28 @@ public final class ProcessExecutorConfig {
         }
 
         /**
+         * Sets concurrent outer parallel group capacity. Nested groups do not acquire another slot.
+         *
+         * @param value positive parallel coordinator capacity
+         * @return this builder
+         */
+        public Builder parallelCoordinatorMaxConcurrency(int value) {
+            this.parallelCoordinatorMaxConcurrency = value;
+            return this;
+        }
+
+        /**
+         * Sets the bounded admission queue for outer parallel groups.
+         *
+         * @param value non-negative pending capacity; zero rejects instead of waiting
+         * @return this builder
+         */
+        public Builder parallelCoordinatorMaxPending(int value) {
+            this.parallelCoordinatorMaxPending = value;
+            return this;
+        }
+
+        /**
          * Sets the cooperative cancellation drain budget for timed-out or
          * cancelled actions.
          *
@@ -256,7 +314,7 @@ public final class ProcessExecutorConfig {
          */
         public ProcessExecutorConfig build() {
             ProcessExecutorConfig config = new ProcessExecutorConfig(this);
-            config.validate().throwIfInvalid();
+            config.validate();
             return config;
         }
     }

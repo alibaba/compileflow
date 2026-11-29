@@ -19,5 +19,5 @@ package com.alibaba.compileflow.engine.core.runtime.expression;
  * @author yusu
  */
 public interface RuntimeExpressionProgram {
-    Object evaluate(int expressionIndex, Object[] arguments);
+    Object evaluate(int expressionIndex, Object[] arguments) throws Exception;
 }

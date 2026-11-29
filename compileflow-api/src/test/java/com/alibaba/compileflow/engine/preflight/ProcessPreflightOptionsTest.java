@@ -21,7 +21,11 @@ import org.junit.jupiter.api.Test;
 class ProcessPreflightOptionsTest {
     @Test
     void rejectsConfigurationWithoutAnyStage() {
-        assertThatThrownBy(() -> ProcessPreflightOptions.builder().lintEnabled(false).compileEnabled(false).build())
+        assertThatThrownBy(() -> ProcessPreflightOptions
+            .builder()
+            .lintEnabled(false)
+            .runtimeCheckEnabled(false)
+            .build())
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("At least one preflight stage must be enabled");
     }

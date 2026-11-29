@@ -13,25 +13,26 @@
  */
 package com.alibaba.compileflow.engine.preflight;
 
+import com.alibaba.compileflow.common.time.DurationConstraints;
 import java.time.Duration;
 import java.util.Objects;
 
 /**
- * Options controlling preflight validation before process deployment or warm-up.
+ * Options for non-executing process-definition checks.
  *
- * <p>Preflight can run lightweight structural linting, compilation checks, or both.
+ * <p>Preflight can validate source structure and semantics, check the selected runtime backend, or both.
  *
  * @author yusu
  */
 public final class ProcessPreflightOptions {
     /**
-     * Whether structural linting is enabled.
+     * Whether source structure and semantic validation are enabled.
      */
     private final boolean lintEnabled;
     /**
-     * Whether generated-code compilation is enabled.
+     * Whether preparation of the selected runtime backend is checked.
      */
-    private final boolean compileEnabled;
+    private final boolean runtimeCheckEnabled;
     /**
      * Maximum duration allowed for one preflight operation.
      */
@@ -39,7 +40,7 @@ public final class ProcessPreflightOptions {
 
     private ProcessPreflightOptions(Builder builder) {
         this.lintEnabled = builder.lintEnabled;
-        this.compileEnabled = builder.compileEnabled;
+        this.runtimeCheckEnabled = builder.runtimeCheckEnabled;
         this.timeout = builder.timeout;
     }
 
@@ -53,7 +54,7 @@ public final class ProcessPreflightOptions {
     }
 
     /**
-     * Creates strict preflight options that lint and compile definitions.
+     * Creates strict options that validate semantics and check the selected runtime backend.
      *
      * @return strict preflight options
      */
@@ -62,16 +63,16 @@ public final class ProcessPreflightOptions {
     }
 
     /**
-     * Creates fast preflight options that lint definitions without compilation.
+     * Creates fast options that validate semantics without constructing a runtime.
      *
      * @return fast preflight options
      */
     public static ProcessPreflightOptions fast() {
-        return builder().compileEnabled(false).build();
+        return builder().runtimeCheckEnabled(false).build();
     }
 
     /**
-     * Returns whether structural lint checks are enabled.
+     * Returns whether source structure and semantic checks are enabled.
      *
      * @return {@code true} when lint checks should run
      */
@@ -80,12 +81,12 @@ public final class ProcessPreflightOptions {
     }
 
     /**
-     * Returns whether compilation checks are enabled.
+     * Returns whether runtime preparation checks are enabled.
      *
-     * @return {@code true} when preflight should compile the process definition
+     * @return {@code true} when preflight should check the selected runtime backend
      */
-    public boolean isCompileEnabled() {
-        return compileEnabled;
+    public boolean isRuntimeCheckEnabled() {
+        return runtimeCheckEnabled;
     }
 
     /**
@@ -102,25 +103,14 @@ public final class ProcessPreflightOptions {
      */
     public static final class Builder {
         private boolean lintEnabled = true;
-        private boolean compileEnabled = true;
+        private boolean runtimeCheckEnabled = true;
         private Duration timeout = Duration.ofMinutes(1);
 
         private Builder() {
         }
 
-        private static boolean isPositiveWholeMilliseconds(Duration value) {
-            if (value.isZero() || value.isNegative()) {
-                return false;
-            }
-            try {
-                return value.equals(Duration.ofMillis(value.toMillis()));
-            } catch (ArithmeticException overflow) {
-                return false;
-            }
-        }
-
         /**
-         * Enables or disables structural lint checks.
+         * Enables or disables source structure and semantic checks.
          *
          * @param enabled {@code true} to run lint checks
          * @return this builder
@@ -131,13 +121,13 @@ public final class ProcessPreflightOptions {
         }
 
         /**
-         * Enables or disables compilation checks.
+         * Enables or disables runtime preparation checks.
          *
-         * @param enabled {@code true} to compile during preflight
+         * @param enabled {@code true} to check the selected runtime backend
          * @return this builder
          */
-        public Builder compileEnabled(boolean enabled) {
-            this.compileEnabled = enabled;
+        public Builder runtimeCheckEnabled(boolean enabled) {
+            this.runtimeCheckEnabled = enabled;
             return this;
         }
 
@@ -158,10 +148,10 @@ public final class ProcessPreflightOptions {
          * @return preflight options
          */
         public ProcessPreflightOptions build() {
-            if (!lintEnabled && !compileEnabled) {
+            if (!lintEnabled && !runtimeCheckEnabled) {
                 throw new IllegalArgumentException("At least one preflight stage must be enabled");
             }
-            if (!isPositiveWholeMilliseconds(timeout)) {
+            if (!DurationConstraints.isPositiveWholeMilliseconds(timeout)) {
                 throw new IllegalArgumentException("timeout must be a positive whole-millisecond duration");
             }
             return new ProcessPreflightOptions(this);

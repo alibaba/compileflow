@@ -66,19 +66,29 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-artifacts
           path: staging
 
+      - name: Classify validated release version
+        id: classification
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 scripts/check_project_versions.py \
+            --expected "${RELEASE_TAG#v}" --release --github-output "$GITHUB_OUTPUT"
+
       - name: Publish complete GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64
         with:
+          prerelease: ${{ steps.classification.outputs.prerelease }}
+          make_latest: ${{ steps.classification.outputs.make_latest }}
           generate_release_notes: true
           files: staging/*
           body: |
@@ -90,7 +100,7 @@ jobs:
 
             `compileflow-workbench-all-in-one-*.jar` is the bundled Workbench
             distribution: one Java process serving both the SPA and API. The
-            separate `compileflow-workbench-server-*.jar` remains available for
+            separate `compileflow-workbench-server-*.jar` is available for
             split deployment.
 
             CompileFlow Durable is released as an opt-in, embeddable persisted
@@ -101,10 +111,10 @@ jobs:
             Kubernetes resources, and cloud-specific adapters are intentionally
             outside this release boundary.
 
-            The JARs, deterministic source archive, Maven
-            `compileflow-bom.json`, and Workbench
-            `compileflow-workbench-web-bom.json` are covered by the published
-            checksum manifest and GitHub artifact attestations. To verify an
+            The published checksum manifest and GitHub artifact attestations cover
+            the JARs, deterministic source archive, and all three SBOMs:
+            `compileflow-bom.json`, `compileflow-workbench-server-bom.json`, and
+            `compileflow-workbench-web-bom.json`. To verify an
             artifact against the trusted reusable build workflow, install the
             [GitHub CLI](https://cli.github.com/) and run:
 
@@ -115,7 +125,7 @@ jobs:
                 <artifact>
             ```
 
-            See `docs/en/compatibility-policy.md` for version support and
-            `docs/en/architecture/supported-surfaces.md` for product boundaries.
+            See `docs/en/architecture/supported-surfaces.md` for supported environments
+            and product boundaries.
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -51,7 +51,9 @@ public final class ProcessRollout {
         this.baselineVersion = builder.baselineVersion == null
                 ? null
                 : requireSameProcess(alias, builder.baselineVersion, "baselineVersion");
-        this.targetVersion = requireSameProcess(alias, builder.targetVersion, "targetVersion");
+        this.targetVersion = builder.targetVersion == null
+                ? null
+                : requireSameProcess(alias, builder.targetVersion, "targetVersion");
         this.baseAliasRevision = RolloutConstraints.requireNonNegativeRevision(builder.baseAliasRevision,
                 "baseAliasRevision");
         if (builder.aliasRevision <= baseAliasRevision) {
@@ -104,6 +106,11 @@ public final class ProcessRollout {
         return baselineVersion;
     }
 
+    /**
+     * Returns the target Version, or null for a retirement rollout.
+     *
+     * @return target version, or {@code null} for a retirement rollout
+     */
     public ProcessRef.Version getTargetVersion() {
         return targetVersion;
     }
@@ -169,6 +176,16 @@ public final class ProcessRollout {
     }
 
     private void validate() {
+        boolean retiring = operationKind == RolloutOperationKind.RETIRE;
+        if (retiring) {
+            if (targetVersion != null || baselineVersion == null || strategy != RolloutStrategy.ALL_AT_ONCE
+                    || phase != RolloutPhase.COMPLETED || targeting != null || baseAliasRevision == 0) {
+                throw new IllegalArgumentException(
+                        "RETIRE requires a captured baseline, no target, and a completed ALL_AT_ONCE rollout");
+            }
+        } else if (targetVersion == null) {
+            throw new IllegalArgumentException("Non-retirement rollout requires a targetVersion");
+        }
         if (strategy == RolloutStrategy.CANARY && (baselineVersion == null || baselineVersion.equals(targetVersion))) {
             throw new IllegalArgumentException("CANARY rollout requires a baseline different from targetVersion");
         }
@@ -188,8 +205,8 @@ public final class ProcessRollout {
                 }
             }
             case COMPLETED -> {
-                if (targetWeightBps != RolloutConstraints.FULL_WEIGHT_BPS) {
-                    throw new IllegalArgumentException("COMPLETED rollout must have targetWeightBps 10000");
+                if (targetWeightBps != (retiring ? 0 : RolloutConstraints.FULL_WEIGHT_BPS)) {
+                    throw new IllegalArgumentException("COMPLETED requires target weight 10000, or zero for RETIRE");
                 }
             }
             case ABORTED -> {
@@ -198,13 +215,13 @@ public final class ProcessRollout {
                 }
             }
         }
-        if (!createdAt.isAfter(Instant.EPOCH) || updatedAt.isBefore(createdAt)) {
-            throw new IllegalArgumentException("createdAt must be after the epoch and updatedAt must not precede it");
+        // Database wall-clock observations can move backward between transitions.
+        if (!createdAt.isAfter(Instant.EPOCH) || !updatedAt.isAfter(Instant.EPOCH)) {
+            throw new IllegalArgumentException("createdAt and updatedAt must be after the epoch");
         }
         if (phase.isTerminal()) {
-            if (completedAt == null || completedAt.isBefore(createdAt) || completedAt.isAfter(updatedAt)) {
-                throw new IllegalArgumentException(
-                        "terminal rollout requires completedAt between createdAt and updatedAt");
+            if (completedAt == null || !completedAt.isAfter(Instant.EPOCH)) {
+                throw new IllegalArgumentException("terminal rollout requires completedAt after the epoch");
             }
         } else if (completedAt != null) {
             throw new IllegalArgumentException("non-terminal rollout must not have completedAt");

@@ -46,7 +46,7 @@ class ProcessRefTest {
 
     @ParameterizedTest
     @ValueSource(strings = {".hidden", "-option", "_internal", "order/flow", "order#flow", "order|flow",
-            "order@flow", "\u8ba2\u5355\u6d41\u7a0b"})
+            "order@flow", "订单流程"})
     void identifiersRejectCharactersThatAreUnsafeAcrossLogsKeysAndProtocols(String identifier) {
         assertThatThrownBy(() -> ProcessIdentifiers.requireCode(identifier))
             .isInstanceOf(IllegalArgumentException.class)
@@ -74,11 +74,11 @@ class ProcessRefTest {
 
     @Test
     void exactTextIdentifiersUseUnicodeBoundariesAndCodePointLengths() {
-        assertThatThrownBy(() -> ProcessIdentifiers.requireNodeId("\u00a0node"))
+        assertThatThrownBy(() -> ProcessIdentifiers.requireNodeId(("" + (char) 0x00a0 + "node")))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("surrounding whitespace");
-        assertThat(ProcessIdentifiers.requireNodeId("\uD83D\uDE00".repeat(512))).hasSize(1_024);
-        assertThatThrownBy(() -> ProcessIdentifiers.requireNodeId("\uD83D\uDE00".repeat(513)))
+        assertThat(ProcessIdentifiers.requireNodeId("😀".repeat(512))).hasSize(1_024);
+        assertThatThrownBy(() -> ProcessIdentifiers.requireNodeId("😀".repeat(513)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("512");
         assertThatThrownBy(() -> ProcessIdentifiers.requireExactIdentity("value", "field", 0))

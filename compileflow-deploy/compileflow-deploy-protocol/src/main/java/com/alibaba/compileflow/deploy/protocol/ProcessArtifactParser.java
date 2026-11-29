@@ -16,7 +16,7 @@ package com.alibaba.compileflow.deploy.protocol;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
@@ -104,7 +104,7 @@ final class ProcessArtifactParser {
         if (!(raw instanceof String text)) {
             throw invalid(field + " must be a string");
         }
-        String value = ProcessText.strip(ProcessText.requireUnicode(text, field));
+        String value = UnicodeText.strip(UnicodeText.requireUnicode(text, field));
         if (value.isEmpty() || !value.equals(text)) {
             throw invalid(field + " must be non-blank and trimmed");
         }

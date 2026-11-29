@@ -9,26 +9,30 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+if __package__:
+    from .source_paths import inventory
+else:
+    from source_paths import inventory
+
 XSD_NAMESPACE = "http://www.w3.org/2001/XMLSchema"
 
 NODE_CONTRACT = {
-    "start": ("StartParser", "StartWriter"),
-    "end": ("EndParser", "EndWriter"),
-    "autoTask": ("AutoTaskParser", "AutoTaskWriter"),
-    "scriptTask": ("ScriptTaskParser", "ScriptTaskWriter"),
-    "exclusive": ("ExclusiveParser", "ExclusiveWriter"),
-    "parallel": ("ParallelParser", "ParallelWriter"),
-    "inclusive": ("InclusiveParser", "InclusiveWriter"),
-    "subBpm": ("SubBpmParser", "SubBpmWriter"),
-    "bpmCall": ("BpmCallParser", "BpmCallWriter"),
-    "waitTask": ("WaitTaskParser", "WaitTaskWriter"),
-    "waitEventTask": ("WaitEventTaskParser", "WaitEventTaskWriter"),
-    "timerTask": ("TimerTaskParser", "TimerTaskWriter"),
-    "while": ("WhileParser", "WhileWriter"),
-    "foreach": ("ForEachParser", "ForEachWriter"),
-    "continue": ("ContinueParser", "ContinueWriter"),
-    "break": ("BreakParser", "BreakWriter"),
-    "note": ("NoteParser", "NoteWriter"),
+    "start": "StartParser",
+    "end": "EndParser",
+    "autoTask": "AutoTaskParser",
+    "scriptTask": "ScriptTaskParser",
+    "exclusive": "ExclusiveParser",
+    "parallel": "ParallelParser",
+    "inclusive": "InclusiveParser",
+    "subBpm": "SubBpmParser",
+    "bpmCall": "BpmCallParser",
+    "waitTask": "WaitTaskParser",
+    "timerTask": "TimerTaskParser",
+    "while": "WhileParser",
+    "foreach": "ForEachParser",
+    "continue": "ContinueParser",
+    "break": "BreakParser",
+    "note": "NoteParser",
 }
 
 STRUCTURAL_PARSERS = {
@@ -44,7 +48,7 @@ STRUCTURAL_PARSERS = {
     "output": "OutputParser",
 }
 
-ACTION_TYPES = {"java", "spring-bean", "script"}
+ACTION_TYPES = {"class", "bean", "script"}
 
 NON_NODE_GLOBAL_ELEMENTS = {
     "bpm",
@@ -71,6 +75,12 @@ BPMN_EXTENSION_ELEMENTS = {
 }
 
 BPMN_EXTENSION_ATTRIBUTES = {
+    "timeout",
+    "timeoutExpression",
+    "deadlineAt",
+    "deadlineAtExpression",
+    "outcomeVariable",
+    "resolvedAtVariable",
     "collection",
     "execution",
     "index",
@@ -82,47 +92,37 @@ BPMN_EXTENSION_ATTRIBUTES = {
     "version",
 }
 
-REMOVED_BPMN_EXTENSION_VOCABULARY = {
-    "resource",
-    "collectionVar",
-    "concurrency",
-    "elementVar",
-    "elementVarClass",
-    "indexVar",
-    "outputCollection",
-    "outputElementVar",
+BPMN_EXTENSION_ENUMERATIONS = {
+    "VariableDirection": {"inner", "param", "return"},
+    "ActionExecution": {"replayable", "effect"},
+    "RetryJitter": {"none", "full"},
+    "EffectRecovery": {"manual", "retry", "reconcile"},
+    "EffectInputMetadata": {"effectId"},
+    "ActionKind": ACTION_TYPES,
 }
-
-BPMN_EXTENSION_ENUM_VALUES = {
-    "replayable",
-    "effect",
-    "none",
-    "full",
-    "manual",
-    "retry",
-    "reconcile",
-}
-
-REMOVED_BPMN_EXTENSION_ENUM_VALUES = {"forbidden", "safe"}
 
 ENGINE_PROTOCOL_FIXTURES = (
     "compileflow-durable/compileflow-durable-runtime/src/test/resources/"
     "tbbpm-durable-v1/all-constructs.bpm",
-    "compileflow-integration-tests/src/test/resources/bpmn20/compat/"
+    "compileflow-integration-tests/src/test/resources/bpmn20/features/"
     "call_activity.bpmn",
-    "compileflow-integration-tests/src/test/resources/bpmn20/compat/"
+    "compileflow-integration-tests/src/test/resources/bpmn20/features/"
     "multi_instance_loop.bpmn",
-    "compileflow-integration-tests/src/test/resources/bpmn20/compat/"
+    "compileflow-integration-tests/src/test/resources/bpmn20/features/"
     "service_task_with_invocation_policy.bpmn",
-    "compileflow-integration-tests/src/test/resources/bpmn20/stateful/"
-    "stateful_receive_task.bpmn",
+    "compileflow-integration-tests/src/test/resources/bpmn20/trigger/"
+    "receive_task.bpmn",
 )
 
 PROTOCOL_SOURCE_SUFFIXES = {".bpm", ".bpmn", ".java", ".md", ".ts", ".tsx", ".xml"}
-IGNORED_SOURCE_PARTS = {".git", "dist", "node_modules", "target"}
+# Require XML tag-name delimiters; host-language regexes are not opening elements.
+# Consume complete attributes so a quoted example or data-type is not the type attribute.
+XML_ATTRIBUTE = r"""\s+[A-Za-z_:][\w.:-]*\s*=\s*(?:\\?"[^"<>]*\\?"|\\?'[^'<>]*\\?')"""
+SCRIPT_TYPE_ATTRIBUTE = r"""\s+type\s*=\s*\\?(["'])script\\?\1"""
 AUTO_TASK_SCRIPT_PATTERN = re.compile(
-    r'<autoTask\b[^>]*(?<!/)>(?:(?!</autoTask>)[\s\S])*?'
-    r'<action\s+type\s*=\s*\\?"script\\?"',
+    r'<autoTask(?=[\s>])[^<>]*(?<!/)>(?:(?!</autoTask>)[\s\S])*?'
+    r'<action'
+    rf'(?:{XML_ATTRIBUTE})*{SCRIPT_TYPE_ATTRIBUTE}',
 )
 ALLOWED_INVALID_AUTO_TASK_SCRIPT_FIXTURES = {
     Path(
@@ -131,9 +131,10 @@ ALLOWED_INVALID_AUTO_TASK_SCRIPT_FIXTURES = {
     ): 1,
 }
 BPMN_SERVICE_TASK_SCRIPT_PATTERN = re.compile(
-    r'<(?:bpmn:)?serviceTask\b[^>]*(?<!/)>'
+    r'<(?:bpmn:)?serviceTask(?=[\s>])[^<>]*(?<!/)>'
     r'(?:(?!</(?:bpmn:)?serviceTask>)[\s\S])*?'
-    r'<cf:action\s+[^>]*type\s*=\s*\\?"script\\?"',
+    r'<cf:action'
+    rf'(?:{XML_ATTRIBUTE})*{SCRIPT_TYPE_ATTRIBUTE}',
 )
 ALLOWED_INVALID_BPMN_SERVICE_SCRIPT_FIXTURES = {
     Path(
@@ -204,13 +205,17 @@ def global_xsd_attributes(xsd_path: Path) -> set[str]:
     }
 
 
-def xsd_enumerations(xsd_path: Path) -> set[str]:
+def xsd_enumerations(xsd_path: Path) -> dict[str, set[str]]:
     root = ET.parse(xsd_path).getroot()
     enumeration_tag = f"{{{XSD_NAMESPACE}}}enumeration"
     return {
-        enumeration.attrib["value"]
-        for enumeration in root.iter(enumeration_tag)
-        if "value" in enumeration.attrib
+        owner.attrib.get("name", "<anonymous>"): {
+            enumeration.attrib["value"]
+            for enumeration in owner.iter(enumeration_tag)
+            if "value" in enumeration.attrib
+        }
+        for owner in root.iter(f"{{{XSD_NAMESPACE}}}simpleType")
+        if owner.find(f".//{enumeration_tag}") is not None
     }
 
 
@@ -290,7 +295,9 @@ def validate_tbbpm_examples(
         fail(errors, f"{specification.name} contains no complete TBBPM example")
         return
     for root in examples:
-        for action in root.iter("action"):
+        for action in root.iter():
+            if action.tag not in {"action", "reconcileAction"}:
+                continue
             action_type = action.attrib.get("type")
             if action_type not in ACTION_TYPES:
                 fail(
@@ -309,21 +316,24 @@ def validate_tbbpm_examples(
                 )
 
 
+def protocol_sources(project_root: Path) -> tuple[Path, ...]:
+    """Use the same authored-source boundary as source snapshots and archives."""
+    return tuple(
+        project_root / name for name in inventory(project_root)
+        if Path(name).suffix in PROTOCOL_SOURCE_SUFFIXES and (project_root / name).is_file()
+    )
+
+
 def validate_forbidden_task_shape(
     errors: list[str],
     project_root: Path,
+    sources: tuple[Path, ...],
     pattern: re.Pattern[str],
     allowed_fixtures: dict[Path, int],
     message: str,
 ) -> None:
     observed_allowed: dict[Path, int] = {}
-    for source_path in project_root.rglob("*"):
-        if (
-            not source_path.is_file()
-            or source_path.suffix not in PROTOCOL_SOURCE_SUFFIXES
-            or IGNORED_SOURCE_PARTS.intersection(source_path.parts)
-        ):
-            continue
+    for source_path in sources:
         relative_path = source_path.relative_to(project_root)
         source = source_path.read_text(encoding="utf-8")
         matches = list(pattern.finditer(source))
@@ -348,9 +358,11 @@ def validate_forbidden_task_shape(
 
 
 def validate_executable_task_partition(errors: list[str], project_root: Path) -> None:
+    sources = protocol_sources(project_root)
     validate_forbidden_task_shape(
         errors,
         project_root,
+        sources,
         AUTO_TASK_SCRIPT_PATTERN,
         ALLOWED_INVALID_AUTO_TASK_SCRIPT_FIXTURES,
         "uses forbidden autoTask + script; definition-owned code must use scriptTask",
@@ -358,6 +370,7 @@ def validate_executable_task_partition(errors: list[str], project_root: Path) ->
     validate_forbidden_task_shape(
         errors,
         project_root,
+        sources,
         BPMN_SERVICE_TASK_SCRIPT_PATTERN,
         ALLOWED_INVALID_BPMN_SERVICE_SCRIPT_FIXTURES,
         "uses forbidden serviceTask + script; definition-owned code must use scriptTask",
@@ -424,14 +437,9 @@ def main() -> None:
         / "com/alibaba/compileflow/engine/tbbpm/parser"
         / "TbbpmElementParserRegistry.java"
     )
-    writer_registry = (
-        java_root
-        / "com/alibaba/compileflow/engine/tbbpm/writer"
-        / "TbbpmElementWriterRegistry.java"
-    )
     action_parsing = (
         java_root
-        / "com/alibaba/compileflow/engine/tbbpm/parser/action"
+        / "com/alibaba/compileflow/engine/tbbpm/parser"
         / "ActionParsing.java"
     )
     executable_model_validation = (
@@ -439,19 +447,9 @@ def main() -> None:
         / "compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/validation"
         / "ExecutableModelValidation.java"
     )
-    tbbpm_call_writer = (
-        java_root
-        / "com/alibaba/compileflow/engine/tbbpm/writer"
-        / "BpmCallWriter.java"
-    )
-    bpmn_writer = (
-        project_root
-        / "compileflow-bpmn/src/main/java/com/alibaba/compileflow/engine/bpmn/writer"
-        / "BpmnXmlWriter.java"
-    )
     workbench_protocol_test = (
         project_root
-        / "compileflow-workbench/apps/web/src/authoring/designer/serialization/__tests__"
+        / "compileflow-workbench/web/src/authoring/designer/serialization/__tests__"
         / "engineProtocolFixtures.test.ts"
     )
     protocol_golden = (
@@ -462,11 +460,8 @@ def main() -> None:
         xsd_path,
         java_root,
         parser_registry,
-        writer_registry,
         action_parsing,
         executable_model_validation,
-        tbbpm_call_writer,
-        bpmn_writer,
         workbench_protocol_test,
         protocol_golden,
         bpmn_extension_xsd,
@@ -483,7 +478,6 @@ def main() -> None:
 
     errors: list[str] = []
     parser_registry_source = parser_registry.read_text(encoding="utf-8")
-    writer_registry_source = writer_registry.read_text(encoding="utf-8")
     action_dispatch = action_parsing.read_text(encoding="utf-8")
 
     print("TBBPM XSD node contract")
@@ -492,28 +486,21 @@ def main() -> None:
     xsd_nodes = xsd_elements - NON_NODE_GLOBAL_ELEMENTS
     expected_nodes = set(NODE_CONTRACT)
     for element in sorted(xsd_nodes - expected_nodes):
-        fail(errors, f"XSD node {element} has no parser/writer contract")
+        fail(errors, f"XSD node {element} has no parser contract")
     for element in sorted(expected_nodes - xsd_nodes):
         fail(errors, f"contract node {element} is absent from the XSD")
 
-    print("TBBPM node parser/writer registrations")
-    for element, (parser_class, writer_class) in NODE_CONTRACT.items():
+    print("TBBPM node parser registrations")
+    for element, parser_class in NODE_CONTRACT.items():
         parser_file = require_file(errors, java_root, parser_class)
-        writer_file = require_file(errors, java_root, writer_class)
         require_registration(
             errors,
             parser_registry_source,
             parser_class,
             parser_registry.name,
         )
-        require_registration(
-            errors,
-            writer_registry_source,
-            writer_class,
-            writer_registry.name,
-        )
-        if parser_file is not None and writer_file is not None:
-            print(f"  OK    {element}: {parser_class} / {writer_class}")
+        if parser_file is not None:
+            print(f"  OK    {element}: {parser_class}")
 
     print("TBBPM structural parser registrations")
     for element, parser_class in STRUCTURAL_PARSERS.items():
@@ -529,6 +516,9 @@ def main() -> None:
         print(f"  OK    {element}: {parser_class}")
 
     print("TBBPM flattened action contract")
+    schema_actions = xsd_enumerations(xsd_path).get("ActionKind", set())
+    if schema_actions != ACTION_TYPES:
+        fail(errors, f"TBBPM ActionKind expected {sorted(ACTION_TYPES)}, found {sorted(schema_actions)}")
     action_cases = {
         match.lower().replace("_", "-")
         for match in re.findall(r"case ([A-Z_]+) ->", action_dispatch)
@@ -577,19 +567,6 @@ def main() -> None:
             "called-process output must not declare dataType",
         ),
     )
-    require_source_fragments(
-        errors,
-        tbbpm_call_writer,
-        ("writeMappings(node.getInputMappings(), node.getOutputMappings(), xsw, false)",),
-    )
-    require_source_fragments(
-        errors,
-        bpmn_writer,
-        (
-            "!(element instanceof CallActivity)",
-            "if (actionBoundary)",
-        ),
-    )
     print("  OK    Action owns mapping types; exact child Process contract owns call types")
 
     print("TBBPM specification example contract")
@@ -618,24 +595,17 @@ def main() -> None:
             f"expected={sorted(BPMN_EXTENSION_ATTRIBUTES)}, "
             f"actual={sorted(bpmn_attributes)}",
         )
-    removed_attributes = REMOVED_BPMN_EXTENSION_VOCABULARY & bpmn_attributes
-    if removed_attributes:
-        fail(errors, f"BPMN extension XSD retains removed attributes: {sorted(removed_attributes)}")
     bpmn_enumerations = xsd_enumerations(bpmn_extension_xsd)
-    missing_enumerations = BPMN_EXTENSION_ENUM_VALUES - bpmn_enumerations
-    if missing_enumerations:
-        fail(
-            errors,
-            "BPMN extension XSD is missing closed values: "
-            f"{sorted(missing_enumerations)}",
-        )
-    removed_enumerations = REMOVED_BPMN_EXTENSION_ENUM_VALUES & bpmn_enumerations
-    if removed_enumerations:
-        fail(
-            errors,
-            "BPMN extension XSD retains removed closed values: "
-            f"{sorted(removed_enumerations)}",
-        )
+    for owner in sorted(BPMN_EXTENSION_ENUMERATIONS.keys() | bpmn_enumerations.keys()):
+        expected_values = BPMN_EXTENSION_ENUMERATIONS.get(owner)
+        actual_values = bpmn_enumerations.get(owner)
+        if actual_values != expected_values:
+            fail(
+                errors,
+                f"BPMN extension XSD closed values for {owner} differ from the contract: "
+                f"expected={sorted(expected_values or ())}, "
+                f"actual={sorted(actual_values or ())}",
+            )
     expected_import = (
         'namespace="http://www.compileflow.org" '
         'schemaLocation="CompileFlowBpmnExtensions.xsd"'
@@ -656,11 +626,10 @@ def main() -> None:
                     errors,
                     f"{specification.name} does not document cf:{attribute}",
                 )
-        stale_vocabulary = {
-            name for name in REMOVED_BPMN_EXTENSION_VOCABULARY if f"cf:{name}" in specification_text
-        }
-        if stale_vocabulary:
-            fail(errors, f"{specification.name} retains removed cf: vocabulary: {sorted(stale_vocabulary)}")
+        documented_names = set(re.findall(r"\bcf:([A-Za-z_][A-Za-z0-9_.-]*)", specification_text))
+        unsupported_names = documented_names - BPMN_EXTENSION_ELEMENTS - BPMN_EXTENSION_ATTRIBUTES
+        if unsupported_names:
+            fail(errors, f"{specification.name} documents unsupported cf: names: {sorted(unsupported_names)}")
     print("  OK    CompileFlow BPMN extension XSD, import, and bilingual specifications")
 
     print("Engine/Workbench protocol fixture contract")

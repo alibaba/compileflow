@@ -13,15 +13,12 @@
  */
 package com.alibaba.compileflow.engine.bpmn.model;
 
-import com.alibaba.compileflow.engine.CompileFlowException;
-import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.core.model.AbstractElement;
 import com.alibaba.compileflow.engine.core.model.AbstractFlowElement;
-import com.alibaba.compileflow.engine.core.model.ProcessVariableContainer;
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -64,15 +61,6 @@ public class Process extends AbstractElement implements BpmnElementContainer, Pr
     @Override
     public void addElement(AbstractFlowElement element) {
         flowElements.add(element);
-    }
-
-    @Override
-    public AbstractFlowElement getElement(String id) {
-        return flowElements
-            .stream()
-            .filter(e -> Objects.equals(e.getId(), id))
-            .findFirst()
-            .orElseThrow(() -> new CompileFlowException(ErrorCode.CF_VALIDATION_004, "No element found, id is " + id));
     }
 
     @Override

@@ -27,6 +27,7 @@ import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
+import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache.Installation;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -40,7 +41,7 @@ class DefaultProcessRuntimeCacheTest {
     private static final ProcessRuntime TEST_RUNTIME = NoOpProcessRuntime.INSTANCE;
 
     @Test
-    void installIsIdempotentForTheSameRuntimeIdentity() {
+    void batchInstallIsIdempotentForTheSameRuntimeIdentity() {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         ProcessRuntimeRequest source = versioned("default", "order.checkout", "7", "<process/>");
         ProcessRuntimeIdentity runtimeIdentity = runtimeIdentity(source, getClass().getClassLoader());
@@ -48,13 +49,16 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeEntry equalButNotCurrent = new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity);
         String key = bindingKey(source);
 
-        assertThat(cache.install(key, null, first)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
-        assertThat(cache.install(key, equalButNotCurrent, equalButNotCurrent))
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, first)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, equalButNotCurrent)), "test-owner"))
             .isEqualTo(ProcessRuntimeCache.InstallResult.ALREADY_INSTALLED);
         assertThat(cache.getIfPresent(key)).isSameAs(first);
-        assertThat(cache.install(key, first, equalButNotCurrent))
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, equalButNotCurrent)), "other-owner"))
             .isEqualTo(ProcessRuntimeCache.InstallResult.ALREADY_INSTALLED);
+        assertThat(cache.release(key, "test-owner")).isEqualTo(ProcessRuntimeCache.ReleaseResult.RETAINED);
         assertThat(cache.getIfPresent(key)).isSameAs(first);
+        assertThat(cache.release(key, "other-owner")).isEqualTo(ProcessRuntimeCache.ReleaseResult.INVALIDATED);
     }
 
     @Test
@@ -86,8 +90,10 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeEntry second = new ProcessRuntimeEntry(TEST_RUNTIME, secondIdentity);
         String key = bindingKey(firstSource);
 
-        assertThat(cache.install(key, null, first)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
-        assertThat(cache.install(key, first, second)).isEqualTo(ProcessRuntimeCache.InstallResult.VERSION_CONFLICT);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, first)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, second)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.VERSION_CONFLICT);
 
         assertThat(cache.getIfPresent(key)).isSameAs(first);
         assertThat(cache.getIfPresent(firstIdentity)).isSameAs(first);
@@ -95,7 +101,7 @@ class DefaultProcessRuntimeCacheTest {
     }
 
     @Test
-    void explicitInvalidationReleasesTheLocalBindingGuard() {
+    void lastOwnerReleaseRemovesTheLocalBinding() {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         ClassLoader classLoader = getClass().getClassLoader();
         ProcessRuntimeRequest firstSource = versioned("default", "order.checkout", "7", "<process id='first'/>");
@@ -106,62 +112,68 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeEntry changed = new ProcessRuntimeEntry(TEST_RUNTIME, changedIdentity);
         String key = bindingKey(firstSource);
 
-        assertThat(cache.install(key, null, first)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, first)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
-        cache.invalidate(key);
+        assertThat(cache.release(key, "test-owner")).isEqualTo(ProcessRuntimeCache.ReleaseResult.INVALIDATED);
 
         assertThat(cache.getIfPresent(key)).isNull();
         assertThat(cache.getIfPresent(firstIdentity)).isNull();
         assertThat(cache.conflictsWithImmutableBinding(key, firstIdentity)).isFalse();
         assertThat(cache.conflictsWithImmutableBinding(key, changedIdentity)).isFalse();
-        assertThat(cache.install(key, null, changed)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, changed)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
     }
 
     @Test
-    void runtimeEvictionReleasesAnInactiveBindingGuard() {
+    void exactRuntimeCanBeEvictedToInstallARetainedBinding() {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(1);
         ClassLoader classLoader = getClass().getClassLoader();
-        ProcessRuntimeRequest firstSource = versioned("default", "order.checkout", "7", "<process id='first'/>");
-        ProcessRuntimeRequest changedSource = versioned("default", "order.checkout", "7", "<process id='changed'/>");
+        ProcessRuntimeRequest firstSource = inline("order.checkout", "<process id='first'/>");
         ProcessRuntimeRequest otherSource = versioned("default", "invoice.create", "1", "<process id='other'/>");
         ProcessRuntimeIdentity firstIdentity = runtimeIdentity(firstSource, classLoader);
-        ProcessRuntimeIdentity changedIdentity = runtimeIdentity(changedSource, classLoader);
         ProcessRuntimeIdentity otherIdentity = runtimeIdentity(otherSource, classLoader);
         ProcessRuntimeEntry first = new ProcessRuntimeEntry(TEST_RUNTIME, firstIdentity);
         ProcessRuntimeEntry other = new ProcessRuntimeEntry(TEST_RUNTIME, otherIdentity);
 
-        assertThat(cache.install(bindingKey(firstSource), null, first)).isEqualTo(
-                ProcessRuntimeCache.InstallResult.INSTALLED);
-        assertThat(cache.install(bindingKey(otherSource), null, other)).isEqualTo(
-                ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.cacheExact(first)).isSameAs(first);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(bindingKey(otherSource), other)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
         assertThat(cache.getIfPresent(firstIdentity)).isNull();
-        assertThat(cache.conflictsWithImmutableBinding(bindingKey(firstSource), changedIdentity)).isFalse();
-        assertThat(cache.bindingGuardSize()).isEqualTo(1);
+        assertThat(cache.getIfPresent(bindingKey(firstSource))).isNull();
+        assertThat(cache.bindingCount()).isEqualTo(1);
     }
 
     @Test
-    void bindingGuardUsesPortableProcessSemanticsRatherThanLocalMaterializationIdentity() {
+    void rejectsRebindingOneVersionToAnotherRuntimeIdentity() {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         ProcessRuntimeRequest source = versioned("default", "order.checkout", "7", "<process/>");
-        ProcessRuntimeIdentity firstIdentity =
-                runtimeIdentity(resolved(source), ProcessRuntimeIdentity.newPipelineIdentity(),
-                        getClass().getClassLoader());
-        ProcessRuntimeIdentity rematerializedIdentity = runtimeIdentity(resolved(source),
-                ProcessRuntimeIdentity.newPipelineIdentity(), new ClassLoader(getClass().getClassLoader()) {
-                });
+        ProcessRuntimeIdentity.PipelineIdentity pipeline = ProcessRuntimeIdentity.newPipelineIdentity();
+        ClassLoader classLoader = getClass().getClassLoader();
+        ProcessRuntimeIdentity firstIdentity = runtimeIdentity(resolved(source), pipeline, classLoader);
         ProcessRuntimeEntry first = new ProcessRuntimeEntry(TEST_RUNTIME, firstIdentity);
-        ProcessRuntimeEntry rematerialized = new ProcessRuntimeEntry(TEST_RUNTIME, rematerializedIdentity);
         String key = bindingKey(source);
 
-        assertThat(cache.install(key, null, first)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
-        assertThat(cache.conflictsWithImmutableBinding(key, rematerializedIdentity)).isFalse();
-        assertThat(cache.install(key, first, rematerialized)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
-        assertThat(cache.getIfPresent(key)).isSameAs(rematerialized);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, first)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+
+        List<ProcessRuntimeIdentity> otherIdentities = List.of(runtimeIdentity(resolved(source),
+                        ProcessRuntimeIdentity.newPipelineIdentity(), classLoader),
+                runtimeIdentity(resolved(source), pipeline, new ClassLoader(classLoader) {
+                }));
+        for (ProcessRuntimeIdentity otherIdentity : otherIdentities) {
+            ProcessRuntimeEntry other = new ProcessRuntimeEntry(TEST_RUNTIME, otherIdentity);
+            assertThat(cache.conflictsWithImmutableBinding(key, otherIdentity)).isTrue();
+            assertThat(cache.installAndRetainBatch(List.of(new Installation(key, other)), "test-owner"))
+                .isEqualTo(ProcessRuntimeCache.InstallResult.VERSION_CONFLICT);
+            assertThat(cache.getIfPresent(key)).isSameAs(first);
+            assertThat(cache.getIfPresent(otherIdentity)).isNull();
+        }
     }
 
     @Test
-    void bindingGuardRemainsBoundedDuringVersionChurn() {
+    void bindingsRemainBoundedDuringVersionChurn() {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         ProcessRuntimeRequest source = versioned("default", "order.checkout", "7", "<process/>");
         ProcessRuntimeIdentity identity = runtimeIdentity(source, getClass().getClassLoader());
@@ -169,11 +181,12 @@ class DefaultProcessRuntimeCacheTest {
 
         for (int version = 0; version < 100_000; version++) {
             String bindingKey = "default#order.checkout#" + version;
-            assertThat(cache.install(bindingKey, null, runtime)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
-            cache.invalidate(bindingKey);
+            assertThat(cache.installAndRetainBatch(List.of(new Installation(bindingKey, runtime)), "test-owner"))
+                .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+            assertThat(cache.release(bindingKey, "test-owner")).isEqualTo(ProcessRuntimeCache.ReleaseResult.INVALIDATED);
         }
 
-        assertThat(cache.bindingGuardSize()).isZero();
+        assertThat(cache.bindingCount()).isZero();
         assertThat(cache.size()).isZero();
     }
 
@@ -189,9 +202,10 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeEntry other = new ProcessRuntimeEntry(TEST_RUNTIME, otherIdentity);
         String retainedKey = bindingKey(retainedSource);
 
-        assertThat(cache.install(retainedKey, null, retained)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
-        assertThat(cache.retain(retainedKey, "test-owner")).isTrue();
-        assertThatThrownBy(() -> cache.install(bindingKey(otherSource), null, other))
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(retainedKey, retained)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThatThrownBy(() -> cache.installAndRetainBatch(List.of(new Installation(bindingKey(otherSource), other)),
+                "test-owner"))
             .isInstanceOfSatisfying(CompileFlowException.class, failure -> {
                 assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.CF_RUNTIME_001);
                 assertThat(failure.getContext()).containsEntry("cause", "CAPACITY").containsEntry("maxResidentRuntimes",
@@ -204,8 +218,8 @@ class DefaultProcessRuntimeCacheTest {
         assertThat(cache.size()).isEqualTo(1);
 
         assertThat(cache.release(retainedKey, "test-owner")).isEqualTo(ProcessRuntimeCache.ReleaseResult.INVALIDATED);
-        assertThat(cache.install(bindingKey(otherSource), null, other)).isEqualTo(
-                ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(bindingKey(otherSource), other)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
         assertThat(cache.getIfPresent(retainedKey)).isNull();
         assertThat(cache.getIfPresent(retainedIdentity)).isNull();
@@ -227,14 +241,15 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeIdentity identity = runtimeIdentity(source, getClass().getClassLoader());
         ProcessRuntimeEntry runtime = new ProcessRuntimeEntry(TEST_RUNTIME, identity);
         String key = bindingKey(source);
-        assertThat(cache.install(key, null, runtime)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, runtime)), "admin"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
-        assertThat(cache.retain(key, "admin")).isTrue();
         assertThat(cache.retain(key, "published-alias")).isTrue();
 
         assertThat(cache.release(key, "published-alias")).isEqualTo(ProcessRuntimeCache.ReleaseResult.RETAINED);
         assertThat(cache.getIfPresent(key)).isSameAs(runtime);
-        assertThat(cache.invalidateIfUnretained(key)).isFalse();
+        assertThat(cache.release(key, "published-alias")).isEqualTo(ProcessRuntimeCache.ReleaseResult.NOT_RETAINED);
+        assertThat(cache.getIfPresent(key)).isSameAs(runtime);
 
         assertThat(cache.release(key, "admin")).isEqualTo(ProcessRuntimeCache.ReleaseResult.INVALIDATED);
         assertThat(cache.getIfPresent(key)).isNull();
@@ -248,7 +263,8 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeIdentity identity = runtimeIdentity(source, getClass().getClassLoader());
         ProcessRuntimeEntry runtime = new ProcessRuntimeEntry(TEST_RUNTIME, identity);
         String key = bindingKey(source);
-        assertThat(cache.install(key, null, runtime)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, runtime)), "published-alias"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
         assertThat(cache.retain(key, "published-alias")).isTrue();
         assertThat(cache.retain(key, "published-alias")).isTrue();
@@ -258,7 +274,7 @@ class DefaultProcessRuntimeCacheTest {
     }
 
     @Test
-    void sharedRuntimeSurvivesInvalidationOfOneBinding() {
+    void sharedRuntimeSurvivesOwnerReleaseOfOneBinding() {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         ProcessRuntimeRequest firstSource = versioned("first", "order.checkout", "7", "<process/>");
         ProcessRuntimeRequest secondSource = versioned("second", "order.checkout", "7", "<process/>");
@@ -267,15 +283,17 @@ class DefaultProcessRuntimeCacheTest {
         String firstKey = bindingKey(firstSource);
         String secondKey = bindingKey(secondSource);
 
-        assertThat(cache.install(firstKey, null, runtime)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
-        assertThat(cache.install(secondKey, null, runtime)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(firstKey, runtime)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(secondKey, runtime)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
-        cache.invalidate(firstKey);
+        assertThat(cache.release(firstKey, "test-owner")).isEqualTo(ProcessRuntimeCache.ReleaseResult.INVALIDATED);
         assertThat(cache.getIfPresent(firstKey)).isNull();
         assertThat(cache.getIfPresent(secondKey)).isSameAs(runtime);
         assertThat(cache.getIfPresent(runtimeIdentity)).isSameAs(runtime);
 
-        cache.invalidate(secondKey);
+        assertThat(cache.release(secondKey, "test-owner")).isEqualTo(ProcessRuntimeCache.ReleaseResult.INVALIDATED);
         assertThat(cache.getIfPresent(runtimeIdentity)).isNull();
         assertThat(cache.size()).isZero();
     }
@@ -293,13 +311,12 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeEntry conflictingRuntime =
                 new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(conflictingSource, classLoader));
 
-        assertThat(cache.install(bindingKey(installedSource), null, installedRuntime))
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(bindingKey(installedSource), installedRuntime)),
+                "installed-owner"))
             .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
-        assertThat(cache.installAndRetainBatch(List.of(new ProcessRuntimeCache.Installation(bindingKey(newSource), null,
-                                newRuntime),
-                        new ProcessRuntimeCache.Installation(bindingKey(conflictingSource), installedRuntime,
-                                conflictingRuntime)), "batch-owner"))
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(bindingKey(newSource), newRuntime),
+                        new Installation(bindingKey(conflictingSource), conflictingRuntime)), "batch-owner"))
             .isEqualTo(ProcessRuntimeCache.InstallResult.VERSION_CONFLICT);
 
         assertThat(cache.getIfPresent(bindingKey(newSource))).isNull();
@@ -318,9 +335,8 @@ class DefaultProcessRuntimeCacheTest {
         ProcessRuntimeEntry first = new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(firstSource, classLoader));
         ProcessRuntimeEntry second = new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(secondSource, classLoader));
 
-        List<ProcessRuntimeCache.Installation> batch = List.of(new ProcessRuntimeCache.Installation(bindingKey(
-                                firstSource), null, first),
-                new ProcessRuntimeCache.Installation(bindingKey(secondSource), null, second));
+        List<Installation> batch = List.of(new Installation(bindingKey(firstSource), first),
+                new Installation(bindingKey(secondSource), second));
 
         assertThatThrownBy(() -> cache.installAndRetainBatch(batch, "batch-owner"))
             .isInstanceOfSatisfying(CompileFlowException.class, failure -> assertThat(failure.getContext())
@@ -336,13 +352,14 @@ class DefaultProcessRuntimeCacheTest {
     }
 
     @Test
-    void lockFreeReadsRemainSafeDuringBindingInvalidationAndReinstallation() throws Exception {
+    void lockFreeReadsRemainSafeDuringOwnerReleaseAndReinstallation() throws Exception {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         ProcessRuntimeRequest source = versioned("default", "order.checkout", "7", "<process/>");
         ProcessRuntimeIdentity identity = runtimeIdentity(source, getClass().getClassLoader());
         ProcessRuntimeEntry runtime = new ProcessRuntimeEntry(TEST_RUNTIME, identity);
         String key = bindingKey(source);
-        assertThat(cache.install(key, null, runtime)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+        assertThat(cache.installAndRetainBatch(List.of(new Installation(key, runtime)), "test-owner"))
+            .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
 
         ExecutorService executor = Executors.newFixedThreadPool(9);
         CountDownLatch start = new CountDownLatch(1);
@@ -363,8 +380,10 @@ class DefaultProcessRuntimeCacheTest {
             tasks.add(executor.submit(() -> {
                 start.await();
                 for (int iteration = 0; iteration < 1_000; iteration++) {
-                    cache.invalidate(key);
-                    assertThat(cache.install(key, null, runtime)).isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
+                    assertThat(cache.release(key, "test-owner")).isEqualTo(
+                            ProcessRuntimeCache.ReleaseResult.INVALIDATED);
+                    assertThat(cache.installAndRetainBatch(List.of(new Installation(key, runtime)), "test-owner"))
+                        .isEqualTo(ProcessRuntimeCache.InstallResult.INSTALLED);
                 }
                 return null;
             }));

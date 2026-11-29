@@ -62,6 +62,28 @@ class ConcurrentFrontierOperationsTest {
     }
 
     @Test
+    void structuralDamageInALaterSiblingCannotBecomeAnEarlierWriteConflict() {
+        FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of("value", 0), List.of());
+        List<FrontierSnapshot> branches = ConcurrentFrontierOperations
+            .fork(root, "fork", "join", List.of(branch(0, "a"), branch(1, "b"), branch(2, "c")))
+            .stream()
+            .sorted(java.util.Comparator.comparing(FrontierSnapshot::frontierId))
+            .toList();
+        FrontierSnapshot first = ConcurrentFrontierOperations.parkAtJoin(branches.get(0), "join", Map.of("value", 1),
+                List.of(), Set.of("value"));
+        FrontierSnapshot second = ConcurrentFrontierOperations.parkAtJoin(branches.get(1), "join", Map.of("value", 2),
+                List.of(), Set.of("value"));
+        FrontierSnapshot original = branches.get(2);
+        FrontierSnapshot damaged = new FrontierSnapshot(original.frontierId(), ResumePoint.atJoin("join"),
+                Map.of("other", 0), original.scopeFrames(), original.branchFrames());
+
+        assertThatThrownBy(() -> ConcurrentFrontierOperations.completeJoin(List.of(first, second, damaged), first,
+                "after", List.of()))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("baseline schema");
+    }
+
+    @Test
     void branchCannotParkAtAJoinOutsideItsDeclaredConvergence() {
         FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of("value", 0), List.of());
         FrontierSnapshot branch =
@@ -113,6 +135,171 @@ class ConcurrentFrontierOperationsTest {
         assertThat(branches)
             .extracting(value -> value.resumePoint().elementId())
             .containsExactly("shared", "shared");
+    }
+
+    @Test
+    void frontierCreationCannotExceedTheRecoveryAncestryLimit() {
+        FrontierSnapshot frontier = FrontierSnapshot.root(ResumePoint.beforeElement("fork0"), Map.of(), List.of());
+        for (int index = 0; index < 64; index++) {
+            frontier = ConcurrentFrontierOperations
+                .fork(frontier, "fork" + index, "join" + index, List.of(branch(0, "body" + index)))
+                .get(0);
+        }
+        assertThat(frontier.branchFrames()).hasSize(64);
+        FrontierSnapshot boundary = frontier;
+        assertThatThrownBy(() -> ConcurrentFrontierOperations.fork(boundary, "overflow", "overflowJoin",
+                List.of(branch(0, "overflowBody"))))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("branch ancestry");
+    }
+
+    @Test
+    void branchWritesRetainTheCompleteProcessStateNameRange() {
+        for (String variable : List.of("v".repeat(128), "v".repeat(129), "v".repeat(256), "𐐀".repeat(256))) {
+            FrontierSnapshot root =
+                    FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of(variable, 0), List.of());
+            List<FrontierSnapshot> branches =
+                    ConcurrentFrontierOperations.fork(root, "fork", "join",
+                            List.of(branch(0, "left"), branch(1, "right")));
+            FrontierSnapshot left = ConcurrentFrontierOperations.parkAtJoin(branches.get(0), "join", Map.of(variable, 1),
+                    List.of(), Set.of(variable));
+            FrontierSnapshot right =
+                    ConcurrentFrontierOperations.parkAtJoin(branches.get(1), "join", Map.of(variable, 0), List.of(),
+                            Set.of());
+
+            assertThat(ConcurrentFrontierOperations.join(List.of(left, right), "join", "after").variables())
+                .containsEntry(variable, 1);
+        }
+    }
+
+    @Test
+    void variableNameBoundDoesNotExpandElementIdentities() {
+        String oversizedVariable = "v".repeat(257);
+        FrontierSnapshot root =
+                FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of(oversizedVariable, 0), List.of());
+        FrontierSnapshot branch =
+                ConcurrentFrontierOperations.fork(root, "fork", "join", List.of(branch(0, "body"))).get(0);
+
+        assertThatThrownBy(() -> ConcurrentFrontierOperations.progress(branch, ResumePoint.beforeElement("body"),
+                branch.variables(), List.of(), Set.of(oversizedVariable)))
+            .isInstanceOf(InvalidDurableStateException.class);
+        assertThatThrownBy(() -> ConcurrentFrontierOperations.fork(root, "f".repeat(129), "join",
+                List.of(branch(0, "body"))))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void maximumForkSharesItsImmutableMetadataAcrossBranchesAndProgress() {
+        List<BranchActivation> selected = new ArrayList<>();
+        for (int index = 255; index >= 0; index--) {
+            selected.add(branch(index * 3, "branch" + index));
+        }
+        FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of("value", 0), List.of());
+
+        List<FrontierSnapshot> branches = ConcurrentFrontierOperations.fork(root, "fork", "join", selected);
+        ConcurrentFork owner = ((ConcurrentBranchFrame) branches.get(0).branchFrames().get(0)).fork();
+
+        assertThat(branches).hasSize(ContinuationSnapshot.MAX_FRONTIERS);
+        for (int index = 0; index < branches.size(); index++) {
+            ConcurrentBranchFrame frame = (ConcurrentBranchFrame) branches.get(index).branchFrames().get(0);
+            assertThat(frame.fork()).isSameAs(owner);
+            assertThat(frame.activation().ordinal()).isEqualTo(index * 3);
+        }
+        FrontierSnapshot progressed = ConcurrentFrontierOperations.progress(branches.get(0),
+                ResumePoint.beforeElement("body"), Map.of("value", 1), List.of(), Set.of("value"));
+        ConcurrentBranchFrame frame = (ConcurrentBranchFrame) progressed.branchFrames().get(0);
+        assertThat(frame.fork()).isSameAs(owner);
+        assertThat(frame.writtenVariables()).containsExactly("value");
+        assertThat(owner.baselineVariables()).containsEntry("value", 0);
+        assertThatThrownBy(() -> owner.baselineVariables().put("value", 2)).isInstanceOf(
+                UnsupportedOperationException.class);
+        assertThatThrownBy(() -> owner.selectedActivations().add(branch(999, "extra")))
+            .isInstanceOf(UnsupportedOperationException.class);
+        assertThat(new ContinuationSnapshot(branches).frontiers()).hasSize(ContinuationSnapshot.MAX_FRONTIERS);
+    }
+
+    @Test
+    void aSnapshotCannotMixIndependentOwnersForOneSplitCoordinate() {
+        FrontierSnapshot root =
+                FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of("value", new BusinessValue()), List.of());
+        List<BranchActivation> selected = List.of(branch(0, "left"), branch(1, "right"));
+        FrontierSnapshot left = ConcurrentFrontierOperations.fork(root, "fork", "join", selected).get(0);
+        FrontierSnapshot right = ConcurrentFrontierOperations.fork(root, "fork", "join", selected).get(1);
+        FrontierSnapshot parkedLeft =
+                ConcurrentFrontierOperations.parkAtJoin(left, "join", left.variables(), List.of(), Set.of());
+        FrontierSnapshot parkedRight =
+                ConcurrentFrontierOperations.parkAtJoin(right, "join", right.variables(), List.of(), Set.of());
+
+        assertThatThrownBy(() -> new ContinuationSnapshot(List.of(left, right)))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("one shared fork owner");
+        assertThatThrownBy(() -> ConcurrentFrontierOperations.completeJoin(List.of(parkedLeft, parkedRight), parkedLeft,
+                "after", List.of()))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("one shared fork owner");
+    }
+
+    @Test
+    void nestedJoinComparesOnlyKernelAncestryAndNeverBusinessEquality() {
+        BusinessValue value = new BusinessValue();
+        FrontierSnapshot root =
+                FrontierSnapshot.root(ResumePoint.beforeElement("outer"), Map.of("value", value), List.of());
+        List<FrontierSnapshot> outer = ConcurrentFrontierOperations.fork(root, "outer", "outerJoin",
+                List.of(branch(0, "left"), branch(1, "right")));
+        List<FrontierSnapshot> inner = ConcurrentFrontierOperations.fork(outer.get(0), "inner", "innerJoin",
+                List.of(branch(0, "innerLeft"), branch(1, "innerRight")));
+        List<FrontierSnapshot> parked = new ArrayList<>();
+        for (FrontierSnapshot child : inner) {
+            List<BranchFrame> ancestry = new ArrayList<>(child.branchFrames());
+            ConcurrentBranchFrame ancestor = (ConcurrentBranchFrame) ancestry.get(0);
+            ancestry.set(0,
+                    new ConcurrentBranchFrame(ancestor.fork(), ancestor.activation(), ancestor.writtenVariables()));
+            parked.add(
+                    new FrontierSnapshot(child.frontierId(), ResumePoint.atJoin("innerJoin"), child.variables(),
+                            child.scopeFrames(), ancestry));
+        }
+        ContinuationSnapshot snapshot = new ContinuationSnapshot(List.of(outer.get(1), parked.get(0), parked.get(1)));
+
+        MachineTurnResult completed =
+                ConcurrentFrontierOperations.completeJoin(snapshot.frontiers(), parked.get(0), "afterInner", List.of());
+
+        assertThat(completed.outcome()).isInstanceOf(FrontierStepResult.Advanced.class);
+        List<FrontierSnapshot> remaining = completed.continuation().frontiers();
+        assertThat(remaining)
+            .extracting(FrontierSnapshot::frontierId)
+            .containsExactly(outer.get(1).frontierId(), outer.get(0).frontierId());
+        assertThat(remaining.get(1).variables().get("value")).isSameAs(value);
+        FrontierSnapshot left = ConcurrentFrontierOperations.parkAtJoin(remaining.get(1), "outerJoin",
+                remaining.get(1).variables(), List.of(), Set.of());
+        FrontierSnapshot right = ConcurrentFrontierOperations.parkAtJoin(remaining.get(0), "outerJoin",
+                remaining.get(0).variables(), List.of(), Set.of());
+        FrontierSnapshot joined = ConcurrentFrontierOperations.join(List.of(left, right), "outerJoin", "after");
+        assertThat(joined.variables().get("value")).isSameAs(value);
+    }
+
+    @Test
+    void forkRejectsDuplicateActivationsBeforeSetConversionCanHideThem() {
+        FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of(), List.of());
+        assertThatThrownBy(() -> ConcurrentFrontierOperations.fork(root, "fork", "join",
+                List.of(branch(0, "left"), branch(0, "left"))))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("distinct activation ordinals");
+        assertThatThrownBy(() -> ConcurrentFrontierOperations.fork(root, "fork", "join",
+                List.of(branch(0, "left"), branch(0, "right"))))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("distinct activation ordinals");
+    }
+
+    private static final class BusinessValue {
+        @Override
+        public boolean equals(Object other) {
+            throw new AssertionError("Kernel control must not compare business values");
+        }
+
+        @Override
+        public int hashCode() {
+            throw new AssertionError("Kernel control must not hash business values");
+        }
     }
 
     private static BranchActivation branch(int ordinal, String target) {

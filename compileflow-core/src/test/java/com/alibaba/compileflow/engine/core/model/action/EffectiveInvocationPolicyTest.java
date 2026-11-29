@@ -48,6 +48,25 @@ class EffectiveInvocationPolicyTest {
     }
 
     @Test
+    void retryCapabilityMatchesAttemptLimitAndBuiltInNeverPolicy() {
+        assertThat(EffectiveInvocationPolicy.defaults().isRetryEnabled()).isFalse();
+        for (String selector : java.util.List.of("always", "transient", "custom-retry")) {
+            assertThat(EffectiveInvocationPolicy
+                .of(0L, 0, 2, 0, 1.0d, 0, RetryJitter.NONE, selector, "propagate")
+                .isRetryEnabled())
+                .isTrue();
+            assertThat(EffectiveInvocationPolicy
+                .of(0L, 0, 1, 0, 1.0d, 0, RetryJitter.NONE, selector, "propagate")
+                .isRetryEnabled())
+                .isFalse();
+        }
+        assertThat(EffectiveInvocationPolicy
+            .of(0L, 0, 3, 0, 1.0d, 0, RetryJitter.NONE, "never", "propagate")
+            .isRetryEnabled())
+            .isFalse();
+    }
+
+    @Test
     void rejectsUnsafeOrUnboundedValues() {
         assertThatThrownBy(() -> EffectiveInvocationPolicy.of(0L, -1, 1, 0, 1.0, 0, RetryJitter.NONE, "never",
                 "propagate"))

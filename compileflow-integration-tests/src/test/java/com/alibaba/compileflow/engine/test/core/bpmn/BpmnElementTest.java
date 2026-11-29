@@ -20,8 +20,7 @@ import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
-import com.alibaba.compileflow.engine.ProcessToolingService;
+import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import java.util.HashMap;
@@ -35,8 +34,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
@@ -46,10 +43,8 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 @Tag("integration")
 @Tag("bpmn")
 public class BpmnElementTest {
-    private static final Logger LOGGER = LoggerFactory.getLogger(BpmnElementTest.class);
     protected ProcessEngine engine;
-    private ProcessRuntimeManager runtimeManager;
-    private ProcessToolingService toolingService;
+    private ProcessTooling toolingService;
 
     private static ProcessDefinition.Classpath classpathDefinition(String code) {
         return ProcessDefinition.classpath(ProcessModelType.BPMN, code, code.replace('.', '/') + ".bpmn");
@@ -58,7 +53,6 @@ public class BpmnElementTest {
     @BeforeEach
     void setUp() {
         engine = ProcessEngineTestFactory.create();
-        runtimeManager = engine.runtime();
         toolingService = engine.tooling();
     }
 
@@ -74,7 +68,7 @@ public class BpmnElementTest {
     @DisplayName("should execute simple service task with arithmetic operation when inputs are provided")
     void shouldExecuteSimpleServiceTaskWhenInputsAreProvided() {
         // Given: Simple service task flow with input values
-        String simpleServiceFlowCode = "bpmn20.compat.simple_service";
+        String simpleServiceFlowCode = "bpmn20.features.simple_service";
         Map<String, Object> calculationContext = new HashMap<>();
         calculationContext.put("a", 5);
         calculationContext.put("b", 3);
@@ -98,7 +92,7 @@ public class BpmnElementTest {
     @DisplayName("should generate an invocation ID for DTO-friendly execution")
     void shouldGenerateInvocationIdForDtoFriendlyExecute() {
         // Given: Simple service task flow with DTO input
-        String simpleServiceFlowCode = "bpmn20.compat.simple_service";
+        String simpleServiceFlowCode = "bpmn20.features.simple_service";
         SimpleInput input = new SimpleInput();
         input.a = 1;
         input.b = 2;
@@ -127,13 +121,13 @@ public class BpmnElementTest {
         input.b = 2;
 
         ProcessResult<Integer> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.simple_service", "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"),
+                        "bpmn20.features.simple_service", "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"),
                 input, Integer.class, ProcessExecutionOptions.defaults());
 
         assertThat(result.isFailure()).isTrue();
         assertThat(result.getError().getCode()).isEqualTo(ErrorCode.CF_EXEC_009.getCode());
         assertThat(result.getError().getMessage())
-            .contains("Process completed")
+            .contains("Invocation completed")
             .contains("side effects may already have occurred")
             .doesNotContain("MismatchedInputException");
         assertThat(result.getExecution().getInvocationId()).isNotBlank();
@@ -143,7 +137,7 @@ public class BpmnElementTest {
     @DisplayName("should execute synchronous subprocess when nested processing is required")
     void shouldExecuteSynchronousSubprocessWhenNestedProcessingIsRequired() {
         // Given: Synchronous subprocess flow with input values
-        String synchronousSubprocessFlowCode = "bpmn20.compat.subprocess_sync";
+        String synchronousSubprocessFlowCode = "bpmn20.features.subprocess_sync";
         Map<String, Object> subprocessContext = new HashMap<>();
         subprocessContext.put("a", 11);
         subprocessContext.put("b", 22);
@@ -164,7 +158,7 @@ public class BpmnElementTest {
     @DisplayName("should execute CallActivity when external process invocation is required")
     void shouldExecuteCallActivityWhenExternalProcessInvocationIsRequired() {
         // Given: CallActivity flow with input value
-        String callActivityFlowCode = "bpmn20.compat.call_activity";
+        String callActivityFlowCode = "bpmn20.features.call_activity";
         Map<String, Object> callActivityContext = new HashMap<>();
         callActivityContext.put("inputValue", 5);
         // Verify code generation
@@ -199,8 +193,8 @@ public class BpmnElementTest {
         context.put("b", 8);
 
         ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.call_" + "activity_numeric_conversion",
-                        "bpmn20.compat.call_activity_numeric_conversion".replace(".", "/") + ".bpmn"), context);
+                        "bpmn20.features.call_" + "activity_numeric_conversion",
+                        "bpmn20.features.call_activity_numeric_conversion".replace(".", "/") + ".bpmn"), context);
 
         assertThat(result.isSuccess())
             .as("CallActivity output conversion should succeed: %s",
@@ -220,10 +214,8 @@ public class BpmnElementTest {
 
     @Nested
     @DisplayName("Gateway and Branching Logic")
-    // Gateway tests are prone to routing instability in parallel
     @Execution(ExecutionMode.SAME_THREAD)
-    class // environments
-    GatewayAndBranchingTests {
+    class GatewayAndBranchingTests {
         @Test
         @DisplayName("should route through serviceTask1 when flag is true")
         void shouldRouteThroughServiceTask1WhenFlagIsTrue() {
@@ -305,6 +297,7 @@ public class BpmnElementTest {
             assertThat(bothConditionsResult.getOutput())
                 .containsEntry("result1", "processed_Branch 1")
                 .containsEntry("result2", "processed_Branch 2");
+            assertThat(bothConditionsResult.getOutput().get("result3")).isNull();
             // Test case 2: Only condition1 true - should execute branch1
             Map<String, Object> condition1OnlyContext = new HashMap<>();
             condition1OnlyContext.put("condition1", true);
@@ -318,6 +311,8 @@ public class BpmnElementTest {
                     condition1OnlyContext);
             assertThat(condition1OnlyResult.isSuccess()).as("InclusiveGateway with condition1 only should succeed").isTrue();
             assertThat(condition1OnlyResult.getOutput()).containsEntry("result1", "processed_Branch 1");
+            assertThat(condition1OnlyResult.getOutput().get("result2")).isNull();
+            assertThat(condition1OnlyResult.getOutput().get("result3")).isNull();
             // Test case 3: No conditions true - should execute default branch
             Map<String, Object> defaultBranchContext = new HashMap<>();
             defaultBranchContext.put("condition1", false);
@@ -331,6 +326,8 @@ public class BpmnElementTest {
                     defaultBranchContext);
             assertThat(defaultBranchResult.isSuccess()).as("InclusiveGateway with default branch should succeed").isTrue();
             assertThat(defaultBranchResult.getOutput()).containsEntry("result3", "processed_Default Branch");
+            assertThat(defaultBranchResult.getOutput().get("result1")).isNull();
+            assertThat(defaultBranchResult.getOutput().get("result2")).isNull();
             // Verify code generation
             String generatedJavaCode = toolingService.generateJavaCode(classpathDefinition(inclusiveGatewayFlowCode));
             assertThat(generatedJavaCode).as("Generated Java code should not be null").isNotNull();
@@ -348,6 +345,8 @@ public class BpmnElementTest {
 
             assertThat(result.isSuccess()).isTrue();
             assertThat(result.getOutput()).containsEntry("result3", "processed_Default Branch");
+            assertThat(result.getOutput().get("result1")).isNull();
+            assertThat(result.getOutput().get("result2")).isNull();
         }
     }
 }

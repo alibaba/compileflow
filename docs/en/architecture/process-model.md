@@ -1,73 +1,105 @@
-# Process model architecture
+# From a definition to an executable process
 
-TBBPM and BPMN definitions share one format-neutral semantic and execution model. The format specifications define syntax; this page defines the ownership boundaries and invariants that make a definition executable.
+Two invocations processing orders A-42 and A-43 can use the same definition. They share its steps and connections, while each has its own input, variables, and current execution position. The reusable process plan and an invocation's execution state are separate.
 
-## Authority and ownership
+TBBPM and BPMN both express actions, conditions, and branches, but their XML and some execution rules differ.
+CompileFlow translates each definition according to its format's rules into a shared process plan.
+Each backend executes the behavior in that plan without interpreting the XML again.
 
-| Question                            | Authority                                                                                                |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| TBBPM syntax and semantics          | [TBBPM specification](../specifications/tbbpm.md) and `TBBPM.xsd`                                        |
-| BPMN extension syntax and semantics | [BPMN extension specification](../specifications/bpmn-extensions.md) and `CompileFlowBpmnExtensions.xsd` |
-| Supported nodes                     | [Node support](../node-support.md)                                                                       |
-| Format correspondence               | [Process format reference](../specifications/process-formats.md)                                         |
-| Parser/writer registration parity   | `scripts/check_spec_impl_parity.py`                                                                      |
-
-`compileflow-tbbpm` and `compileflow-bpmn` own their source models, parsers, validators, semantic frontends, and
-semantic-compiler providers. `compileflow-core` owns engine bootstrap, source loading, semantic plans, control-flow
-analysis, Java generation, and execution. Format implementation classes are not application contracts.
-
-## Compilation pipeline
+## From XML to execution
 
 ```mermaid
-flowchart LR
-  A[ProcessDefinition] --> B[Bounded source loader]
-  B --> C[Secure XML parser]
-  C --> D[Format model]
-  D --> E[Validation]
-  E --> F[Semantic frontend]
-  F --> G[ProcessSemanticPlan]
-  G --> H[StructuredControlFlowAnalyzer]
-  H --> I[StructuredControlFlowPlan]
-  I --> J[ProcessEngine runtime]
-  I --> K[Durable machine]
+flowchart TD
+    T["TBBPM file"] --> TF["Parse and validate TBBPM"]
+    B["BPMN file"] --> BF["Parse and validate BPMN"]
+    TF --> P["Shared plans and control-flow analysis"]
+    BF --> P
+    P --> C["Compiled execution"]
+    P --> I["Interpreted execution"]
+    P --> D["Durable execution"]
 ```
 
-Preflight, warm-up, source generation, and first execution use the same interpretation of a definition. They stop at different stages. Generated classes and bytecode are cache artifacts owned by the engine and are not application APIs.
+`compileflow-tbbpm` and `compileflow-bpmn` each read their format's model, validate it, and supply a
+`ProcessSemanticCompilerProvider` that converts nodes and expressions into a `ProcessSemanticPlan`.
+The plan describes nodes, expressions, and control flow without making each executor interpret both XML formats.
+It is a static description; the current position and variable values for an individual invocation are execution state,
+managed by the backend.
+Definition loading enforces byte limits before parsing. The shared XML parser disables DTD support and external entities.
 
-## Format boundary
+`compileflow-core` starts the engine, reads definitions within size limits, and uses
+`StructuredControlFlowAnalyzer` to analyze branches, joins, and loops. The resulting `StructuredControlFlowPlan`
+and semantic plan are immutable and shared by the execution backends.
 
-TBBPM is CompileFlow's native compact format. BPMN accepts the documented executable subset of BPMN 2.0; standard elements keep their BPMN meaning and CompileFlow-specific data uses the `cf:` namespace. General BPMN validity does not imply CompileFlow executability. Unsupported collaboration, compensation, human-workflow, or other out-of-profile elements fail validation instead of being ignored.
+The default compiled backend generates Java. The interpreted backend executes the same plans.
+Durable also saves the state needed to continue. Preflight, warm-up, source generation, and first execution follow
+the same rules but perform different amounts of preparation.
+The engine caches generated classes and bytecode; applications use public APIs rather than those classes or parser models.
 
-Both formats use the same Action policy contract: `maxAttempts` is an integer, `1..100`; `backoffMultiplier` is a finite double, `>= 1.0`; duration-valued settings use whole-millisecond ISO-8601 durations; an Action has at most one policy element; and Timeout cancellation is cooperative. JVM fatal errors (`Error`) are never retried. Durable `replayable` and `effect` semantics are a separate Action-level contract.
+## How branches join
 
-## Structured control flow
+For example, a parallel gateway can split an order process into stock and shipping-price lookups.
+If the next step needs both results, a parallel join brings those paths back together.
+CompileFlow keeps each concurrent branch's variables and other execution state in a separate frame.
+After the branches join, their shared next step runs once.
 
-CompileFlow lowers a graph into structured Java rather than interpreting an arbitrary token graph. A gateway with one incoming and multiple outgoing transitions is a split; multiple incoming and one outgoing is a join. A gateway with both multiple incoming and multiple outgoing transitions is rejected; model a join followed by a split. Branching from a non-gateway node is rejected.
+A gateway with one incoming transition and several outgoing transitions splits execution.
+One with several incoming transitions and one outgoing transition joins branches.
+A parallel or inclusive gateway cannot do both: use a join followed by a split.
+An exclusive gateway may combine a merge and a decision; each arrival selects one outgoing path without synchronizing concurrent branches.
+Other node types cannot introduce multiple branches.
 
-Parallel and inclusive splits must converge at a matching gateway type unless the process terminates. The analyzer uses dominance and post-dominance to identify branch regions and emits shared continuation once. Unreachable nodes, cross-container edges, ambiguous joins, overlapping regions, and unsupported nested concurrent regions fail preflight.
+Parallel and inclusive branches must rejoin through a gateway of the same type.
+No additional join gateway is required when every branch finishes at an End node without a shared subsequent step.
+The analyzer uses dominance and post-dominance to identify where each branch begins, which nodes it contains, and where it joins.
+Preflight rejects unreachable nodes, cross-container edges, ambiguous joins, overlapping regions,
+and unsupported nested concurrency.
 
-## Execution semantics
+An exclusive gateway selects one branch. Parallel and inclusive gateways follow their respective selection and merge
+rules, which are defined in the format specifications.
 
-The immutable semantic and structured plans are consumed by the compiled, interpreted, and Durable realizations.
-Exclusive gateways select one branch. Parallel and inclusive gateways use the documented branch coordination and merge
-rules; generated branch frames prevent concurrent branches from writing through one shared generated object.
+## Input and recovery
 
-Durable persists the exact source bytes and model type so recovery can select the correct semantic frontend, but its
-machine, continuation, Turn, Wait, Timer, and Effect semantics depend only on the normalized plans. Production Durable
-code must not depend on TBBPM or BPMN implementation packages, and Durable lowering must not branch on model type.
-Conversely, a source frontend must not depend on Durable. Each source format supplies one frontend to the shared
-semantic model, independent of the selected execution surface or Store Provider.
+A fresh execution accepts only declared `param` variables, with defaults applied to omitted parameters. `return` and `inner` variables are not fresh-execution inputs. A `trigger` starts a new invocation from supplied declared state, which can include `param`, `return`, and `inner` variables. Durable continues an existing Run from a committed checkpoint.
 
-Root execution accepts only a closed partial map of declared `param` variables. Process-owned `return` and `inner` variables are not caller input. A trigger entry starts a new downstream invocation from declared state; Durable continuation resumes the committed semantic checkpoint instead.
+Durable saves the exact source bytes and model type so recovery can choose the correct parser.
+After parsing, the machine, continuation, Turn, Wait, Timer, and Effect use the shared plans.
+Durable runtime code does not depend on TBBPM or BPMN implementation packages, and machine generation does not select
+behavior by model type. Format frontends likewise do not depend on Durable.
+Each frontend works with supported execution APIs and Store Providers.
 
-## Implementation invariants
+## Formats and Action policies
 
-Every supported process-model element has aligned schema, model, parser, validator, applicable writer and runtime
-implementation, valid and invalid topology tests, and bilingual documentation. Parser-only elements, silently ignored
-attributes, and generator branches that bypass semantic-plan ownership are outside the supported model.
+TBBPM is CompileFlow's compact native format. BPMN supports only the documented executable subset of BPMN 2.0:
+the executable subset and its additional constraints are defined by the format reference. CompileFlow-specific data uses the `cf:` namespace.
+Valid BPMN syntax alone does not make a file executable in CompileFlow.
+Unsupported collaboration, compensation, human-task, and other out-of-profile elements fail validation.
 
-## Related documents
+For ordinary `ProcessEngine` calls, both formats use the same Action policy rules:
 
-- [Execution flow](execution-flow.md)
-- [Supported surfaces](supported-surfaces.md)
-- [Extension guide](../extension-guide.md)
+- `maxAttempts`: integer, `1..100`.
+- `backoffMultiplier`: finite double, `>= 1.0`.
+- Duration settings use whole-millisecond ISO-8601 duration values.
+- An ordinary Action has at most one policy element, `invocationPolicy`. Durable Effect recovery uses a separate policy.
+- Timeout cancellation is cooperative.
+- Java `Error` instances, including `AssertionError`, are never retried.
+
+Durable distinguishes `replayable` and `effect` Actions by their recovery behavior. Effect recovery uses `effectPolicy`; Durable rejects non-default synchronous `invocationPolicy` settings.
+
+## Adding a node or format
+
+Recognizing an element in the parser is only the first step. The implementation also needs syntax rules,
+validation, and execution behavior in the shared plan. Attributes must not be silently ignored,
+and generated code must perform the operations specified by that plan.
+
+Use these documents to locate the rules:
+
+| Topic | Definition |
+| --- | --- |
+| TBBPM syntax and semantics | [TBBPM specification](../specifications/tbbpm.md) and `TBBPM.xsd` |
+| BPMN extension syntax and semantics | [BPMN extension specification](../specifications/bpmn-extensions.md) and `CompileFlowBpmnExtensions.xsd` |
+| Supported nodes | [Node support](../node-support.md) |
+| Correspondence between formats | [Process format reference](../specifications/process-formats.md) |
+| Parser and schema registration checks | `scripts/check_spec_impl_parity.py` |
+
+See [Execution flow](execution-flow.md) for runtime behavior, [Supported surfaces](supported-surfaces.md) for application
+APIs, and the [Extension guide](../extension-guide.md) for supported extension points.

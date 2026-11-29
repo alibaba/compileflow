@@ -37,5 +37,5 @@ public interface AliasSelectionExecutor {
      * @return process outcome
      */
     ProcessResult<Map<String, Object>> execute(ProcessRef.Alias alias, AliasSelection selection,
-            Map<String, Object> variables, ProcessExecutionOptions options);
+            Map<String, ?> variables, ProcessExecutionOptions options);
 }

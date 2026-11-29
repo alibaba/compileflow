@@ -1,32 +1,33 @@
 # Architecture
 
-These documents describe CompileFlow's component boundaries, execution model, and supported behavior. Product
-contracts remain authoritative in [Supported surfaces](supported-surfaces.md), the
-[format specifications](../specifications/README.md), and the generated OpenAPI schema.
+To run your first process, start with the [Quick start](../quick-start.md). These documents explain how execution works,
+how the components fit together, and how a process continues after a failure.
 
-## Documents
+## Find an explanation
 
-| Subject                              | Document                                        |
-| ------------------------------------ | ----------------------------------------------- |
-| System model                         | [Overview](overview.md)                         |
-| Module ownership                     | [Module map](module-map.md)                     |
-| Runtime preparation and execution    | [Execution flow](execution-flow.md)             |
-| Immutable versions and Alias routing | [Version routing](version-routing.md)           |
-| Public and internal contracts        | [Supported surfaces](supported-surfaces.md)     |
-| Process model and invocation policy  | [Process model](process-model.md)               |
-| Persisted execution                  | [Durable architecture](durable-architecture.md) |
-| Shared vocabulary                    | [Terminology](terminology.md)                   |
-| Public API conventions               | [API design](api-design.md)                     |
+| Question | Document |
+| --- | --- |
+| What does a process invocation need? What do Deploy, Durable, and Workbench add? | [Overview](overview.md) |
+| How does the engine find, prepare, and execute a process? | [Execution flow](execution-flow.md) |
+| How does an Alias select a version, and how do execution nodes receive route changes? | [Version routing](version-routing.md) |
+| How do TBBPM and BPMN share execution logic? How are nodes and Action retry/timeout policies checked? | [Process model](process-model.md) |
+| How does a process resume after a restart? What if the outcome of an external call is uncertain? | [Durable architecture](durable-architecture.md) |
+| What do Run, Turn, Wait, and Effect mean? | [Terminology](terminology.md) |
+| Why do the APIs distinguish definitions, versions, aliases, and execution records? | [API design](api-design.md) |
+| Which module implements a feature, and where should I start reading code? | [Module map](module-map.md) |
+| Which interfaces, formats, and runtime environments are supported? | [Supported surfaces](supported-surfaces.md) |
 
-## Suggested reading paths
+The [format specifications](../specifications/README.md) define process-file rules. [Workbench Server OpenAPI](../specifications/workbench-server-openapi.md) defines
+HTTP requests and responses.
 
-- **Understand the system:** Overview → Module map → Execution flow → Supported surfaces.
-- **Embed the engine:** [Quick start](../quick-start.md) → [Configuration](../configuration.md) → Supported surfaces.
-- **Adopt Durable:** [Durable process](../durable-process.md) → Durable architecture →
-  [Operations runbook](../durable-operations-runbook.md).
-- **Extend the engine:** [Extension guide](../extension-guide.md) → Module map → Supported surfaces.
-- **Change implementation code:** Module map → [Contributing](../../../CONTRIBUTING.md) → [Testing](../testing.md).
+## Integration and development
 
-Architecture documents explain the implementation. They do not expand the compatibility commitments in
-[Supported surfaces](supported-surfaces.md). The documents use the same [Apache License 2.0](../../../LICENSE) as the
-project.
+- To integrate the engine, read [Configuration](../configuration.md). Use the [Extension guide](../extension-guide.md)
+  when you need a custom component.
+- To publish versions and gradually shift traffic, use [Hot deployment](../hot-deploy.md) and [Hot-deploy integration](../hot-deploy-integration.md).
+- To save progress and wait for external results, start with [Durable process](../durable-process.md). For running and
+  recovering processes, use the [Operations runbook](../durable-operations-runbook.md).
+- To change implementation code, find the relevant code in the Module map, then read
+  [Contributing](../../../CONTRIBUTING.md) and [Testing](../testing.md).
+
+The documents use the same [Apache License 2.0](../../../LICENSE) as the project.

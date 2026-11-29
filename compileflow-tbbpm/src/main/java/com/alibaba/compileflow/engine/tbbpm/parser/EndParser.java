@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  * @author wuxiang
  * @author yusu
  */
-public class EndParser extends AbstractTbbpmElementParser<EndNode> {
+class EndParser extends AbstractTbbpmElementParser<EndNode> {
     @Override
     protected EndNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         EndNode endNode = new EndNode();

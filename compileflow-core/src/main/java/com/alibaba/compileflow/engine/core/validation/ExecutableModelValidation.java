@@ -13,13 +13,17 @@
  */
 package com.alibaba.compileflow.engine.core.validation;
 
+import com.alibaba.compileflow.engine.core.semantic.SemanticText;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.FlowModel;
 import com.alibaba.compileflow.engine.core.model.ProcessCallModel;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
-import com.alibaba.compileflow.engine.core.model.ProcessVariableContainer;
+import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
 import com.alibaba.compileflow.engine.core.model.action.Action;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.model.action.InvocationPolicy;
@@ -35,9 +39,13 @@ import com.alibaba.compileflow.engine.core.model.mapping.OutputMapping;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -55,15 +63,15 @@ public final class ExecutableModelValidation {
      * @param modelKind human-readable model kind used in validation messages
      * @param model     executable model
      * @param messages  destination for validation failures
-     * @return valid declared variable names
+     * @return declared variables indexed by valid name
      */
-    public static Set<String> validateProcessVariables(String modelKind, FlowModel<?> model,
+    public static Map<String, Variable> validateProcessVariables(String modelKind, FlowModel<?> model,
             List<ValidationFailure> messages) {
-        Set<String> variableNames = new LinkedHashSet<>();
+        Map<String, Variable> declared = new LinkedHashMap<>();
         List<Variable> variables = model.getVariables();
         if (variables == null) {
             messages.add(failure(modelKind, "process variables must not be null"));
-            return variableNames;
+            return declared;
         }
 
         for (Variable variable : variables) {
@@ -75,7 +83,7 @@ public final class ExecutableModelValidation {
             if (!ProcessNames.isIdentifier(name)) {
                 messages.add(failure(modelKind, "process variable has invalid Java name: " + name));
             } else {
-                variableNames.add(name);
+                declared.put(name, variable);
             }
             validateDataType(modelKind, "process variable " + name, variable.getDataType(), messages);
             String direction = variable.getInOutType();
@@ -88,7 +96,49 @@ public final class ExecutableModelValidation {
                 validateDefaultValue(modelKind, "process variable " + name, variable, messages);
             }
         }
-        return variableNames;
+        return declared;
+    }
+
+    private static List<StateOutputBinding> validateWaitOutputs(List<OutputMapping> outputs, String outcomeVariable,
+            String resolvedAtVariable, Map<String, Variable> declared) {
+        validateWaitProjection(outcomeVariable, "com.alibaba.compileflow.durable.api.wait.WaitOutcome", declared,
+                "outcomeVariable");
+        validateWaitProjection(resolvedAtVariable, "java.time.Instant", declared, "resolvedAtVariable");
+        return outputs.stream().map(output -> {
+            if (output.getDataType() != null) {
+                throw new IllegalArgumentException("Wait output must not declare dataType");
+            }
+            Variable target = declared.get(output.getTarget());
+            if (target == null) {
+                throw new IllegalArgumentException(
+                        "Wait output target must name a declared root process variable: " + output.getTarget());
+            }
+            return new StateOutputBinding(output.getSource(), output.getTarget(), target.getDataType());
+        }).toList();
+    }
+
+    private static void validateWaitProjection(String target, String type, Map<String, Variable> variables,
+            String attribute) {
+        if (target != null && (!variables.containsKey(target) || !type.equals(variables.get(target).getDataType()))) {
+            throw new IllegalArgumentException(
+                    "Wait " + attribute + " must name a declared root process " + type + " variable");
+        }
+    }
+
+    /**
+     * Validates source-neutral Wait timing, outcome projections, and business outputs.
+     */
+    public static void validateWaitDeadline(String timeout, String timeoutExpression, String deadlineAt,
+            String expression, String outcomeVariable, String resolvedAtVariable, List<OutputMapping> outputs,
+            Map<String, Variable> variables, String nodeId, List<ValidationFailure> messages) {
+        try {
+            List<StateOutputBinding> bindings =
+                    validateWaitOutputs(outputs, outcomeVariable, resolvedAtVariable, variables);
+            new AwaitPlan(null, WaitDeadline.from(timeout, timeoutExpression, deadlineAt, expression), outcomeVariable,
+                    resolvedAtVariable, bindings);
+        } catch (IllegalArgumentException invalid) {
+            messages.add(ValidationFailure.of(invalid.getMessage() + ", id=" + nodeId));
+        }
     }
 
     /**
@@ -114,8 +164,8 @@ public final class ExecutableModelValidation {
         validateActionMappings(modelKind, location + " mappings", action, processVariableNames, messages);
         validateEffectInputSources(modelKind, location, action, messages);
         switch (type) {
-            case JAVA -> validateJavaAction(modelKind, location, action, messages);
-            case SPRING_BEAN -> validateSpringBeanAction(modelKind, location, action, messages);
+            case CLASS -> validateClassAction(modelKind, location, action, messages);
+            case BEAN -> validateBeanAction(modelKind, location, action, messages);
             case SCRIPT -> validateScriptAction(modelKind, location, action, messages);
         }
     }
@@ -125,14 +175,17 @@ public final class ExecutableModelValidation {
         action
             .getInputMappings()
             .stream()
-            .filter(java.util.Objects::nonNull)
+            .filter(Objects::nonNull)
             .forEach(input -> {
                 String source = input.getSource();
-                if (EffectMetadata.isSource(source) && action.getExecution() != ActionExecution.EFFECT) {
-                    messages.add(failure(modelKind, location + " Effect ID input requires execution=\"effect\""));
-                } else if (EffectMetadata.isReservedSource(source) && !EffectMetadata.isSource(source)) {
+                if (input.getMetadata() != null && !EffectMetadata.isId(input.getMetadata())) {
                     messages.add(
-                            failure(modelKind, location + " has unsupported Effect metadata input source: " + source));
+                            failure(modelKind, location + " has unsupported Effect metadata: " + input.getMetadata()));
+                } else if (input.getMetadata() != null && action.getExecution() != ActionExecution.EFFECT) {
+                    messages.add(failure(modelKind, location + " Effect ID input requires execution=\"effect\""));
+                }
+                if (ProcessNames.isReserved(source)) {
+                    messages.add(failure(modelKind, location + " input source uses an engine-reserved name: " + source));
                 }
             });
     }
@@ -175,14 +228,14 @@ public final class ExecutableModelValidation {
         }
         validateReconcileInputs(modelKind, location, effectAction, reconcileAction.getInputs(), messages);
         switch (type) {
-            case JAVA -> {
+            case CLASS -> {
                 validateJavaClassName(modelKind, location, "class", reconcileAction.getClassName(), messages);
                 validateJavaMethod(modelKind, location, reconcileAction.effectiveMethod(), messages);
                 validateAbsent(modelKind, location, reconcileAction.getBean(), "bean", messages);
                 validateAbsent(modelKind, location, reconcileAction.getLanguage(), "language", messages);
                 validateAbsent(modelKind, location, reconcileAction.getSource(), "script source", messages);
             }
-            case SPRING_BEAN -> {
+            case BEAN -> {
                 if (StringUtils.isBlank(reconcileAction.getBean())) {
                     messages.add(failure(modelKind, location + " must declare a non-blank bean"));
                 } else {
@@ -198,7 +251,7 @@ public final class ExecutableModelValidation {
                     messages.add(failure(modelKind, location + " must declare a non-blank script language"));
                 } else {
                     try {
-                        ScriptExecutor.requireCanonicalName(reconcileAction.getLanguage());
+                        ScriptExecutor.requireCanonicalLanguage(reconcileAction.getLanguage());
                     } catch (RuntimeException exception) {
                         messages.add(
                                 failure(modelKind, location + " has invalid script language: " + exception.getMessage()));
@@ -223,10 +276,10 @@ public final class ExecutableModelValidation {
         Set<String> requestFields = effectAction
             .getInputMappings()
             .stream()
-            .filter(java.util.Objects::nonNull)
-            .filter(input -> !EffectMetadata.isSource(input.getSource()))
+            .filter(Objects::nonNull)
+            .filter(input -> input.getMetadata() == null)
             .map(InputMapping::getTarget)
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
         Set<String> targets = new LinkedHashSet<>();
         for (ReconcileInput input : inputs) {
             if (input == null) {
@@ -234,11 +287,21 @@ public final class ExecutableModelValidation {
                 continue;
             }
             String source = input.getSource();
-            if (!ProcessNames.isIdentifier(source)) {
+            if (input.getMetadata() != null) {
+                if (source != null) {
+                    messages.add(
+                            failure(modelKind,
+                                    location + " reconcile input must declare exactly one of source or metadata"));
+                }
+                if (!EffectMetadata.isId(input.getMetadata())) {
+                    messages.add(
+                            failure(modelKind, location + " has unsupported Effect metadata: " + input.getMetadata()));
+                }
+            } else if (!ProcessNames.isIdentifier(source)) {
                 messages.add(failure(modelKind, location + " input source must be a valid field name: " + source));
-            } else if (EffectMetadata.isReservedSource(source) && !EffectMetadata.isSource(source)) {
-                messages.add(failure(modelKind, location + " has unsupported Effect metadata input source: " + source));
-            } else if (!EffectMetadata.isSource(source) && !requestFields.contains(source)) {
+            } else if (ProcessNames.isReserved(source)) {
+                messages.add(failure(modelKind, location + " input source uses an engine-reserved name: " + source));
+            } else if (!requestFields.contains(source)) {
                 messages.add(failure(modelKind, location + " input references unknown Effect request field: " + source));
             }
             String target = input.getTarget();
@@ -330,16 +393,30 @@ public final class ExecutableModelValidation {
                 messages.add(failure(modelKind, location + " called-process input must not declare dataType"));
             }
             boolean hasSource = input.getSource() != null;
-            boolean hasDefault = input.getDefaultValue() != null;
-            if (hasSource == hasDefault) {
+            boolean hasValue = input.getValue() != null;
+            boolean hasMetadata = input.getMetadata() != null;
+            if (!dataTypeRequired && hasMetadata) {
+                messages.add(failure(modelKind, location + " called-process input must not declare metadata"));
+            }
+            if ((hasSource ? 1 : 0) + (hasValue ? 1 : 0) + (hasMetadata ? 1 : 0) != 1) {
                 messages.add(
                         failure(modelKind,
-                                location + " input must declare exactly one of source or defaultValue, target=" + target));
-            } else if (hasSource && StringUtils.isBlank(input.getSource())) {
-                messages.add(failure(modelKind, location + " input source must not be blank, target=" + target));
-            } else if (hasDefault && dataTypeRequired) {
-                validateDefaultValue(modelKind, location + " input " + target, input.getDataType(),
-                        input.getDefaultValue(), messages);
+                                location + " input must declare exactly one of source or value"
+                                + (dataTypeRequired ? " or metadata" : "") + ", target=" + target));
+            } else if (hasSource) {
+                try {
+                    SemanticText.requireReadOnlyExpression(input.getSource(), "input source");
+                } catch (IllegalArgumentException invalid) {
+                    messages.add(failure(modelKind, location + " input " + target + ": " + invalid.getMessage()));
+                }
+            } else if (hasValue && dataTypeRequired && StringUtils.isNotBlank(input.getDataType())) {
+                try {
+                    DataTypes.generateInputLiteralCode(DataTypes.getJavaClass(input.getDataType()), input.getValue());
+                } catch (RuntimeException exception) {
+                    messages.add(
+                            failure(modelKind,
+                                    location + " input " + target + " has invalid value: " + exception.getMessage()));
+                }
             }
         }
     }
@@ -424,7 +501,7 @@ public final class ExecutableModelValidation {
                 || ProcessVariableContainer.VARIABLE_TYPE_RETURN.equals(direction);
     }
 
-    private static void validateJavaAction(String modelKind, String location, Action action,
+    private static void validateClassAction(String modelKind, String location, Action action,
             List<ValidationFailure> messages) {
         validateJavaClassName(modelKind, location, "class", action.getClassName(), messages);
         validateJavaMethod(modelKind, location, action.effectiveMethod(), messages);
@@ -433,7 +510,7 @@ public final class ExecutableModelValidation {
         validateAbsent(modelKind, location, action.getSource(), "script source", messages);
     }
 
-    private static void validateSpringBeanAction(String modelKind, String location, Action action,
+    private static void validateBeanAction(String modelKind, String location, Action action,
             List<ValidationFailure> messages) {
         if (StringUtils.isBlank(action.getBean())) {
             messages.add(failure(modelKind, location + " must declare a non-blank bean"));
@@ -452,7 +529,7 @@ public final class ExecutableModelValidation {
             messages.add(failure(modelKind, location + " must declare a non-blank script language"));
         } else {
             try {
-                ScriptExecutor.requireCanonicalName(action.getLanguage());
+                ScriptExecutor.requireCanonicalLanguage(action.getLanguage());
             } catch (RuntimeException exception) {
                 messages.add(failure(modelKind, location + " has invalid script language: " + exception.getMessage()));
             }
@@ -516,16 +593,12 @@ public final class ExecutableModelValidation {
 
     private static void validateDefaultValue(String modelKind, String location, Variable variable,
             List<ValidationFailure> messages) {
-        validateDefaultValue(modelKind, location, variable.getDataType(), variable.getDefaultValue(), messages);
-    }
-
-    private static void validateDefaultValue(String modelKind, String location, String dataType, String defaultValue,
-            List<ValidationFailure> messages) {
-        if (StringUtils.isBlank(dataType)) {
+        if (StringUtils.isBlank(variable.getDataType())) {
             return;
         }
         try {
-            DataTypes.generateDefaultValueCode(DataTypes.getJavaClass(dataType), defaultValue);
+            DataTypes.generateDefaultValueCode(DataTypes.getJavaClass(variable.getDataType()),
+                    variable.getDefaultValue());
         } catch (RuntimeException exception) {
             messages.add(failure(modelKind, location + " has invalid defaultValue: " + exception.getMessage()));
         }

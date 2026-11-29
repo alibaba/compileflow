@@ -1,0 +1,151 @@
+{
+  "formatVersion": 1,
+  "description": "Additional license texts for the unmodified dependencies listed below in the executable Workbench Server JAR. Other dependency notices remain in their original JARs.",
+  "components": [
+    {
+      "group": "org.antlr",
+      "name": "antlr4-runtime",
+      "version": "4.13.2",
+      "license": "BSD-3-Clause",
+      "jarSha256": "dd3e8a13a2d669bf84fb8d834de35ce4875f27157698d206241ec8488aadcaf7",
+      "sources": {
+        "url": "https://repo.maven.apache.org/maven2/org/antlr/antlr4-runtime/4.13.2/antlr4-runtime-4.13.2-sources.jar",
+        "sha256": "4100b1df2f38152d8502e89195b94654d9aa22f5b6c47aca7b6a7f3194b5fbb0",
+        "bytes": 314203,
+        "repository": "https://github.com/antlr/antlr4.git",
+        "revision": "cc82115a4e7f53d71d9d905caa2c2dfa4da58899"
+      },
+      "notices": [
+        "antlr4-runtime-4.13.2-LICENSE.txt"
+      ]
+    },
+    {
+      "group": "com.sun.istack",
+      "name": "istack-commons-runtime",
+      "version": "4.1.2",
+      "license": "BSD-3-Clause",
+      "jarSha256": "7fd6792361f4dd00f8c56af4a20cecc0066deea4a8f3dec38348af23fc2296ee",
+      "sources": {
+        "url": "https://repo.maven.apache.org/maven2/com/sun/istack/istack-commons-runtime/4.1.2/istack-commons-runtime-4.1.2-sources.jar",
+        "sha256": "395597030176cf4186495a26c024bbba2f74c1f4b0f1c655063be605862846fd",
+        "bytes": 23048,
+        "repository": "https://github.com/eclipse-ee4j/jaxb-istack-commons.git",
+        "revision": "343a28eabbd483e9ac0c5d7be32c1aa50ba52631"
+      },
+      "notices": [
+        "istack-commons-runtime-4.1.2-LICENSE.txt"
+      ]
+    },
+    {
+      "group": "ch.qos.logback",
+      "name": "logback-classic",
+      "version": "1.5.38",
+      "license": "EPL-2.0 OR LGPL-2.1-only",
+      "jarSha256": "afb439c61fa287c9e1925523b13baab03617e724406a389d48b61c2c3e46b700",
+      "sources": {
+        "url": "https://repo.maven.apache.org/maven2/ch/qos/logback/logback-classic/1.5.38/logback-classic-1.5.38-sources.jar",
+        "sha256": "7f0a30657cb7b63379686419924e73851fa7e5159e0c3d7c653646030a142643",
+        "bytes": 251268,
+        "repository": "https://github.com/qos-ch/logback.git",
+        "revision": "d04984a41fce42977466f45a2f076f0ee5cc4207"
+      },
+      "notices": [
+        "logback-1.5.38-LICENSE.txt",
+        "EPL-2.0.txt",
+        "LGPL-2.1.txt",
+        "logback-1.5.38-SOURCE-HEADER.txt"
+      ]
+    },
+    {
+      "group": "ch.qos.logback",
+      "name": "logback-core",
+      "version": "1.5.38",
+      "license": "EPL-2.0 OR LGPL-2.1-only",
+      "jarSha256": "a855a0fc97b1d06f4efb1c3bba5ebd0eb508d8b58e68e89e4bbc23a85135c883",
+      "sources": {
+        "url": "https://repo.maven.apache.org/maven2/ch/qos/logback/logback-core/1.5.38/logback-core-1.5.38-sources.jar",
+        "sha256": "682355ce7b96b8c6350ae20df86fe13ea262ef6b5d863833f26da1f700d6800a",
+        "bytes": 531931,
+        "repository": "https://github.com/qos-ch/logback.git",
+        "revision": "d04984a41fce42977466f45a2f076f0ee5cc4207"
+      },
+      "notices": [
+        "logback-1.5.38-LICENSE.txt",
+        "EPL-2.0.txt",
+        "LGPL-2.1.txt",
+        "logback-1.5.38-SOURCE-HEADER.txt"
+      ]
+    },
+    {
+      "group": "org.ow2.asm",
+      "name": "asm",
+      "version": "9.11.1",
+      "license": "BSD-3-Clause",
+      "jarSha256": "ae4e6e10d59d0a1500317764b21881ad883f8550e33c66e6142f7032c6fb566c",
+      "sources": {
+        "url": "https://repo.maven.apache.org/maven2/org/ow2/asm/asm/9.11.1/asm-9.11.1-sources.jar",
+        "sha256": "3cfc56ad047260d8ccff50cd55af8922a9c9e2b0439c6eba801dbfaf0870a3ae",
+        "bytes": 193283,
+        "repository": "https://gitlab.ow2.org/asm/asm.git",
+        "revision": "e1f096ce6e9f6de64921ea8b437676f146798185"
+      },
+      "notices": [
+        "asm-9.11.1-LICENSE.txt"
+      ]
+    }
+  ],
+  "files": {
+    "antlr4-runtime-4.13.2-LICENSE.txt": {
+      "bytes": 1480,
+      "sha256": "3db1fb3ee79a4b4f9918fc4d0f6133bf18a3cf787f126cd22f8aa9b862281c0c",
+      "source": {
+        "url": "https://raw.githubusercontent.com/antlr/antlr4/cc82115a4e7f53d71d9d905caa2c2dfa4da58899/LICENSE.txt"
+      }
+    },
+    "istack-commons-runtime-4.1.2-LICENSE.txt": {
+      "bytes": 1638,
+      "sha256": "525447f3da8d1e96f48760714de8b27fbc5c5452b5283c9d74dfde810d95f30a",
+      "source": {
+        "url": "https://raw.githubusercontent.com/eclipse-ee4j/jaxb-istack-commons/343a28eabbd483e9ac0c5d7be32c1aa50ba52631/LICENSE.md"
+      }
+    },
+    "logback-1.5.38-LICENSE.txt": {
+      "bytes": 471,
+      "sha256": "f1eedf4f2cb9e901d6ae549a06d0c20dcde0136d37e38b50adaf51d4673f66d2",
+      "source": {
+        "url": "https://raw.githubusercontent.com/qos-ch/logback/d04984a41fce42977466f45a2f076f0ee5cc4207/LICENSE.txt"
+      }
+    },
+    "EPL-2.0.txt": {
+      "bytes": 14198,
+      "sha256": "0becf16567beb77fa252b7664631dd177c8f9a1889e48995b45379c7130e5303",
+      "source": {
+        "url": "https://www.eclipse.org/org/documents/epl-2.0/EPL-2.0.txt"
+      }
+    },
+    "LGPL-2.1.txt": {
+      "bytes": 26419,
+      "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+      "source": {
+        "url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt"
+      }
+    },
+    "logback-1.5.38-SOURCE-HEADER.txt": {
+      "bytes": 485,
+      "sha256": "722548ec423cf7fac8d973dad87b542de432f7acfe26ca7a2dbd27af3e5b3d04",
+      "source": {
+        "url": "https://repo.maven.apache.org/maven2/ch/qos/logback/logback-classic/1.5.38/logback-classic-1.5.38-sources.jar",
+        "entry": "ch/qos/logback/classic/AsyncAppender.java",
+        "byteStart": 0,
+        "byteEnd": 485
+      }
+    },
+    "asm-9.11.1-LICENSE.txt": {
+      "bytes": 1598,
+      "sha256": "293b6af371eee28b0ff16f0334ea19e20a3d5522143faa4b95b346855507879a",
+      "source": {
+        "url": "https://gitlab.ow2.org/api/v4/projects/asm%2Fasm/repository/files/LICENSE.txt/raw?ref=e1f096ce6e9f6de64921ea8b437676f146798185"
+      }
+    }
+  }
+}

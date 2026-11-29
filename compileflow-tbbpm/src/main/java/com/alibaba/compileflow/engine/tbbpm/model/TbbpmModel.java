@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.tbbpm.model;
 
 import com.alibaba.compileflow.engine.core.model.AbstractFlowModel;
+import com.alibaba.compileflow.engine.tbbpm.TbbpmModelReader;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,7 +22,7 @@ import java.util.List;
  * In-memory object representation of a TBBPM process definition.
  *
  * <p>Root of the object graph created by
- * {@link com.alibaba.compileflow.engine.tbbpm.TbbpmModelReader}
+ * {@link TbbpmModelReader}
  * when parsing a {@code .bpm} file. Holds all nodes, transitions, and metadata.
  *
  * @author wuxiang

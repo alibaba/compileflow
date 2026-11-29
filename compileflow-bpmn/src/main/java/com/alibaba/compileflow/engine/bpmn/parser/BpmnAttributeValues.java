@@ -37,15 +37,6 @@ final class BpmnAttributeValues {
                 "BPMN attribute '" + attributeName + "' must be one of: true, false, 1, 0", null);
     }
 
-    static long parseInteger(String attributeName, String value) {
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException invalid) {
-            throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
-                    "BPMN attribute '" + attributeName + "' must be an integer: " + value, invalid);
-        }
-    }
-
     static GatewayDirection parseGatewayDirection(String value) {
         if (value == null) {
             return GatewayDirection.UNSPECIFIED;

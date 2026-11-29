@@ -13,60 +13,62 @@
  */
 package com.alibaba.compileflow.engine.config;
 
+import com.alibaba.compileflow.common.time.DurationConstraints;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Shared configuration field validation helpers.
+ * Collects configuration validation errors during one build.
  *
  * @author yusu
  */
 final class ProcessConfigValidator {
-    private ProcessConfigValidator() {
+    private final List<String> errors = new ArrayList<>();
+
+    void validatePositive(int value, String fieldName) {
+        if (value <= 0) {
+            addError(fieldName + " must be positive (> 0), got: " + value);
+        }
     }
 
-    static ValidationResult validatePositive(int value, String fieldName) {
-        return value > 0
-                ? ValidationResult.success()
-                : ValidationResult.failure(fieldName + " must be positive (> 0), got: " + value);
+    void validateNonNegative(int value, String fieldName) {
+        if (value < 0) {
+            addError(fieldName + " must be non-negative (>= 0), got: " + value);
+        }
     }
 
-    static ValidationResult validateNonNegative(int value, String fieldName) {
-        return value >= 0
-                ? ValidationResult.success()
-                : ValidationResult.failure(fieldName + " must be non-negative (>= 0), got: " + value);
+    void validatePositiveDurationMillis(Duration value, String fieldName) {
+        validateDurationMillis(value, fieldName, true);
     }
 
-    static ValidationResult validatePositiveDurationMillis(Duration value, String fieldName) {
-        return validateDurationMillis(value, fieldName, true);
+    void validateNonNegativeDurationMillis(Duration value, String fieldName) {
+        validateDurationMillis(value, fieldName, false);
     }
 
-    static ValidationResult validateNonNegativeDurationMillis(Duration value, String fieldName) {
-        return validateDurationMillis(value, fieldName, false);
-    }
-
-    private static ValidationResult validateDurationMillis(Duration value, String fieldName, boolean positive) {
+    private void validateDurationMillis(Duration value, String fieldName, boolean positive) {
         String requirement = positive ? "positive" : "non-negative";
         if (value == null) {
-            return ValidationResult.failure(fieldName + " must be a " + requirement + " whole-millisecond duration");
+            addError(fieldName + " must be a " + requirement + " whole-millisecond duration");
+            return;
         }
         if (value.isNegative() || positive && value.isZero()) {
-            return ValidationResult.failure(
-                    fieldName + " must be a " + requirement + " whole-millisecond duration, got: " + value);
+            addError(fieldName + " must be a " + requirement + " whole-millisecond duration, got: " + value);
+            return;
         }
-        Duration maximum = Duration.ofMillis(Long.MAX_VALUE);
-        if (value.compareTo(maximum) > 0 || !value.equals(Duration.ofMillis(value.toMillis()))) {
-            String message = "%s must be a %s whole-millisecond duration representable as a long, got: %s"
-                .formatted(fieldName, requirement, value);
-            return ValidationResult.failure(message);
+        if (!DurationConstraints.isNonNegativeWholeMilliseconds(value)) {
+            addError("%s must be a %s whole-millisecond duration representable as a long, got: %s"
+                .formatted(fieldName, requirement, value));
         }
-        return ValidationResult.success();
     }
 
-    static ValidationResult combine(ValidationResult... results) {
-        ValidationResult combined = ValidationResult.success();
-        for (ValidationResult result : results) {
-            combined = combined.merge(result);
+    void addError(String error) {
+        errors.add(error);
+    }
+
+    void throwIfInvalid() {
+        if (!errors.isEmpty()) {
+            throw new IllegalArgumentException("Validation failed: " + String.join("; ", errors));
         }
-        return combined;
     }
 }

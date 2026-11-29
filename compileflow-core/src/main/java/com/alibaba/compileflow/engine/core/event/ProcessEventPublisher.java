@@ -17,9 +17,9 @@ import com.alibaba.compileflow.engine.ProcessError;
 import com.alibaba.compileflow.engine.ProcessExecution;
 import com.alibaba.compileflow.engine.ProcessTrigger;
 import com.alibaba.compileflow.engine.config.ProcessObservabilityConfig;
-import com.alibaba.compileflow.engine.core.observability.LogContext;
 import com.alibaba.compileflow.engine.core.runtime.execution.ExecutionContextPropagator;
 import com.alibaba.compileflow.engine.core.runtime.execution.ExecutionContextPropagator.ContextSnapshot;
+import com.alibaba.compileflow.common.diagnostics.SafeFailureDiagnostics;
 import com.alibaba.compileflow.engine.spi.event.ProcessEvent;
 import com.alibaba.compileflow.engine.spi.event.ProcessEvent.ExecutionAttribution;
 import com.alibaba.compileflow.engine.spi.event.ProcessEventListener;
@@ -32,10 +32,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Dispatches engine lifecycle events to the listeners frozen into the engine configuration.
+ * Dispatches engine lifecycle events to the listeners discovered for this engine.
  * <p>
- * Listener failures are isolated: one failing listener is logged and does not affect
- * process execution or other listeners. When asynchronous dispatch is enabled, events
+ * Listener {@link RuntimeException RuntimeExceptions} are logged and isolated from process
+ * execution and other listeners; {@link Error} instances are not isolated. Asynchronous events
  * are delivered on the engine-owned event executor, which the engine closes on shutdown.
  *
  * @author yusu
@@ -64,9 +64,9 @@ public final class ProcessEventPublisher {
         this.eventExecutor = eventExecutor;
     }
 
-    public void publishExecutionStarted(String namespace, String processCode, String invocationId) {
-        publish(occurredAt -> new ProcessEvent.ExecutionStarted(namespace, processCode, invocationId,
-                LogContext.getTraceId(), occurredAt));
+    public void publishExecutionStarted(String namespace, String processCode, String invocationId, String traceId) {
+        publish(occurredAt -> new ProcessEvent.ExecutionStarted(namespace, processCode, invocationId, traceId,
+                occurredAt));
     }
 
     public void publishExecutionCompleted(ProcessExecution execution, ExecutionAttribution attribution, long durationMs) {
@@ -78,9 +78,10 @@ public final class ProcessEventPublisher {
         publish(occurredAt -> new ProcessEvent.ExecutionFailed(execution, attribution, durationMs, error, occurredAt));
     }
 
-    public void publishTriggerStarted(String namespace, String processCode, String invocationId, ProcessTrigger trigger) {
-        publish(occurredAt -> new ProcessEvent.TriggerStarted(namespace, processCode, invocationId, trigger,
-                LogContext.getTraceId(), occurredAt));
+    public void publishTriggerStarted(String namespace, String processCode, String invocationId, String traceId,
+            ProcessTrigger trigger) {
+        publish(occurredAt -> new ProcessEvent.TriggerStarted(namespace, processCode, invocationId, trigger, traceId,
+                occurredAt));
     }
 
     public void publishTriggerCompleted(ProcessExecution execution, ExecutionAttribution attribution,
@@ -125,26 +126,43 @@ public final class ProcessEventPublisher {
 
     private static void recordDropped(ProcessEvent event, String reason, RuntimeException failure) {
         ProcessEventDeliveryMetrics.global().recordDropped();
-        if (!(failure instanceof RejectedExecutionException)) {
-            LOGGER.warn("Dropping best-effort async {} event: reason={}, failureType={}", event.getType(), reason,
-                    failure.getClass().getName());
+        try {
+            if (!(failure instanceof RejectedExecutionException)) {
+                LOGGER.warn("Dropping best-effort async {} event: reason={}, failureType={}", event.getType(), reason,
+                        failure.getClass().getName());
+            }
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("Async process event delivery failure: type={}, reason={}, diagnostic={}", event.getType(),
+                        reason, SafeFailureDiagnostics.summarize(failure));
+            }
+        } catch (RuntimeException ignored) {
+            // A failed logging backend cannot make best-effort telemetry fail the caller.
         }
-        LOGGER.debug("Async process event delivery failure: type={}, reason={}", event.getType(), reason, failure);
     }
 
     private void dispatch(ProcessEvent event) {
         for (ProcessEventListener listener : listeners) {
             try {
-                if (listener.supports(event)) {
+                if (listener.support(event)) {
                     listener.onEvent(event);
                 }
             } catch (RuntimeException failure) {
-                String listenerType = listener.getClass().getName();
-                LOGGER.warn("Process event listener {} failed on {} event: failureType={}", listenerType,
-                        event.getType(), failure.getClass().getName());
-                LOGGER.debug("Process event listener failure detail: listener={}, event={}", listenerType,
-                        event.getType(), failure);
+                logListenerFailure(listener, event, failure);
             }
+        }
+    }
+
+    private static void logListenerFailure(ProcessEventListener listener, ProcessEvent event, RuntimeException failure) {
+        try {
+            String listenerType = listener.getClass().getName();
+            LOGGER.warn("Process event listener {} failed on {} event: failureType={}", listenerType, event.getType(),
+                    failure.getClass().getName());
+            if (LOGGER.isDebugEnabled()) {
+                LOGGER.debug("Process event listener failure detail: listener={}, event={}, diagnostic={}", listenerType,
+                        event.getType(), SafeFailureDiagnostics.summarize(failure));
+            }
+        } catch (RuntimeException ignored) {
+            // Continue delivering the event even when diagnostics are unavailable.
         }
     }
 

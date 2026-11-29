@@ -22,10 +22,10 @@ import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache;
 import com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys;
 import com.alibaba.compileflow.engine.core.runtime.loading.ProcessRuntimeLoader;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.routing.InstalledVersionState;
 import com.alibaba.compileflow.engine.core.routing.AliasAdmission;
 import com.alibaba.compileflow.engine.core.routing.AliasSelection;
 import java.util.Objects;
+import java.util.function.Function;
 
 /**
  * Resolves one internal request to an exact engine-local runtime.
@@ -65,51 +65,61 @@ public final class ProcessRuntimeResolver {
                 + request.getCode() + " version=" + request.getVersion());
     }
 
-    private static CompileFlowException versionNotInstalled(ProcessRuntimeRequest request, String version) {
-        return new CompileFlowException(ErrorCode.CF_EXEC_012,
-                "Version " + version + " is not installed on this node: ns=" + request.getNamespace() + " code=" + request.getCode());
-    }
-
     /**
      * Resolves the runtime together with the exact routing decision admitted for execution.
      */
     public ProcessRuntimeResolution resolve(ClassLoader classLoader, ProcessRuntimeRequest request) {
+        return resolve(classLoader, request, Function.identity());
+    }
+
+    /**
+     * Resolves and binds the complete execution target before admitting business execution.
+     * The binder must only acquire immutable runtime references: a confirmed route handoff may
+     * invoke it again, sharing the same retry budget as root runtime acquisition.
+     */
+    public <T> T resolve(ClassLoader classLoader, ProcessRuntimeRequest request,
+            Function<ProcessRuntimeResolution, T> admissionBinder) {
         ProcessRuntimeRequest requested = Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(admissionBinder, "admissionBinder");
         int routeHandoffRetriesRemaining = ALIAS_RESOLUTION_RETRIES;
         while (true) {
             VersionResolution resolution = resolveEffectiveVersion(requested);
             ProcessRuntimeRequest effective =
                     resolution.version() == null ? requested : requested.withVersion(resolution.version());
-            String bindingKey =
-                    RuntimeCacheKeys.forProcess(effective.getNamespace(), effective.getCode(), effective.getVersion());
-            ProcessRuntimeEntry current = cache.getIfPresent(bindingKey);
-            if (current != null && !effective.hasDefinition()) {
-                markInstalled(effective);
-                return new ProcessRuntimeResolution(current, resolution.version(), resolution.aliasSelection());
-            }
-            if (!effective.hasDefinition()) {
-                if (routeHandoffRetriesRemaining > 0 && routeChangedSinceResolution(requested, resolution)) {
-                    routeHandoffRetriesRemaining--;
-                    continue;
+            try {
+                ProcessRuntimeEntry entry;
+                if (effective.hasDefinition()) {
+                    // Explicit definitions are resolved from one immutable byte snapshot.
+                    entry = runtimeLoader.loadExactSync(effective, classLoader);
+                } else {
+                    String bindingKey =
+                            RuntimeCacheKeys.forProcess(effective.getNamespace(), effective.getCode(),
+                                    effective.getVersion());
+                    entry = localRoutingState
+                        .getInstalledVersionState()
+                        .getIfInstalled(effective.getNamespace(), effective.getCode(), effective.getVersion(), () -> cache.getIfPresent(
+                                bindingKey));
+                    if (entry == null) {
+                        throw runtimeNotReady(effective);
+                    }
                 }
-                throw runtimeNotReady(effective);
+                return admissionBinder.apply(
+                        new ProcessRuntimeResolution(entry, resolution.version(), resolution.aliasSelection()));
+            } catch (CompileFlowException failure) {
+                if (failure.getErrorCode() != ErrorCode.CF_EXEC_012 || routeHandoffRetriesRemaining == 0
+                        || !routeChangedSinceResolution(requested, resolution)) {
+                    throw failure;
+                }
+                routeHandoffRetriesRemaining--;
             }
-            // Explicit definitions cross the exact-resolution boundary before cache matching so
-            // the runtime identity is always based on one immutable byte snapshot.
-            ProcessRuntimeEntry entry = effective.getVersion() == null
-                    ? runtimeLoader.loadExactSync(effective, classLoader)
-                    : runtimeLoader.loadSync(effective, classLoader);
-            markInstalled(effective);
-            return new ProcessRuntimeResolution(entry, resolution.version(), resolution.aliasSelection());
         }
     }
 
     private VersionResolution resolveEffectiveVersion(ProcessRuntimeRequest request) {
         if (request.getVersion() != null) {
             if (request.getAliasSelection() != null) {
-                return preselectedAliasSelection(request, request.getAliasSelection());
+                return VersionResolution.selected(request.getAliasSelection());
             }
-            validateExplicitVersion(request, request.getVersion());
             return VersionResolution.explicit(request.getVersion());
         }
         if (request.getAlias() == null) {
@@ -118,34 +128,7 @@ public final class ProcessRuntimeResolver {
 
         ProcessRef.Alias alias = ProcessRef.alias(request.getNamespace(), request.getCode(), request.getAlias());
         AliasSelection resolved = aliasAdmission.admit(alias, request.getAliasRouting());
-        validateExplicitVersion(request, resolved.version().version());
         return VersionResolution.selected(resolved);
-    }
-
-    private VersionResolution preselectedAliasSelection(ProcessRuntimeRequest request, AliasSelection resolved) {
-        validateExplicitVersion(request, resolved.version().version());
-        return VersionResolution.selected(resolved);
-    }
-
-    private void validateExplicitVersion(ProcessRuntimeRequest request, String version) {
-        InstalledVersionState installed = localRoutingState.getInstalledVersionState();
-        if (installed.contains(request.getNamespace(), request.getCode(), version)) {
-            return;
-        }
-        if (!installed.isLocalInstallationRequired() && !installed.hasAny(request.getNamespace(), request.getCode())
-                && request.getDefinition() != null) {
-            return;
-        }
-        throw versionNotInstalled(request, version);
-    }
-
-    private void markInstalled(ProcessRuntimeRequest request) {
-        if (request.getVersion() == null) {
-            return;
-        }
-        localRoutingState
-            .getInstalledVersionState()
-            .markInstalled(request.getNamespace(), request.getCode(), request.getVersion());
     }
 
     private boolean routeChangedSinceResolution(ProcessRuntimeRequest request, VersionResolution resolution) {

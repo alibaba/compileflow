@@ -14,20 +14,21 @@
 package com.alibaba.compileflow.engine.bpmn.parser;
 
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModelConstants;
-import com.alibaba.compileflow.engine.bpmn.model.ExtensionElements;
 import com.alibaba.compileflow.engine.core.xml.parser.ParseContext;
 import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
 import com.alibaba.compileflow.engine.core.model.Element;
-import com.alibaba.compileflow.engine.core.model.extension.AbstractExtensionElement;
-import com.alibaba.compileflow.engine.core.model.extension.ExtensionAttribute;
-import com.alibaba.compileflow.engine.core.model.extension.ExtensionElement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.xml.namespace.QName;
 
 /**
  * XML parser for BPMN extensionElements containers.
  *
  * @author yusu
  */
-public class ExtensionElementsParser extends AbstractBpmnElementParser<ExtensionElements> {
+class ExtensionElementsParser extends AbstractBpmnElementParser<ExtensionElements> {
     @Override
     protected ExtensionElements doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         ExtensionElements extensionElements = new ExtensionElements();
@@ -37,8 +38,7 @@ public class ExtensionElementsParser extends AbstractBpmnElementParser<Extension
                 child != null;
                 child = xmlSource.nextDirectChildElementName(parentName)) {
             ExtensionElement extensionElement = parseExtensionElement(xmlSource);
-            attachToParentIfSupported(parseContext, extensionElement);
-            extensionElements.addExtensionElements(extensionElement);
+            extensionElements.addExtensionElement(extensionElement);
         }
         return extensionElements;
     }
@@ -50,50 +50,24 @@ public class ExtensionElementsParser extends AbstractBpmnElementParser<Extension
     protected void attachChildElement(Element childElement, ExtensionElements element, ParseContext parseContext) {}
 
     private ExtensionElement parseExtensionElement(XmlSource xmlSource) throws Exception {
-        ExtensionElement extensionElement = new ExtensionElement();
-        extensionElement.setName(xmlSource.getLocalName());
-        extensionElement.setNamespaceURI(xmlSource.getNamespaceURI());
-        extensionElement.setNamespacePrefix(xmlSource.getPrefix());
-
+        String name = xmlSource.getLocalName();
+        String namespace = xmlSource.getNamespaceURI();
+        Map<QName, String> attributes = new LinkedHashMap<>();
         for (int i = 0; i < xmlSource.getAttributeCount(); i++) {
-            ExtensionAttribute extensionAttribute = new ExtensionAttribute();
-            extensionAttribute.setName(xmlSource.getAttributeLocalName(i));
-            extensionAttribute.setValue(xmlSource.getAttributeValue(i));
-            extensionAttribute.setNamespace(xmlSource.getAttributeNamespace(i));
-            extensionAttribute.setNamespacePrefix(xmlSource.getAttributePrefix(i));
-            extensionElement.addAttribute(extensionAttribute);
+            QName attribute = new QName(xmlSource.getAttributeNamespace(i), xmlSource.getAttributeLocalName(i));
+            attributes.put(attribute, xmlSource.getAttributeValue(i));
         }
-
-        if (isTextExtension(extensionElement)) {
-            extensionElement.setTextContent(xmlSource.getElementText());
-            return extensionElement;
+        if (BpmnModelConstants.CF_NS.equals(namespace) && BpmnModelConstants.BPMN_EXT_ATTRIBUTE_CODE.equals(name)) {
+            return new ExtensionElement(name, namespace, attributes, List.of(), xmlSource.getElementText());
         }
-
-        String currentName = extensionElement.getName();
+        List<ExtensionElement> children = new ArrayList<>();
         for (
-                String child = xmlSource.nextDirectChildElementName(currentName);
+                String child = xmlSource.nextDirectChildElementName(name);
                 child != null;
-                child = xmlSource.nextDirectChildElementName(currentName)) {
-            ExtensionElement childExtensionElement = parseExtensionElement(xmlSource);
-            extensionElement.addChildElement(childExtensionElement);
+                child = xmlSource.nextDirectChildElementName(name)) {
+            children.add(parseExtensionElement(xmlSource));
         }
-
-        return extensionElement;
-    }
-
-    private boolean isTextExtension(ExtensionElement element) {
-        if (!BpmnModelConstants.CF_NS.equals(element.getNamespaceURI())) {
-            return false;
-        }
-        return BpmnModelConstants.BPMN_EXT_ATTRIBUTE_CODE.equals(element.getName())
-                || "import".equals(element.getName());
-    }
-
-    private void attachToParentIfSupported(ParseContext parseContext, ExtensionElement extensionElement) {
-        Element parent = parseContext.getParent();
-        if (parent instanceof AbstractExtensionElement) {
-            ((AbstractExtensionElement) parent).addExtensionElement(extensionElement);
-        }
+        return new ExtensionElement(name, namespace, attributes, children, null);
     }
 
     @Override

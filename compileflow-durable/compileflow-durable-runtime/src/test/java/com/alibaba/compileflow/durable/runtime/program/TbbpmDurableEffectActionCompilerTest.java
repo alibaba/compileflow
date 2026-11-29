@@ -24,7 +24,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.FrontierStepResult;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionContext;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
@@ -47,7 +47,7 @@ public class TbbpmDurableEffectActionCompilerTest {
     @Test
     void businessTaskActionBecomesAnEffectBoundaryWithoutASecondTargetIdentity() throws Exception {
         CompiledMachineProgram compiled = DurableCompilerTestSupport.compile(parse(flow()), getClass().getClassLoader());
-        DurableExecutionContext context = new DurableExecutionContext(compiled.machinePlan(),
+        DurableExecutionContext context = DurableCompilerTestSupport.context(compiled.machinePlan(),
                 new DurableActionInvoker(ProcessComponentResolver.disabled(), ScriptExecutorRegistry.from(List.of()),
                         getClass().getClassLoader()), DurableWaitDescriptionProvider.defaults(), serializer(compiled));
 
@@ -76,7 +76,7 @@ public class TbbpmDurableEffectActionCompilerTest {
 
         FrontierStepResult.EffectWaiting waiting = (FrontierStepResult.EffectWaiting) advanceStart(compiled.program(),
                 Map.of("order", original),
-                new DurableExecutionContext(compiled.machinePlan(),
+                DurableCompilerTestSupport.context(compiled.machinePlan(),
                         new DurableActionInvoker(ProcessComponentResolver.disabled(),
                                 ScriptExecutorRegistry.from(List.of()), getClass().getClassLoader()),
                         DurableWaitDescriptionProvider.defaults(), serializer(compiled)));
@@ -93,7 +93,7 @@ public class TbbpmDurableEffectActionCompilerTest {
     void freezesTheRecoveryPlanSelectedByCurrentProcessState() throws Exception {
         CompiledMachineProgram compiled =
                 DurableCompilerTestSupport.compile(parse(dynamicRecoveryFlow()), getClass().getClassLoader());
-        DurableExecutionContext context = new DurableExecutionContext(compiled.machinePlan(),
+        DurableExecutionContext context = DurableCompilerTestSupport.context(compiled.machinePlan(),
                 new DurableActionInvoker(ProcessComponentResolver.disabled(), ScriptExecutorRegistry.from(List.of()),
                         getClass().getClassLoader()), DurableWaitDescriptionProvider.defaults(), serializer(compiled));
         EffectRecoveryPlan selected = EffectRecoveryPlan.retry(7, Duration.ofSeconds(3), Duration.ofMinutes(9));
@@ -123,8 +123,8 @@ public class TbbpmDurableEffectActionCompilerTest {
 
         FrontierStepResult.Waiting waiting = (FrontierStepResult.Waiting) advanceStart(compiled.program(),
                 Map.of("order", original),
-                new DurableExecutionContext(compiled.machinePlan(), DurableActionInvoker.unavailable(), mutatingWait,
-                        serializer(compiled)));
+                DurableCompilerTestSupport.context(compiled.machinePlan(), DurableActionInvoker.unavailable(),
+                        mutatingWait, serializer(compiled)));
 
         assertThat(original.getId()).isEqualTo("order-1");
         assertThat(((MutableOrder) waiting.state().get("order")).getId()).isEqualTo("order-1");
@@ -138,7 +138,7 @@ public class TbbpmDurableEffectActionCompilerTest {
                 <var name="couponId" dataType="java.lang.String" inOutType="return"/>
                 <start id="start" g="0,0,32,32"><transition to="createCoupon"/></start>
                 <autoTask id="createCoupon" g="60,0,100,40">
-                    <action type="java" execution="effect" class="%s" method="create">
+                    <action type="class" execution="effect" class="%s" method="create">
                             <input target="campaignId" dataType="java.lang.String"
                                  source="campaignId"/>
                             <output dataType="java.lang.String"
@@ -159,14 +159,14 @@ public class TbbpmDurableEffectActionCompilerTest {
               <var name="order" dataType="%s" inOutType="param"/>
               <start id="start" g="0,0,32,32"><transition to="mutate"/></start>
               <autoTask id="mutate" g="50,0,100,40">
-                <action type="java" execution="replayable" class="%s" method="mutate">
+                <action type="class" execution="replayable" class="%s" method="mutate">
                     <input target="order" dataType="%s" source="order"/>
 
                 </action>
                 <transition to="dispatch"/>
               </autoTask>
               <autoTask id="dispatch" g="180,0,100,40">
-                <action type="java" execution="effect" class="%s" method="dispatch">
+                <action type="class" execution="effect" class="%s" method="dispatch">
                     <input target="order" dataType="%s" source="order"/>
 
                 </action>
@@ -186,11 +186,11 @@ public class TbbpmDurableEffectActionCompilerTest {
               <var name="recoveryPlan" dataType="%s" inOutType="param"/>
               <start id="start" g="0,0,32,32"><transition to="dispatch"/></start>
               <autoTask id="dispatch" g="80,0,100,40">
-                <action type="java" execution="effect" class="%s" method="dispatch">
+                <action type="class" execution="effect" class="%s" method="dispatch">
                     <input target="campaignId" dataType="java.lang.String"
                          source="campaignId"/>
                     <input target="effectId" dataType="java.lang.String"
-                         source="__cf_effect_id"/>
+                         metadata="effectId"/>
 
                   <effectPolicy recoveryPlanVariable="recoveryPlan"/>
                 </action>
@@ -207,9 +207,9 @@ public class TbbpmDurableEffectActionCompilerTest {
             <bpm code="mutable.wait.input">
               <var name="order" dataType="%s" inOutType="param"/>
               <start id="start" g="0,0,32,32"><transition to="approval"/></start>
-              <waitEventTask id="approval" event="approved" g="80,0,100,40">
+              <waitTask id="approval" event="approved" g="80,0,100,40">
                 <transition to="end"/>
-              </waitEventTask>
+              </waitTask>
               <end id="end" g="220,0,32,32"/>
             </bpm>
             """

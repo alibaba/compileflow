@@ -16,6 +16,8 @@ package com.alibaba.compileflow.engine.core.runtime.execution;
 import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.rejectingProcessCallInvoker;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
@@ -27,12 +29,14 @@ import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.spi.execution.ProcessContextPropagator;
 import com.alibaba.compileflow.engine.spi.execution.ActionExecutionContext;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 class ExecutionContextPropagatorTest {
     private static final ThreadLocal<String> AMBIENT = new ThreadLocal<>();
@@ -40,13 +44,17 @@ class ExecutionContextPropagatorTest {
     private ExecutorService worker;
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws InterruptedException {
         AMBIENT.remove();
-        if (worker != null) {
-            worker.shutdownNow();
-        }
-        if (engineExecutors != null) {
-            engineExecutors.close();
+        try {
+            if (worker != null) {
+                worker.shutdownNow();
+                assertThat(worker.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
+        } finally {
+            if (engineExecutors != null) {
+                engineExecutors.close();
+            }
         }
     }
 
@@ -75,7 +83,9 @@ class ExecutionContextPropagatorTest {
     @Test
     void applicationContextIsBoundForTheTaskAndWorkerContextIsRestored() throws Exception {
         worker = Executors.newSingleThreadExecutor();
-        worker.submit(() -> AMBIENT.set("worker")).get();
+        worker
+            .submit(() -> AMBIENT.set("worker"))
+            .get(5, TimeUnit.SECONDS);
         engineExecutors = ProcessEngineExecutors.create("context-propagation-test",
                 ProcessExecutorConfig.builder().runtimeLoadMaxConcurrency(1).actionTimeoutMaxConcurrency(1).build());
         EngineExecutionContext context = EngineExecutionContext
@@ -97,9 +107,27 @@ class ExecutionContextPropagatorTest {
             snapshot = ExecutionContextPropagator.capture();
         }
 
-        String observed = worker.submit(ExecutionContextPropagator.wrap(AMBIENT::get, snapshot)).get();
+        String observed =
+                worker.submit(ExecutionContextPropagator.wrap(AMBIENT::get, snapshot)).get(5, TimeUnit.SECONDS);
         assertThat(observed).isEqualTo("caller");
-        assertThat(worker.submit(AMBIENT::get).get()).isEqualTo("worker");
+        assertThat(worker.submit(AMBIENT::get).get(5, TimeUnit.SECONDS)).isEqualTo("worker");
+    }
+
+    @Test
+    void leavesWorkerMdcUntouchedWhenItsSnapshotCannotBeRead() {
+        MDC.setContextMap(Map.of("tenant", "caller"));
+        var snapshot = ExecutionContextPropagator.capture(true);
+        MDC.setContextMap(Map.of("tenant", "worker"));
+        try {
+            try (var mdc = mockStatic(MDC.class, CALLS_REAL_METHODS)) {
+                mdc.when(MDC::getCopyOfContextMap).thenThrow(new IllegalStateException("capture failed"));
+                ExecutionContextPropagator.wrap((Runnable) () -> assertThat(MDC.get("tenant")).isEqualTo("worker"),
+                        snapshot).run();
+            }
+            assertThat(MDC.getCopyOfContextMap()).containsExactlyEntriesOf(Map.of("tenant", "worker"));
+        } finally {
+            MDC.clear();
+        }
     }
 
     @Test
@@ -108,7 +136,7 @@ class ExecutionContextPropagatorTest {
         IllegalArgumentException cleanupFailure = new IllegalArgumentException("cleanup failed");
         ExecutionContextPropagator.ContextSnapshot snapshot = new ExecutionContextPropagator.ContextSnapshot(Thread
             .currentThread()
-            .getContextClassLoader(), null, null, null, () -> () -> {
+            .getContextClassLoader(), null, null, null, null, () -> () -> {
             throw cleanupFailure;
         });
         Callable<Object> callable = () -> {
@@ -127,6 +155,42 @@ class ExecutionContextPropagatorTest {
         assertThatThrownBy(() -> ExecutionContextPropagator.wrap(runnable, snapshot).run())
             .isSameAs(runnableFailure)
             .hasSuppressedException(cleanupFailure);
+        assertThat(ActionExecutionContext.currentOptional()).isEmpty();
+        assertThat(EngineExecutionContextHolder.current()).isNull();
+    }
+
+    @Test
+    void callablePreservesErrorWhenContextCleanupRethrowsTheSameInstance() {
+        AssertionError failure = new AssertionError("shared task and cleanup failure");
+        ExecutionContextPropagator.ContextSnapshot snapshot = new ExecutionContextPropagator.ContextSnapshot(Thread
+            .currentThread()
+            .getContextClassLoader(), null, null, null, null, () -> () -> {
+            throw failure;
+        });
+        Callable<Object> callable = () -> {
+            throw failure;
+        };
+
+        assertThatThrownBy(() -> ExecutionContextPropagator.wrap(callable, snapshot).call()).isSameAs(failure);
+        assertThat(failure.getSuppressed()).isEmpty();
+        assertThat(ActionExecutionContext.currentOptional()).isEmpty();
+        assertThat(EngineExecutionContextHolder.current()).isNull();
+    }
+
+    @Test
+    void runnablePreservesErrorWhenContextCleanupRethrowsTheSameInstance() {
+        AssertionError failure = new AssertionError("shared task and cleanup failure");
+        ExecutionContextPropagator.ContextSnapshot snapshot = new ExecutionContextPropagator.ContextSnapshot(Thread
+            .currentThread()
+            .getContextClassLoader(), null, null, null, null, () -> () -> {
+            throw failure;
+        });
+        Runnable runnable = () -> {
+            throw failure;
+        };
+
+        assertThatThrownBy(() -> ExecutionContextPropagator.wrap(runnable, snapshot).run()).isSameAs(failure);
+        assertThat(failure.getSuppressed()).isEmpty();
         assertThat(ActionExecutionContext.currentOptional()).isEmpty();
         assertThat(EngineExecutionContextHolder.current()).isNull();
     }

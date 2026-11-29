@@ -60,6 +60,16 @@ class RoutingStateCodecTest {
     }
 
     @Test
+    void rejectsAnyPresentWeightWithoutCandidate() {
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> RoutingStateCodec.aliasStateJson("default", "c2", "prod", "v1", null, 0, 11L, "op", 2L))
+            .withMessage("candidateWeightBps must be absent without candidateVersion");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> RoutingStateCodec.aliasStateJson("default", "c2", "prod", "v1", null, 500, 11L, "op", 2L))
+            .withMessage("candidateWeightBps must be absent without candidateVersion");
+    }
+
+    @Test
     void rejectsTheSameStableAndCandidateVersion() {
         assertThatIllegalArgumentException()
             .isThrownBy(() -> RoutingStateCodec.aliasStateJson("default", "c2", "prod", "v1", "v1", 500, 11L, "op", 2L))

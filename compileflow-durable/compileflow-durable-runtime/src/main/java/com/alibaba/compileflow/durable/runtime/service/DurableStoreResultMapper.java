@@ -13,30 +13,35 @@
  */
 package com.alibaba.compileflow.durable.runtime.service;
 
+import com.alibaba.compileflow.durable.api.command.OutboxResolutionDecision;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventStatus;
+import com.alibaba.compileflow.durable.api.run.ProcessRunControlState;
 import com.alibaba.compileflow.durable.api.error.DurableErrorCode;
 import com.alibaba.compileflow.durable.api.error.DurableProcessException;
-import com.alibaba.compileflow.durable.api.model.ActiveWorkCursor;
-import com.alibaba.compileflow.durable.api.model.ActiveWorkPage;
-import com.alibaba.compileflow.durable.api.model.ActiveWorkQuery;
-import com.alibaba.compileflow.durable.api.model.ActiveWork;
-import com.alibaba.compileflow.durable.api.model.OutboxEventCursor;
-import com.alibaba.compileflow.durable.api.model.OutboxEventPage;
-import com.alibaba.compileflow.durable.api.model.OutboxEventQuery;
-import com.alibaba.compileflow.durable.api.model.OutboxEvent;
-import com.alibaba.compileflow.durable.api.model.ProcessRunCursor;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
-import com.alibaba.compileflow.durable.api.model.ProcessRunPage;
-import com.alibaba.compileflow.durable.api.model.ProcessRunQuery;
-import com.alibaba.compileflow.durable.api.model.ProcessRun;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelineCursor;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelineEventCode;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelineEvent;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelinePage;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelineQuery;
+import com.alibaba.compileflow.durable.api.work.ActiveWorkCursor;
+import com.alibaba.compileflow.durable.api.work.ActiveWorkPage;
+import com.alibaba.compileflow.durable.api.work.ActiveWorkQuery;
+import com.alibaba.compileflow.durable.api.work.ActiveWork;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventCursor;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventPage;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventQuery;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEvent;
+import com.alibaba.compileflow.durable.api.run.ProcessRunCursor;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRunPage;
+import com.alibaba.compileflow.durable.api.run.ProcessRunQuery;
+import com.alibaba.compileflow.durable.api.run.ProcessRun;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineCursor;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineEventCode;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineEvent;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelinePage;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineQuery;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -128,6 +133,36 @@ public final class DurableStoreResultMapper {
         return value;
     }
 
+    static ProcessRun requireControlResult(ProcessRun result, ProcessRunId runId, long expectedRevision,
+            DurableStore.ControlOperation operation) {
+        ProcessRun value = requireRun(result, runId);
+        ProcessRunControlState state = value.control().state();
+        boolean satisfied = operation == DurableStore.ControlOperation.RESUME
+                ? state == ProcessRunControlState.ACTIVE
+                : state == ProcessRunControlState.PAUSED || state == ProcessRunControlState.PAUSE_REQUESTED;
+        if (value.status().isTerminal() || !satisfied
+                || !isCurrentOrNextRevision(expectedRevision, value.control().revision())) {
+            throw mismatch("Store returned an invalid Run control receipt");
+        }
+        return value;
+    }
+
+    static OutboxEvent requireOutboxResolutionResult(OutboxEvent result, ProcessRunId runId, UUID eventId,
+            long expectedRevision, OutboxResolutionDecision decision) {
+        OutboxEvent value = requireOutbox(result, runId, eventId);
+        OutboxEventStatus expected =
+                decision == OutboxResolutionDecision.RETRY ? OutboxEventStatus.PENDING : OutboxEventStatus.ABANDONED;
+        if (value.status() != expected || !isCurrentOrNextRevision(expectedRevision, value.revision())) {
+            throw mismatch("Store returned an invalid Outbox resolution receipt");
+        }
+        return value;
+    }
+
+    private static boolean isCurrentOrNextRevision(long expected, long actual) {
+        // Satisfied requests may be no-ops or exact replays. Avoid overflowing the fence at Long.MAX_VALUE.
+        return actual == expected || (expected < Long.MAX_VALUE && actual == expected + 1);
+    }
+
     public static ProcessRunPage runPage(ProcessRunQuery query, DurableStore.RunPage result) {
         ProcessRunQuery request = Objects.requireNonNull(query, "query");
         DurableStore.RunPage page = Objects.requireNonNull(result, "Store returned null Run page");
@@ -135,11 +170,15 @@ public final class DurableStoreResultMapper {
         if (items.size() > request.limit()) {
             throw mismatch("Store exceeded the requested Run page limit");
         }
-        DurableCursorCodec.RunKey requestedCursor = DurableCursorCodec.run(request.cursor());
+        DurableCursorCodec.RunKey requestedCursor = DurableCursorCodec.run(request, request.cursor());
         ProcessRun previous = null;
+        Set<ProcessRunId> identities = new HashSet<>();
         for (ProcessRun item : items) {
             ProcessRun value = Objects.requireNonNull(item, "Store returned null Run page item");
             requireRunFilters(request, value);
+            if (!identities.add(value.runId())) {
+                throw mismatch("Store returned duplicate Run identities");
+            }
             requireBeforeRunCursor(requestedCursor, value);
             if (previous != null && compareRunKey(previous, value) <= 0) {
                 throw mismatch("Store returned Runs outside descending keyset order");
@@ -147,8 +186,10 @@ public final class DurableStoreResultMapper {
             previous = value;
         }
         ProcessRunCursor next =
-                page.nextRunId() == null ? null : DurableCursorCodec.run(page.nextCreatedAt(), page.nextRunId());
-        DurableCursorCodec.RunKey nextKey = DurableCursorCodec.run(next);
+                page.nextRunId() == null
+                ? null
+                : DurableCursorCodec.run(request, page.nextCreatedAt(), page.nextRunId());
+        DurableCursorCodec.RunKey nextKey = DurableCursorCodec.run(request, next);
         if (next != null
                 && (previous == null || !nextKey.createdAt().equals(previous.createdAt())
                 || !nextKey.runId().equals(previous.runId()))) {
@@ -164,11 +205,15 @@ public final class DurableStoreResultMapper {
         if (items.size() > request.limit()) {
             throw mismatch("Store exceeded the requested Outbox page limit");
         }
-        DurableCursorCodec.OutboxKey requestedCursor = DurableCursorCodec.outbox(request.cursor());
+        DurableCursorCodec.OutboxKey requestedCursor = DurableCursorCodec.outbox(request, request.cursor());
         OutboxEvent previous = null;
+        Set<UUID> identities = new HashSet<>();
         for (OutboxEvent item : items) {
             OutboxEvent value = Objects.requireNonNull(item, "Store returned null Outbox page item");
             UUID eventId = eventId(value);
+            if (!identities.add(eventId)) {
+                throw mismatch("Store returned duplicate Outbox identities");
+            }
             if (!request.statuses().isEmpty() && !request.statuses().contains(value.status())) {
                 throw mismatch("Store returned an Outbox event outside the requested status filter");
             }
@@ -184,9 +229,10 @@ public final class DurableStoreResultMapper {
             }
             previous = value;
         }
-        OutboxEventCursor next =
-                page.nextEventId() == null ? null : DurableCursorCodec.outbox(page.nextCreatedAt(), page.nextEventId());
-        DurableCursorCodec.OutboxKey nextKey = DurableCursorCodec.outbox(next);
+        OutboxEventCursor next = page.nextEventId() == null
+                ? null
+                : DurableCursorCodec.outbox(request, page.nextCreatedAt(), page.nextEventId());
+        DurableCursorCodec.OutboxKey nextKey = DurableCursorCodec.outbox(request, next);
         if (next != null
                 && (previous == null || !nextKey.createdAt().equals(previous.createdAt())
                 || !nextKey.eventId().equals(eventId(previous)))) {
@@ -198,7 +244,7 @@ public final class DurableStoreResultMapper {
     static ProcessTimelinePage timelinePage(ProcessTimelineQuery query, DurableStore.TimelinePage result) {
         ProcessTimelineQuery request = Objects.requireNonNull(query, "query");
         DurableStore.TimelinePage page = Objects.requireNonNull(result, "Store returned null Timeline page");
-        DurableCursorCodec.TimelineKey requestedCursor = DurableCursorCodec.timeline(request.cursor());
+        DurableCursorCodec.TimelineKey requestedCursor = DurableCursorCodec.timeline(request.runId(), request.cursor());
         long expectedSnapshot = requestedCursor == null ? page.snapshotSequence() : requestedCursor.snapshotSequence();
         if (page.snapshotSequence() <= 0 || page.snapshotSequence() != expectedSnapshot) {
             throw mismatch("Store changed the frozen Timeline snapshot");
@@ -211,6 +257,9 @@ public final class DurableStoreResultMapper {
         List<ProcessTimelineEvent> items = new ArrayList<>(page.items().size());
         for (DurableStore.JournalFact fact : page.items()) {
             DurableStore.JournalFact value = Objects.requireNonNull(fact, "Store returned null Timeline item");
+            if (value.fact() != null) {
+                throw mismatch("Store returned evidence for a metadata-only Timeline query");
+            }
             if (value.sequence() <= previous) {
                 throw mismatch("Store returned Timeline facts outside ascending sequence order");
             }
@@ -230,8 +279,9 @@ public final class DurableStoreResultMapper {
         if (nextSequence != null && nextSequence.longValue() >= page.snapshotSequence()) {
             throw mismatch("Store returned a Timeline cursor at the end of the frozen snapshot");
         }
-        ProcessTimelineCursor next =
-                nextSequence == null ? null : DurableCursorCodec.timeline(page.snapshotSequence(), nextSequence);
+        ProcessTimelineCursor next = nextSequence == null
+                ? null
+                : DurableCursorCodec.timeline(request.runId(), page.snapshotSequence(), nextSequence);
         return new ProcessTimelinePage(request.runId(), page.snapshotSequence(), items, next);
     }
 
@@ -241,7 +291,7 @@ public final class DurableStoreResultMapper {
         if (page.items().size() > request.limit()) {
             throw mismatch("Store exceeded the requested active-work page limit");
         }
-        long previous = DurableCursorCodec.activeWork(request.cursor());
+        long previous = DurableCursorCodec.activeWork(request.runId(), request.cursor());
         for (ActiveWork item : page.items()) {
             ActiveWork value = Objects.requireNonNull(item, "Store returned null active-work item");
             if (value.occurrenceSequence() <= previous) {
@@ -255,7 +305,8 @@ public final class DurableStoreResultMapper {
                 || nextSequence.longValue() != page.items().get(page.items().size() - 1).occurrenceSequence())) {
             throw mismatch("Store returned an active-work cursor that does not match the last item");
         }
-        ActiveWorkCursor next = nextSequence == null ? null : DurableCursorCodec.activeWork(nextSequence);
+        ActiveWorkCursor next =
+                nextSequence == null ? null : DurableCursorCodec.activeWork(request.runId(), nextSequence);
         return new ActiveWorkPage(page.items(), next);
     }
 

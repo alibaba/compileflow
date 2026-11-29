@@ -24,6 +24,10 @@ import org.junit.jupiter.api.Test;
 class RolloutContractTest {
     private static ProcessRollout completedAllAtOnce() {
         Instant now = Instant.ofEpochMilli(1_000L);
+        return completedAllAtOnce(now, now, now);
+    }
+
+    private static ProcessRollout completedAllAtOnce(Instant createdAt, Instant updatedAt, Instant completedAt) {
         return ProcessRollout
             .builder()
             .id("rollout-1")
@@ -39,18 +43,65 @@ class RolloutContractTest {
             .operationKind(RolloutOperationKind.DEPLOY)
             .requestFingerprint("a".repeat(64))
             .createdBy("operator")
-            .createdAt(now)
-            .updatedAt(now)
-            .completedAt(now)
+            .createdAt(createdAt)
+            .updatedAt(updatedAt)
+            .completedAt(completedAt)
             .build();
     }
 
     @Test
+    void timestampsPreserveIndependentDatabaseClockObservations() {
+        Instant createdAt = Instant.ofEpochMilli(3_000L);
+        Instant updatedAt = Instant.ofEpochMilli(1_000L);
+        for (Instant completedAt : List.of(Instant.ofEpochMilli(500L), Instant.ofEpochMilli(2_000L))) {
+            ProcessRollout rollout = completedAllAtOnce(createdAt, updatedAt, completedAt);
+            assertThat(rollout.getCreatedAt()).isEqualTo(createdAt);
+            assertThat(rollout.getUpdatedAt()).isEqualTo(updatedAt);
+            assertThat(rollout.getCompletedAt()).isEqualTo(completedAt);
+        }
+    }
+
+    @Test
+    void timestampsStillRequirePositiveEpochsAndTerminalCompletion() {
+        Instant valid = Instant.ofEpochMilli(1_000L);
+        for (Instant invalid : List.of(Instant.EPOCH, Instant.ofEpochMilli(-1L))) {
+            assertThatIllegalArgumentException().isThrownBy(() -> completedAllAtOnce(invalid, valid, valid));
+            assertThatIllegalArgumentException().isThrownBy(() -> completedAllAtOnce(valid, invalid, valid));
+            assertThatIllegalArgumentException().isThrownBy(() -> completedAllAtOnce(valid, valid, invalid));
+        }
+        assertThatIllegalArgumentException().isThrownBy(() -> completedAllAtOnce(valid, valid, null));
+    }
+
+    @Test
     void queryRejectsAmbiguousBlankNamespace() {
-        assertThatIllegalArgumentException().isThrownBy(() -> new RolloutQuery(" ", null, null, null, null, null, 20));
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new RolloutQuery(null, null, "x".repeat(129), null, null, null, 20));
+            .isThrownBy(() -> RolloutQuery.builder(20).code("order").build())
+            .withMessageContaining("namespace is required");
+        assertThatIllegalArgumentException().isThrownBy(() -> RolloutQuery.builder(20).namespace(" ").build());
+        assertThatIllegalArgumentException().isThrownBy(() -> RolloutQuery
+            .builder(20)
+            .keyword("x".repeat(129))
+            .build());
         assertThatIllegalArgumentException().isThrownBy(() -> new RolloutCursor(" next "));
+    }
+
+    @Test
+    void queryRejectsSearchTermsThatCannotBeRepresentedAsDatabaseText() {
+        for (String keyword : List.of("order\u0000flow", "order" + (char) 0xd800, "order" + (char) 0xdc00)) {
+            assertThatIllegalArgumentException()
+                .as("keyword must be well-formed, NUL-free Unicode")
+                .isThrownBy(() -> RolloutQuery.builder(20).keyword(keyword).build())
+                .withMessageContaining("keyword");
+        }
+    }
+
+    @Test
+    void queryPreservesValidUnicodeAndLiteralSearchCharacters() {
+        String keyword = "订单😀_%!";
+
+        RolloutQuery query = RolloutQuery.builder(20).keyword(" " + keyword + " ").build();
+
+        assertThat(query.getKeyword()).isEqualTo(keyword);
     }
 
     @Test
@@ -67,8 +118,12 @@ class RolloutContractTest {
         ProcessRef.Alias alias = ProcessRef.alias(ProcessRef.DEFAULT_NAMESPACE, "order.flow", "prod");
         ProcessRef.Version version = ProcessRef.version(ProcessRef.DEFAULT_NAMESPACE, "order.flow", "v1");
 
-        CreateRolloutCommand command =
-                CreateRolloutCommand.allAtOnce("deploy-v1", alias, version, 0L, "operator", "\u00a0ready\u00a0");
+        CreateRolloutCommand command = CreateRolloutCommand
+            .allAtOnce(alias, version, 0L)
+            .idempotencyKey("deploy-v1")
+            .actor("operator")
+            .notes(("" + (char) 0x00a0 + "ready" + (char) 0x00a0))
+            .build();
 
         assertThat(command.getNotes()).isEqualTo("ready");
     }
@@ -97,21 +152,43 @@ class RolloutContractTest {
     }
 
     @Test
+    void auditEventsRetainExactTargetWeightAndRejectInconsistentTraffic() {
+        Instant now = Instant.ofEpochMilli(1000L);
+        assertThat(new RolloutEvent(1, "rollout-1", 1, "CANARY_STARTED", null, RolloutPhase.IN_PROGRESS, 1234,
+                "operator", null, now)
+            .getTargetWeightBps())
+            .isEqualTo(1234);
+        assertThat(new RolloutEvent(2, "retired", 1, "RETIRED", null, RolloutPhase.COMPLETED, 0, "operator", null, now)
+            .getTargetWeightBps())
+            .isZero();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new RolloutEvent(1, "rollout-1", 1, "CANARY_STARTED", null, RolloutPhase.IN_PROGRESS, 0,
+                    "operator", null, now));
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new RolloutEvent(1, "rollout-1", 1, "COMPLETED", null, RolloutPhase.COMPLETED, 0,
+                    "operator", null, now));
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> new RolloutEvent(1, "retired", 1, "RETIRED", null, RolloutPhase.COMPLETED, 10000,
+                    "operator", null, now));
+    }
+
+    @Test
     void eventTransitionsFollowTheRolloutStateMachine() {
         Instant now = Instant.ofEpochMilli(1_000L);
 
-        new RolloutEvent(1L, "rollout-1", 1L, "CANARY_STARTED", null, RolloutPhase.IN_PROGRESS, "operator", null, now);
+        new RolloutEvent(1L, "rollout-1", 1L, "CANARY_STARTED", null, RolloutPhase.IN_PROGRESS, 1000, "operator", null,
+                now);
         new RolloutEvent(2L, "rollout-1", 2L, "CANARY_WEIGHT_UPDATED", RolloutPhase.IN_PROGRESS,
-                RolloutPhase.IN_PROGRESS, "operator", null, now);
+                RolloutPhase.IN_PROGRESS, 2500, "operator", null, now);
 
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new RolloutEvent(1L, "rollout-1", 1L, "ABORTED", null, RolloutPhase.ABORTED, "operator",
+            .isThrownBy(() -> new RolloutEvent(1L, "rollout-1", 1L, "ABORTED", null, RolloutPhase.ABORTED, 0, "operator",
                     null, now));
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new RolloutEvent(2L, "rollout-1", 2L, "COMPLETED", null, RolloutPhase.COMPLETED,
+            .isThrownBy(() -> new RolloutEvent(2L, "rollout-1", 2L, "COMPLETED", null, RolloutPhase.COMPLETED, 10000,
                     "operator", null, now));
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new RolloutEvent(3L, "rollout-1", 2L, "ABORTED", RolloutPhase.COMPLETED,
-                    RolloutPhase.ABORTED, "operator", null, now));
+                    RolloutPhase.ABORTED, 0, "operator", null, now));
     }
 }

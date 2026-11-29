@@ -13,21 +13,21 @@ The BPMN designer provides:
 - Local workspace persistence and snapshots.
 - Undo, redo, clipboard, search, validation, and canvas controls.
 
-The designer authors only the CompileFlow-supported BPMN subset.
+The designer supports editing only the CompileFlow-supported BPMN subset.
 
 ## Code Entry Points
 
-| Area                       | Path                                                                     |
-| -------------------------- | ------------------------------------------------------------------------ |
-| Designer composition       | `apps/web/src/authoring/designer/components/BpmnDesigner.tsx`            |
-| Canvas adapter             | `apps/web/src/authoring/designer/components/BpmnCanvas.tsx`              |
-| Palette                    | `apps/web/src/authoring/designer/components/BpmnNodePalette.tsx`         |
-| Property panel             | `apps/web/src/authoring/designer/components/BpmnPropertiesPanel.tsx`     |
-| Node type union            | `apps/web/src/authoring/designer/types/bpmnNodeTypes.ts`                 |
-| XML codec                  | `apps/web/src/authoring/designer/serialization/bpmnXmlCodec.ts`          |
-| Validation entry           | `apps/web/src/authoring/designer/validation/BpmnValidator.ts`            |
-| Shared topology validation | `apps/web/src/authoring/designer/validation/ProcessTopologyValidator.ts` |
-| Editor state               | `apps/web/src/authoring/designer/store/`                                 |
+| Area                       | Path                                                                |
+| -------------------------- | ------------------------------------------------------------------- |
+| Designer composition       | `web/src/authoring/designer/components/BpmnDesigner.tsx`            |
+| Canvas adapter             | `web/src/authoring/designer/components/BpmnCanvas.tsx`              |
+| Palette                    | `web/src/authoring/designer/components/BpmnNodePalette.tsx`         |
+| Property panel             | `web/src/authoring/designer/components/BpmnPropertiesPanel.tsx`     |
+| Node type union            | `web/src/authoring/designer/types/bpmnNodeTypes.ts`                 |
+| XML codec                  | `web/src/authoring/designer/serialization/bpmnXmlCodec.ts`          |
+| Validation entry           | `web/src/authoring/designer/validation/BpmnValidator.ts`            |
+| Shared topology validation | `web/src/authoring/designer/validation/ProcessTopologyValidator.ts` |
+| Editor state               | `web/src/authoring/designer/store/`                                 |
 
 ## Supported Elements
 
@@ -42,29 +42,30 @@ The palette and `BpmnNodeType` define ten node types:
 
 Sequence flows support conditions and default-flow semantics. Activity loop settings are limited to the
 CompileFlow-supported standard-loop and sequential or parallel multi-instance behavior, including optional ordered output.
-Parallel multi-instance requires Durable execution; Workbench's ProcessEngine preview rejects that runtime capability.
+Parallel multi-instance requires Durable execution; Workbench's ProcessEngine preview cannot execute parallel multi-instance activities.
 
-Only the elements listed above are editable. `userTask` is rejected because the runtime has no durable human-task model.
-Embedded `subProcess` is supported: normalized nodes carry `parentId`, the XML codec recurses through nested containers,
-and validation gives each container its own start/end and connectivity boundary. Event subprocesses, cross-container
-sequence flows, and trigger entries inside a subprocess are rejected.
+Only the elements listed above are editable. `userTask` is outside CompileFlow's supported BPMN subset.
+An embedded `subProcess` contains a nested graph. Editor nodes record their container in `parentId`, and the XML codec reads and writes each nested container recursively. Validation checks that each container has its own start, end, and connected paths. It rejects event subprocesses and sequence flows that cross containers.
 
-The in-browser simulator stops when it reaches an embedded subprocess. Use Workbench Server preview to verify compiled
-execution; simulation does not flatten or approximate nested control flow.
+Receive tasks inside a subprocess require Durable. `ProcessEngine` cannot suspend execution inside a subprocess, loop, or concurrent region.
 
-Service tasks serialize CompileFlow `cf:action` extensions. Script tasks default to the built-in `qlexpress` executor
-while retaining explicit custom executor names. The XML codec also round-trips process variables, action and
-call-activity mappings, message definitions, plain-text
-documentation, BPMN DI geometry, and sequence-flow waypoints.
+The in-browser simulator stops when it reaches an embedded subprocess. Use preview on the appropriate Server target to
+verify execution; simulation does not flatten or approximate nested control flow.
 
-The authoritative engine surface is documented in
-[`../../../docs/en/architecture/supported-surfaces.md`](../../../docs/en/architecture/supported-surfaces.md). The
-designer must reject or warn about XML outside that surface instead of presenting unsupported elements as executable.
+Service tasks serialize one `cf:action` with `type="class"` or `type="bean"`. Set each input's **Method parameter name** to the corresponding parameter on the declared Java class or interface. The up and down controls change the evaluation order of the inputs. Server preflight checks the names and declared types against the application classpath.
+
+Script tasks use the native `scriptFormat` attribute and `script` element, including `scriptFormat="java"` for Java source. New script-task nodes start with `scriptFormat="qlexpress"`.
+Imported script-language values are preserved; a missing or empty language remains an incomplete draft reported by validation.
+Workbench Server includes the QLExpress and MVEL executors through the optional
+`compileflow-script-qlexpress` and `compileflow-script-mvel` modules. Applications embedding the engine can add the appropriate
+module; executors are discovered through JDK service declarations. MVEL compilation occurs at evaluation time, not during preflight. The XML codec also round-trips process variables, action and call-activity mappings,
+message definitions, plain-text documentation, BPMN DI geometry, and sequence-flow waypoints.
+
+See [Supported surfaces](../../../docs/en/architecture/supported-surfaces.md) for what the engine can execute. If imported XML uses unsupported elements, the designer must reject it or show a warning, rather than imply that the flow will run.
 
 ## State And XML
 
-Redux owns the normalized editing state and undo stack. X6 is a rendering and interaction adapter, not a second domain
-model. Parser and writer functions translate between XML and structured editor state.
+Redux stores the editor model and undo history. X6 draws that model and reports user interactions; it does not keep a separate process model. The parser converts XML to editor state, and the writer converts the state back to XML.
 
 Keep these rules:
 
@@ -79,10 +80,10 @@ Keep these rules:
 
 Service-task and script-task configuration must map to the executable subset accepted by the Java engine. Client-side
 simulation uses the allowlisted interpreter in
-[`safeExpressionEvaluator.ts`](../../apps/web/src/authoring/designer/simulation/safeExpressionEvaluator.ts); it must not use
+[`safeExpressionEvaluator.ts`](../../web/src/authoring/designer/simulation/safeExpressionEvaluator.ts); it must not use
 `eval`, `new Function`, DOM access, or arbitrary JavaScript execution.
 
-The browser simulation is explanatory only. Java engine validation and execution remain authoritative.
+The simulator evaluates only a small Java condition subset using declared variable types. It rejects unsupported or ambiguous operations rather than applying JavaScript coercion. Script preview is a separate single-assignment calculator, and service tasks produce mock results instead of invoking business methods. Simulation cannot establish that a definition is executable. Use strict preflight and, for trusted definitions, preview on a Server configured for the intended engine.
 
 ## Validation
 

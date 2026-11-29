@@ -26,11 +26,25 @@ public interface DesiredRoutingStateSubscriber extends AutoCloseable {
      *
      * <p>Returning from the callback acknowledges synchronous admission of
      * the desired revision. Installation, retry, and local-ready publication
-     * remain the downstream convergence owner's responsibility.
+     * remain the downstream convergence owner's responsibility. The same revision and content
+     * may be delivered again; the callback must handle repeats idempotently and allow failed
+     * convergence to retry without requiring a new authoritative revision.
      *
      * @param onDesiredState synchronous desired-state admission callback
      */
     void start(Consumer<DesiredRoutingState> onDesiredState);
+
+    /**
+     * Checks whether this thread may change this subscriber's lifecycle or that of its owner.
+     *
+     * <p>Composition owners must call this before acquiring their lifecycle locks or changing
+     * lifecycle state. Implementations with worker or callback restrictions must reject such
+     * reentry here without changing state. Decorators must delegate this check to their subscriber.
+     * The default implementation imposes no additional restriction.
+     *
+     * @throws IllegalStateException if the current thread cannot initiate a lifecycle transition
+     */
+    default void requireLifecycleTransitionAllowed() {}
 
     void stop();
 

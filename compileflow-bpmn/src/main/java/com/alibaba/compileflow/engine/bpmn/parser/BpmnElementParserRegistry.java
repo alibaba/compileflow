@@ -40,10 +40,10 @@ final class BpmnElementParserRegistry extends AbstractFlowElementParserRegistry 
                         BpmnModelConstants.BPMN20_NS),
                 new SkippedMetadataElementParser(BpmnModelConstants.BPMNDI_ELEMENT_BPMN_DIAGRAM,
                         BpmnModelConstants.BPMNDI_NS),
-                new IgnoredTextElementParser(BpmnModelConstants.BPMN_ELEMENT_INCOMING),
-                new IgnoredTextElementParser(BpmnModelConstants.BPMN_ELEMENT_OUTGOING), new ConditionExpressionParser(),
-                new MultiInstanceLoopCharacteristicsParser(), new StandardLoopCharacteristicsParser(),
-                new LoopConditionParser()));
+                new SequenceFlowReferenceParser(BpmnModelConstants.BPMN_ELEMENT_INCOMING),
+                new SequenceFlowReferenceParser(BpmnModelConstants.BPMN_ELEMENT_OUTGOING),
+                new ConditionExpressionParser(), new MultiInstanceLoopCharacteristicsParser(),
+                new StandardLoopCharacteristicsParser(), new LoopConditionParser()));
     }
 
     static BpmnElementParserRegistry getInstance() {

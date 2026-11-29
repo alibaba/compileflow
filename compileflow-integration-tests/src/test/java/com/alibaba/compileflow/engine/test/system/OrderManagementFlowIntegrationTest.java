@@ -17,7 +17,6 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.ProcessTrigger;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
@@ -51,10 +50,8 @@ class OrderManagementFlowIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        engine = ProcessEngineFactory.create(ProcessEngineTestFactory
-            .builder()
-            .componentResolver(applicationContext::getBean)
-            .build());
+        engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(),
+                ProcessEngineTestFactory.componentResolver(applicationContext::getBean));
     }
 
     @AfterEach
@@ -74,12 +71,14 @@ class OrderManagementFlowIntegrationTest {
         engine.runtime().warmUp(definition);
 
         assertThat(engine.tooling().generateJavaCode(definition))
-            .containsPattern("implements (ExecutableProcess|TriggerableProcess)")
+            .containsPattern(
+                    "implements\\s+com\\.alibaba\\.compileflow\\.engine\\.core\\.runtime\\.executable\\."
+                    + "(ExecutableProcess|TriggerableProcess)")
             .doesNotContain("com.alibaba.compileflow.engine.test.om");
     }
 
     @Test
-    @DisplayName("validation subflow resolves Spring activities and preserves mutations")
+    @DisplayName("validation subflow returns updated business state without mutating inputs")
     void validationSubflowExecutesThroughSpringComponents() {
         BusinessContext business = new BusinessContext("order-42");
         business.setOrderAmount(128.50);
@@ -89,7 +88,10 @@ class OrderManagementFlowIntegrationTest {
                 engine.execute(definition("validateBeforeSavingSubFlow"), Map.of("BUSINESS_CONTEXT", business));
 
         assertThat(result.isSuccess()).as("execution failed: %s", result.getError()).isTrue();
-        assertThat(business.getAdditionalData())
+        BusinessContext updated = updatedContext(result);
+        assertThat(updated).isNotSameAs(business);
+        assertThat(business.getAdditionalData()).isEmpty();
+        assertThat(updated.getAdditionalData())
             .containsEntry("validated", true)
             .containsEntry("promotionValidated", true)
             .containsEntry("promotionEligible", true)
@@ -97,24 +99,48 @@ class OrderManagementFlowIntegrationTest {
             .containsEntry("deliveryValidated", true);
     }
 
-    @Test
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"MEMBER", "VIP"})
     @DisplayName("payment callback subflow executes its complete activity chain")
-    void paymentCallbackSubflowExecutesCompleteChain() {
+    void paymentCallbackSubflowExecutesCompleteChain(String customerType) {
         BusinessContext business = new BusinessContext("order-43");
         business.setOrderAmount(256.00);
-        business.setCustomerType("MEMBER");
+        business.setCustomerType(customerType);
 
         ProcessResult<Map<String, Object>> result =
                 engine.execute(definition("paySuccessCallbackSubFlow"), Map.of("BUSINESS_CONTEXT", business));
 
         assertThat(result.isSuccess()).as("execution failed: %s", result.getError()).isTrue();
-        assertThat(business.getAdditionalData())
+        BusinessContext updated = updatedContext(result);
+        assertThat(updated).isNotSameAs(business);
+        assertThat(business.getAdditionalData()).isEmpty();
+        assertThat(updated.getAdditionalData())
             .containsEntry("priceCalculated", true)
             .containsEntry("cancelReason", "timeout")
             .containsEntry("fundApportioned", true)
             .containsEntry("userTagUpdated", true)
+            .containsEntry("tag", "VIP".equals(customerType) ? "vip" : "member")
             .containsEntry("paymentStatus", "success")
             .containsEntry("callbackInfoUpdated", true);
+    }
+
+    @Test
+    @DisplayName("failed activity chains leave borrowed input unchanged")
+    void failedActivityChainDoesNotMutateBorrowedInput() {
+        BusinessContext business = new BusinessContext("order-invalid");
+        business.setOrderAmount(-1.0);
+        business.setCustomerType("VIP");
+        business.put("callerValue", "original");
+
+        ProcessResult<Map<String, Object>> result =
+                engine.execute(definition("validateBeforeSavingSubFlow"), Map.of("BUSINESS_CONTEXT", business));
+
+        assertThat(result.isFailure()).isTrue();
+        assertThat(result.getOutput()).isNull();
+        assertThat(business.getOrderId()).isEqualTo("order-invalid");
+        assertThat(business.getOrderAmount()).isEqualTo(-1.0);
+        assertThat(business.getCustomerType()).isEqualTo("VIP");
+        assertThat(business.getAdditionalData()).containsExactlyEntriesOf(Map.of("callerValue", "original"));
     }
 
     @Test
@@ -145,7 +171,7 @@ class OrderManagementFlowIntegrationTest {
             .doesNotContain("_cf$awaitManualSecurityCallback() throws Exception")
             .contains("EngineExecutionContextHolder.requireCurrent()")
             .contains(".callProcess(", "\"37\",",
-                    "Collections.singletonMap(\"BUSINESS_CONTEXT\", this.BUSINESS_CONTEXT))")
+                    "Collections.singletonMap(\"BUSINESS_CONTEXT\", this._cf$state.BUSINESS_CONTEXT))")
             .doesNotContain("_cf$executionContext", "allVariables", "context.containsKey(", "_cf$mapParameters",
                     "_cf$mapState", "_cf$triggerNodeId", "_cf$resume32", "_cf$route14", "_cf$route1564467580907")
             .doesNotContain("childProcessRef", "executeChild", "inheritedChildProcessRef", "_cf$childInputs",
@@ -157,7 +183,23 @@ class OrderManagementFlowIntegrationTest {
             .doesNotEndWith("\n\n}\n")
             .doesNotContainPattern("private int _cf\\$run[^\\n]*\\{\\n\\s*return _CF_NORMAL;\\n\\s*\\}")
             .doesNotContainPattern("if \\([^\\n]+\\) (?:return|break|continue)[^\\n]*;");
-        assertThat(source.lines().mapToInt(String::length).max().orElseThrow()).isLessThanOrEqualTo(120);
+        // User-authored Java remains exact; the line-width budget applies to generated syntax.
+        String inventoryCondition =
+                "Boolean.TRUE.equals(inventoryReduceFlag) && "
+                + "(Boolean.TRUE.equals(securityAutoCheckFlag) || Boolean.TRUE.equals(securityManualCheckFlag))";
+        assertThat(source).contains("\n" + inventoryCondition + "\n");
+        assertThat(source
+            .lines()
+            .filter(line -> !line.equals(inventoryCondition))
+            .mapToInt(String::length)
+            .max()
+            .orElseThrow())
+            .as("Oversized generated lines: %s",
+                    source
+                        .lines()
+                        .filter(line -> !line.equals(inventoryCondition) && line.length() > 120)
+                        .toList())
+            .isLessThanOrEqualTo(120);
 
         engine.runtime().warmUp(definition);
         ProcessResult<Map<String, Object>> started = engine.execute(ProcessDefinition.classpath(ProcessModelType.TBBPM,
@@ -179,13 +221,21 @@ class OrderManagementFlowIntegrationTest {
                         code, code.replace(".", "/") + ".bpm"), ProcessTrigger.at("33"), context);
         assertSuccessful(delivered, "delivery callback");
 
-        assertThat(business.getAdditionalData())
+        assertThat(business.getAdditionalData()).isEmpty();
+        assertThat(updatedContext(started).getAdditionalData()).doesNotContainKey("paymentStatus");
+        assertThat(updatedContext(paymentPending).getAdditionalData()).containsEntry("paymentStatus", "pending");
+        assertThat(updatedContext(paymentSucceeded).getAdditionalData()).containsEntry("deliveryStatus", "created");
+        assertThat(updatedContext(delivered).getAdditionalData())
             .containsEntry("validated", true)
             .containsEntry("groupCreated", true)
             .containsEntry("paymentStatus", "success")
             .containsEntry("inventoryReduced", true)
             .containsEntry("securityValidationStatus", "updated")
             .containsEntry("deliveryStatus", "delivered");
+    }
+
+    private static BusinessContext updatedContext(ProcessResult<Map<String, Object>> result) {
+        return (BusinessContext) result.getOutput().get("updatedContext");
     }
 
     private static void assertSuccessful(ProcessResult<?> result, String step) {

@@ -13,19 +13,31 @@
  */
 package com.alibaba.compileflow.durable.runtime.kernel;
 
-import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
+import com.alibaba.compileflow.durable.api.validation.DurableScheduleTime;
+import com.alibaba.compileflow.durable.api.validation.DurablePayload;
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 
 /**
  * Declarative request to commit a wait boundary.
  *
+ * @param boundaryId semantic Wait boundary identity
+ * @param event optional external event selector
+ * @param deadlineAfter relative timeout materialized using Store time, or null
+ * @param deadlineAt whole-millisecond absolute deadline, mutually exclusive with deadlineAfter
+ * @param attributes immutable integration attributes
  * @author yusu
  */
-public record WaitRequest(String boundaryId, String event, Duration deadlineAfter, Map<String, Object> attributes) {
+public record WaitRequest(String boundaryId, String event, Duration deadlineAfter, Instant deadlineAt,
+        Map<String, Object> attributes) {
+    public WaitRequest(String boundaryId, String event, Duration deadlineAfter, Map<String, Object> attributes) {
+        this(boundaryId, event, deadlineAfter, null, attributes);
+    }
+
     public WaitRequest(String boundaryId, String event, Map<String, Object> attributes) {
         this(boundaryId, event, null, attributes);
     }
@@ -34,9 +46,15 @@ public record WaitRequest(String boundaryId, String event, Duration deadlineAfte
         boundaryId = requireIdentity(boundaryId, "boundaryId");
         event = ProcessIdentifiers.optionalEvent(event);
         if (deadlineAfter != null) {
-            deadlineAfter = DurableNumbers.requireDurationMillis(deadlineAfter, Duration.ofDays(36500), "deadlineAfter");
+            deadlineAfter = DurableScheduleTime.requireDelay(deadlineAfter, "deadlineAfter");
         }
-        attributes = DurableValueSnapshots.immutableMap(Objects.requireNonNull(attributes, "attributes"));
+        if (deadlineAt != null) {
+            if (deadlineAfter != null) {
+                throw new IllegalArgumentException("Wait requires an exclusive deadlineAt");
+            }
+            deadlineAt = DurableScheduleTime.requireWaitDeadlineAt(deadlineAt, "deadlineAt");
+        }
+        attributes = DurablePayload.immutablePayload(Objects.requireNonNull(attributes, "attributes"), "attributes");
     }
 
     private static String requireIdentity(String value, String name) {
@@ -46,6 +64,6 @@ public record WaitRequest(String boundaryId, String event, Duration deadlineAfte
     @Override
     public String toString() {
         return "WaitRequest{boundaryId=" + boundaryId + ", event=" + (event == null ? "none" : "<present>")
-                + ", deadlineAfter=" + deadlineAfter + ", attributes=<redacted>}";
+                + ", deadlineAfter=" + deadlineAfter + ", deadlineAt=" + deadlineAt + ", attributes=<redacted>}";
     }
 }

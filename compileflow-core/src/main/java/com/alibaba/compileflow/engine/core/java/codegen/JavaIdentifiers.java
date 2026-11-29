@@ -13,17 +13,14 @@
  */
 package com.alibaba.compileflow.engine.core.java.codegen;
 
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Helpers for validating and sanitizing Java identifiers used in generated code.
+ * Sanitizes authored names into Java identifiers used in generated code.
  *
  * @author yusu
  */
@@ -31,28 +28,9 @@ public final class JavaIdentifiers {
     private JavaIdentifiers() {
     }
 
-    public static boolean isJavaIdentifier(String value) {
-        return JavaNames.isIdentifier(value);
-    }
-
-    public static boolean isJavaKeyword(String value) {
-        return ProcessNames.isJavaKeyword(value);
-    }
-
-    /**
-     * Validates and returns a Java binary class name.
-     *
-     * @param className candidate simple or package-qualified binary name
-     * @return the validated input value
-     * @throws IllegalArgumentException when the value is blank, too long, path-like, or contains an invalid segment
-     */
-    public static String requireValidClassName(String className) {
-        return JavaNames.requireValidClassName(className);
-    }
-
     public static String toJavaIdentifier(String raw) {
         if (isBlank(raw)) {
-            return "_";
+            return "__";
         }
 
         StringBuilder identifier = new StringBuilder(raw.length());
@@ -75,7 +53,7 @@ public final class JavaIdentifiers {
             normalized = "_" + normalized;
         }
 
-        if (!isJavaIdentifier(normalized)) {
+        if (!JavaNames.isIdentifier(normalized)) {
             normalized = "_" + normalized;
         }
         return normalized;
@@ -83,7 +61,7 @@ public final class JavaIdentifiers {
 
     public static String toClassName(String raw) {
         String name = toUpperCamel(tokenize(raw));
-        if (!isJavaIdentifier(name)) {
+        if (!JavaNames.isIdentifier(name)) {
             name = "_" + name;
         }
         return name;
@@ -108,12 +86,7 @@ public final class JavaIdentifiers {
      */
     public static String toStableMethodSuffix(String raw) {
         String value = Objects.requireNonNull(raw, "raw");
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
-            return "N" + HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is required by the Java platform", exception);
-        }
+        return "N" + Sha256.hexDigest(value.getBytes(StandardCharsets.UTF_8));
     }
 
     public static String toPackageName(String raw) {
@@ -123,12 +96,9 @@ public final class JavaIdentifiers {
         String[] parts = raw.split("\\.");
         StringBuilder out = new StringBuilder();
         for (String part : parts) {
-            String identifier = toJavaIdentifier(part);
-            if ("_".equals(identifier)) {
-                identifier = "x";
-            }
+            String identifier = isBlank(part) ? "x" : toJavaIdentifier(part);
             identifier = identifier.toLowerCase(Locale.ROOT);
-            if (isJavaKeyword(identifier) || !Character.isJavaIdentifierStart(identifier.codePointAt(0))) {
+            if (JavaNames.isKeyword(identifier) || !Character.isJavaIdentifierStart(identifier.codePointAt(0))) {
                 identifier = "_" + identifier;
             }
             if (out.length() > 0) {

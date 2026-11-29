@@ -1,57 +1,62 @@
 # CompileFlow Workbench
 
-CompileFlow Workbench provides browser-based tools for learning, visual process design, validation, publication, and
-operations. It includes three areas:
+Use CompileFlow Workbench to design and manage flows in a browser:
 
-- **Learn**: runnable TBBPM and BPMN examples;
-- **Build**: visual authoring, validation, simulation, and draft preview;
-- **Operate**: draft storage, publication, version routing, execution logs, and deployment operations.
+- **Learn** introduces TBBPM and BPMN through runnable examples.
+- **Build** lets you draw a flow, edit its properties, check it, and preview a draft.
+- **Operate** saves Server drafts, publishes versions, changes routing, and shows execution and deployment records.
 
-Java Actions can call Agent services integrated by the application, so Agent calls, service operations, and business
-rules can be orchestrated in the same process.
+Workbench consists of the React application in [`web/`](web/) and the Spring Boot service in [`server/`](server/). Their shared build and deployment configuration is in this directory.
 
-The deployable product combines the React application in this pnpm workspace with the sibling
-[`compileflow-workbench-server`](../compileflow-workbench-server/) Spring Boot service.
+You can use the embedded Java engine without Workbench. For production Workbench deployments, provide a trusted authentication gateway; the local development gateway only serves mock requests.
 
-Workbench is optional. It is not required by the embedded Java engine, and its development gateway is not a production
-authentication or API boundary.
+To get started, choose your task:
+
+- [Run Workbench locally](DEPLOYMENT.md#run-locally) with a real Server and database.
+- [Create and edit a BPMN flow](docs/user-guide/BPMN_DESIGNER_USER_GUIDE.md) in the browser.
+- [Develop Workbench](CONTRIBUTING.md) with mock responses or the Java backend.
 
 ## Architecture
 
-```text
-Production:
-Browser -> trusted authentication gateway -> Web
-                                          -> Workbench Server -> PostgreSQL or MySQL
-
-Frontend development:
-Vite -> loopback dev-gateway preview mock
+```mermaid
+flowchart TD
+    browser[Browser] --> gateway[Trusted authentication gateway]
+    gateway --> web[Web assets]
+    gateway --> server[Workbench Server]
+    server --> database[PostgreSQL or MySQL]
 ```
 
-The Node development gateway is not a production backend-for-frontend (BFF). Production browser calls use same-origin
-`/api/**` routes to Workbench Server through the deployment gateway. See
-[Product Surfaces](docs/PRODUCT_SURFACES.md) and
+During frontend development, Vite sends mock requests to the loopback development gateway. In production, browser
+calls use same-origin `/api/**` routes to Workbench Server through the trusted gateway. See
+[Learn, Build, and Operate](docs/PRODUCT_SURFACES.md) and
 [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
-Workbench distributions include both the split `compileflow-workbench-server-<version>.jar` and the single-process
-`compileflow-workbench-all-in-one-<version>.jar`.
+Workbench provides `compileflow-workbench-server-<version>.jar` for deployments with a separate frontend, and
+`compileflow-workbench-all-in-one-<version>.jar` for serving the web app and API from one process.
 
 ## Requirements
 
-- Node.js 24 LTS (use the repository-pinned version)
+- Node.js 26 LTS (use the repository-pinned version)
 - pnpm 11.11.0
 - Java 17, 21, or 25 for Workbench Server
 - PostgreSQL 16, 17, or 18, or MySQL 8.4 for Workbench Server persistence
 
 ## Development
 
+Choose a setup based on what you want to test. Run pnpm commands from `compileflow-workbench/`.
+
+### Develop the frontend with mock responses
+
+This starts the browser app and a local mock gateway. It does not execute flows in the Java engine.
+
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 
 # Web + loopback development gateway (Open http://127.0.0.1:5173)
 pnpm dev:with-gateway
 ```
 
-Or start the two processes yourself:
+Or start the two processes in separate terminals:
 
 ```bash
 pnpm --filter @compileflow/workbench-dev-gateway dev
@@ -61,23 +66,25 @@ pnpm --filter @compileflow/workbench-web dev
 The optional `COMPILEFLOW_DEV_GATEWAY_PORT` value must be present in both processes when overriding the default `3001`
 port.
 
-For a local all-in-one stack (PostgreSQL + bundled SPA/API), see
-[`DEPLOYMENT.md`](DEPLOYMENT.md) or run `pnpm up:all-in-one` and open
-`http://127.0.0.1:4173`.
+### Run the full application locally
 
-For the real backend, from the repository root:
+To run PostgreSQL and a Server that serves both the web app and API locally, follow the
+[local deployment guide](DEPLOYMENT.md#run-locally). The `pnpm up:all-in-one` command requires Docker Compose and uses
+an existing database password or generates one for local evaluation. Open `http://127.0.0.1:4173` when ready.
+
+### Run the frontend and Server separately
+
+First provision the local PostgreSQL database described in the [Server quick start](server/README.md).
+Then start the Server from the repository root:
 
 ```bash
-./mvnw package -pl compileflow-workbench-server -am -DskipTests
+./mvnw package -pl :compileflow-workbench-server -am -DskipTests
 export SPRING_DATASOURCE_PASSWORD='your-local-postgres-password'
-java -jar compileflow-workbench-server/target/compileflow-workbench-server-2.0.0-SNAPSHOT.jar \
+java -jar compileflow-workbench/server/target/compileflow-workbench-server-2.0.0-SNAPSHOT.jar \
   --spring.profiles.active=dev
 ```
 
-The dev profile expects a local PostgreSQL database; follow the
-[Server quick start](../compileflow-workbench-server/README.md) to provision it.
-
-Then start Web in real mode:
+In another terminal, start Web in real mode from `compileflow-workbench/`:
 
 ```bash
 VITE_COMPILEFLOW_OPERATE_MODE=real pnpm --filter @compileflow/workbench-web dev
@@ -88,44 +95,59 @@ Vite routes mock mode to the configured loopback development-gateway port. Real 
 
 ## Commands
 
-```bash
-pnpm dev:with-gateway
-pnpm up:all-in-one
-pnpm type-check
-pnpm lint
-pnpm test:web
-pnpm --filter @compileflow/workbench-dev-gateway test
-pnpm --filter @compileflow/workbench-web test:e2e:smoke
-pnpm build:web
-pnpm check:workbench-server-contract
-pnpm verify:delivery
-```
+Run these commands from `compileflow-workbench/`:
 
-Use pnpm for all workspace commands.
+| Task                                     | Command                 |
+| ---------------------------------------- | ----------------------- |
+| Try the complete local application       | `pnpm up:all-in-one`    |
+| Develop the frontend with mock responses | `pnpm dev:with-gateway` |
+| Build the web assets                     | `pnpm build:web`        |
+
+For type checks, lint, tests, dependency audits, and delivery checks, use the
+[contribution guide](CONTRIBUTING.md#required-checks).
+
+### Bundled Integration and Process Lifecycle Checks
+
+The [contribution guide](CONTRIBUTING.md#bundled-integration-and-process-lifecycle-checks) describes how to build the
+bundled JAR, prepare isolated test databases, and verify shutdown and recovery.
 
 ## Execution Semantics
 
-Learn and Build preview the current XML through
-`POST /api/executions/preview`. Preview does not persist, publish, or route a definition.
+### Preview a draft
 
-Operate executes immutable published versions selected explicitly by version or alias. The UI does not choose a
-fallback alias.
+The way a draft runs depends on the Server's configured execution target:
+
+- A `PROCESS` host executes Learn and Build XML through `POST /api/executions/preview`, without saving the definition,
+  publishing a Version, or routing an Alias.
+- A `DURABLE` host creates a persistent Run through `POST /api/durable/preview-runs`. This requires a physically isolated
+  PREVIEW host, Store, workers, and integrations.
+
+### Execute a published flow
+
+In Operate, select a published Version or Alias to execute. The UI does not replace your selection with a fallback Alias.
+
+Designer validation checks the local model; it does not prove that the Server can execute it. Publishing also runs Server preflight for the configured engine. Preview and published execution are subject to the host's enabled operations; neither is a sandbox for untrusted process code.
+
+For persisted ProcessEngine invocations, configured retries repeat the whole call. A Durable Run instead continues from its saved progress. See [Durable Workbench](server/docs/DURABLE_WORKBENCH.md) for deployment and lifecycle details.
 
 ## BPMN Authoring Boundary
 
 The BPMN designer preserves embedded subprocess hierarchy, including container-local nodes and sequence flows. It rejects
-event subprocesses, cross-container edges, and trigger entries inside a subprocess. Browser simulation stops at an
-embedded subprocess; use Workbench Server preview to verify compiled execution. See the
+event subprocesses and cross-container edges. Receive tasks inside an embedded subprocess require Durable execution;
+`ProcessEngine` does not support suspension inside a subprocess, loop, or concurrent region. Browser simulation stops at
+an embedded subprocess; use preview on the appropriate Server target to verify execution. See the
 [node support matrix](../docs/en/node-support.md).
 
 ## Configuration
 
-| Namespace                               | Scope                      |
-| --------------------------------------- | -------------------------- |
-| `VITE_COMPILEFLOW_*`                    | Public Web build inputs    |
-| `COMPILEFLOW_DEV_GATEWAY_*`             | Loopback development mock  |
-| `compileflow.workbench.server.*`        | Workbench Server           |
-| `COMPILEFLOW_WORKBENCH_SERVER_CONFIG_*` | Server environment mapping |
+| Namespace                               | Scope                                |
+| --------------------------------------- | ------------------------------------ |
+| `VITE_COMPILEFLOW_*`                    | Public Web build inputs              |
+| `COMPILEFLOW_DEV_GATEWAY_*`             | Loopback development mock            |
+| `compileflow.workbench.server.*`        | Workbench Server                     |
+| `compileflow.workbench.execution.*`     | Execution target and operation gates |
+| `compileflow.workbench.preview.*`       | Durable preview limits               |
+| `COMPILEFLOW_WORKBENCH_SERVER_CONFIG_*` | Server environment mapping           |
 
 Secrets must never use `VITE_*`. The full contract is documented in
 [`../docs/en/configuration.md`](../docs/en/configuration.md).
@@ -133,9 +155,11 @@ Secrets must never use `VITE_*`. The full contract is documented in
 ## Project Layout
 
 ```text
-apps/
-├── web/          React application
-└── dev-gateway/  local status and preview mock
+web/          React application
+server/       Spring Boot HTTP service
+dev-gateway/  local capabilities and preview mock
+scripts/      product build and delivery checks
+docs/         product and contributor documentation
 
 docker/
 ├── Dockerfile.all-in-one
@@ -149,4 +173,4 @@ docker/
 ## Contributing
 
 Read [`CONTRIBUTING.md`](CONTRIBUTING.md), the root contribution guide, and the
-Web [architecture guide](docs/architecture/WEB_ARCHITECTURE.md) before changing cross-surface contracts.
+Web [architecture guide](docs/architecture/WEB_ARCHITECTURE.md) before changing behavior shared by the frontend and Server.

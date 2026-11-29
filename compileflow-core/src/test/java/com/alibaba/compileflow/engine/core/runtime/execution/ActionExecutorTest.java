@@ -34,13 +34,22 @@ import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.spi.execution.ActionExecutionContext;
 import com.alibaba.compileflow.engine.spi.execution.FailureHandler;
+import com.alibaba.compileflow.engine.spi.execution.FailureContext;
+import java.util.function.Predicate;
+import java.util.function.Function;
+import java.util.LinkedHashMap;
 import com.alibaba.compileflow.engine.spi.execution.FailureResolution;
+import com.alibaba.compileflow.engine.spi.execution.ProcessContextPropagator;
 import com.alibaba.compileflow.engine.spi.execution.RetryPolicy;
 import com.alibaba.compileflow.engine.spi.script.ScriptException;
+import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
+import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
+import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -131,6 +140,112 @@ class ActionExecutorTest {
     }
 
     @Test
+    @SuppressWarnings("try")
+    void cancelledFailureDoesNotInvokePolicyCallbacks() {
+        AtomicInteger retries = new AtomicInteger();
+        AtomicInteger handled = new AtomicInteger();
+        installContext(Map.of("retry", failure -> {
+            retries.incrementAndGet();
+            return false;
+        }), Map.of("handle", failure -> {
+            handled.incrementAndGet();
+            return FailureResolution.CONTINUE_PROCESS;
+        }));
+        ExecutionCancellation.State state = new ExecutionCancellation.State(executors.parallel(), Duration.ofSeconds(1),
+                new ParallelExecutor.CoordinationDomain());
+        EffectiveInvocationPolicy policy =
+                EffectiveInvocationPolicy.of(0L, 0L, 3, 0L, 1.0, 0L, RetryJitter.NONE, "retry", "handle");
+
+        try (ExecutionCancellation.Scope ignored = ExecutionCancellation.bind(state)) {
+            assertThatThrownBy(() -> ActionExecutor.call("cancelled-failure", () -> {
+                state.fail(new CancellationException("sibling stopped"));
+                throw new IllegalStateException("ordinary failure after cancellation");
+            }, policy))
+                .isInstanceOf(CancellationException.class);
+        }
+        assertThat(retries).hasValue(0);
+        assertThat(handled).hasValue(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("try")
+    void cancellationRaisedByRetryPolicyPreventsAnotherAttemptOrFailureHandling(boolean retry) {
+        AtomicReference<ExecutionCancellation.State> cancellation = new AtomicReference<>();
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicInteger handled = new AtomicInteger();
+        installContext(Map.of("cancel", failure -> {
+            cancellation.get().fail(new CancellationException("sibling stopped"));
+            return retry;
+        }), Map.of("handle", failure -> {
+            handled.incrementAndGet();
+            return FailureResolution.CONTINUE_PROCESS;
+        }));
+        ExecutionCancellation.State state = new ExecutionCancellation.State(executors.parallel(), Duration.ofSeconds(1),
+                new ParallelExecutor.CoordinationDomain());
+        cancellation.set(state);
+        EffectiveInvocationPolicy policy =
+                EffectiveInvocationPolicy.of(0L, 0L, 3, 0L, 1.0, 0L, RetryJitter.NONE, "cancel", "handle");
+
+        try (ExecutionCancellation.Scope ignored = ExecutionCancellation.bind(state)) {
+            assertThatThrownBy(() -> ActionExecutor.call("cancelled-retry", () -> {
+                attempts.incrementAndGet();
+                throw new IllegalStateException("retryable failure");
+            }, policy))
+                .isInstanceOf(CancellationException.class);
+        }
+        assertThat(attempts).hasValue(1);
+        assertThat(handled).hasValue(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void scriptCancellationCannotRetryContinueOrCommit(boolean classified) {
+        installContext();
+        for (long attemptTimeout : new long[] {0L, 5_000L}) {
+            AtomicInteger attempts = new AtomicInteger();
+            AtomicInteger commits = new AtomicInteger();
+            CancellationException cancellation = new CancellationException("cancel");
+            ScriptExecutor provider = new ScriptExecutor() {
+                @Override
+                public String language() {
+                    return "cancel-test";
+                }
+
+                @Override
+                public void validate(ScriptProgramSpec spec) {}
+
+                @Override
+                public ScriptProgram compile(ScriptProgramSpec spec) {
+                    return this::language;
+                }
+
+                @Override
+                public Object evaluate(ScriptProgram script, Map<String, ?> context) {
+                    attempts.incrementAndGet();
+                    if (classified) {
+                        throw new ScriptException(ScriptException.Kind.CANCELLED, "cancel", cancellation);
+                    }
+                    throw cancellation;
+                }
+            };
+            ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(provider));
+            ScriptProgram program =
+                    provider.compile(new ScriptProgramSpec(provider.language(), "cancel", List.of(), null));
+            EffectiveInvocationPolicy policy =
+                    EffectiveInvocationPolicy.of(0L, attemptTimeout, 3, 0L, 1.0, 0L, RetryJitter.NONE, "always",
+                            "continue");
+            assertThatThrownBy(() -> ActionExecutor.callAndCommit("cancelled-script", () -> registry.evaluate(program,
+                    Map.of()), policy, value -> commits.incrementAndGet()))
+                .isInstanceOfSatisfying(CompileFlowException.class, failure -> assertThat(failure.getErrorCode())
+                    .isEqualTo(ErrorCode.CF_EXEC_007));
+            assertThat(attempts).hasValue(1);
+            assertThat(commits).hasValue(0);
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        }
+    }
+
+    @Test
     void timeoutEnforcementUsesAWorker() throws Exception {
         installContext();
         assertThat(ActionExecutor.call("timed", Thread::currentThread, attemptTimeoutPolicy(5000)))
@@ -204,16 +319,57 @@ class ActionExecutorTest {
     }
 
     @Test
-    void interruptionDuringRetryBackoffIsPreservedAndPropagated() {
+    void interruptionDuringRetryBackoffIsPreservedAndPropagated() throws Exception {
         installContext();
-        Thread.currentThread().interrupt();
+        EngineExecutionContext context = EngineExecutionContextHolder.requireCurrent();
+        CountDownLatch firstAttempt = new CountDownLatch(1);
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
         EffectiveInvocationPolicy retrying =
-                EffectiveInvocationPolicy.of(0L, 0, 2, 1000, 1.0, 100000, RetryJitter.NONE, "always", "propagate");
-
-        assertThatThrownBy(() -> ActionExecutor.call("retrying", () -> {
-            throw new IllegalStateException("retry");
-        }, retrying)).isInstanceOf(InterruptedException.class);
-        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                EffectiveInvocationPolicy.of(0L, 0, 2, 30000, 1.0, 30000, RetryJitter.NONE, "always", "propagate");
+        Thread caller = new Thread(() -> {
+            EngineExecutionContextHolder.set(context);
+            try {
+                failure.set(catchThrowable(() -> ActionExecutor.call("retrying", () -> {
+                    attempts.incrementAndGet();
+                    firstAttempt.countDown();
+                    throw new IllegalStateException("retry");
+                }, retrying)));
+            } finally {
+                interrupted.set(Thread.currentThread().isInterrupted());
+                EngineExecutionContextHolder.clear();
+            }
+        }, "action-retry-backoff-test");
+        caller.setDaemon(true);
+        caller.start();
+        try {
+            assertThat(firstAttempt.await(5, TimeUnit.SECONDS)).as("first action attempt entered").isTrue();
+            boolean waitingInBackoff = false;
+            long startedAt = System.nanoTime();
+            while (caller.isAlive() && System.nanoTime() - startedAt < TimeUnit.SECONDS.toNanos(5)) {
+                if (caller.getState() == Thread.State.TIMED_WAITING
+                        && java.util.Arrays
+                            .stream(caller.getStackTrace())
+                            .anyMatch(frame -> frame.getClassName().equals(ActionExecutor.class.getName())
+                                    && frame.getMethodName().equals("pauseBeforeRetry"))) {
+                    waitingInBackoff = true;
+                    break;
+                }
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertThat(waitingInBackoff)
+                .as("caller entered retry backoff; state=%s, stack=%s, failure=%s", caller.getState(),
+                        java.util.Arrays.toString(caller.getStackTrace()), failure.get())
+                .isTrue();
+        } finally {
+            caller.interrupt();
+            caller.join(5000);
+            assertThat(caller.isAlive()).as("retry caller terminated after interruption").isFalse();
+        }
+        assertThat(attempts).hasValue(1);
+        assertThat(failure.get()).isInstanceOf(InterruptedException.class);
+        assertThat(interrupted).isTrue();
     }
 
     @Test
@@ -365,6 +521,30 @@ class ActionExecutorTest {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void timedWorkerInterruptionDoesNotInterruptCallerOrRetry(boolean overallTimeoutOnly) {
+        installContext();
+        Thread caller = Thread.currentThread();
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        InterruptedException interrupted = new InterruptedException("worker stopped");
+        EffectiveInvocationPolicy retrying = EffectiveInvocationPolicy.of(overallTimeoutOnly ? 1000L : 0L,
+                overallTimeoutOnly ? 0L : 1000L, 4, 0, 1.0, 0, RetryJitter.NONE, "always", "continue");
+
+        assertThatThrownBy(() -> ActionExecutor.call("worker-interrupted", () -> {
+            worker.set(Thread.currentThread());
+            attempts.incrementAndGet();
+            throw interrupted;
+        }, retrying))
+            .isInstanceOfSatisfying(CompileFlowException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(ErrorCode.CF_EXEC_007))
+            .hasCause(interrupted);
+        assertThat(worker.get()).isNotSameAs(caller);
+        assertThat(attempts).hasValue(1);
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    }
+
+    @ParameterizedTest
     @ValueSource(longs = {0, 1000})
     void propagatesClassifiedCancellationWithoutRetryOrFailureHandling(long attemptTimeoutMs) {
         installContext();
@@ -411,7 +591,31 @@ class ActionExecutorTest {
     }
 
     @Test
-    void continuedTimeoutDoesNotCommitTheLateAttemptResult() throws Exception {
+    void timeoutAfterNormalInvocationReturnNeverRedispatchesBusiness() throws Exception {
+        installContext(Duration.ofSeconds(1));
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<String> committed = new AtomicReference<>("fallback");
+        EffectiveInvocationPolicy policy =
+                EffectiveInvocationPolicy.of(0L, 150, 3, 0, 1.0, 0, RetryJitter.NONE, "always", "continue");
+
+        ActionExecutor.callAndCommit("mapping-timeout", progress -> {
+            progress.beginInvocation();
+            calls.incrementAndGet();
+            progress.invocationReturned();
+            try {
+                Thread.sleep(TimeUnit.SECONDS.toMillis(5));
+            } catch (InterruptedException expected) {
+                return "late";
+            }
+            return "late";
+        }, policy, committed::set);
+
+        assertThat(calls).hasValue(1);
+        assertThat(committed).hasValue("fallback");
+    }
+
+    @Test
+    void continuedTimeoutPreservesFallbackWithoutCommittingLateResult() throws Exception {
         installContext(Duration.ofSeconds(1));
         AtomicReference<String> committed = new AtomicReference<>("initial");
         EffectiveInvocationPolicy continuing =
@@ -460,6 +664,198 @@ class ActionExecutorTest {
     }
 
     @Test
+    void invocationDeadlineIncludesContextCaptureBeforeDispatch() throws Exception {
+        ProcessExecutorConfig config = ProcessExecutorConfig
+            .builder()
+            .runtimeLoadMaxConcurrency(1)
+            .actionTimeoutMaxConcurrency(1)
+            .actionTimeoutMaxPending(1)
+            .build();
+        installContext(Map.of(), Map.of(), true, config, () -> {
+            // Bounded computation on this thread, with no sleep, lock, or external dependency.
+            // Scheduling may lengthen elapsed wall time; it does not make the expired budget fresh.
+            long startedAt = System.nanoTime();
+            while (System.nanoTime() - startedAt < TimeUnit.MILLISECONDS.toNanos(250)) {
+                Thread.onSpinWait();
+            }
+            return () -> () -> {};
+        });
+        executors
+            .action()
+            .submit(() -> {})
+            .get(5, TimeUnit.SECONDS);
+        AtomicInteger attempts = new AtomicInteger();
+        EffectiveInvocationPolicy bounded =
+                EffectiveInvocationPolicy.of(100, 0, 3, 0, 1.0, 0, RetryJitter.NONE, "always", "propagate");
+
+        Throwable failure =
+                catchThrowable(() -> ActionExecutor.call("capture-deadline", attempts::incrementAndGet, bounded));
+
+        assertThat(attempts).as("expired invocation must not enter application code").hasValue(0);
+        assertThat(failure)
+            .isInstanceOf(CompileFlowException.class)
+            .extracting(value -> ((CompileFlowException) value).getErrorCode())
+            .isEqualTo(ErrorCode.CF_EXEC_004);
+    }
+
+    @Test
+    void invocationDeadlineIncludesContextOpenBeforeApplicationEntry() throws Exception {
+        ProcessExecutorConfig config = ProcessExecutorConfig
+            .builder()
+            .actionTimeoutMaxConcurrency(1)
+            .actionTimeoutCancellationGracePeriod(Duration.ofSeconds(2))
+            .build();
+        AtomicInteger opened = new AtomicInteger();
+        AtomicInteger closed = new AtomicInteger();
+        installContext(Map.of(), Map.of(), true, config, () -> () -> {
+            opened.incrementAndGet();
+            performBoundedComputation(250);
+            // Isolate the deadline guard from the interrupt guard at the business entry.
+            Thread.interrupted();
+            return closed::incrementAndGet;
+        });
+        executors
+            .action()
+            .submit(() -> {})
+            .get(5, TimeUnit.SECONDS);
+        AtomicInteger attempts = new AtomicInteger();
+        EffectiveInvocationPolicy bounded =
+                EffectiveInvocationPolicy.of(100, 0, 3, 0, 1.0, 0, RetryJitter.NONE, "always", "propagate");
+
+        Throwable failure =
+                catchThrowable(() -> ActionExecutor.call("open-deadline", attempts::incrementAndGet, bounded));
+
+        assertThat(opened).hasValue(1);
+        assertThat(closed).hasValue(1);
+        assertThat(attempts).as("expired context installation must not enter application code").hasValue(0);
+        assertThat(failure)
+            .isInstanceOf(CompileFlowException.class)
+            .extracting(value -> ((CompileFlowException) value).getErrorCode())
+            .isEqualTo(ErrorCode.CF_EXEC_004);
+    }
+
+    @Test
+    void contextCaptureReducesTheRemainingInvocationWaitBudget() throws Exception {
+        ProcessExecutorConfig config = ProcessExecutorConfig
+            .builder()
+            .actionTimeoutMaxConcurrency(1)
+            .actionTimeoutCancellationGracePeriod(Duration.ofSeconds(2))
+            .build();
+        AtomicInteger retries = new AtomicInteger();
+        installContext(Map.of("count", failure -> {
+            retries.incrementAndGet();
+            return true;
+        }), Map.of(), true, config, () -> {
+            performBoundedComputation(250);
+            return () -> () -> {};
+        });
+        executors
+            .action()
+            .submit(() -> {})
+            .get(5, TimeUnit.SECONDS);
+        AtomicReference<String> committed = new AtomicReference<>("initial");
+        EffectiveInvocationPolicy bounded =
+                EffectiveInvocationPolicy.of(400, 300, 3, 0, 1.0, 0, RetryJitter.NONE, "count", "propagate");
+
+        Throwable failure =
+                catchThrowable(() -> ActionExecutor.callAndCommit("remaining-wait", () -> {
+            performBoundedComputation(250);
+            return "late";
+        }, bounded, committed::set));
+
+        assertThat(failure)
+            .isInstanceOf(CompileFlowException.class)
+            .extracting(value -> ((CompileFlowException) value).getErrorCode())
+            .isEqualTo(ErrorCode.CF_EXEC_004);
+        assertThat(committed).hasValue("initial");
+        assertThat(retries).as("the reduced overall budget must not be classified as a retryable attempt timeout").hasValue(
+                0);
+    }
+
+    @Test
+    void attemptOnlyTimeoutRetainsItsBudgetAfterContextCapture() throws Exception {
+        ProcessExecutorConfig config = ProcessExecutorConfig.builder().actionTimeoutMaxConcurrency(1).build();
+        installContext(Map.of(), Map.of(), true, config, () -> {
+            performBoundedComputation(250);
+            return () -> () -> {};
+        });
+        executors
+            .action()
+            .submit(() -> {})
+            .get(5, TimeUnit.SECONDS);
+        AtomicInteger attempts = new AtomicInteger();
+
+        Integer result =
+                ActionExecutor.call("attempt-only-capture", attempts::incrementAndGet, attemptTimeoutPolicy(100));
+
+        assertThat(result).isEqualTo(1);
+        assertThat(attempts).hasValue(1);
+    }
+
+    @Test
+    void invocationDeadlineIncludesQueuedTimeWithoutRunningExpiredAction() throws Exception {
+        installContext();
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        executors
+            .action()
+            .execute(() -> await(workerStarted, releaseWorker));
+        AtomicInteger attempts = new AtomicInteger();
+        EffectiveInvocationPolicy bounded =
+                EffectiveInvocationPolicy.of(50, 0, 3, 0, 1.0, 0, RetryJitter.NONE, "always", "propagate");
+        Throwable failure;
+        try {
+            assertThat(workerStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            failure = catchThrowable(() -> ActionExecutor.call("queued-invocation", attempts::incrementAndGet, bounded));
+        } finally {
+            releaseWorker.countDown();
+        }
+        executors
+            .action()
+            .submit(() -> {})
+            .get(5, TimeUnit.SECONDS);
+
+        assertThat(failure)
+            .isInstanceOf(CompileFlowException.class)
+            .extracting(value -> ((CompileFlowException) value).getErrorCode())
+            .isEqualTo(ErrorCode.CF_EXEC_004);
+        assertThat(attempts).as("expired queued work must remain unexecuted after capacity is released").hasValue(0);
+    }
+
+    @Test
+    void invocationDeadlineExpiredDuringCancellationDrainSkipsRetryPolicy() throws Exception {
+        AtomicInteger retries = new AtomicInteger();
+        installContext(Map.of("count", failure -> {
+            retries.incrementAndGet();
+            return true;
+        }), Map.of(), Duration.ofSeconds(2));
+        executors
+            .action()
+            .submit(() -> {})
+            .get(5, TimeUnit.SECONDS);
+        AtomicInteger attempts = new AtomicInteger();
+        EffectiveInvocationPolicy bounded =
+                EffectiveInvocationPolicy.of(300, 50, 3, 0, 1.0, 0, RetryJitter.NONE, "count", "propagate");
+
+        Throwable failure = catchThrowable(() -> ActionExecutor.call("deadline-during-drain", () -> {
+            attempts.incrementAndGet();
+            try {
+                new CountDownLatch(1).await(5, TimeUnit.SECONDS);
+                return "unexpected";
+            } finally {
+                performBoundedComputation(400);
+            }
+        }, bounded));
+
+        assertThat(failure)
+            .isInstanceOf(CompileFlowException.class)
+            .extracting(value -> ((CompileFlowException) value).getErrorCode())
+            .isEqualTo(ErrorCode.CF_EXEC_004);
+        assertThat(attempts).hasValue(1);
+        assertThat(retries).as("an exhausted invocation budget must skip RetryPolicy after worker cleanup").hasValue(0);
+    }
+
+    @Test
     void invocationTimeoutExpiresDuringBackoffWithoutStartingAnotherAttempt() {
         installContext();
         AtomicInteger attempts = new AtomicInteger();
@@ -479,15 +875,20 @@ class ActionExecutorTest {
     }
 
     @Test
-    void remainingInvocationBudgetCapsTheNextAttempt() {
+    void remainingInvocationBudgetCapsTheNextAttempt() throws Exception {
         installContext(Duration.ofSeconds(1));
+        executors
+            .action()
+            .submit(() -> {})
+            .get(5, TimeUnit.SECONDS);
         AtomicInteger attempts = new AtomicInteger();
+        // Fixed backoff consumes half the invocation budget, leaving less than the next attempt's
+        // own timeout. Do not depend on a timed worker completing within a 40 ms scheduling margin.
         EffectiveInvocationPolicy bounded =
-                EffectiveInvocationPolicy.of(120, 100, 3, 0, 1.0, 0, RetryJitter.NONE, "always", "propagate");
+                EffectiveInvocationPolicy.of(2000, 1500, 3, 1000, 1.0, 1000, RetryJitter.NONE, "always", "propagate");
 
         Throwable failure = catchThrowable(() -> ActionExecutor.call("overall-cap", () -> {
             if (attempts.incrementAndGet() == 1) {
-                Thread.sleep(60);
                 throw new IllegalStateException("retry");
             }
             Thread.sleep(TimeUnit.SECONDS.toMillis(5));
@@ -498,6 +899,9 @@ class ActionExecutorTest {
             .isInstanceOf(CompileFlowException.class)
             .extracting(value -> ((CompileFlowException) value).getErrorCode())
             .isEqualTo(ErrorCode.CF_EXEC_004);
+        assertThat(failure.getCause())
+            .isInstanceOf(TimeoutException.class)
+            .hasMessage("Action invocation exceeded timeout of 2000 ms");
         assertThat(attempts).hasValue(2);
     }
 
@@ -715,6 +1119,14 @@ class ActionExecutorTest {
             .isEqualTo(400L);
     }
 
+    private static void performBoundedComputation(long milliseconds) {
+        // The computation uses no blocking operation; scheduling can still lengthen wall time.
+        long startedAt = System.nanoTime();
+        while (System.nanoTime() - startedAt < TimeUnit.MILLISECONDS.toNanos(milliseconds)) {
+            Thread.onSpinWait();
+        }
+    }
+
     private void installContext() {
         installContext(Map.of(), Map.of());
     }
@@ -727,17 +1139,20 @@ class ActionExecutorTest {
         installContext(Map.of(), Map.of(), cancellationGracePeriod);
     }
 
-    private void installContext(Map<String, RetryPolicy> retryPolicies, Map<String, FailureHandler> failureHandlers) {
+    private void installContext(Map<String, Predicate<Throwable>> retryPolicies,
+            Map<String, Function<FailureContext, FailureResolution>> failureHandlers) {
         installContext(retryPolicies, failureHandlers, Duration.ofSeconds(2));
     }
 
-    private void installContext(Map<String, RetryPolicy> retryPolicies, Map<String, FailureHandler> failureHandlers,
+    private void installContext(Map<String, Predicate<Throwable>> retryPolicies,
+            Map<String, Function<FailureContext, FailureResolution>> failureHandlers,
             Duration cancellationGracePeriod) {
         installContext(retryPolicies, failureHandlers, cancellationGracePeriod, true);
     }
 
-    private void installContext(Map<String, RetryPolicy> retryPolicies, Map<String, FailureHandler> failureHandlers,
-            Duration cancellationGracePeriod, boolean recordRuntime) {
+    private void installContext(Map<String, Predicate<Throwable>> retryPolicies,
+            Map<String, Function<FailureContext, FailureResolution>> failureHandlers, Duration cancellationGracePeriod,
+            boolean recordRuntime) {
         ProcessExecutorConfig config = ProcessExecutorConfig
             .builder()
             .runtimeLoadMaxConcurrency(1)
@@ -748,8 +1163,15 @@ class ActionExecutorTest {
         installContext(retryPolicies, failureHandlers, recordRuntime, config);
     }
 
-    private void installContext(Map<String, RetryPolicy> retryPolicies, Map<String, FailureHandler> failureHandlers,
-            boolean recordRuntime, ProcessExecutorConfig config) {
+    private void installContext(Map<String, Predicate<Throwable>> retryPolicies,
+            Map<String, Function<FailureContext, FailureResolution>> failureHandlers, boolean recordRuntime,
+            ProcessExecutorConfig config) {
+        installContext(retryPolicies, failureHandlers, recordRuntime, config, ProcessContextPropagator.none());
+    }
+
+    private void installContext(Map<String, Predicate<Throwable>> retryPolicies,
+            Map<String, Function<FailureContext, FailureResolution>> failureHandlers, boolean recordRuntime,
+            ProcessExecutorConfig config, ProcessContextPropagator contextPropagator) {
         executors = ProcessEngineExecutors.create("action-test", config);
         EngineExecutionContext context = EngineExecutionContext
             .builder()
@@ -762,9 +1184,38 @@ class ActionExecutorTest {
             .executors(executors)
             .componentResolver(ProcessComponentResolver.disabled())
             .scriptExecutors(ScriptExecutorRegistry.from(List.of()))
-            .retryPolicies(retryPolicies)
-            .failureHandlers(failureHandlers)
+            .retryPolicies(namedRetries(retryPolicies))
+            .failureHandlers(namedFailures(failureHandlers))
+            .contextPropagator(contextPropagator)
             .build();
         EngineExecutionContextHolder.set(context);
+    }
+
+    private static Map<String, RetryPolicy> namedRetries(Map<String, Predicate<Throwable>> callbacks) {
+        Map<String, RetryPolicy> policies = new LinkedHashMap<>();
+        callbacks.forEach((name, callback) -> policies.put(name, new NamedRetryPolicy(name, callback)));
+        return policies;
+    }
+
+    private static Map<String, FailureHandler> namedFailures(
+            Map<String, Function<FailureContext, FailureResolution>> callbacks) {
+        Map<String, FailureHandler> handlers = new LinkedHashMap<>();
+        callbacks.forEach((name, callback) -> handlers.put(name, new NamedFailureHandler(name, callback)));
+        return handlers;
+    }
+
+    private record NamedRetryPolicy(String name, Predicate<Throwable> callback) implements RetryPolicy {
+        @Override
+        public boolean shouldRetryOn(Throwable failure) {
+            return callback.test(failure);
+        }
+    }
+
+    private record NamedFailureHandler(String name, Function<FailureContext, FailureResolution> callback)
+            implements FailureHandler {
+        @Override
+        public FailureResolution handle(FailureContext context) {
+            return callback.apply(context);
+        }
     }
 }

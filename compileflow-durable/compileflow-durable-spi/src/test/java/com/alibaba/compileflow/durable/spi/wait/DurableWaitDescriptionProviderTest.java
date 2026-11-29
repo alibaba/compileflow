@@ -29,6 +29,20 @@ class DurableWaitDescriptionProviderTest {
     }
 
     @Test
+    void contextDiagnosticsDoNotFormatBusinessState() {
+        Object value = new Object() {
+            @Override
+            public String toString() {
+                throw new AssertionError("Business value must not be formatted");
+            }
+        };
+        var context = new DurableWaitDescriptionContext("order", "a".repeat(64), "approval",
+                Map.of("private-state", value), Map.of("private-binding", value));
+        assertThat(context.state().get("private-state") == value).isTrue();
+        assertThat(context.toString()).contains("order", "approval").doesNotContain("private-state", "private-binding");
+    }
+
+    @Test
     void contextValidatesIdentityAndDetachesSuppliedMaps() {
         Map<String, Object> state = new LinkedHashMap<>();
         state.put("orderId", "42");

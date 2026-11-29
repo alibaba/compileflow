@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine;
 
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.Objects;
@@ -62,7 +63,7 @@ public final class ProcessError implements Serializable {
     }
 
     private static String requireMessage(String value) {
-        String candidate = ProcessText.requireNonBlank(value, "message");
+        String candidate = UnicodeText.requireNonBlank(value, "message");
         if (candidate.codePointCount(0, candidate.length()) > MAX_MESSAGE_LENGTH) {
             throw new IllegalArgumentException("message must not exceed " + MAX_MESSAGE_LENGTH + " characters");
         }

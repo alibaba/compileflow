@@ -19,6 +19,7 @@ import com.alibaba.compileflow.engine.core.runtime.ProcessFailureClassifier;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.core.runtime.loading.ProcessRuntimeLoader;
+import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightOptions;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import java.util.Collections;
@@ -32,32 +33,24 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
- * Validates and compiles process definitions ahead of execution.
+ * Validates process definitions and checks runtime preparation ahead of execution.
  *
  * @author yusu
  */
 public final class ProcessPreflightService {
     private final ProcessRuntimeLoader runtimeLoader;
-    private final Consumer<ProcessDefinitionSnapshot> linter;
+    private final Function<ProcessDefinitionSnapshot, ProcessSemanticCompilation> semanticCompiler;
     private final ExecutorService coordinator;
 
-    public ProcessPreflightService(ProcessRuntimeLoader runtimeLoader, Consumer<ProcessDefinitionSnapshot> linter,
+    public ProcessPreflightService(ProcessRuntimeLoader runtimeLoader,
+            Function<ProcessDefinitionSnapshot, ProcessSemanticCompilation> semanticCompiler,
             ExecutorService coordinator) {
         this.runtimeLoader = Objects.requireNonNull(runtimeLoader, "runtimeLoader");
-        this.linter = Objects.requireNonNull(linter, "linter");
+        this.semanticCompiler = Objects.requireNonNull(semanticCompiler, "semanticCompiler");
         this.coordinator = Objects.requireNonNull(coordinator, "coordinator");
-    }
-
-    private static ProcessPreflightReport failureReport(ProcessDefinition definition,
-            ProcessPreflightReport.ItemType itemType, ProcessPreflightReport.ItemStatus status, long durationMs,
-            String message) {
-        return baseReport(definition)
-            .addItem(itemType, status, durationMs, message)
-            .totalDurationMs(durationMs)
-            .build();
     }
 
     private static ProcessPreflightReport.Builder baseReport(ProcessDefinition definition) {
@@ -65,7 +58,7 @@ public final class ProcessPreflightService {
     }
 
     private static String failureMessage(Throwable failure) {
-        Throwable cause = unwrap(failure);
+        Throwable cause = ProcessFailureClassifier.unwrapAsyncFailure(failure);
         if (cause instanceof CompileFlowException compileFlowFailure) {
             String message = compileFlowFailure.getMessage();
             return message == null || message.isBlank() ? compileFlowFailure.getErrorCode().getMessage() : message;
@@ -102,16 +95,10 @@ public final class ProcessPreflightService {
         return false;
     }
 
-    private static Throwable unwrap(Throwable failure) {
-        Throwable cause = failure;
-        while (cause instanceof ExecutionException && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause;
-    }
-
     private static ProcessPreflightReport.ItemType initialStage(ProcessPreflightOptions options) {
-        return options.isLintEnabled() ? ProcessPreflightReport.ItemType.LINT : ProcessPreflightReport.ItemType.COMPILE;
+        return options.isLintEnabled()
+                ? ProcessPreflightReport.ItemType.LINT
+                : ProcessPreflightReport.ItemType.RUNTIME_CHECK;
     }
 
     public ProcessPreflightReport preflight(ClassLoader classLoader, ProcessDefinition definition,
@@ -140,22 +127,24 @@ public final class ProcessPreflightService {
         try {
             return future.get(timeoutNanos, TimeUnit.NANOSECONDS);
         } catch (TimeoutException timeout) {
-            future.cancel(true);
-            return failureReport(definition, progress.currentStage(), ProcessPreflightReport.ItemStatus.TIMEOUT,
+            ProcessPreflightReport report = progress.failureReport(definition, ProcessPreflightReport.ItemStatus.TIMEOUT,
                     timeoutMillis, "preflight timed out");
+            future.cancel(true);
+            return report;
         } catch (InterruptedException interrupted) {
+            progress.stop();
             future.cancel(true);
             Thread.currentThread().interrupt();
             throw ProcessFailureClassifier.classify(interrupted);
         } catch (ExecutionException failure) {
-            Throwable cause = unwrap(failure);
+            Throwable cause = ProcessFailureClassifier.unwrapAsyncFailure(failure);
             if (cause instanceof Error error) {
                 throw error;
             }
-            return failureReport(definition, progress.currentStage(), ProcessPreflightReport.ItemStatus.FAIL, 0L,
+            return progress.failureReport(definition, ProcessPreflightReport.ItemStatus.FAIL, progress.elapsedMillis(),
                     failureMessage(cause));
         } catch (CancellationException failure) {
-            return failureReport(definition, progress.currentStage(), ProcessPreflightReport.ItemStatus.FAIL, 0L,
+            return progress.failureReport(definition, ProcessPreflightReport.ItemStatus.FAIL, progress.elapsedMillis(),
                     failureMessage(failure));
         }
     }
@@ -164,12 +153,14 @@ public final class ProcessPreflightService {
             ProcessPreflightOptions options, TaskProgress progress) {
         long totalStartedAtNanos = System.nanoTime();
         ProcessPreflightReport.Builder report = baseReport(definition);
+        progress.checkRunning();
         ProcessDefinitionSnapshot snapshot = runtimeLoader.resolve(ProcessRuntimeRequest.from(definition), classLoader);
+        ProcessSemanticCompilation preparedCompilation = null;
         if (options.isLintEnabled()) {
-            progress.currentStage(ProcessPreflightReport.ItemType.LINT);
+            progress.checkRunning();
             long startedAtNanos = System.nanoTime();
             try {
-                linter.accept(snapshot);
+                preparedCompilation = Objects.requireNonNull(semanticCompiler.apply(snapshot), "semantic compilation");
                 report.addItem(ProcessPreflightReport.ItemType.LINT, ProcessPreflightReport.ItemStatus.PASS,
                         elapsedMillis(startedAtNanos), "lint ok");
             } catch (Exception failure) {
@@ -179,16 +170,17 @@ public final class ProcessPreflightService {
             }
         }
 
-        if (options.isCompileEnabled()) {
-            progress.currentStage(ProcessPreflightReport.ItemType.COMPILE);
+        if (options.isRuntimeCheckEnabled()) {
+            progress.beginRuntimeCheck(
+                    options.isLintEnabled() ? report.totalDurationMs(elapsedMillis(totalStartedAtNanos)).build() : null);
             long startedAtNanos = System.nanoTime();
             try {
-                runtimeLoader.runtimeCheckSync(snapshot, classLoader);
-                report.addItem(ProcessPreflightReport.ItemType.COMPILE, ProcessPreflightReport.ItemStatus.PASS,
-                        elapsedMillis(startedAtNanos), "compile ok");
+                runtimeLoader.runtimeCheckSync(snapshot, classLoader, preparedCompilation);
+                report.addItem(ProcessPreflightReport.ItemType.RUNTIME_CHECK, ProcessPreflightReport.ItemStatus.PASS,
+                        elapsedMillis(startedAtNanos), "runtime check ok");
             } catch (Exception failure) {
                 throwIfInterrupted(failure);
-                report.addItem(ProcessPreflightReport.ItemType.COMPILE, ProcessPreflightReport.ItemStatus.FAIL,
+                report.addItem(ProcessPreflightReport.ItemType.RUNTIME_CHECK, ProcessPreflightReport.ItemStatus.FAIL,
                         elapsedMillis(startedAtNanos), failureMessage(failure));
             }
         }
@@ -197,18 +189,50 @@ public final class ProcessPreflightService {
     }
 
     private static final class TaskProgress {
-        private volatile ProcessPreflightReport.ItemType currentStage;
+        private final long startedAtNanos = System.nanoTime();
+        private long stageStartedAtNanos = startedAtNanos;
+        private ProcessPreflightReport.ItemType currentStage;
+        private ProcessPreflightReport completedLint;
+        private boolean stopped;
 
         private TaskProgress(ProcessPreflightReport.ItemType initialStage) {
-            this.currentStage = initialStage;
+            currentStage = initialStage;
         }
 
-        private ProcessPreflightReport.ItemType currentStage() {
-            return currentStage;
+        private synchronized void checkRunning() {
+            if (stopped || Thread.currentThread().isInterrupted()) {
+                throw new CancellationException("Preflight was cancelled");
+            }
         }
 
-        private void currentStage(ProcessPreflightReport.ItemType stage) {
-            currentStage = stage;
+        private synchronized void beginRuntimeCheck(ProcessPreflightReport lint) {
+            checkRunning();
+            completedLint = lint;
+            if (currentStage != ProcessPreflightReport.ItemType.RUNTIME_CHECK) {
+                stageStartedAtNanos = System.nanoTime();
+                currentStage = ProcessPreflightReport.ItemType.RUNTIME_CHECK;
+            }
+        }
+
+        private synchronized void stop() {
+            stopped = true;
+        }
+
+        private long elapsedMillis() {
+            return ProcessPreflightService.elapsedMillis(startedAtNanos);
+        }
+
+        private synchronized ProcessPreflightReport failureReport(ProcessDefinition definition,
+                ProcessPreflightReport.ItemStatus status, long durationMs, String message) {
+            stopped = true;
+            ProcessPreflightReport.Builder report = baseReport(definition);
+            if (completedLint != null) {
+                for (ProcessPreflightReport.Item item : completedLint.getItems()) {
+                    report.addItem(item.getType(), item.getStatus(), item.getDurationMs(), item.getMessage());
+                }
+            }
+            long stageDurationMs = Math.min(durationMs, ProcessPreflightService.elapsedMillis(stageStartedAtNanos));
+            return report.addItem(currentStage, status, stageDurationMs, message).totalDurationMs(durationMs).build();
         }
     }
 }

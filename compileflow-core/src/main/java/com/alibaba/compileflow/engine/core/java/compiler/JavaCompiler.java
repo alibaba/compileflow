@@ -13,10 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.java.compiler;
 
-import java.util.List;
-
 /**
- * Thread-safe strategy for compiling generated Java source into a caller-provided output.
+ * Thread-safe strategy for compiling generated Java source into an immutable result.
  *
  * @author yusu
  */
@@ -25,21 +23,9 @@ public interface JavaCompiler {
      * Compiles one generated Java source unit.
      *
      * @param javaSource    generated source and target class name
-     * @param classOutput   compilation output receiver
      * @param options       immutable options for this compilation
-     * @throws Exception when compilation or output fails
+     * @return immutable bytecode for all emitted classes
+     * @throws Exception when compilation fails
      */
-    default void compile(JavaSource javaSource, ClassOutput classOutput, JavaCompileOptions options) throws Exception {
-        compile(List.of(javaSource), classOutput, options);
-    }
-
-    /**
-     * Compiles one primary source and any definition-owned companion units in one compiler task.
-     *
-     * @param javaSources  non-empty compilation units, primary first
-     * @param classOutput  compilation output receiver
-     * @param options      immutable options for this compilation
-     * @throws Exception when compilation or output fails
-     */
-    void compile(List<JavaSource> javaSources, ClassOutput classOutput, JavaCompileOptions options) throws Exception;
+    CompiledClasses compile(JavaSource javaSource, JavaCompileOptions options) throws Exception;
 }

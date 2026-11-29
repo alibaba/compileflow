@@ -21,7 +21,6 @@ public class SecurityManualCheckCallbackActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Handle security manual check callback
-        // String orderId = businessContext.getOrderId();
         String orderId = businessContext.getOrderId();
         if (orderId != null) {
             businessContext.put("securityManualCheckStatus", "completed");

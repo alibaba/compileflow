@@ -1,43 +1,62 @@
 # Workbench Web Architecture
 
-This document defines the ownership and integration boundaries for `apps/web`.
+This guide explains where Workbench Web keeps state, how edits reach storage, and how the browser calls the Server.
 
-## Product Boundaries
+## Local workspaces and Server drafts
 
-| Domain  | Responsibility                                                       | State owner                                  |
-| ------- | -------------------------------------------------------------------- | -------------------------------------------- |
-| Learn   | Examples, concepts, and definition preview                           | Server catalog or bundled mock catalog       |
-| Build   | BPMN/TBBPM authoring and local workspace management                  | Browser IndexedDB                            |
-| Operate | Draft persistence, publication, routing, execution, health, and logs | Workbench Server and its configured database |
+[Learn, Build, and Operate](../PRODUCT_SURFACES.md) describes each area and where its data is stored. The shared designer can edit either a local workspace or a Server draft opened from Operate. When editing a Server draft, the designer keeps its process code and snapshot revision. Save sends them to the process API instead of writing to IndexedDB.
 
-Build owns local editable state. Operate owns managed server state. Learn and Build preview current XML through
-`POST /api/executions/preview`; Operate executes published state by explicit version or alias.
-The shared designer can edit an Operate draft: its explicit binding carries the process code and revision, and Save
-updates the Server draft with that revision instead of writing IndexedDB.
+On a `PROCESS` Server, Learn and Build preview the current XML through `POST /api/executions/preview`. On an isolated `DURABLE` PREVIEW Server, they create a persistent Run through `POST /api/durable/preview-runs`. Operate executes published definitions selected by Version or Alias.
 
 ## Runtime Topology
 
-```text
-Production
-Browser
-  | same-origin Web assets and /api/**
-  v
-authentication-capable gateway
-  | private service credential
-  v
-compileflow-workbench-server -> PostgreSQL or MySQL
+In production, a trusted gateway serves Web assets and forwards same-origin `/api/**` requests to Workbench Server.
+The Server uses PostgreSQL or MySQL. The [product architecture](../../README.md#architecture) shows these connections;
+[Deployment](../../DEPLOYMENT.md) describes authentication and network configuration.
 
-Frontend development
-Vite -> loopback dev-gateway preview mock
+During frontend development, Vite can send mock requests to the loopback `dev-gateway`. That gateway is not a
+production proxy. The same Web bundle can be served from the bundled Java image or a separate static Web image.
+
+## Where state is stored
+
+| State                                                                            | Where it is kept                  |
+| -------------------------------------------------------------------------------- | --------------------------------- |
+| Temporary presentation state, such as an open panel                              | Component state                   |
+| Shared designer edits and undo history                                           | Redux                             |
+| Saved local processes, snapshots, and templates                                  | IndexedDB                         |
+| Server drafts, published versions, routes, async invocations, and execution logs | Workbench Server                  |
+| Public build settings                                                            | `VITE_COMPILEFLOW_*`, parsed once |
+
+Keep Server lifecycle records on the Server. Do not copy them into local designer storage or turn them into browser settings.
+
+On a `PROCESS` Server, the published-execution service attempts to save each returned root-call result before responding.
+Synchronous requests and completed asynchronous attempts use the shared log database, but a database-write failure can
+leave a gap without changing the process result. Engine-internal child invocations, preview runs, and direct engine callers
+do not add separate samples. Canary health uses the recorded root results and actual Alias selections; missing source-format
+or digest metadata remains absent.
+
+## Designer Data Flow
+
+The route selects a workspace, template, or Server draft. After parsing, the canvas and property panels share the
+same editor state:
+
+```mermaid
+flowchart TD
+    source["Workspace, template or Server draft"] --> parser[Format parser]
+    parser --> state[Redux editor state]
+    state <--> editor[X6 canvas and property panels]
+    state --> writer[Format writer]
+    writer --> save["Local or revision-checked Server save"]
+    writer --> export[XML export]
+    writer --> preview[Explicit preview request]
 ```
 
-`apps/dev-gateway` is neither a BFF nor a production proxy. The same Web bundle can be served from the bundled Java
-image or a separate static Web image.
+The canvas and XML are two views of the same editor state. Update that state and let the format writer produce XML; do not splice XML strings in UI components. When changing a format, update its parser, writer, validator, and type definitions together.
 
 ## Source Layout
 
 ```text
-apps/web/src/
+web/src/
 ├── app/       application store and typed hooks
 ├── learn/     Learn pages, API adapter, and components
 ├── authoring/ workspace and BPMN/TBBPM designer
@@ -49,45 +68,15 @@ apps/web/src/
 
 Domain code may depend on `shared`; `shared` must not depend on Learn, Build, Operate, or Shell implementations.
 Cross-domain navigation uses the route builders in
-[`shared/constants.ts`](../../apps/web/src/shared/constants.ts).
-
-## State Ownership
-
-- Component state owns transient presentation state.
-- Redux owns shared designer editing state and the undo stack.
-- IndexedDB owns local processes, snapshots, and templates.
-- Workbench Server owns server drafts, published versions, routes, async invocations, and execution logs.
-- `VITE_COMPILEFLOW_*` values are parsed once as public build inputs.
-
-Server lifecycle state is not copied into local designer storage or represented as browser configuration.
-
-## Designer Data Flow
-
-```text
-route descriptor
-  -> workspace/template/server source loader
-  -> format parser
-  -> normalized Redux editor state
-  -> X6 canvas and property panels
-  -> structured state updates
-  -> format writer
-  -> local IndexedDB or revision-checked Server draft save, export, or explicit preview request
-```
-
-Canvas and XML are projections of the same structured state. UI components do not rewrite XML with ad hoc string
-operations. BPMN and TBBPM parsers, writers, validators, and type unions evolve together.
+[`shared/navigation/routes.ts`](../../web/src/shared/navigation/routes.ts).
 
 ## API Boundary
 
-- The committed OpenAPI document is the wire authority.
-- Generated TypeScript describes raw operations and schemas.
-- Refined UI contracts may be narrower but must preserve property names, types, and required-versus-optional semantics
-  through compile-time parity.
-- Closed response envelopes that drive execution or status control flow are validated at runtime. Other responses rely
-  on generated wire types, compile-time parity, and server contract tests.
-- Browser calls use relative paths; routing is a deployment concern.
-- Mutation requests are not replayed implicitly.
-- Mock and real modes are selected at the adapter boundary and never silently fall back to each other.
+The committed OpenAPI document defines HTTP operations and schemas. Generated TypeScript types follow that document. UI code can use narrower types, but compile-time checks must verify that field names, types, and optionality still agree.
+
+Responses that determine whether the UI can execute work or change status are validated at runtime against the expected field types and values. Other responses rely on generated types, compile-time checks, and Server contract tests.
+
+Browser requests use relative paths; deployment configuration chooses the destination. The API adapter selects mock or real mode explicitly and never switches between them after a failure. It also does not retry requests that change state automatically.
 
 ## Verification
 

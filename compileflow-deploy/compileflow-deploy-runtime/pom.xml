@@ -21,6 +21,10 @@
     <dependencies>
         <dependency>
             <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-common</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
             <artifactId>compileflow-api</artifactId>
         </dependency>
         <dependency>
@@ -51,6 +55,11 @@
         </dependency>
         <!-- Test dependencies -->
         <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-tbbpm</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
@@ -76,8 +85,13 @@
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-nop</artifactId>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-core</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

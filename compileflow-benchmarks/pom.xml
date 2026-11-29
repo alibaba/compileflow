@@ -20,11 +20,21 @@
         via the `-Pbenchmarks` profile in the root pom (mirrors the `-Pexamples`
         convention) so that the default build and CI stay lean.
 
-        Run benchmarks locally:
+        Build and verify the benchmark module, then run JMH explicitly:
             ./mvnw verify -Pbenchmarks -pl compileflow-benchmarks -am
+            java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar
     -->
 
     <dependencies>
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-common</artifactId>
+        </dependency>
+        <!-- Explicit language dependency for the QLExpress flows exercised here. -->
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-script-qlexpress</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>

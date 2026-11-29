@@ -15,10 +15,12 @@ package com.alibaba.compileflow.deploy.api.command;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.release.ReleaseMetadataKeys;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -45,6 +47,17 @@ class DeploymentCommandValidationTest {
 
         assertThat(command.getMetadata()).containsExactly(Map.entry("ticket", "REL-42"));
         assertThat(command.getMetadata()).isUnmodifiable();
+    }
+
+    @Test
+    void rejectsDuplicateMetadataKeysInsteadOfSilentlyOverwritingThem() {
+        Map<String, String> metadata = new IdentityHashMap<>();
+        metadata.put(new String("ticket"), "release-one");
+        metadata.put(new String("ticket"), "release-two");
+        assertThat(metadata).hasSize(2);
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> publish(metadata))
+            .withMessageContaining("metadata keys must be distinct");
     }
 
     @Test
@@ -93,24 +106,55 @@ class DeploymentCommandValidationTest {
             .isThrownBy(() -> publish(Map.of("key", "value"), "release\nforged"))
             .withMessageContaining("control characters");
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> CreateRolloutCommand.canary("release-42",
-                    ProcessRef.alias("default", "order.flow", "production"),
-                    ProcessRef.version("default", "order.flow", "v1"), 0L, 10_000, "release-service", null))
+            .isThrownBy(() -> CreateRolloutCommand
+                .canary(ProcessRef.alias("default", "order.flow", "production"),
+                        ProcessRef.version("default", "order.flow", "v1"), 10_000, 0L)
+                .idempotencyKey("release-42")
+                .actor("release-service")
+                .build())
             .withMessageContaining("between 1 and 9999");
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new UpdateCanaryWeightCommand("rollout-1", 10_000, 1L, "release-service"))
             .withMessageContaining("between 1 and 9999");
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new PromoteRolloutCommand("rollout-1", 0L, "release-service"))
-            .withMessageContaining("expectedRevision must be positive");
+            .withMessageContaining("expectedRolloutRevision must be positive");
+    }
+
+    @Test
+    void rolloutBuilderRequiresIdentityAndActorAndSnapshotsCommands() {
+        ProcessRef.Alias alias = ProcessRef.alias("default", "order.flow", "production");
+        ProcessRef.Version target = ProcessRef.version("default", "order.flow", "v1");
+        assertThatNullPointerException()
+            .isThrownBy(() -> CreateRolloutCommand.allAtOnce(alias, target, 0L).actor("alice").build())
+            .withMessageContaining("idempotencyKey");
+        assertThatNullPointerException()
+            .isThrownBy(() -> CreateRolloutCommand.allAtOnce(alias, target, 0L).idempotencyKey("release").build())
+            .withMessageContaining("actor");
+        var builder = CreateRolloutCommand
+            .canary(alias, target, 1_000, 2L)
+            .idempotencyKey("release")
+            .actor("alice")
+            .notes("initial");
+        CreateRolloutCommand first = builder.build();
+        CreateRolloutCommand second = builder.notes("updated").build();
+        assertThat(first.getNotes()).isEqualTo("initial");
+        assertThat(second.getNotes()).isEqualTo("updated");
+        assertThat(first.getCanaryWeightBps()).isEqualTo(1_000);
+        assertThat(first.getExpectedAliasRevision()).isEqualTo(2L);
+        assertThat(first.getIdempotencyKey()).isEqualTo("release");
+        assertThat(first.getActor()).isEqualTo("alice");
     }
 
     @Test
     void rejectsRolloutTargetForAnotherProcess() {
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> CreateRolloutCommand.allAtOnce("release-42",
-                    ProcessRef.alias("default", "order.flow", "production"),
-                    ProcessRef.version("default", "payment.flow", "v1"), 0L, "release-service", null))
+            .isThrownBy(() -> CreateRolloutCommand
+                .allAtOnce(ProcessRef.alias("default", "order.flow", "production"),
+                        ProcessRef.version("default", "payment.flow", "v1"), 0L)
+                .idempotencyKey("release-42")
+                .actor("release-service")
+                .build())
             .withMessageContaining("same namespace and process code");
     }
 }

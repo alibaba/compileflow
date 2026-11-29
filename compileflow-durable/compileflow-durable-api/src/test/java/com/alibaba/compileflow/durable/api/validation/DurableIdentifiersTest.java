@@ -30,11 +30,11 @@ class DurableIdentifiersTest {
         assertThatThrownBy(() -> DurableIdentifiers.requireIdentity("line\nbreak", "identity", 32))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("control characters");
-        assertThatThrownBy(() -> DurableIdentifiers.requireIdentity("\u00a0identity", "identity", 32))
+        assertThatThrownBy(() -> DurableIdentifiers.requireIdentity(("" + (char) 0x00a0 + "identity"), "identity", 32))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("surrounding whitespace");
-        assertThat(DurableIdentifiers.requireIdentity("\uD83D\uDE00".repeat(32), "identity", 32)).hasSize(64);
-        assertThatThrownBy(() -> DurableIdentifiers.requireIdentity("\uD83D\uDE00".repeat(33), "identity", 32))
+        assertThat(DurableIdentifiers.requireIdentity("😀".repeat(32), "identity", 32)).hasSize(64);
+        assertThatThrownBy(() -> DurableIdentifiers.requireIdentity("😀".repeat(33), "identity", 32))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("32");
     }
@@ -46,7 +46,7 @@ class DurableIdentifiersTest {
         assertThatThrownBy(() -> DurableIdentifiers.optionalHumanText("  ", "reason", 32))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("blank");
-        assertThatThrownBy(() -> DurableIdentifiers.requireHumanText("\u00a0", "reason", 32))
+        assertThatThrownBy(() -> DurableIdentifiers.requireHumanText(("" + (char) 0x00a0), "reason", 32))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("blank");
     }

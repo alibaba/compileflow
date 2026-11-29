@@ -14,9 +14,11 @@
 package com.alibaba.compileflow.engine.spi.script;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Immutable specification of one definition-owned script program.
@@ -27,16 +29,31 @@ import java.util.Objects;
  *
  * @param language canonical script language identifier
  * @param source definition-owned script source
- * @param inputs immutable declared input signature
+ * @param inputs immutable declared input signature with unique names
  * @param expectedOutputType optional declared output type
  * @author yusu
  */
 public record ScriptProgramSpec(String language, String source, List<Input> inputs, String expectedOutputType) {
     public ScriptProgramSpec {
-        language = ScriptExecutor.requireCanonicalName(language);
-        source = ProcessText.requireNonBlank(source, "source");
+        language = ScriptExecutor.requireCanonicalLanguage(language);
+        source = UnicodeText.requireNonBlank(source, "source");
         inputs = List.copyOf(Objects.requireNonNull(inputs, "inputs"));
+        Set<String> names = new HashSet<>();
+        for (Input input : inputs) {
+            if (!names.add(input.name())) {
+                throw new IllegalArgumentException("Script input names must be unique: " + input.name());
+            }
+        }
         expectedOutputType = optionalIdentity(expectedOutputType, "expectedOutputType");
+    }
+
+    /**
+     * Returns a diagnostic representation without the definition-owned source.
+     */
+    @Override
+    public String toString() {
+        return "ScriptProgramSpec[language=" + language + ", source=<redacted>, inputCount=" + inputs.size()
+                + ", expectedOutputType=" + expectedOutputType + ']';
     }
 
     /**

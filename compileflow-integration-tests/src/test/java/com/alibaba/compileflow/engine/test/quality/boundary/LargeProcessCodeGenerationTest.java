@@ -188,15 +188,17 @@ class LargeProcessCodeGenerationTest {
             assertThat(occurrences(firstSource, "private int _cf$run")).isEqualTo(51);
             assertThat(occurrences(firstSource, "private void _cf$executeComputeCounter(String _cf$nodeId)")).isEqualTo(
                     1);
-            assertThat(occurrences(firstSource, "private Integer _cf$invokeComputeCounter()")).isEqualTo(1);
+            assertThat(occurrences(firstSource, "private java.lang.Integer _cf$invokeComputeCounter()")).isEqualTo(1);
             assertThat(occurrences(firstSource, "return counter + 1;")).isEqualTo(1);
             assertThat(occurrences(firstSource, "_cf$executeComputeCounter(\"task")).isEqualTo(ACTION_COUNT);
-            assertThat(firstSource.indexOf("public Map<String, Object> execute"))
-                .isLessThan(firstSource.indexOf("private int _cf$runStart()"));
+            assertThat(firstSource)
+                .containsSubsequence("public com.alibaba.compileflow.engine.core.runtime.ProcessRuntime.Outcome "
+                        + "execute(", "private int _cf$runStart()");
             assertThat(occurrences(firstSource, "ActionExecutor.open(_cf$nodeId)")).isEqualTo(1);
             assertThat(firstSource).doesNotContain("() -> inline");
-            assertThat(firstSource.indexOf("} catch (Exception _cf$actionFailure)"))
-                .isLessThan(firstSource.indexOf("this.counter = _cf$actionResult;"));
+            assertThat(firstSource)
+                .containsSubsequence("} catch (Exception _cf$actionFailure)",
+                        "this._cf$state.counter = _cf$actionResult;");
 
             ProcessResult<Map<String, Object>> result = engine.execute(definition, Map.of());
 
@@ -216,16 +218,19 @@ class LargeProcessCodeGenerationTest {
             ProcessResult<Map<String, Object>> result = engine.execute(definition, Map.of("items", List.of(1)));
 
             assertThat(source)
-                .contains("LoopSemantics.<Integer>snapshot(this.items, \"loop\", Integer.class)")
-                .contains("Integer item = _cf$iterationValues.get(_cf$position);")
-                .contains("private int _cf$runLoopStart(Integer item)")
-                .contains("_cf$runLoopStart(item);")
+                .contains(
+                        "LoopSemantics.<java.lang.Integer>snapshot(this._cf$state.items, \"loop\", java.lang.Integer.class)")
+                .contains("java.lang.Integer _cf$var$item = _cf$iterationValues.get(_cf$position);")
+                .contains("private int _cf$runLoopStart(java.lang.Integer _cf$var$item)")
+                .contains("_cf$runLoopStart(_cf$var$item);")
                 .doesNotContain("while (current", "private int _cf$run(String");
-            assertThat(occurrences(source, "LoopSemantics.<Integer>snapshot")).isEqualTo(1);
+            assertThat(occurrences(source, "LoopSemantics.<java.lang.Integer>snapshot")).isEqualTo(1);
             assertThat(occurrences(source, "private int _cf$runLoopStart")).isEqualTo(1);
             assertThat(occurrences(source, "private int _cf$runTask")).isEqualTo(1);
-            assertThat(occurrences(source, "private void _cf$executeComputeCounter(String _cf$nodeId, Integer item)")).isEqualTo(
-                    1);
+            assertThat(
+                    occurrences(source,
+                            "private void _cf$executeComputeCounter(String _cf$nodeId, java.lang.Integer _cf$var$item)"))
+                .isEqualTo(1);
             assertThat(occurrences(source, "return counter + item;")).isEqualTo(1);
             assertThat(occurrences(source, "_cf$executeComputeCounter(\"task")).isEqualTo(201);
             assertThat(result.isSuccess()).as("Lexical loop source must compile: %s", result.getError()).isTrue();
@@ -244,7 +249,7 @@ class LargeProcessCodeGenerationTest {
 
             assertThat(source)
                 .contains("for (int _cf$position = 0;")
-                .contains("Integer position = _cf$iterationValues.get(_cf$position);")
+                .contains("Integer _cf$var$position = _cf$iterationValues.get(_cf$position);")
                 .contains("ActionExecutor.ActionScope _cf$actionScope =");
             assertThat(result.isSuccess()).as(String.valueOf(result.getError())).isTrue();
             assertThat(result.getOutput()).containsEntry("total", 2);

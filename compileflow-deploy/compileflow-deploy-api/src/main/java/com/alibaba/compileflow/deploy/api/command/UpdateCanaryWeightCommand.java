@@ -24,7 +24,7 @@ import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 public final class UpdateCanaryWeightCommand {
     private final String rolloutId;
     private final int weightBps;
-    private final long expectedRevision;
+    private final long expectedRolloutRevision;
     private final String actor;
 
     /**
@@ -32,13 +32,14 @@ public final class UpdateCanaryWeightCommand {
      *
      * @param rolloutId        active canary rollout
      * @param weightBps        candidate traffic weight in {@code 1..9999} basis points
-     * @param expectedRevision current rollout revision expected by the caller
+     * @param expectedRolloutRevision current rollout revision expected by the caller
      * @param actor            authenticated actor requesting the update
      */
-    public UpdateCanaryWeightCommand(String rolloutId, int weightBps, long expectedRevision, String actor) {
+    public UpdateCanaryWeightCommand(String rolloutId, int weightBps, long expectedRolloutRevision, String actor) {
         this.rolloutId = RolloutConstraints.requireId(rolloutId, "rolloutId");
         this.weightBps = RolloutConstraints.requireActiveWeightBps(weightBps, "weightBps");
-        this.expectedRevision = RolloutConstraints.requirePositiveRevision(expectedRevision, "expectedRevision");
+        this.expectedRolloutRevision = RolloutConstraints.requirePositiveRevision(expectedRolloutRevision,
+                "expectedRolloutRevision");
         this.actor = DeploymentAudit.requireActor(actor);
     }
 
@@ -65,8 +66,8 @@ public final class UpdateCanaryWeightCommand {
      *
      * @return positive expected revision
      */
-    public long getExpectedRevision() {
-        return expectedRevision;
+    public long getExpectedRolloutRevision() {
+        return expectedRolloutRevision;
     }
 
     /**

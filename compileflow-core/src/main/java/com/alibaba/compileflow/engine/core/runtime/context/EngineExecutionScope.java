@@ -16,6 +16,7 @@ package com.alibaba.compileflow.engine.core.runtime.context;
 import com.alibaba.compileflow.engine.core.observability.LogContext;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Restorable, thread-confined binding for one engine execution context.
@@ -28,7 +29,7 @@ public final class EngineExecutionScope implements AutoCloseable {
     private final EngineExecutionScope previousScope;
     private final EngineExecutionContext context;
     private final EngineExecutionContext previousContext;
-    private final Map<String, String> previousLogContext;
+    private final Optional<Map<String, String>> previousLogContext;
     private boolean closed;
 
     private EngineExecutionScope(EngineExecutionContext context) {
@@ -36,19 +37,23 @@ public final class EngineExecutionScope implements AutoCloseable {
         this.previousScope = CURRENT.get();
         this.context = Objects.requireNonNull(context, "context");
         this.previousContext = EngineExecutionContextHolder.current();
-        this.previousLogContext = LogContext.getContext();
+        this.previousLogContext = LogContext.capture();
 
         EngineExecutionContextHolder.set(context);
         try {
-            LogContext.setTraceId(context.traceId());
-            LogContext.setProcessCode(context.processCode());
+            if (previousLogContext.isPresent()) {
+                LogContext.setTraceId(context.traceId());
+                LogContext.setProcessCode(context.processCode());
+            }
             CURRENT.set(this);
         } catch (RuntimeException | Error failure) {
             restoreExecutionContext(previousContext);
             try {
-                LogContext.setContext(previousLogContext);
+                previousLogContext.ifPresent(LogContext::setContext);
             } catch (RuntimeException | Error cleanupFailure) {
-                failure.addSuppressed(cleanupFailure);
+                if (cleanupFailure != failure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
             }
             throw failure;
         }
@@ -90,7 +95,7 @@ public final class EngineExecutionScope implements AutoCloseable {
         closed = true;
 
         try {
-            LogContext.setContext(previousLogContext);
+            previousLogContext.ifPresent(LogContext::setContext);
         } finally {
             restoreExecutionContext(previousContext);
             if (previousScope == null) {

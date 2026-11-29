@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class ParallelGatewayParser extends AbstractBpmnElementParser<ParallelGateway> {
+class ParallelGatewayParser extends AbstractBpmnElementParser<ParallelGateway> {
     @Override
     protected ParallelGateway doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         ParallelGateway gateway = new ParallelGateway();

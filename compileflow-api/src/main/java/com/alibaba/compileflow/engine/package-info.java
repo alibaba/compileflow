@@ -15,8 +15,8 @@
  * Stable entry points and immutable value types for compiling, validating, and executing process
  * definitions.
  *
- * <p>Applications should begin with {@link com.alibaba.compileflow.engine.ProcessEngineFactory}
- * and retain the resulting {@link com.alibaba.compileflow.engine.ProcessEngine} for the lifetime
+ * <p>Applications should begin with {@link ProcessEngineFactory}
+ * and retain the resulting {@link ProcessEngine} for the lifetime
  * of its configuration boundary.
  *
  * @author yusu

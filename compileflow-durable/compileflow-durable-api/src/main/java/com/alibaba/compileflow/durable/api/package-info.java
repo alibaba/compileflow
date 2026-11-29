@@ -14,7 +14,10 @@
 /**
  * Storage-independent public contract for CompileFlow Durable Process.
  *
- * <p>The API exposes product commands and lifecycle models. Runtime cursors,
+ * <p>{@link com.alibaba.compileflow.durable.api.DurableProcessEngine} owns node-local resources and
+ * exposes stable, borrowed operator and tooling views with one admission and shutdown boundary.</p>
+ *
+ * <p>The API exposes product commands, Run lifecycle, active work, Wait authority, Timeline, Effect, and Outbox contracts in dedicated packages. Runtime cursors,
  * lease tokens, persistence rows, and disposable loaded process runtimes
  * intentionally remain outside this package.</p>
  *

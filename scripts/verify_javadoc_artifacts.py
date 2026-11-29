@@ -1,24 +1,18 @@
 #!/usr/bin/env python3
-"""Verify that release Javadoc archives cover every public top-level type."""
+"""Verify release Javadoc coverage, starter documentation, and project notices."""
 
 from __future__ import annotations
 
 import argparse
-import re
+import stat
 import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
-
-PUBLIC_TYPE = re.compile(
-    r"^public\s+(?:(?:abstract|final|sealed|non-sealed)\s+)*"
-    r"(?:class|interface|enum|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b",
-    re.MULTILINE,
-)
-PACKAGE = re.compile(
-    r"^package\s+([A-Za-z_$][A-Za-z0-9_$.]*)\s*;",
-    re.MULTILINE,
-)
+if __package__:
+    from .java_source_analysis import analyze_sources
+else:
+    from java_source_analysis import analyze_sources
 
 
 def parse_args() -> argparse.Namespace:
@@ -37,20 +31,33 @@ def expected_type_pages(module: Path) -> set[str]:
     source_root = module / "src" / "main" / "java"
     if not source_root.is_dir():
         raise ValueError(f"Java source directory is missing: {source_root}")
+    sources = tuple(
+        (str(source), source.read_text(encoding="utf-8"))
+        for source in sorted(source_root.rglob("*.java"))
+        if source.name not in {"module-info.java", "package-info.java"}
+    )
     pages: set[str] = set()
-    for source in sorted(source_root.rglob("*.java")):
-        if source.name in {"module-info.java", "package-info.java"}:
-            continue
-        text = source.read_text(encoding="utf-8")
-        package_match = PACKAGE.search(text)
-        if package_match is None:
-            raise ValueError(f"Java source has no package declaration: {source}")
-        package_path = package_match.group(1).replace(".", "/")
-        for type_name in PUBLIC_TYPE.findall(text):
+    for analysis in analyze_sources(sources):
+        if analysis.package_name is None:
+            raise ValueError(f"Java source has no package declaration: {analysis.path}")
+        package_path = analysis.package_name.replace(".", "/")
+        for type_name in analysis.public_types:
             pages.add(f"{package_path}/{type_name}.html")
     if not pages:
         raise ValueError(f"module has no public top-level Java types: {module}")
     return pages
+
+
+def project_legal_entries() -> dict[str, bytes]:
+    """Read the project notices without filtering or changing their bytes."""
+    root = Path(__file__).resolve().parent.parent
+    entries = {}
+    for name in ("LICENSE", "NOTICE"):
+        content = (root / name).read_bytes()
+        if not content:
+            raise ValueError(f"project {name} is empty")
+        entries[f"META-INF/{name}"] = content
+    return entries
 
 
 def javadoc_archive(module: Path) -> Path:
@@ -83,8 +90,16 @@ def verify_module(module: Path) -> tuple[Path, int]:
     """Verify one module and return its archive and public-type count."""
     module = module.resolve()
     archive = javadoc_archive(module)
-    expected = expected_type_pages(module)
-    required = {"index.html", "element-list"} | expected
+    exact_entries = project_legal_entries()
+    starter_readme = module / "src" / "javadoc" / "README.md"
+    source_root = module / "src" / "main" / "java"
+    if starter_readme.is_file() and not any(source_root.rglob("*.java")):
+        expected: set[str] = set()
+        exact_entries["README.md"] = starter_readme.read_bytes()
+        required = set(exact_entries)
+    else:
+        expected = expected_type_pages(module)
+        required = {"index.html", "element-list"} | expected | exact_entries.keys()
     files: set[str] = set()
     with zipfile.ZipFile(archive) as contents:
         names: set[str] = set()
@@ -93,18 +108,34 @@ def verify_module(module: Path) -> tuple[Path, int]:
             if name in names:
                 raise ValueError(f"Javadoc archive has duplicate entry: {name}")
             names.add(name)
+            if entry.create_system == 3:
+                file_type = stat.S_IFMT(entry.external_attr >> 16)
+                expected_type = stat.S_IFDIR if entry.is_dir() else stat.S_IFREG
+                if file_type not in (0, expected_type):
+                    raise ValueError(f"Javadoc archive has non-regular entry: {name}")
             if not entry.is_dir():
                 files.add(name)
                 if name in required and entry.file_size == 0:
                     raise ValueError(f"required Javadoc entry is empty: {name}")
-    missing = sorted(required - files)
-    if missing:
-        preview = ", ".join(missing[:8])
-        suffix = " ..." if len(missing) > 8 else ""
-        raise ValueError(
-            f"Javadoc archive {archive} misses {len(missing)} required "
-            f"entry or entries: {preview}{suffix}"
-        )
+        for name in sorted(names):
+            for parent in PurePosixPath(name).parents:
+                if parent.as_posix() in files:
+                    raise ValueError(f"Javadoc archive file conflicts with ancestor: {parent}")
+        missing = sorted(required - files)
+        if missing:
+            preview = ", ".join(missing[:8])
+            suffix = " ..." if len(missing) > 8 else ""
+            raise ValueError(
+                f"Javadoc archive {archive} misses {len(missing)} required "
+                f"entry or entries: {preview}{suffix}"
+            )
+        for name, expected_bytes in exact_entries.items():
+            with contents.open(name) as entry:
+                actual_bytes = entry.read(len(expected_bytes) + 1)
+            if actual_bytes != expected_bytes:
+                raise ValueError(
+                    f"Javadoc entry {name} does not match its project source: {archive}"
+                )
     return archive, len(expected)
 
 

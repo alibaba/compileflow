@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Immutable input, completed output, and position for one active sequential foreach loop.
+ * Structural snapshots of typed input, completed output, and position for one sequential foreach loop.
  *
  * @author yusu
  */
@@ -41,13 +41,13 @@ public final class ForEachFrame implements ScopeFrame {
 
     private ForEachFrame(int position, String loopId, List<Object> snapshot, List<Object> completedResults) {
         if (position < 0) {
-            throw new IllegalArgumentException("foreach position must be non-negative");
+            throw new InvalidDurableStateException("foreach position must be non-negative");
         }
         if (position >= snapshot.size()) {
-            throw new IllegalArgumentException("foreach position must address the immutable snapshot");
+            throw new InvalidDurableStateException("foreach position must address the immutable snapshot");
         }
         if (completedResults.size() > position + 1) {
-            throw new IllegalArgumentException("foreach results cannot exceed completed iterations");
+            throw new InvalidDurableStateException("foreach results cannot exceed completed iterations");
         }
         this.loopId = loopId;
         this.position = position;
@@ -56,7 +56,11 @@ public final class ForEachFrame implements ScopeFrame {
     }
 
     private static String requireText(String value) {
-        return DurableIdentifiers.requireIdentity(value, "loopId", 128);
+        try {
+            return DurableIdentifiers.requireIdentity(value, "loopId", 128);
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidDurableStateException(invalid.getMessage(), invalid);
+        }
     }
 
     @Override
@@ -74,7 +78,7 @@ public final class ForEachFrame implements ScopeFrame {
     }
 
     public Object currentValue() {
-        return DurableValueSnapshots.detachedValue(snapshot.get(position));
+        return snapshot.get(position);
     }
 
     public ForEachFrame advance() {
@@ -86,7 +90,7 @@ public final class ForEachFrame implements ScopeFrame {
             throw new IllegalStateException("foreach result has already been recorded for the current position");
         }
         List<Object> results = new ArrayList<>(completedResults);
-        results.add(DurableValueSnapshots.detachedValue(result));
+        results.add(result);
         return new ForEachFrame(position, loopId, snapshot, DurableValueSnapshots.immutableList(results));
     }
 

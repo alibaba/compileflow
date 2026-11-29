@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
+import com.alibaba.compileflow.durable.api.DurableProcessEngine.WorkerState;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Outcome;
@@ -30,14 +31,109 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
+import org.mockito.stubbing.Answer;
 
 class DurableWorkerCoordinatorTest {
+    @Test
+    void pollWorkerDoesNotInheritStartupContext() throws Exception {
+        InheritableThreadLocal<String> ambient = new InheritableThreadLocal<>();
+        ambient.set("startup-context");
+        AtomicReference<String> observed = new AtomicReference<>("not-run");
+        CountDownLatch polled = new CountDownLatch(1);
+        DurableTurnWorker turns = mock(DurableTurnWorker.class);
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(invocation -> {
+            observed.set(ambient.get());
+            polled.countDown();
+            return false;
+        });
+        DurableWorkerCoordinator coordinator =
+                coordinator(turns, mock(DurableEffectWorker.class), 1, 1, new DurableRuntimeMetrics());
+        try {
+            coordinator.start();
+            assertThat(polled.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(observed.get()).isNull();
+            assertThat(ambient.get()).isEqualTo("startup-context");
+        } finally {
+            coordinator.stop();
+            ambient.remove();
+        }
+    }
+
+    @Test
+    void applicationErrorReleasesTheSlotAndSchedulesAnotherPoll() {
+        List<Runnable> scheduled = new ArrayList<>();
+        try (var construction = mockConstruction(ScheduledThreadPoolExecutor.class, (executor, context) -> {
+            when(executor.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return null;
+            });
+            when(executor.isTerminated()).thenReturn(true);
+        })) {
+            DurableTurnWorker turns = mock(DurableTurnWorker.class);
+            when(turns.runOnce(any(Runnable.class))).thenThrow(new AssertionError("application assertion")).thenReturn(
+                    false);
+            DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+            DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 1, 1, metrics);
+            coordinator.start();
+            try {
+                assertThat(construction.constructed()).hasSize(1);
+                int initial = scheduled.size();
+                scheduled.get(0).run();
+                assertThat(scheduled).hasSize(initial + 1);
+                assertThat(metrics.count(Operation.TURN, Outcome.FAULT)).isOne();
+                assertThat(coordinator.workerHealthSnapshot().operations().get("turn"))
+                    .containsEntry("state", "faulting")
+                    .containsEntry("lastFailureType", "java.lang.AssertionError");
+                scheduled.get(initial).run();
+                Mockito.verify(turns, Mockito.times(2)).runOnce(any(Runnable.class));
+                assertThat(coordinator.workerHealthSnapshot().operations().get("turn")).containsEntry("state", "healthy");
+            } finally {
+                coordinator.stop();
+            }
+        }
+    }
+
+    @Test
+    void fatalVmFailureStopsAcquisitionAndReportsAnUnhealthyCoordinator() {
+        List<Runnable> scheduled = new ArrayList<>();
+        try (var construction = mockConstruction(ScheduledThreadPoolExecutor.class, (executor, context) -> {
+            when(executor.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return null;
+            });
+            when(executor.isTerminated()).thenReturn(true);
+        })) {
+            DurableTurnWorker turns = mock(DurableTurnWorker.class);
+            OutOfMemoryError fatal = new OutOfMemoryError("synthetic VM failure");
+            when(turns.runOnce(any(Runnable.class))).thenThrow(fatal);
+            DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 1, 1);
+            coordinator.start();
+            try {
+                int initial = scheduled.size();
+                Assertions.assertThatThrownBy(scheduled.get(0)::run).isSameAs(fatal);
+                assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPED);
+                assertThat(coordinator.workerHealthSnapshot().degraded()).isTrue();
+                assertThat(scheduled).hasSize(initial);
+                Mockito.verify(construction.constructed().get(0)).shutdown();
+            } finally {
+                coordinator.stop();
+            }
+        }
+    }
+
     @Test
     void rejectedExpansionDoesNotSpinRetryingSubmission() {
         List<Runnable> scheduled = new ArrayList<>();
@@ -57,7 +153,10 @@ class DurableWorkerCoordinatorTest {
             when(executor.isTerminated()).thenReturn(true);
         })) {
             DurableTurnWorker turns = mock(DurableTurnWorker.class);
-            when(turns.runOnce()).thenReturn(true);
+            when(turns.runOnce(any(Runnable.class))).thenAnswer(invocation -> {
+                invocation.<Runnable>getArgument(0).run();
+                return true;
+            });
             DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 4, 1);
             coordinator.start();
             try {
@@ -77,7 +176,7 @@ class DurableWorkerCoordinatorTest {
         DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 1, 1);
         CountDownLatch attempted = new CountDownLatch(1);
         AtomicBoolean rejected = new AtomicBoolean();
-        when(turns.runOnce()).thenAnswer(ignored -> {
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(ignored -> {
             try {
                 coordinator.stop();
             } catch (IllegalStateException expected) {
@@ -91,9 +190,108 @@ class DurableWorkerCoordinatorTest {
         try {
             assertThat(attempted.await(2, TimeUnit.SECONDS)).isTrue();
             assertThat(rejected).isTrue();
-            assertThat(coordinator.isRunning()).isTrue();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.RUNNING);
         } finally {
             coordinator.stop();
+        }
+    }
+
+    @Test
+    void stopDuringClaimDrainsThatClaimWithoutAdmittingMoreSlots() throws Exception {
+        CountDownLatch claiming = new CountDownLatch(1);
+        CountDownLatch claimed = new CountDownLatch(1);
+        AtomicInteger attempts = new AtomicInteger();
+        AtomicBoolean completed = new AtomicBoolean();
+        DurableTurnWorker turns = mock(DurableTurnWorker.class);
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(invocation -> {
+            attempts.incrementAndGet();
+            claiming.countDown();
+            claimed.await(2, TimeUnit.SECONDS);
+            invocation.<Runnable>getArgument(0).run();
+            completed.set(true);
+            return true;
+        });
+        DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 4, 1);
+        assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPED);
+        coordinator.start();
+        try {
+            assertThat(claiming.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.RUNNING);
+            var stopped = coordinator.stopAsync().toCompletableFuture();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPING);
+            assertThat(stopped.isDone()).isFalse();
+            claimed.countDown();
+            stopped.get(2, TimeUnit.SECONDS);
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPED);
+            assertThat(completed).isTrue();
+            assertThat(attempts).hasValue(1);
+        } finally {
+            claimed.countDown();
+            coordinator.stop();
+        }
+    }
+
+    @Test
+    void failedDrainThreadStartupCanBeRetried() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean completed = new AtomicBoolean();
+        DurableTurnWorker turns = mock(DurableTurnWorker.class);
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(invocation -> {
+            invocation.<Runnable>getArgument(0).run();
+            entered.countDown();
+            release.await();
+            completed.set(true);
+            return true;
+        });
+        DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 1, 1);
+        coordinator.start();
+        try {
+            assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
+            OutOfMemoryError startupFailure = new OutOfMemoryError("synthetic drain thread startup failure");
+            try (var construction = mockConstruction(Thread.class, (thread, context) -> {
+                Mockito.doThrow(startupFailure).when(thread).start();
+            })) {
+                Assertions.assertThatThrownBy(coordinator::stopAsync).isSameAs(startupFailure);
+                assertThat(construction.constructed()).hasSize(1);
+            }
+            release.countDown();
+            Assertions
+                .assertThatCode(() -> coordinator.stopAsync().toCompletableFuture().get(2, TimeUnit.SECONDS))
+                .doesNotThrowAnyException();
+            assertThat(completed).isTrue();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPED);
+        } finally {
+            release.countDown();
+            coordinator.stop();
+        }
+    }
+
+    @Test
+    void failedDrainDiagnosticsCannotPreventPhysicalTermination() throws Exception {
+        AtomicBoolean terminated = new AtomicBoolean();
+        try (var construction = mockConstruction(ScheduledThreadPoolExecutor.class, (executor, context) -> {
+            when(executor.isTerminated()).thenAnswer(ignored -> terminated.get());
+            when(executor.awaitTermination(anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+                if (invocation.<Long>getArgument(0) == Long.MAX_VALUE) {
+                    terminated.set(true);
+                    return true;
+                }
+                return false;
+            });
+        })) {
+            DurableWorkerCoordinator coordinator = coordinator(mock(DurableTurnWorker.class),
+                    mock(DurableEffectWorker.class), 1, 1, new DurableRuntimeMetrics(), Duration.ofMillis(50));
+            coordinator.start();
+            try (var logging = Mockito.mockStatic(LoggerFactory.class, Mockito.CALLS_REAL_METHODS)) {
+                logging
+                    .when(() -> LoggerFactory.getLogger(DurableWorkerCoordinator.class))
+                    .thenThrow(new IllegalStateException("diagnostics unavailable"));
+                coordinator.awaitStopped();
+            }
+            assertThat(terminated).isTrue();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPED);
+            Mockito.verify(construction.constructed().get(0)).shutdownNow();
         }
     }
 
@@ -117,14 +315,19 @@ class DurableWorkerCoordinatorTest {
     void idleDatabaseAcquisitionDoesNotScaleWithExecutionCapacity() throws Exception {
         AtomicInteger turnPolls = new AtomicInteger();
         AtomicInteger effectPolls = new AtomicInteger();
+        AtomicInteger recoveryPolls = new AtomicInteger();
         DurableTurnWorker turns = mock(DurableTurnWorker.class);
         DurableEffectWorker effects = mock(DurableEffectWorker.class);
-        when(turns.runOnce()).thenAnswer(ignored -> {
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(ignored -> {
             turnPolls.incrementAndGet();
             return false;
         });
-        when(effects.runOnce()).thenAnswer(ignored -> {
-            effectPolls.incrementAndGet();
+        when(effects.runOnce(any(DurableStore.EffectOperation.class), any(Runnable.class))).thenAnswer(ignored -> {
+            if (ignored.getArgument(0) == DurableStore.EffectOperation.DISPATCH) {
+                effectPolls.incrementAndGet();
+            } else {
+                recoveryPolls.incrementAndGet();
+            }
             return false;
         });
         DurableWorkerCoordinator coordinator = coordinator(turns, effects, 32, 32);
@@ -133,45 +336,110 @@ class DurableWorkerCoordinatorTest {
         try {
             assertThat(awaitAtLeast(turnPolls, 2, Duration.ofSeconds(1))).isTrue();
             assertThat(awaitAtLeast(effectPolls, 2, Duration.ofSeconds(1))).isTrue();
+            assertThat(awaitAtLeast(recoveryPolls, 2, Duration.ofSeconds(1))).isTrue();
             TimeUnit.MILLISECONDS.sleep(100);
             assertThat(turnPolls.get()).isLessThan(16);
             assertThat(effectPolls.get()).isLessThan(16);
+            assertThat(recoveryPolls.get()).isLessThan(16);
         } finally {
             coordinator.stop();
         }
     }
 
-    @Test
-    void availableWorkExpandsToConfiguredExecutionCapacity() throws Exception {
-        int capacity = 4;
-        AtomicInteger invocation = new AtomicInteger();
+    @ParameterizedTest
+    @CsvSource({"TURN,false,4", "EFFECT_DISPATCH,false,4", "EFFECT_RECOVERY,false,4", "OUTBOX,false,4", "TURN,true,4",
+            "EFFECT_DISPATCH,true,4", "EFFECT_RECOVERY,true,4", "OUTBOX,true,4", "TURN,false,1",
+            "EFFECT_DISPATCH,true,1",
+            "EFFECT_RECOVERY,true,1", "OUTBOX,false,1"})
+    void availableWorkExpandsToConfiguredExecutionCapacity(String kind, boolean initiallyIdle, int capacity)
+            throws Exception {
+        AtomicBoolean available = new AtomicBoolean(!initiallyIdle);
+        AtomicInteger emptyPolls = new AtomicInteger();
         AtomicInteger active = new AtomicInteger();
         AtomicInteger maximum = new AtomicInteger();
         CountDownLatch expanded = new CountDownLatch(capacity);
         CountDownLatch release = new CountDownLatch(1);
-        DurableTurnWorker turns = mock(DurableTurnWorker.class);
-        when(turns.runOnce()).thenAnswer(ignored -> {
-            if (invocation.getAndIncrement() == 0) {
-                return true;
+        Answer<Boolean> work =
+                invocation -> {
+            if (!available.get()) {
+                emptyPolls.incrementAndGet();
+                return false;
             }
+            invocation.<Runnable>getArgument(invocation.getArguments().length - 1).run();
             int current = active.incrementAndGet();
             maximum.accumulateAndGet(current, Math::max);
             expanded.countDown();
             try {
-                release.await(2, TimeUnit.SECONDS);
+                release.await();
             } finally {
                 active.decrementAndGet();
             }
-            return false;
-        });
+            return true;
+        };
+        DurableTurnWorker turns = mock(DurableTurnWorker.class);
         DurableEffectWorker effects = mock(DurableEffectWorker.class);
-        when(effects.runOnce()).thenReturn(false);
-        DurableWorkerCoordinator coordinator = coordinator(turns, effects, capacity, 1);
+        DurableOutboxPublisher outbox = mock(DurableOutboxPublisher.class);
+        switch (kind) {
+            case "TURN" -> when(turns.runOnce(any(Runnable.class))).thenAnswer(work);
+            case "EFFECT_DISPATCH" -> when(effects.runOnce(Mockito.eq(DurableStore.EffectOperation.DISPATCH),
+                    any(Runnable.class)))
+                .thenAnswer(work);
+            case "EFFECT_RECOVERY" -> when(effects.runOnce(Mockito.eq(DurableStore.EffectOperation.RECONCILE),
+                    any(Runnable.class)))
+                .thenAnswer(work);
+            case "OUTBOX" -> when(outbox.runOnce(any(Runnable.class))).thenAnswer(work);
+            default -> throw new AssertionError(kind);
+        }
+        DurableWorkerCoordinator coordinator = new DurableWorkerCoordinator(mock(DurableStore.class), turns, effects,
+                Optional.of(outbox), Optional.empty(), Duration.ofMillis(5), Duration.ofHours(1), Duration.ofHours(1),
+                10, capacity, capacity, capacity, capacity, new DurableRuntimeMetrics(), Duration.ofSeconds(2));
 
         coordinator.start();
         try {
+            if (initiallyIdle) {
+                assertThat(awaitAtLeast(emptyPolls, 4, Duration.ofSeconds(2))).isTrue();
+                available.set(true);
+            }
             assertThat(expanded.await(2, TimeUnit.SECONDS)).isTrue();
             assertThat(maximum.get()).isEqualTo(capacity);
+        } finally {
+            available.set(false);
+            release.countDown();
+            coordinator.stop();
+        }
+    }
+
+    @Test
+    void spareCapacityKeepsPollingWhileAnEarlierBusinessCallRemainsBlocked() throws Exception {
+        AtomicInteger available = new AtomicInteger(1);
+        AtomicInteger emptyPolls = new AtomicInteger();
+        CountDownLatch firstEntered = new CountDownLatch(1);
+        CountDownLatch secondEntered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger entered = new AtomicInteger();
+        DurableTurnWorker turns = mock(DurableTurnWorker.class);
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(invocation -> {
+            if (available.getAndUpdate(value -> Math.max(0, value - 1)) == 0) {
+                emptyPolls.incrementAndGet();
+                return false;
+            }
+            invocation.<Runnable>getArgument(0).run();
+            if (entered.incrementAndGet() == 1) {
+                firstEntered.countDown();
+            } else {
+                secondEntered.countDown();
+            }
+            release.await();
+            return true;
+        });
+        DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 4, 1);
+        coordinator.start();
+        try {
+            assertThat(firstEntered.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(awaitAtLeast(emptyPolls, 4, Duration.ofSeconds(2))).isTrue();
+            available.incrementAndGet();
+            assertThat(secondEntered.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(release.getCount()).isOne();
         } finally {
             release.countDown();
             coordinator.stop();
@@ -179,11 +447,42 @@ class DurableWorkerCoordinatorTest {
     }
 
     @Test
+    void claimAndCompletionShareOneAlreadyReadyProbe() {
+        List<Runnable> scheduled = new ArrayList<>();
+        try (var construction = mockConstruction(ScheduledThreadPoolExecutor.class, (executor, context) -> {
+            when(executor.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+                scheduled.add(invocation.getArgument(0));
+                return mock(ScheduledFuture.class);
+            });
+            when(executor.isTerminated()).thenReturn(true);
+        })) {
+            DurableTurnWorker turns = mock(DurableTurnWorker.class);
+            when(turns.runOnce(any(Runnable.class))).thenAnswer(invocation -> {
+                invocation.<Runnable>getArgument(0).run();
+                return true;
+            });
+            DurableWorkerCoordinator coordinator = coordinator(turns, mock(DurableEffectWorker.class), 4, 1);
+            coordinator.start();
+            try {
+                assertThat(construction.constructed()).hasSize(1);
+                int initial = scheduled.size();
+                scheduled.get(0).run();
+                // Claim and completion agree that the same already-ready probe should run.
+                assertThat(scheduled).hasSize(initial + 1);
+                scheduled.get(initial).run();
+                Mockito.verify(turns, Mockito.times(2)).runOnce(any(Runnable.class));
+            } finally {
+                coordinator.stop();
+            }
+        }
+    }
+
+    @Test
     void persistentUnexpectedWorkerFaultsBecomeOperationallyVisible() throws Exception {
         DurableTurnWorker turns = mock(DurableTurnWorker.class);
-        when(turns.runOnce()).thenThrow(new IllegalStateException("secret-process-state"));
+        when(turns.runOnce(any(Runnable.class))).thenThrow(new IllegalStateException("secret-process-state"));
         DurableEffectWorker effects = mock(DurableEffectWorker.class);
-        when(effects.runOnce()).thenReturn(false);
+        when(effects.runOnce(any(DurableStore.EffectOperation.class), any(Runnable.class))).thenReturn(false);
         DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
         DurableWorkerCoordinator coordinator = coordinator(turns, effects, 1, 1, metrics);
 
@@ -200,13 +499,34 @@ class DurableWorkerCoordinatorTest {
     }
 
     @Test
+    void recoveryFaultsAreReportedInTheirOwnLane() throws Exception {
+        DurableEffectWorker effects = mock(DurableEffectWorker.class);
+        when(effects.runOnce(Mockito.eq(DurableStore.EffectOperation.RECONCILE), any(Runnable.class)))
+            .thenThrow(new IllegalStateException("recovery store unavailable"));
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+        DurableWorkerCoordinator coordinator = coordinator(mock(DurableTurnWorker.class), effects, 1, 1, metrics);
+        coordinator.start();
+        try {
+            assertThat(awaitDegraded(coordinator, Duration.ofSeconds(2))).isTrue();
+            assertThat(metrics.count(Operation.EFFECT_RECONCILE, Outcome.FAULT)).isGreaterThanOrEqualTo(3L);
+            assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.FAULT)).isZero();
+            assertThat(coordinator.workerHealthSnapshot().operations().get("effect_reconcile")).containsEntry("state",
+                    "faulting");
+            assertThat(coordinator.workerHealthSnapshot().operations().get("effect_dispatch")).containsEntry("state",
+                    "healthy");
+        } finally {
+            coordinator.stop();
+        }
+    }
+
+    @Test
     void gracefulStopDrainsInFlightWorkWithoutInterruptingIt() throws Exception {
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch stopped = new CountDownLatch(1);
         AtomicBoolean interrupted = new AtomicBoolean(false);
         DurableTurnWorker turns = mock(DurableTurnWorker.class);
-        when(turns.runOnce()).thenAnswer(ignored -> {
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(ignored -> {
             entered.countDown();
             try {
                 release.await();
@@ -217,7 +537,7 @@ class DurableWorkerCoordinatorTest {
             return false;
         });
         DurableEffectWorker effects = mock(DurableEffectWorker.class);
-        when(effects.runOnce()).thenReturn(false);
+        when(effects.runOnce(any(DurableStore.EffectOperation.class), any(Runnable.class))).thenReturn(false);
         DurableWorkerCoordinator coordinator = coordinator(turns, effects, 1, 1);
 
         coordinator.start();
@@ -228,7 +548,7 @@ class DurableWorkerCoordinatorTest {
         try {
             assertThat(entered.await(2, TimeUnit.SECONDS)).isTrue();
             stopper.start();
-            assertThat(awaitStopped(coordinator, Duration.ofSeconds(2))).isTrue();
+            assertThat(awaitStopRequested(coordinator, Duration.ofSeconds(2))).isTrue();
             assertThat(stopped.await(100, TimeUnit.MILLISECONDS)).isFalse();
             assertThat(interrupted).isFalse();
             assertThatIllegalStateException().isThrownBy(coordinator::start).withMessageContaining("still stopping");
@@ -237,7 +557,7 @@ class DurableWorkerCoordinatorTest {
             assertThat(stopped.await(2, TimeUnit.SECONDS)).isTrue();
             assertThat(interrupted).isFalse();
             coordinator.start();
-            assertThat(coordinator.isRunning()).isTrue();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.RUNNING);
         } finally {
             release.countDown();
             stopper.join(2_000L);
@@ -251,7 +571,7 @@ class DurableWorkerCoordinatorTest {
         CountDownLatch interrupted = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         DurableTurnWorker turns = mock(DurableTurnWorker.class);
-        when(turns.runOnce()).thenAnswer(ignored -> {
+        when(turns.runOnce(any(Runnable.class))).thenAnswer(ignored -> {
             entered.countDown();
             while (release.getCount() != 0L) {
                 try {
@@ -271,7 +591,7 @@ class DurableWorkerCoordinatorTest {
             assertThatIllegalStateException().isThrownBy(coordinator::stop).withMessageContaining("shutdown budget");
             assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(1));
             assertThat(interrupted.await(2, TimeUnit.SECONDS)).isTrue();
-            assertThat(coordinator.isRunning()).isFalse();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPING);
             assertThatIllegalStateException().isThrownBy(coordinator::start).withMessageContaining("still stopping");
         } finally {
             release.countDown();
@@ -293,16 +613,15 @@ class DurableWorkerCoordinatorTest {
 
     private static DurableWorkerCoordinator coordinator(DurableTurnWorker turns, DurableEffectWorker effects,
             int turnCapacity, int effectCapacity, DurableRuntimeMetrics metrics, Duration shutdownTimeout) {
-        return new DurableWorkerCoordinator(mock(DurableStore.class), mock(DurableProcessRuntimeLoadWorker.class), turns,
-                effects, Optional.empty(), Optional.empty(), Duration.ofMillis(5), Duration.ofHours(1),
-                Duration.ofHours(1), 10, turnCapacity, effectCapacity, 1, metrics, shutdownTimeout);
+        return new DurableWorkerCoordinator(mock(DurableStore.class), turns, effects, Optional.empty(), Optional.empty(),
+                Duration.ofMillis(5), Duration.ofHours(1), Duration.ofHours(1), 10, turnCapacity, effectCapacity, 1, 1,
+                metrics, shutdownTimeout);
     }
 
     private static DurableWorkerCoordinator coordinator(int turnCapacity, Duration idlePollDelay) {
-        return new DurableWorkerCoordinator(mock(DurableStore.class), mock(DurableProcessRuntimeLoadWorker.class),
-                mock(DurableTurnWorker.class), mock(DurableEffectWorker.class), Optional.empty(), Optional.empty(),
-                idlePollDelay, Duration.ofHours(1), Duration.ofHours(1), 10, turnCapacity, 1, 1,
-                new DurableRuntimeMetrics(), Duration.ofSeconds(2));
+        return new DurableWorkerCoordinator(mock(DurableStore.class), mock(DurableTurnWorker.class),
+                mock(DurableEffectWorker.class), Optional.empty(), Optional.empty(), idlePollDelay, Duration.ofHours(1),
+                Duration.ofHours(1), 10, turnCapacity, 1, 1, 1, new DurableRuntimeMetrics(), Duration.ofSeconds(2));
     }
 
     private static boolean awaitAtLeast(AtomicInteger value, int expected, Duration timeout) throws InterruptedException {
@@ -328,15 +647,15 @@ class DurableWorkerCoordinatorTest {
         return coordinator.workerHealthSnapshot().degraded();
     }
 
-    private static boolean awaitStopped(DurableWorkerCoordinator coordinator, Duration timeout)
+    private static boolean awaitStopRequested(DurableWorkerCoordinator coordinator, Duration timeout)
             throws InterruptedException {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
-            if (!coordinator.isRunning()) {
+            if (coordinator.workerState() != WorkerState.RUNNING) {
                 return true;
             }
             TimeUnit.MILLISECONDS.sleep(1);
         }
-        return !coordinator.isRunning();
+        return coordinator.workerState() != WorkerState.RUNNING;
     }
 }

@@ -30,7 +30,7 @@ class ReleaseSbomWorkflowTest(unittest.TestCase):
         self.assertIn("dependency:copy@workbench-sbom-loader", commands[1])
         for command in commands:
             self.assertIn("-Pworkbench-sbom", command)
-            self.assertEqual("compileflow-workbench-server", command[command.index("-pl") + 1])
+            self.assertEqual(":compileflow-workbench-server", command[command.index("-pl") + 1])
             self.assertNotIn("package", command)
             self.assertNotIn("install", command)
             self.assertNotIn("-Pworkbench-bundled", command)
@@ -58,17 +58,31 @@ class ReleaseSbomWorkflowTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/supply-chain.yml").read_text(encoding="utf-8")
         body = step_body(workflow, "Generate Maven aggregate SBOM").replace("\\\n", " ")
         commands = [shlex.split(line) for line in body.splitlines() if line.strip().startswith("./mvnw ")]
-        self.assertEqual(2, len(commands), "Inventory generation must first install the current reactor locally")
+        self.assertEqual(3, len(commands), "Inventory generation must install and independently resolve the current reactor")
         self.assertEqual(["./mvnw", "install", "-DskipTests", "-B", "-V", "--no-transfer-progress"], commands[0])
-        self.assertIn("org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom", commands[1])
-        self.assertIn("-Dcyclonedx.skipAttach=true", commands[1])
+        self.assertIn("dependency:tree", commands[1])
+        self.assertIn("-DoutputType=json", commands[1])
+        self.assertIn("-DoutputFile=target/compileflow-dependency-tree.json", commands[1])
+        self.assertIn("org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom", commands[2])
+        self.assertIn("-Dcyclonedx.skipAttach=true", commands[2])
         self.assertFalse(any(token.startswith("-P") or token in ("-pl", "deploy")
                              or "skipNotDeployed" in token for command in commands for token in command))
+
+    def test_release_gate_requires_same_profile_resolved_dependency_trees(self) -> None:
+        for filename, step in (("release-build.yml", "Generate and verify aggregate SBOM"),
+                               ("supply-chain.yml", "Generate Maven aggregate SBOM")):
+            workflow = (ROOT / ".github/workflows" / filename).read_text()
+            body = step_body(workflow, step).replace("\\\n", " ")
+            commands = [shlex.split(line) for line in body.splitlines() if line.strip().startswith("./mvnw ")]
+            tree = next(command for command in commands if "dependency:tree" in command)
+            bom = next(command for command in commands if "org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom" in command)
+            self.assertFalse(any(token.startswith("-P") or token == "-pl" for command in (tree, bom) for token in command))
+            self.assertIn("--dependency-tree-root .", workflow)
 
     def test_all_three_boms_reach_checksum_and_attestation_subjects(self) -> None:
         collection = step_body(self.workflow, "Collect release artifacts")
         for path in ("target/compileflow-bom.json", "target/compileflow-workbench-web-bom.json",
-                     "compileflow-workbench-server/target/compileflow-workbench-server-bom.json"):
+                     "compileflow-workbench/server/target/compileflow-workbench-server-bom.json"):
             self.assertIn(f"cp {path} staging/", collection)
         self.assertIn("*-bom.json", step_body(self.workflow, "Compute artifact hashes"))
         self.assertIn("subject-checksums: staging/SHA256SUMS", self.workflow)
@@ -80,9 +94,9 @@ class ReleaseSbomWorkflowTest(unittest.TestCase):
         self.assertEqual(2, len(commands), "Both distributed Workbench JARs require application verification")
         for command, artifact in zip(commands, ("compileflow-workbench-all-in-one", "compileflow-workbench-server")):
             self.assertEqual("scripts/verify_workbench_sbom.py", command[1])
-            self.assertEqual("compileflow-workbench-server/target/compileflow-workbench-server-bom.json", command[2])
-            self.assertEqual(f"compileflow-workbench-server/target/{artifact}-${{GITHUB_REF_NAME#v}}.jar", command[3])
-            self.assertEqual("compileflow-workbench-server/target/sbom/spring-boot-loader.jar",
+            self.assertEqual("compileflow-workbench/server/target/compileflow-workbench-server-bom.json", command[2])
+            self.assertEqual(f"compileflow-workbench/server/target/{artifact}-${{GITHUB_REF_NAME#v}}.jar", command[3])
+            self.assertEqual("compileflow-workbench/server/target/sbom/spring-boot-loader.jar",
                              command[command.index("--loader-jar") + 1])
             self.assertEqual("${GITHUB_REF_NAME#v}", command[command.index("--expected-version") + 1])
 

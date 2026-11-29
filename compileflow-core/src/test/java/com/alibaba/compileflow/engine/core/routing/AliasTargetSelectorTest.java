@@ -24,6 +24,7 @@ import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasRoute;
+import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingContext;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy;
 import java.util.Map;
 import java.util.Optional;
@@ -111,6 +112,7 @@ class AliasTargetSelectorTest {
                 assertThat(appender.list)
                     .extracting(ILoggingEvent::getFormattedMessage)
                     .allMatch(message -> !message.contains(secret))
+                    .anyMatch(message -> message.contains("reason=TARGETING_ERROR"))
                     .anyMatch(message -> message.contains(IllegalStateException.class.getName()));
                 assertThat(appender.list).extracting(ILoggingEvent::getThrowableProxy).containsOnlyNulls();
             } finally {
@@ -139,8 +141,7 @@ class AliasTargetSelectorTest {
             }
 
             @Override
-            public Optional<ProcessAliasTarget> target(
-                    com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingContext context) {
+            public Optional<ProcessAliasTarget> target(ProcessAliasTargetingContext context) {
                 return function.target(context);
             }
         };
@@ -148,7 +149,6 @@ class AliasTargetSelectorTest {
 
     @FunctionalInterface
     private interface TargetingFunction {
-        Optional<ProcessAliasTarget> target(
-                com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingContext context);
+        Optional<ProcessAliasTarget> target(ProcessAliasTargetingContext context);
     }
 }

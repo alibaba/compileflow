@@ -23,7 +23,7 @@ import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
  */
 public final class AbortRolloutCommand {
     private final String rolloutId;
-    private final long expectedRevision;
+    private final long expectedRolloutRevision;
     private final String actor;
     private final String reason;
 
@@ -31,13 +31,14 @@ public final class AbortRolloutCommand {
      * Creates a compare-and-set abort command.
      *
      * @param rolloutId        rollout to abort
-     * @param expectedRevision current rollout revision expected by the caller
+     * @param expectedRolloutRevision current rollout revision expected by the caller
      * @param actor            authenticated actor requesting the abort
      * @param reason           optional audit reason
      */
-    public AbortRolloutCommand(String rolloutId, long expectedRevision, String actor, String reason) {
+    public AbortRolloutCommand(String rolloutId, long expectedRolloutRevision, String actor, String reason) {
         this.rolloutId = RolloutConstraints.requireId(rolloutId, "rolloutId");
-        this.expectedRevision = RolloutConstraints.requirePositiveRevision(expectedRevision, "expectedRevision");
+        this.expectedRolloutRevision = RolloutConstraints.requirePositiveRevision(expectedRolloutRevision,
+                "expectedRolloutRevision");
         this.actor = DeploymentAudit.requireActor(actor);
         this.reason = DeploymentAudit.optionalNotes(reason, "reason");
     }
@@ -56,8 +57,8 @@ public final class AbortRolloutCommand {
      *
      * @return positive expected revision
      */
-    public long getExpectedRevision() {
-        return expectedRevision;
+    public long getExpectedRolloutRevision() {
+        return expectedRolloutRevision;
     }
 
     /**

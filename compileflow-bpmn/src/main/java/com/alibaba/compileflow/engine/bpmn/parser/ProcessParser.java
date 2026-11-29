@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class ProcessParser extends AbstractBpmnElementParser<Process> {
+class ProcessParser extends AbstractBpmnElementParser<Process> {
     @Override
     protected Process doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         Process process = new Process();

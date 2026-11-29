@@ -17,7 +17,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
-import com.alibaba.compileflow.engine.bpmn.writer.BpmnXmlWriter;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
 import com.alibaba.compileflow.engine.bpmn.model.ExclusiveGateway;
 import com.alibaba.compileflow.engine.bpmn.model.IntermediateCatchEvent;
@@ -27,14 +26,12 @@ import com.alibaba.compileflow.engine.bpmn.model.ScriptTask;
 import com.alibaba.compileflow.engine.bpmn.model.ServiceTask;
 import com.alibaba.compileflow.engine.bpmn.model.StandardLoopCharacteristics;
 import com.alibaba.compileflow.engine.bpmn.model.TimerValue;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.xml.parser.SchemaValidation;
-import com.alibaba.compileflow.engine.core.model.AbstractFlowElement;
 import com.alibaba.compileflow.engine.core.model.action.Action;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.model.action.EffectRecovery;
 import com.alibaba.compileflow.engine.core.model.action.ActionType;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -54,11 +51,6 @@ class BpmnSemanticContractTest {
         return BpmnXmlParser
             .getInstance()
             .parse(FlowSource.of("semantic-contract.bpmn", xml.getBytes(StandardCharsets.UTF_8)), schemaValidation);
-    }
-
-    private static String write(BpmnModel model) {
-        ByteArrayOutputStream output = (ByteArrayOutputStream) BpmnXmlWriter.getInstance().write(model);
-        return output.toString(StandardCharsets.UTF_8);
     }
 
     private static String standardLoopFlow() {
@@ -99,7 +91,7 @@ class BpmnSemanticContractTest {
     private static String catchEventFlow(String definition) {
         return String.join("\n", "<bpmn:definitions xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\"",
                 "                  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"",
-                "                  expressionLanguage=\"http://www.compileflow.org/language/java\"",
+                "                  expressionLanguage=\"urn:compileflow:java\"",
                 "                  targetNamespace=\"urn:compileflow:test\">",
                 "  <bpmn:message id=\"message_order\" name=\"order\"/>",
                 "  <bpmn:process id=\"catch-contract\" isExecutable=\"true\">",
@@ -110,7 +102,7 @@ class BpmnSemanticContractTest {
                 "</bpmn:definitions>");
     }
 
-    private static String javaScriptActionFlow() {
+    private static String javaLanguageScriptTaskFlow() {
         return flow("Definitions_script_java",
                 "<bpmn:scriptTask id=\"task\" scriptFormat=\"java\"><bpmn:extensionElements>"
                 + "<cf:output target=\"result\" dataType=\"java.lang.String\"/>"
@@ -128,11 +120,11 @@ class BpmnSemanticContractTest {
     private static String effectActionFlow() {
         return flow("Definitions_effect",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"spring-bean\" execution=\"effect\""
+                + "<cf:action type=\"bean\" execution=\"effect\""
                 + " bean=\"orders\" class=\"java.lang.Runnable\" method=\"run\">"
                 + "<cf:effectPolicy recovery=\"reconcile\" maxAttempts=\"3\""
                 + " maxReconcileAttempts=\"5\" recoveryDelay=\"PT1S\" maxRecoveryDuration=\"PT1M\">"
-                + "<cf:reconcileAction type=\"spring-bean\" bean=\"orderReconciler\""
+                + "<cf:reconcileAction type=\"bean\" bean=\"orderReconciler\""
                 + " class=\"java.lang.Runnable\" method=\"run\"/>" + "</cf:effectPolicy></cf:action>"
                 + "</bpmn:extensionElements></bpmn:serviceTask>");
     }
@@ -140,8 +132,16 @@ class BpmnSemanticContractTest {
     private static String invocationDurationFlow(String duration) {
         return flow("Definitions_protocol_duration",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"java\" class=\"java.lang.Runnable\" method=\"run\">"
+                + "<cf:action type=\"class\" class=\"java.lang.Runnable\" method=\"run\">"
                 + "<cf:invocationPolicy initialBackoff=\"" + duration + "\"/>"
+                + "</cf:action></bpmn:extensionElements></bpmn:serviceTask>");
+    }
+
+    private static String invocationBackoffFlow(String multiplier) {
+        return flow("Definitions_backoff",
+                "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
+                + "<cf:action type=\"class\" class=\"java.lang.Runnable\" method=\"run\">"
+                + "<cf:invocationPolicy backoffMultiplier=\"" + multiplier + "\"/>"
                 + "</cf:action></bpmn:extensionElements></bpmn:serviceTask>");
     }
 
@@ -195,27 +195,35 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void standardLoopRoundTripProducesSchemaValidBpmn() {
+    void standardLoopFromSchemaValidBpmn() {
         BpmnModel model = parseStrict(standardLoopFlow());
-
-        String xml = write(model);
-        BpmnModel reparsed = parseStrict(xml);
-        ServiceTask task = reparsed.getFlowElement("task", ServiceTask.class);
+        ServiceTask task = model.getFlowElement("task", ServiceTask.class);
         StandardLoopCharacteristics loop = (StandardLoopCharacteristics) task.getLoopCharacteristics();
 
         assertThat(loop.getTestBefore()).isTrue();
         assertThat(loop.getLoopMaximum()).isEqualTo(3);
         assertThat(loop.getLoopCondition()).isEqualTo("attempts < 3");
-        assertThat(reparsed.getDefinitionsId()).isEqualTo("Definitions_contract");
-        assertThat(reparsed.getTargetNamespace()).isEqualTo("urn:compileflow:test");
+        assertThat(model.getDefinitionsId()).isEqualTo("Definitions_contract");
+        assertThat(model.getTargetNamespace()).isEqualTo("urn:compileflow:test");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void acceptsDefinitionsNameAsMetadata(boolean validateSchema) {
+        String xml = flow("Definitions_named", "<bpmn:serviceTask id=\"task\"/>")
+            .replace("id=\"Definitions_named\"", "id=\"Definitions_named\" name=\"Purchase order routing\"");
+
+        BpmnModel model = parse(xml, validateSchema ? SchemaValidation.STRICT : SchemaValidation.DISABLED);
+
+        assertThat(model.getDefinitionsId()).isEqualTo("Definitions_named");
+        assertThat(model.getCode()).isEqualTo("semantic-contract");
+        assertThat(model.getFlowElement("task", ServiceTask.class)).isNotNull();
     }
 
     @Test
-    void sequentialCollectionMultiInstanceRoundTripProducesSchemaValidBpmn() {
+    void sequentialCollectionMultiInstanceFromSchemaValidBpmn() {
         BpmnModel model = parseStrict(multiInstanceFlow(true));
-
-        BpmnModel reparsed = parseStrict(write(model));
-        ServiceTask task = reparsed.getFlowElement("task", ServiceTask.class);
+        ServiceTask task = model.getFlowElement("task", ServiceTask.class);
         MultiInstanceLoopCharacteristics loop = (MultiInstanceLoopCharacteristics) task.getLoopCharacteristics();
 
         assertThat(loop.isSequential()).isTrue();
@@ -225,13 +233,13 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void messageCatchEventRoundTripPreservesTheMessageReference() {
-        BpmnModel reparsed = parseStrict(
-                write(
-                        parseStrict(
-                                catchEventFlow(
-                                        "<bpmn:messageEventDefinition id=\"message_definition\" messageRef=\"message_order\"/>"))));
-        IntermediateCatchEvent event = reparsed.getFlowElement("catch", IntermediateCatchEvent.class);
+    void messageCatchEventParsingPreservesTheMessageReference() {
+        BpmnModel model = parseStrict(
+                catchEventFlow(
+                        """
+                <bpmn:messageEventDefinition id="message_definition" messageRef="message_order"/>
+                """));
+        IntermediateCatchEvent event = model.getFlowElement("catch", IntermediateCatchEvent.class);
 
         assertThat(event.getMessageEventDefinition().getId()).isEqualTo("message_definition");
         assertThat(event.getMessageEventDefinition().getMessageRef()).isEqualTo("message_order");
@@ -239,27 +247,53 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void timerCatchEventRoundTripPreservesLiteralAndExpressionKinds() {
+    void timerCatchEventParsingPreservesLiteralAndExpressionKinds() {
         IntermediateCatchEvent literal = parseStrict(
-                write(
-                        parseStrict(
-                                catchEventFlow(
-                                        "<bpmn:timerEventDefinition><bpmn:timeDuration>PT5M</bpmn:timeDuration>" + "</bpmn:timerEventDefinition>"))))
+                catchEventFlow(
+                        "<bpmn:timerEventDefinition><bpmn:timeDuration>PT5M</bpmn:timeDuration>" + "</bpmn:timerEventDefinition>"))
             .getFlowElement("catch", IntermediateCatchEvent.class);
         assertThat(literal.getTimerEventDefinition().getValue())
             .extracting(TimerValue::kind, TimerValue::value, TimerValue::expression)
             .containsExactly(TimerValue.Kind.DURATION, "PT5M", false);
 
         IntermediateCatchEvent expression = parseStrict(
-                write(
-                        parseStrict(
-                                catchEventFlow(
-                                        "<bpmn:timerEventDefinition><bpmn:timeDate xsi:type=\"bpmn:tFormalExpression\""
-                                        + " language=\"java\">wakeAt</bpmn:timeDate></bpmn:timerEventDefinition>"))))
+                catchEventFlow(
+                        "<bpmn:timerEventDefinition><bpmn:timeDate xsi:type=\"bpmn:tFormalExpression\""
+                        + " language=\"java\">wakeAt</bpmn:timeDate></bpmn:timerEventDefinition>"))
             .getFlowElement("catch", IntermediateCatchEvent.class);
         assertThat(expression.getTimerEventDefinition().getValue())
             .extracting(TimerValue::kind, TimerValue::value, TimerValue::expression)
             .containsExactly(TimerValue.Kind.DATE, "wakeAt", true);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PT1S", "P1D", "(PT1S)"})
+    void explicitJavaDurationKeepsItsExpressionMeaning(String expression) {
+        String xml = catchEventFlow(
+                "<bpmn:timerEventDefinition><bpmn:timeDuration xsi:type=\"bpmn:tFormalExpression\""
+                + " language=\"java\">" + expression + "</bpmn:timeDuration></bpmn:timerEventDefinition>");
+
+        BpmnModel parsed = parseStrict(xml);
+        assertThat(parsed.getFlowElement("catch", IntermediateCatchEvent.class).getTimerEventDefinition().getValue())
+            .extracting(TimerValue::kind, TimerValue::value, TimerValue::expression)
+            .containsExactly(TimerValue.Kind.DURATION, expression, true);
+    }
+
+    @Test
+    void unmarkedIsoDurationRemainsLiteralWithOrWithoutInheritedJavaLanguage() {
+        String inherited = catchEventFlow(
+                "<bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition>");
+        String unmarked = inherited.replace("expressionLanguage=\"urn:compileflow:java\"", "");
+
+        for (String xml : List.of(inherited, unmarked)) {
+            BpmnModel parsed = parseStrict(xml);
+            assertThat(parsed
+                .getFlowElement("catch", IntermediateCatchEvent.class)
+                .getTimerEventDefinition()
+                .getValue())
+                .extracting(TimerValue::kind, TimerValue::value, TimerValue::expression)
+                .containsExactly(TimerValue.Kind.DURATION, "PT1S", false);
+        }
     }
 
     @ParameterizedTest
@@ -324,9 +358,10 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void parallelMultiInstanceRoundTripPreservesOrderedOutputAggregation() {
-        BpmnModel reparsed = parseStrict(write(parseStrict(multiInstanceFlow(false))));
-        MultiInstanceLoopCharacteristics loop = (MultiInstanceLoopCharacteristics) reparsed
+    void parallelMultiInstanceParsingPreservesOrderedOutputAggregation() {
+        BpmnModel model = parseStrict(multiInstanceFlow(false));
+        MultiInstanceLoopCharacteristics loop =
+                (MultiInstanceLoopCharacteristics) model
             .getFlowElement("task", ServiceTask.class)
             .getLoopCharacteristics();
 
@@ -366,8 +401,21 @@ class BpmnSemanticContractTest {
             .hasMessageContaining("requires cf:collection");
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void requiresExplicitMultiInstanceItemType(boolean sequential) {
+        String xml = multiInstanceFlow(sequential).replace(" cf:itemType=\"java.lang.String\"", "");
+
+        for (SchemaValidation schemaValidation : List.of(SchemaValidation.STRICT, SchemaValidation.DISABLED)) {
+            assertThatThrownBy(() -> parse(xml, schemaValidation))
+                .as("sequential=%s, schema=%s", sequential, schemaValidation)
+                .isInstanceOf(CompileFlowException.class)
+                .hasMessageContaining("requires cf:itemType");
+        }
+    }
+
     @Test
-    void rejectsBlankOptionalMultiInstanceAttributes() {
+    void rejectsBlankMultiInstanceAttributes() {
         for (String attribute : List.of("index", "itemType", "target", "source")) {
             String xml =
                     multiInstanceFlow(false)
@@ -413,20 +461,24 @@ class BpmnSemanticContractTest {
             .hasMessageContaining("loopMaximum' must be an integer");
     }
 
-    @Test
-    void preservesScriptWhitespaceExactly() {
-        BpmnModel model = parseStrict(scriptFlow());
-        ScriptTask first = model.getFlowElement("task", ScriptTask.class);
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void preservesUnspecifiedScriptExecution(boolean validateSchema) {
+        ScriptTask task = parse(scriptFlow(), validateSchema ? SchemaValidation.STRICT : SchemaValidation.DISABLED)
+            .getFlowElement("task", ScriptTask.class);
 
-        BpmnModel reparsed = parseStrict(write(model));
-        ScriptTask second = reparsed.getFlowElement("task", ScriptTask.class);
-
-        assertThat(first.getScript()).isEqualTo("\n  first();\n    second();\n");
-        assertThat(second.getScript()).isEqualTo(first.getScript());
+        assertThat(task.getExecution()).isNull();
     }
 
     @Test
-    void preservesDefinitionLanguagesAndCanonicalizesConditionLanguage() {
+    void preservesScriptWhitespaceExactly() {
+        ScriptTask task = parseStrict(scriptFlow()).getFlowElement("task", ScriptTask.class);
+
+        assertThat(task.getScript()).isEqualTo("\n  first();\n    second();\n");
+    }
+
+    @Test
+    void parsesDefinitionLanguagesAndExplicitJavaCondition() {
         String xml = flow("Definitions_languages",
                 "<bpmn:exclusiveGateway id=\"task\" default=\"flow-default\"/>" + "<bpmn:sequenceFlow id=\"flow-true\""
                 + " sourceRef=\"task\" targetRef=\"end\">" + "<bpmn:conditionExpression"
@@ -437,11 +489,16 @@ class BpmnSemanticContractTest {
                     "targetNamespace=\"urn:compileflow:test\"" + " typeLanguage=\"http://www.w3.org/2001/XMLSchema\""
                     + " expressionLanguage=\"urn:compileflow:java\"");
 
-        BpmnModel reparsed = parseStrict(write(parseStrict(xml)));
+        BpmnModel model = parseStrict(xml);
 
-        assertThat(reparsed.getTypeLanguage()).isEqualTo("http://www.w3.org/2001/XMLSchema");
-        assertThat(reparsed.getExpressionLanguage()).isEqualTo("urn:compileflow:java");
-        assertThat(write(reparsed)).contains("language=\"java\"");
+        assertThat(model.getTypeLanguage()).isEqualTo("http://www.w3.org/2001/XMLSchema");
+        assertThat(model.getExpressionLanguage()).isEqualTo("urn:compileflow:java");
+        assertThat(model
+            .getFlowElement("task", ExclusiveGateway.class)
+            .getOutgoingTransitions()
+            .get(0)
+            .getCondition())
+            .isEqualTo("value > 0");
     }
 
     @Test
@@ -535,15 +592,19 @@ class BpmnSemanticContractTest {
             .hasMessageContaining("implementation and operationRef are not supported");
     }
 
-    @Test
-    void supportsAllXmlSchemaBooleanLexicalForms() {
+    @ParameterizedTest
+    @ValueSource(strings = {"true", "1", "false", "0"})
+    void supportsAllXmlSchemaBooleanLexicalForms(String lexicalValue) {
         String xml = flow("Definitions_boolean", "<bpmn:serviceTask id=\"task\"/>")
-            .replace("isExecutable=\"true\"", "isExecutable=\"1\"")
+            .replace("isExecutable=\"true\"", "isExecutable=\"" + lexicalValue + "\"")
             .replace("id=\"start\"/>", "id=\"start\" isInterrupting=\"1\"/>");
+        boolean expected = "true".equals(lexicalValue) || "1".equals(lexicalValue);
 
-        BpmnModel model = parseStrict(xml);
-
-        assertThat(model.getProcess().getExecutable()).isTrue();
+        for (SchemaValidation validation : SchemaValidation.values()) {
+            assertThat(parse(xml, validation).getProcess().getExecutable())
+                .as("lexicalValue=%s, schema=%s", lexicalValue, validation)
+                .isEqualTo(expected);
+        }
     }
 
     @Test
@@ -558,8 +619,8 @@ class BpmnSemanticContractTest {
 
     @Test
     void preservesScriptTaskLanguageSourceAndMappings() {
-        BpmnModel reparsed = parseStrict(write(parseStrict(javaScriptActionFlow())));
-        ScriptTask task = reparsed.getFlowElement("task", ScriptTask.class);
+        BpmnModel model = parseStrict(javaLanguageScriptTaskFlow());
+        ScriptTask task = model.getFlowElement("task", ScriptTask.class);
 
         assertThat(task.getScriptFormat()).isEqualTo("java");
         assertThat(task.getScript()).isEqualTo("return Instant.now().toString();");
@@ -568,8 +629,8 @@ class BpmnSemanticContractTest {
 
     @Test
     void preservesEffectfulScriptTaskSource() {
-        BpmnModel reparsed = parseStrict(write(parseStrict(customScriptActionFlow())));
-        ScriptTask task = reparsed.getFlowElement("task", ScriptTask.class);
+        BpmnModel model = parseStrict(customScriptActionFlow());
+        ScriptTask task = model.getFlowElement("task", ScriptTask.class);
 
         assertThat(task.getExecution()).isEqualTo(ActionExecution.EFFECT);
         assertThat(task.getEffectPolicy().getRecovery()).isEqualTo(EffectRecovery.MANUAL);
@@ -578,15 +639,16 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void effectRecoveryPolicyRoundTripRemainsSchemaValid() {
-        BpmnModel reparsed = parseStrict(write(parseStrict(effectActionFlow())));
-        Action action = reparsed.getFlowElement("task", ServiceTask.class).getAction();
+    void effectRecoveryPolicyParsingRemainsSchemaValid() {
+        BpmnModel model = parseStrict(effectActionFlow());
+        Action action = model.getFlowElement("task", ServiceTask.class).getAction();
 
+        assertThat(action.getBean()).isEqualTo("orders");
         assertThat(action.getExecution()).isEqualTo(ActionExecution.EFFECT);
         assertThat(action.getEffectPolicy().getRecovery()).isEqualTo(EffectRecovery.RECONCILE);
         assertThat(action.getEffectPolicy().getMaxAttempts()).isEqualTo(3);
         assertThat(action.getEffectPolicy().getMaxReconcileAttempts()).isEqualTo(5);
-        assertThat(action.getEffectPolicy().getReconcileAction().getType()).isEqualTo(ActionType.SPRING_BEAN);
+        assertThat(action.getEffectPolicy().getReconcileAction().getType()).isEqualTo(ActionType.BEAN);
     }
 
     @Test
@@ -602,16 +664,16 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void rejectsReconcileInputDefaultsWithoutSchemaValidation() {
+    void rejectsReconcileInputLiteralsWithoutSchemaValidation() {
         String xml = effectActionFlow()
             .replace(" class=\"java.lang.Runnable\" method=\"run\"/>",
                     " class=\"java.lang.Runnable\" method=\"run\">"
                     + "<cf:input source=\"orderId\" target=\"requestId\" dataType=\"java.lang.String\""
-                    + " defaultValue=\"fallback\"/>" + "</cf:reconcileAction>");
+                    + " value=\"fallback\"/>" + "</cf:reconcileAction>");
 
         assertThatThrownBy(() -> parseWithoutSchema(xml))
             .isInstanceOf(CompileFlowException.class)
-            .hasMessageContaining("Unsupported attribute on cf:input: defaultValue");
+            .hasMessageContaining("Unsupported attribute on cf:input: value");
     }
 
     @ParameterizedTest
@@ -629,24 +691,50 @@ class BpmnSemanticContractTest {
             .hasMessageContaining("Flow schema validation failed");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"0x1.0p1", "2d", "2f"})
+    void rejectsNonXmlBackoffMultipliersWithOrWithoutSchemaValidation(String multiplier) {
+        for (SchemaValidation schemaValidation : SchemaValidation.values()) {
+            assertThatThrownBy(() -> parse(invocationBackoffFlow(multiplier), schemaValidation))
+                .as("schema validation: %s", schemaValidation)
+                .isInstanceOf(CompileFlowException.class);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2", "2.0", "+2", ".2e1", "2.", "2E0", "2e+0", "02.00"})
+    void acceptsXmlBackoffMultipliersWithOrWithoutSchemaValidation(String multiplier) {
+        for (SchemaValidation schemaValidation : SchemaValidation.values()) {
+            BpmnModel model = parse(invocationBackoffFlow(multiplier), schemaValidation);
+
+            assertThat(model
+                .getFlowElement("task", ServiceTask.class)
+                .getAction()
+                .getInvocationPolicy()
+                .getBackoffMultiplier())
+                .as("schema validation: %s", schemaValidation)
+                .isEqualTo(2.0d);
+        }
+    }
+
     @Test
     void extensionSchemaRejectsNonCanonicalIdentitiesAndInfiniteBackoff() {
         String paddedClass = flow("Definitions_padded_identity",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"java\" class=\" java.lang.Runnable \" method=\"run\"/>"
+                + "<cf:action type=\"class\" class=\" java.lang.Runnable \" method=\"run\"/>"
                 + "</bpmn:extensionElements></bpmn:serviceTask>");
         String infiniteBackoff = flow("Definitions_infinite_backoff",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"java\" class=\"java.lang.Runnable\" method=\"run\">"
+                + "<cf:action type=\"class\" class=\"java.lang.Runnable\" method=\"run\">"
                 + "<cf:invocationPolicy backoffMultiplier=\"INF\"/>"
                 + "</cf:action></bpmn:extensionElements></bpmn:serviceTask>");
         String unicodePaddedClass = flow("Definitions_unicode_padded_identity",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"java\" class=\"\u00a0java.lang.Runnable\" method=\"run\"/>"
+                + ("<cf:action type=\"class\" class=\"" + (char) 0x00a0 + "java.lang.Runnable\" method=\"run\"/>")
                 + "</bpmn:extensionElements></bpmn:serviceTask>");
         String unicodeFormatClass = flow("Definitions_unicode_format_identity",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"java\" class=\"java.lang.\u202eRunnable\" method=\"run\"/>"
+                + ("<cf:action type=\"class\" class=\"java.lang." + (char) 0x202e + "Runnable\" method=\"run\"/>")
                 + "</bpmn:extensionElements></bpmn:serviceTask>");
 
         assertThatThrownBy(() -> parseStrict(paddedClass))
@@ -674,8 +762,8 @@ class BpmnSemanticContractTest {
     void rejectsDuplicateActions() {
         String duplicateActions = flow("Definitions_duplicate_action",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"java\" class=\"java.lang.Runnable\"/>"
-                + "<cf:action type=\"java\" class=\"java.lang.Runnable\"/>"
+                + "<cf:action type=\"class\" class=\"java.lang.Runnable\"/>"
+                + "<cf:action type=\"class\" class=\"java.lang.Runnable\"/>"
                 + "</bpmn:extensionElements></bpmn:serviceTask>");
 
         assertThatThrownBy(() -> parseStrict(duplicateActions))
@@ -687,7 +775,7 @@ class BpmnSemanticContractTest {
     void rejectsUnknownActionAttributes() {
         String unknownAttribute = flow("Definitions_unknown_action_attribute",
                 "<bpmn:serviceTask id=\"task\"><bpmn:extensionElements>"
-                + "<cf:action type=\"java\" class=\"java.lang.Runnable\" vendorOption=\"ignored\"/>"
+                + "<cf:action type=\"class\" class=\"java.lang.Runnable\" vendorOption=\"ignored\"/>"
                 + "</bpmn:extensionElements></bpmn:serviceTask>");
 
         assertThatThrownBy(() -> parseStrict(unknownAttribute))
@@ -729,6 +817,19 @@ class BpmnSemanticContractTest {
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("gatewayDirection")
             .hasMessageContaining("Unspecified, Converging, Diverging, Mixed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsQualifiedExtensionAttributesWithTheSameLocalName(boolean qualifiedFirst) {
+        String attributes =
+                qualifiedFirst ? "ext:target=\"wrong\" target=\"result\"" : "target=\"result\" ext:target=\"wrong\"";
+        String xml = javaLanguageScriptTaskFlow()
+            .replace("<cf:output target=\"result\"", "<cf:output xmlns:ext=\"urn:example\" " + attributes);
+
+        assertThatThrownBy(() -> parseWithoutSchema(xml))
+            .isInstanceOf(CompileFlowException.class)
+            .hasMessageContaining("Unsupported attribute on cf:output: target");
     }
 
     @Test
@@ -815,21 +916,6 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void writerRejectsUnknownModelElements() {
-        com.alibaba.compileflow.engine.bpmn.model.Process process =
-                new com.alibaba.compileflow.engine.bpmn.model.Process();
-        process.setId("unknown");
-        UnsupportedFlowElement unsupported = new UnsupportedFlowElement();
-        unsupported.setId("unsupported");
-        process.addElement(unsupported);
-        BpmnModel model = new BpmnModel(process);
-
-        assertThatThrownBy(() -> BpmnXmlWriter.getInstance().write(model))
-            .isInstanceOf(CompileFlowException.class)
-            .hasMessageContaining("Cannot serialize unsupported BPMN flow element");
-    }
-
-    @Test
     void parserRejectsUnsupportedExecutableAttributeValues() {
         assertThatThrownBy(() -> parseWithoutSchema(flow("Definitions_non_interrupting",
                 "<bpmn:serviceTask id=\"task\"/>")
@@ -845,18 +931,12 @@ class BpmnSemanticContractTest {
     }
 
     @Test
-    void writerOmitsSupportedBpmnDefaultAttributes() {
+    void parserAcceptsSupportedBpmnDefaultAttributes() {
         BpmnModel model = parseWithoutSchema(flow("Definitions_defaults",
                 "<bpmn:subProcess id=\"task\" triggeredByEvent=\"false\"/>")
             .replace("id=\"start\"/>", "id=\"start\" isInterrupting=\"true\"/>")
             .replace("id=\"to_task\"", "id=\"to_task\" isImmediate=\"true\""));
 
-        assertThat(write(model))
-            .doesNotContain("isInterrupting=")
-            .doesNotContain("triggeredByEvent=")
-            .doesNotContain("isImmediate=");
-    }
-
-    private static final class UnsupportedFlowElement extends AbstractFlowElement {
+        assertThat(model).isNotNull();
     }
 }

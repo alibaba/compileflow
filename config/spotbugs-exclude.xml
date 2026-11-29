@@ -5,6 +5,14 @@
         <Package name="com.alibaba.compileflow.benchmarks.jmh_generated"/>
     </Match>
 
+    <!-- This single-token queue only wakes the observer. Both a token and a timeout
+         require the same recheck of the shared failure state and cancellation deadline. -->
+    <Match>
+        <Class name="com.alibaba.compileflow.engine.core.runtime.execution.ParallelExecutor$CoordinationDomain"/>
+        <Method name="awaitChange"/>
+        <Bug pattern="RV_RETURN_VALUE_IGNORED"/>
+    </Match>
+
     <!-- Query shape is composed only from fixed SQL fragments and placeholders. -->
     <Match>
         <Class name="com.alibaba.compileflow.durable.postgres.PostgresDurableStore"/>

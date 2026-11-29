@@ -13,30 +13,38 @@
  */
 package com.alibaba.compileflow.engine.core.assembly;
 
-import com.alibaba.compileflow.engine.ProcessDataMapper;
 import com.alibaba.compileflow.engine.core.java.compiler.JavaCompiler;
-import com.alibaba.compileflow.engine.core.source.loader.ProcessDefinitionLoader;
+import com.alibaba.compileflow.engine.core.source.ProcessDefinitionLoader;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.core.routing.AliasAdmission;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
+import com.alibaba.compileflow.common.extension.ExtensionManager;
 import java.util.Objects;
 
 /**
  * Engine-scoped dependencies resolved once during process engine construction.
  *
+ * <p>The returned instance owns its automatically constructed extensions until it is transferred to
+ * an engine. An assembly that is not transferred must be closed by its caller.
+ *
  * @author yusu
  */
-public record EngineDependencies(ProcessDefinitionLoader definitionLoader, ProcessComponentResolver componentResolver,
-        ScriptExecutorRegistry scriptExecutors, JavaCompiler javaCompiler, ProcessDataMapper dataMapper,
-        LocalRoutingState localRoutingState, AliasAdmission aliasAdmission) {
+public record EngineDependencies(ProcessDefinitionLoader definitionLoader, ScriptExecutorRegistry scriptExecutors,
+        JavaCompiler javaCompiler, LocalRoutingState localRoutingState, AliasAdmission aliasAdmission,
+        ProcessComponentResolver componentResolver, ExtensionManager extensions) implements AutoCloseable {
     public EngineDependencies {
         Objects.requireNonNull(definitionLoader, "definitionLoader");
-        Objects.requireNonNull(componentResolver, "componentResolver");
         Objects.requireNonNull(scriptExecutors, "scriptExecutors");
         Objects.requireNonNull(javaCompiler, "javaCompiler");
-        Objects.requireNonNull(dataMapper, "dataMapper");
         Objects.requireNonNull(localRoutingState, "localRoutingState");
         Objects.requireNonNull(aliasAdmission, "aliasAdmission");
+        Objects.requireNonNull(componentResolver, "componentResolver");
+        Objects.requireNonNull(extensions, "extensions");
+    }
+
+    @Override
+    public void close() {
+        extensions.close();
     }
 }

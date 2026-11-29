@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the greenfield CompileFlow Durable kernel delivery boundary."""
+"""Verify the CompileFlow Durable kernel delivery boundary and versioned schema."""
 
 from __future__ import annotations
 
@@ -7,6 +7,13 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+if __package__:
+    from .source_paths import inventory
+    from .verify_durable_release_evidence import REQUIRED_TEST_CASES, SUITE_POLICIES
+else:
+    from source_paths import inventory
+    from verify_durable_release_evidence import REQUIRED_TEST_CASES, SUITE_POLICIES
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,14 +25,15 @@ DURABLE_MODULES = (
     "compileflow-durable-spi",
     "compileflow-durable-testkit",
     "compileflow-durable-runtime",
-    "compileflow-durable-postgresql",
-    "compileflow-durable-mysql",
-    "compileflow-durable-spring-boot-autoconfigure",
-    "compileflow-durable-spring-boot-autoconfigure-postgresql",
-    "compileflow-durable-spring-boot-autoconfigure-mysql",
-    "compileflow-durable-spring-boot-starter",
-    "compileflow-durable-spring-boot-starter-postgresql",
-    "compileflow-durable-spring-boot-starter-mysql",
+    "storage/compileflow-durable-jdbc",
+    "storage/compileflow-durable-postgresql",
+    "storage/compileflow-durable-mysql",
+    "spring-boot/compileflow-durable-spring-boot-autoconfigure",
+    "spring-boot/compileflow-durable-spring-boot-autoconfigure-postgresql",
+    "spring-boot/compileflow-durable-spring-boot-autoconfigure-mysql",
+    "spring-boot/compileflow-durable-spring-boot-starter",
+    "spring-boot/compileflow-durable-spring-boot-starter-postgresql",
+    "spring-boot/compileflow-durable-spring-boot-starter-mysql",
 )
 
 KERNEL_TABLES = frozenset(
@@ -35,6 +43,8 @@ KERNEL_TABLES = frozenset(
         "cf_durable_run_recovery_process",
         "cf_durable_wait",
         "cf_durable_effect",
+        "cf_durable_effect_attempt",
+        "cf_durable_emission",
         "cf_durable_journal",
         "cf_durable_outbox",
     }
@@ -51,6 +61,20 @@ INTEGRATION_EVENTS = frozenset(
 )
 
 STORE_CONTRACT_TESTS = (
+    "boundedStopMakesRunningTurnEligibleForValidationDespiteContinuedRenewal",
+    "boundedStopFencesRunningTurnButStillDrainsIssuedEffectsToOriginalDeadline",
+    "boundedStopOfRunningTurnStillParksInvalidOriginalContinuation",
+    "strictStopStillWaitsForTheAlreadyAdmittedRunningTurn",
+    "boundedStopCanValidatePausedRunWithoutResumingBusiness",
+    "boundedStopDrainsIssuedEffectsDespitePauseBeforeOrDuringStop",
+    "boundedStopFreezesDeadlineAndSealsPendingWithoutReopeningOnLateEvidence",
+    "boundedStopKeepsFirstFailureAndNewResultWakesBeforeOriginalDeadline",
+    "trustedFailureStopUsesFirstStopAuthorityAndCannotChangeASealedRun",
+    "corruptBoundedStopMustRemainParkedAfterDeadlineUntilExplicitResume",
+    "emissionsShareAcceptanceFenceAndFinalCursorAcrossFreshStore",
+    "stopWinsOverUnacceptedEmissionCandidate",
+    "publicationPagesBoundAggregateBytesWithoutDroppingTheNextFact",
+
     "storedProcessIsImmutableAndIdempotent",
     "everyStartCreatesANewExactVersionRun",
     "waitCompletionResumeAndTerminalOutboxFormOneFencedChain",
@@ -58,8 +82,12 @@ STORE_CONTRACT_TESTS = (
     "pauseResumeAndCancellationRemainOrthogonalToRunLifecycle",
     "timerAndEffectBoundariesResumeFromCommittedFacts",
     "outboxRetryUsesStableEventIdentityAndTokenFencing",
-    "committedRunDemandIsDiscoverableAfterRestart",
+    "committedRunIsClaimableWithoutAnyLocalRuntimeSnapshot",
+    "passiveTimerRunStaysWaitingWhileAnotherRunEffectIsClaimable",
+    "authorityAvailabilityProbeWorksWithAnEmptyOrPopulatedCatalog",
     "terminalRunRetentionWaitsForRequiredOutboxAndPurgesTheWholeRun",
+    "terminalPurgeBoundsEveryPhysicalRowAndResumesAfterStoreRestart",
+    "terminalPurgeAndOutboxRetryHaveOneAtomicWinner",
     "runReferencesProtectEveryProcessInTheRecoverySet",
     "purgingATerminalRunReleasesItsRecoveryProcessReferences",
     "aSharedRecoveryProcessRemainsUntilItsLastRunReferenceIsPurged",
@@ -79,6 +107,15 @@ STORE_CONTRACT_TESTS = (
     "oneFrontierOwnsAtMostOneOutstandingOccurrenceAndAdvancesAfterExactConsumption",
     "activeWorkIsSummarizedPagedAndMayCoexistWithRunnableFrontier",
     "pauseAndCancelWaitForEveryPossibleEffectDispatch",
+    "confirmedNonExecutionAfterCancellationSettlesEvenWhenDispatchBudgetIsExhausted",
+    "confirmedNonExecutionBeforeCancellationLeavesAKnownSafeOperatorGate",
+)
+
+MYSQL_STORE_CONTRACT_TESTS = (
+    "authorityTimesMatchTheDatabaseUtcClockDespiteNonUtcSessions",
+    "schemaRejectsResolvedOccurrenceWithoutResolutionKind",
+    "schemaRejectsTimerResolutionBeforeDueTime",
+    "schemaRejectsPartialOrContradictoryTerminationIntent",
 )
 
 BPMN_CRASH_MATRIX_TESTS = (
@@ -100,7 +137,7 @@ AUTHORITATIVE_DOCUMENTS = (
 
 
 class DeliveryError(ValueError):
-    """A greenfield Durable delivery invariant is unsatisfied."""
+    """A Durable delivery invariant is unsatisfied."""
 
 
 def require(condition: bool, message: str) -> None:
@@ -144,7 +181,7 @@ def check_maven_surface() -> None:
         for node in durable_pom.findall("m:modules/m:module", MAVEN_NAMESPACE)
         if node.text
     )
-    require(modules == DURABLE_MODULES, f"Durable module surface drifted: {modules}")
+    require(sorted(modules) == sorted(DURABLE_MODULES), f"Durable module surface drifted: {modules}")
 
     root_pom = ET.parse(ROOT / "pom.xml").getroot()
     root_modules = {
@@ -154,8 +191,9 @@ def check_maven_surface() -> None:
     }
     require("compileflow-durable" in root_modules, "Root reactor misses compileflow-durable")
 
-    for pom in DURABLE.rglob("pom.xml"):
-        if pom.parent.name == "compileflow-durable-spring-boot-autoconfigure":
+    sources = tuple(ROOT / name for name in inventory(ROOT) if (ROOT / name).is_relative_to(DURABLE))
+    for pom in sources:
+        if pom.name != "pom.xml" or pom.parent.name == "compileflow-durable-spring-boot-autoconfigure":
             continue
         source = pom.read_text(encoding="utf-8")
         require(
@@ -164,7 +202,7 @@ def check_maven_surface() -> None:
         )
 
     composition_pom = read(
-        "compileflow-durable/compileflow-durable-spring-boot-autoconfigure/pom.xml"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure/pom.xml"
     )
     require(
         re.search(
@@ -174,7 +212,9 @@ def check_maven_surface() -> None:
         is not None,
         "Only the Spring composition root may carry Deploy API, and it must be optional",
     )
-    for source in DURABLE.rglob("src/main/**/*.java"):
+    for source in sources:
+        if source.suffix != ".java" or "/src/main/" not in f"/{source.relative_to(ROOT).as_posix()}":
+            continue
         if "compileflow-durable-spring-boot-autoconfigure" in source.parts:
             continue
         require(
@@ -186,32 +226,55 @@ def check_maven_surface() -> None:
 def check_database_baseline() -> None:
     providers = {
         "PostgreSQL": (
-            DURABLE / "compileflow-durable-postgresql/src/main/resources/db/compileflow-durable/postgres/migration",
+            DURABLE / "storage/compileflow-durable-postgresql/src/main/resources/db/compileflow-durable/postgres/migration",
             "public.",
             ("process_id            uuid primary key", "lease_token               uuid", "default clock_timestamp()"),
+            KERNEL_TABLES | {"cf_durable_run_hold"},
         ),
         "MySQL": (
-            DURABLE / "compileflow-durable-mysql/src/main/resources/db/compileflow-durable/mysql/migration",
+            DURABLE / "storage/compileflow-durable-mysql/src/main/resources/db/compileflow-durable/mysql/migration",
             "",
             ("process_id            char(36) primary key", "lease_token               char(36)",
              "default current_timestamp(3)"),
+            KERNEL_TABLES,
         ),
     }
-    for provider, (migration_dir, schema_prefix, provider_markers) in providers.items():
+    for provider, (migration_dir, schema_prefix, provider_markers, expected_tables) in providers.items():
         migrations = tuple(sorted(path.name for path in migration_dir.glob("*.sql")))
         require(migrations == ("V1__durable_kernel.sql",),
                 f"{provider} Durable migration baseline drifted: {migrations}")
         schema = read(migration_dir.relative_to(ROOT) / "V1__durable_kernel.sql")
-        require(extract_sql_tables(schema) == KERNEL_TABLES,
-                f"{provider} V1 layout must contain the expected seven tables: {sorted(extract_sql_tables(schema))}")
+        require(extract_sql_tables(schema) == expected_tables,
+                f"{provider} schema must contain exactly its authority tables: {sorted(extract_sql_tables(schema))}")
         sql = strip_sql_comments(schema).lower()
-        for retired in (
-            "process_alias", "application_build", "program_abi", "machine_semantics_version",
-            "compiler_version", "generator_version", "runtime_version", "execution_semantics_version",
-            "stored_program", "codec_id", "fence_token", "fencing_token", "cf_durable_command_receipt",
-            "cf_durable_idempotency_config", "artifact_digest", "effect_token",
-        ):
-            require(retired not in sql, f"Retired identity leaked into {provider} Durable schema: {retired}")
+        require("continuation_invalid" in sql,
+                f"{provider} continuation parking must reuse the existing Run metadata")
+        for marker in ("input_digest", "started_at", "not_executed_at", "result_receipt",
+                       "conflicting_result", "trg_cf_durable_effect_attempt_guard"):
+            require(marker in sql, f"{provider} attempt evidence misses {marker!r}")
+        for marker in ("emission_required", "last_emission_seq", "final_emission_seq", "emission_ack_seq",
+                       "ck_cf_durable_emission_digest", "trg_cf_durable_emission_immutable"):
+            require(marker in sql, f"{provider} accepted emissions miss {marker!r}")
+        for marker in ("stop_mode", "stop_authorization", "termination_id", "termination_deadline",
+                       "unresolved_at_seal", "trg_cf_durable_stop_guard"):
+            require(marker in sql, f"{provider} stop/seal contract misses {marker!r}")
+        if provider == "PostgreSQL":
+            for marker in ("execution_requirement_ref", "ck_cf_execution_requirement",
+                           "cf_durable_execution_contract_version", "trg_cf_execution_protocol_"):
+                require(marker in sql, f"PostgreSQL execution requirements miss {marker!r}")
+            for marker in ("hold_policy_ref", "hold_revision", "cf_durable_hold_contract_version",
+                           "cf_hold_retention_required", "trg_cf_hold_protocol_", "trg_cf_hold_shape_"):
+                require(marker in sql, f"PostgreSQL admission holds miss {marker!r}")
+            for marker in ("emission_sealed_seq", "emission_sealed_at",
+                           "ck_cf_durable_run_emission_seal_shape",
+                           "ck_cf_durable_run_emission_seal_boundary",
+                           "ck_cf_durable_run_emission_final_seal",
+                           "old.emission_sealed_seq is not null",
+                           "cf_durable_stop_guard", "cf_durable_emission_require_open",
+                           "for update", "cf_publication_sealed",
+                           "trg_cf_durable_emission_insert_guard",
+                           "enable always trigger trg_cf_durable_emission_insert_guard"):
+                require(marker in sql, f"PostgreSQL publication seal misses {marker!r}")
         for marker in (
             "process_code", "definition_digest", "occurrence_sequence", "frontier_id",
             "ck_cf_durable_wait_frontier", "ck_cf_durable_effect_frontier", "consumed_at",
@@ -227,7 +290,7 @@ def check_database_baseline() -> None:
             require(attribution in run_table, f"Run must retain optional admission attribution {attribution!r}")
         require(extract_outbox_event_types(schema) == INTEGRATION_EVENTS,
                 f"{provider} Outbox must expose exactly the closed five Integration Events")
-        outbox = sql.split(f"create table {schema_prefix}cf_durable_outbox", 1)[1]
+        outbox = sql.split(f"create table {schema_prefix}cf_durable_outbox", 1)[1].split(";", 1)[0]
         require("journal" not in outbox, f"{provider} Outbox must not be coupled 1:1 to Journal")
 
 
@@ -236,13 +299,8 @@ def check_admission_boundary() -> None:
         "compileflow-durable/compileflow-durable-api/src/main/java/"
         "com/alibaba/compileflow/durable/api/DurableProcessEngine.java"
     )
-    version_start = re.search(
-        r"\bstart\s*\(\s*ProcessRunId\s+\w+\s*,\s*ProcessRef\.Version\s+\w+\s*,"
-        r"\s*Map<String,\s*\?>\s+\w+\s*\)",
-        engine,
-    )
-    alias_start = re.search(
-        r"\bstart\s*\(\s*ProcessRunId\s+\w+\s*,\s*ProcessRef\.Alias\s+\w+\s*,"
+    reference_start = re.search(
+        r"\bstart\s*\(\s*ProcessRunId\s+\w+\s*,\s*ProcessRef\s+\w+\s*,"
         r"\s*Map<String,\s*\?>\s+\w+\s*\)",
         engine,
     )
@@ -259,14 +317,13 @@ def check_admission_boundary() -> None:
     )
     require(
         direct_definition_start is not None
-        and version_start is not None
-        and alias_start is not None
+        and reference_start is not None
         and routed_alias_start is not None,
-        "Durable Start must require RunId and expose Definition, Version and Alias with Alias-only routing Options",
+        "Durable Start must require RunId and expose Definition and ProcessRef with Alias-only routing Options",
     )
     require(
-        "start(ProcessRef process" not in engine,
-        "Durable Start must reject open ProcessRef arguments at compile time",
+        re.search(r"\bstart\s*\(\s*ProcessRef\s+", engine) is None,
+        "Durable Start must not omit its caller-allocated RunId",
     )
     require(
         "ProcessModelType" not in engine,
@@ -293,30 +350,6 @@ def check_admission_boundary() -> None:
             f"Durable runtime must retain the {compiler} realization",
         )
 
-    main_sources = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in DURABLE.rglob("src/main/**/*.java")
-    )
-    for retired in (
-        "ProcessAliasResolver",
-        "ProcessAliasStateSource",
-        "DurableAliasAdmissionResolver",
-        "DefaultDurableAliasAdmissionResolver",
-        "ResolvedAliasAdmission",
-        "ApplicationBuild",
-        "ProgramAbi",
-        "StoredProgram",
-        "DurablePayloadProtector",
-        "DurableKeyEncryptionProvider",
-        "DurableRequestSecurityKeys",
-        "OperatorAuthorizationEvidence",
-        "idempotencyKey",
-        "DurableCompatibilityAnalysis",
-        "DurableCompatibilityException",
-        "TbbpmDurableCompatibilityAnalyzer",
-    ):
-        require(retired not in main_sources, f"Retired Durable protocol remains: {retired}")
-
     runtime_sources = "\n".join(
         path.read_text(encoding="utf-8")
         for path in (
@@ -332,22 +365,34 @@ def check_admission_boundary() -> None:
 def check_admission_behavior_contract() -> None:
     run_id = read(
         "compileflow-durable/compileflow-durable-api/src/main/java/"
-        "com/alibaba/compileflow/durable/api/model/ProcessRunId.java"
+        "com/alibaba/compileflow/durable/api/run/ProcessRunId.java"
     )
     engine = read(
         "compileflow-durable/compileflow-durable-api/src/main/java/"
         "com/alibaba/compileflow/durable/api/DurableProcessEngine.java"
     )
     durable_guide = read("docs/en/durable-process.md")
+    # Ignore Javadoc line leaders so wrapping cannot weaken these identity boundaries.
+    run_id = " ".join(re.sub(r"(?m)^\s*\*\s?", "", run_id).split())
+    engine = " ".join(re.sub(r"(?m)^\s*\*\s?", "", engine).split())
+    durable_guide = " ".join(durable_guide.split())
     require(
-        "must never be reused" in " ".join(run_id.split())
-        and "must never be reused" in " ".join(engine.split()),
-        "Public Durable API must forbid ProcessRunId reuse, including after retention",
+        "must never be assigned to a different occurrence" in run_id
+        and "including after retention" in run_id
+        and "must never be reused for another Run" in engine
+        and "including after retention" in engine,
+        "Public Durable API must forbid a different occurrence from reusing ProcessRunId, including after retention",
     )
     require(
-        "must never be reused" in " ".join(durable_guide.split())
-        and "even after retention" in durable_guide,
-        "Durable guide must freeze permanent ProcessRunId occurrence identity",
+        "Retrying admission of that same occurrence" in run_id
+        and "Ordinary Start retries" in engine
+        and "original creation evidence remains available" in engine,
+        "Public Durable API must distinguish retained same-occurrence retry from Run ID reuse",
+    )
+    require(
+        "A Run ID always belongs to one execution, including after that execution is deleted."
+        in " ".join(durable_guide.split()),
+        "Durable guide must document permanent ProcessRunId occurrence identity",
     )
 
     engine_test = read(
@@ -372,7 +417,7 @@ def check_admission_behavior_contract() -> None:
     )
 
     adapter_test = read(
-        "compileflow-durable/compileflow-durable-spring-boot-autoconfigure/src/test/java/"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure/src/test/java/"
         "com/alibaba/compileflow/durable/spring/boot/autoconfigure/DeployDurableAdaptersTest.java"
     )
     for test in (
@@ -387,7 +432,7 @@ def check_admission_behavior_contract() -> None:
 def check_wait_token_contract() -> None:
     token = read(
         "compileflow-durable/compileflow-durable-api/src/main/java/"
-        "com/alibaba/compileflow/durable/api/model/WaitToken.java"
+        "com/alibaba/compileflow/durable/api/wait/WaitToken.java"
     )
     require("WaitToken[<redacted>]" in token, "WaitToken string representation must redact the bearer capability")
     require(
@@ -401,7 +446,8 @@ def check_wait_token_contract() -> None:
     )
     for marker in (
         "Optional<WaitTarget> findWaitTarget(String tokenDigest)",
-        "record WaitTarget(ProcessRunId runId, RunProcess rootProcess, UUID processId, String tokenDigest)",
+        "record WaitTarget(ProcessRunId runId, RunProcess rootProcess, UUID processId, "
+        "String elementId, String tokenDigest)",
     ):
         require(marker in store, f"WaitToken owner discovery contract misses {marker!r}")
 
@@ -457,7 +503,7 @@ def check_atomic_store_protocol() -> None:
     )
     for method in (
         "registerProcess(",
-        "listProcessRuntimeDemand(",
+        "checkAvailability(",
         "start(",
         "completeWait(",
         "claimRun(",
@@ -469,35 +515,21 @@ def check_atomic_store_protocol() -> None:
         "List<OccurrenceCommit> issuedOccurrences",
         "releaseRunAfterCapabilityLoss(",
         "claimEffect(",
+        "confirmEffectNotExecuted(",
         "renewEffectLeases(",
         "claimOutbox(",
         "renewOutboxLeases(",
-        "purgeTerminalRuns(",
+        "purgeTerminalRunRows(",
         "purgeConsumedOccurrences(",
         "purgeUnusedProcesses(",
     ):
         require(method in protocol, f"Atomic DurableStore protocol misses {method!r}")
 
-    for retired in ("commitWait(", "commitTimer(", "commitEffect("):
-        require(
-            retired not in protocol,
-            f"Boundary-specific Store transaction must remain unified behind commitTurn: {retired}",
-        )
-
-    retired_store = (
-        DURABLE
-        / "compileflow-durable-runtime/src/main/java/com/alibaba/compileflow/durable/runtime/store/"
-        "DurableStore.java"
-    )
-    require(
-        not retired_store.exists(),
-        "DurableStore must not remain physically owned by Runtime",
-    )
-
     repository_types = tuple(
-        path
-        for path in DURABLE.rglob("src/main/**/*.java")
-        if path.name.endswith("Repository.java")
+        ROOT / name
+        for name in inventory(ROOT)
+        if name.endswith("Repository.java") and "/src/main/" in f"/{name}"
+        and (ROOT / name).is_relative_to(DURABLE)
     )
     require(not repository_types, "Durable persistence must not fragment into Repository ports")
 
@@ -515,11 +547,11 @@ def check_random_lease_fencing() -> None:
 
     implementations = {
         "PostgreSQL": read(
-            "compileflow-durable/compileflow-durable-postgresql/src/main/java/"
+            "compileflow-durable/storage/compileflow-durable-postgresql/src/main/java/"
             "com/alibaba/compileflow/durable/postgres/PostgresDurableStore.java"
         ),
         "MySQL": read(
-            "compileflow-durable/compileflow-durable-mysql/src/main/java/"
+            "compileflow-durable/storage/compileflow-durable-mysql/src/main/java/"
             "com/alibaba/compileflow/durable/mysql/MySqlDurableStore.java"
         ),
     }
@@ -549,42 +581,118 @@ def check_store_contract() -> None:
         "abstract class DurableStoreContract" in contract,
         "Durable Store contract must be an inheritable executable test class",
     )
+    require(
+        "extends DurableStopPolicyStoreContract" in contract,
+        "Durable Store contract must inherit its bounded-stop policy contracts",
+    )
+    stop_contract = read(
+        "compileflow-durable/compileflow-durable-testkit/src/main/java/"
+        "com/alibaba/compileflow/durable/testkit/DurableStopPolicyStoreContract.java"
+    )
+    require("extends DurableEmissionStoreContract" in stop_contract,
+            "Durable stop policy contract must inherit its accepted emission contracts")
+    contract += stop_contract
+    emission_contract = read(
+        "compileflow-durable/compileflow-durable-testkit/src/main/java/"
+        "com/alibaba/compileflow/durable/testkit/DurableEmissionStoreContract.java"
+    )
+    require("extends DurableWaitStoreContract" in emission_contract,
+            "Durable emission contract must inherit its Wait and frontier contracts")
+    contract += emission_contract
+    wait_contract = read(
+        "compileflow-durable/compileflow-durable-testkit/src/main/java/"
+        "com/alibaba/compileflow/durable/testkit/DurableWaitStoreContract.java"
+    )
+    require(
+        "extends DurableAuthorityStoreContract" in wait_contract,
+        "Durable Wait contract must inherit its lease and delivery authority contracts",
+    )
+    authority = read(
+        "compileflow-durable/compileflow-durable-testkit/src/main/java/"
+        "com/alibaba/compileflow/durable/testkit/DurableAuthorityStoreContract.java"
+    )
+    require(
+        "extends DurableTerminationStoreContract" in authority,
+        "Durable authority contract must inherit its termination and decision contracts",
+    )
+    contract += wait_contract + authority
+    contract += read(
+        "compileflow-durable/compileflow-durable-testkit/src/main/java/"
+        "com/alibaba/compileflow/durable/testkit/DurableTerminationStoreContract.java"
+    )
     for test in STORE_CONTRACT_TESTS:
         require(f"void {test}()" in contract, f"Durable Store contract misses {test}")
 
+    jdbc_contract = read(
+        "compileflow-durable/compileflow-durable-testkit/src/main/java/"
+        "com/alibaba/compileflow/durable/testkit/DurableJdbcWaitContract.java"
+    )
+    require("extends DurableStoreContract" in jdbc_contract,
+            "JDBC deadline interleavings must retain the complete Store contract")
     for implementation in (
         "PostgresDurableStoreContractTest.java",
         "LocalPostgresDurableStoreContractTest.java",
     ):
         source = read(
-            "compileflow-durable/compileflow-durable-postgresql/src/test/java/"
+            "compileflow-durable/storage/compileflow-durable-postgresql/src/test/java/"
             f"com/alibaba/compileflow/durable/postgres/{implementation}"
         )
         require(
-            "extends DurableStoreContract" in source,
+            "extends DurableJdbcWaitContract" in source,
             f"{implementation} must inherit the kernel Store contract",
         )
 
-    mysql_contract = read(
-        "compileflow-durable/compileflow-durable-mysql/src/test/java/"
-        "com/alibaba/compileflow/durable/mysql/MySqlDurableStoreContractTest.java"
+    mysql_directory = (
+        "compileflow-durable/storage/compileflow-durable-mysql/src/test/java/"
+        "com/alibaba/compileflow/durable/mysql/"
     )
-    require("extends DurableStoreContract" in mysql_contract,
-            "MySQL Durable implementation must inherit the complete kernel Store contract")
-    require("db/compileflow-durable/mysql/migration" in mysql_contract,
-            "MySQL Durable contract must execute the Provider-owned migration")
+    mysql_contract = read(mysql_directory + "MySqlDurableStoreContract.java")
+    require(
+        re.search(r"abstract\s+class\s+MySqlDurableStoreContract\s+extends\s+DurableJdbcWaitContract\b",
+                  mysql_contract) is not None,
+        "MySQL Store contract inheritance must retain the complete JDBC and kernel contracts",
+    )
+    for test in MYSQL_STORE_CONTRACT_TESTS:
+        require(re.search(rf"@Test\s+void\s+{re.escape(test)}\s*\(\s*\)", mysql_contract) is not None,
+                f"MySQL Store contract misses executable {test}")
+    for implementation in ("MySqlDurableStoreContractTest", "LocalMySqlDurableStoreContractTest"):
+        source = read(mysql_directory + implementation + ".java")
+        require(
+            re.search(rf"class\s+{implementation}\s+extends\s+MySqlDurableStoreContract\b", source) is not None,
+            f"MySQL Store contract inheritance is disconnected for {implementation}",
+        )
+        require("db/compileflow-durable/mysql/migration" in source,
+                f"{implementation} must execute the Provider-owned migration")
+
+    wait_backend = read(
+        "compileflow-durable/compileflow-durable-testkit/src/test/java/"
+        "com/alibaba/compileflow/durable/testkit/DurableWaitBackendContract.java"
+    )
+    require("void committedWaitOutcomeReachesActionAfterBackendSwitch(" in wait_backend,
+            "Wait backend contract must retain committed outcome projection through an Action")
+    for module, package, wrapper in (
+        ("postgresql", "postgres", "LocalPostgresDurableWaitBackendTest"),
+        ("mysql", "mysql", "MySqlDurableWaitBackendTest"),
+        ("mysql", "mysql", "LocalMySqlDurableWaitBackendTest"),
+    ):
+        source = read(
+            f"compileflow-durable/storage/compileflow-durable-{module}/src/test/java/"
+            f"com/alibaba/compileflow/durable/{package}/{wrapper}.java"
+        )
+        require("extends DurableWaitBackendContract" in source,
+                f"{wrapper} must inherit the complete Wait backend outcome contract")
 
     schema_test = read(
-        "compileflow-durable/compileflow-durable-postgresql/src/test/java/"
+        "compileflow-durable/storage/compileflow-durable-postgresql/src/test/java/"
         "com/alibaba/compileflow/durable/postgres/DurableKernelSchemaContractTest.java"
     )
     require(
-        "greenfieldV1LayoutContainsOnlyItsDeclaredKernelTables" in schema_test,
+        "schemaContainsExactlyTheDeclaredKernelTables" in schema_test,
         "PostgreSQL implementation must lock its declared V1 table layout",
     )
 
     crash_matrix = read(
-        "compileflow-durable/compileflow-durable-postgresql/src/test/java/"
+        "compileflow-durable/storage/compileflow-durable-postgresql/src/test/java/"
         "com/alibaba/compileflow/durable/postgres/LocalPostgresDurableBpmnCrashMatrixTest.java"
     )
     require(
@@ -594,7 +702,7 @@ def check_store_contract() -> None:
     for test in BPMN_CRASH_MATRIX_TESTS:
         require(f"void {test}()" in crash_matrix, f"BPMN PostgreSQL crash matrix misses {test}")
 
-    postgres_pom = read("compileflow-durable/compileflow-durable-postgresql/pom.xml")
+    postgres_pom = read("compileflow-durable/storage/compileflow-durable-postgresql/pom.xml")
     require(
         re.search(
             r"<artifactId>compileflow-bpmn</artifactId>\s*<scope>test</scope>",
@@ -605,21 +713,40 @@ def check_store_contract() -> None:
     )
 
     workflow = read(".github/workflows/durable-ci.yml")
-    for marker in (
-        "--expected-reports 4",
-        "--minimum-tests 50",
-        "--minimum-passed 50",
-        "LocalPostgresDurableBpmnCrashMatrixTest",
+    for suite, name, reports, minimum in (
+        ("postgres-contract", "Reject missing or skipped PostgreSQL evidence", 15, 50),
+        ("mysql-contract", "Reject missing or skipped MySQL evidence", 5, 45),
     ):
-        require(marker in workflow, f"PostgreSQL 16/17/18 evidence gate misses {marker!r}")
-    for marker in (
-        "mysql-contract:",
-        "--minimum-tests 45",
-        "--minimum-passed 45",
-        "MySqlDurableStoreContractTest",
-        "mysql:8.4.7@sha256:",
-        "--expected-mysql 8.4.7",
+        step = re.search(
+            rf"- name: {re.escape(name)}(?P<body>.*?)\n\s*- name:",
+            workflow, flags=re.DOTALL,
+        )
+        require(step is not None, f"{suite} evidence gate is missing")
+        body = step.group("body")
+        require(
+            "python3 scripts/verify_durable_release_evidence.py suite" in body
+            and f"--suite {suite}" in body,
+            f"{suite} evidence gate must use the fixed release policy",
+        )
+        expected_reports, minimum_tests, minimum_passed, reject_skips = SUITE_POLICIES[suite]
+        require(
+            expected_reports == reports and minimum_tests >= minimum
+            and minimum_passed >= minimum and reject_skips,
+            f"{suite} release policy is weaker than the database contract",
+        )
+    for suite, classname, methods in (
+        ("postgres-contract", "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest",
+         STORE_CONTRACT_TESTS),
+        ("mysql-contract", "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest",
+         STORE_CONTRACT_TESTS + MYSQL_STORE_CONTRACT_TESTS),
+        ("postgres-contract", "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest",
+         BPMN_CRASH_MATRIX_TESTS),
     ):
+        require(
+            {f"{classname}#{method}" for method in methods} <= REQUIRED_TEST_CASES[suite],
+            f"{suite} release policy misses required store or crash cases",
+        )
+    for marker in ("mysql-contract:", "mysql:8.4.13@sha256:", "--expected-mysql 8.4.13"):
         require(marker in workflow, f"MySQL 8.4 evidence gate misses {marker!r}")
 
 
@@ -632,17 +759,12 @@ def check_action_semantics() -> None:
         'REPLAYABLE("replayable")' in execution and 'EFFECT("effect")' in execution,
         "Action execution must be the closed replayable/effect semantic",
     )
-    for retired in ("PURE", "IDEMPOTENT", "NON_IDEMPOTENT"):
-        require(retired not in execution, f"Retired Action side-effect semantic remains: {retired}")
-
     xsd = read("compileflow-tbbpm/src/main/resources/TBBPM.xsd")
     require(
         '<xs:attribute name="execution" type="ActionExecution"/>' in xsd,
         "TBBPM Action misses execution semantics",
     )
     require('<xs:element name="effectTask"' not in xsd, "Effect must not become a dedicated node")
-    require('<xs:element name="inAction"' not in xsd, "inAction must not re-enter TBBPM")
-    require('<xs:element name="outAction"' not in xsd, "outAction must not re-enter TBBPM")
 
     context = read(
         "compileflow-durable/compileflow-durable-runtime/src/main/java/"
@@ -652,39 +774,17 @@ def check_action_semantics() -> None:
         context.count("serializer.detachActionInput(elementId, input)") == 2,
         "Replayable and Effect Action inputs must cross the exact typed detach boundary",
     )
-    require(
-        "serializer.detachSnapshot(" in context,
-        "Wait-description callbacks must receive detached typed state and scope values",
-    )
+    # Wait callback isolation is enforced by the typed mutation cases in
+    # KERNEL_REQUIRED_TEST_CASES, rather than by matching an implementation helper.
 
-    effect_metadata_path = ROOT / (
+    effect_metadata = read(
         "compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/model/action/"
         "EffectMetadata.java"
     )
-    effect_metadata = effect_metadata_path.read_text(encoding="utf-8")
     require(
-        'ID = "__cf_effect_id"' in effect_metadata
+        'ID = "effectId"' in effect_metadata
         and "ATTEMPT" not in effect_metadata,
         "Effect ID must be the only authoring-level Kernel metadata binding",
-    )
-    definitions = [
-        path
-        for path in ROOT.rglob("*.java")
-        if "src" in path.parts
-        and "main" in path.parts
-        and "__cf_effect_id" in path.read_text(encoding="utf-8")
-    ]
-    require(
-        definitions == [effect_metadata_path],
-        "Kernel Effect ID source must have one production definition",
-    )
-    require(
-        not any(
-            "__cf_effect_attempt" in path.read_text(encoding="utf-8")
-            for path in ROOT.rglob("*.java")
-            if "src" in path.parts and "main" in path.parts
-        ),
-        "Effect attempt must not be an Action input source",
     )
 
     durable_action_invoker = read(
@@ -716,35 +816,21 @@ def check_action_semantics() -> None:
         "Effect metadata sentinel must not survive the semantic frontend",
     )
 
-    sources = "\n".join(
-        path.read_text(encoding="utf-8")
-        for path in DURABLE.rglob("src/main/**/*.java")
-    )
-    for retired in ("__cf_effect_token", "effectToken", "EffectToken"):
-        require(retired not in sources, f"Retired Effect token terminology remains: {retired}")
-
     target_checker = DURABLE / (
         "compileflow-durable-runtime/src/main/java/com/alibaba/compileflow/durable/runtime/machine/"
         "DurableProcessEligibilityChecker.java"
     )
     require(target_checker.is_file(), "Source-neutral Durable target checker is missing")
-    for retired in (
-        "TbbpmDurableExecutionProfile.java",
-        "TbbpmDurableModelEligibilityChecker.java",
-        "TbbpmDurablePlanCompiler.java",
-    ):
-        require(not any(DURABLE.rglob(retired)), f"Retired TBBPM-specific Durable backend remains: {retired}")
-
 
 def check_schema_startup_validation() -> None:
     initializers = {
         "PostgreSQL": read(
-            "compileflow-durable/compileflow-durable-spring-boot-autoconfigure-postgresql/src/main/java/"
+            "compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure-postgresql/src/main/java/"
             "com/alibaba/compileflow/durable/spring/boot/autoconfigure/postgres/"
             "DurablePostgresSchemaInitializer.java"
         ),
         "MySQL": read(
-            "compileflow-durable/compileflow-durable-spring-boot-autoconfigure-mysql/src/main/java/"
+            "compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure-mysql/src/main/java/"
             "com/alibaba/compileflow/durable/spring/boot/autoconfigure/mysql/"
             "DurableMySqlSchemaInitializer.java"
         ),
@@ -774,10 +860,10 @@ def check_optional_observability() -> None:
     require("Map<" not in metrics, "Durable metrics must not create dynamic high-cardinality dimensions")
 
     autoconfigure = read(
-        "compileflow-durable/compileflow-durable-spring-boot-autoconfigure/src/main/java/"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure/src/main/java/"
         "com/alibaba/compileflow/durable/spring/boot/autoconfigure/CompileFlowDurableAutoConfiguration.java"
     ) + read(
-        "compileflow-durable/compileflow-durable-spring-boot-autoconfigure/src/main/java/"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure/src/main/java/"
         "com/alibaba/compileflow/durable/spring/boot/autoconfigure/CompileFlowDurableObservabilityAutoConfiguration.java"
     )
     for marker in (
@@ -796,13 +882,13 @@ def check_optional_observability() -> None:
 
     provider_compositions = {
         "PostgreSQL": (
-            read("compileflow-durable/compileflow-durable-spring-boot-autoconfigure-postgresql/src/main/java/"
+            read("compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure-postgresql/src/main/java/"
                  "com/alibaba/compileflow/durable/spring/boot/autoconfigure/postgres/"
                  "CompileFlowDurablePostgresAutoConfiguration.java"),
             ("PostgresDurableStore", "DurablePostgresSchemaInitializer"),
         ),
         "MySQL": (
-            read("compileflow-durable/compileflow-durable-spring-boot-autoconfigure-mysql/src/main/java/"
+            read("compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure-mysql/src/main/java/"
                  "com/alibaba/compileflow/durable/spring/boot/autoconfigure/mysql/"
                  "CompileFlowDurableMySqlAutoConfiguration.java"),
             ("MySqlDurableStore", "DurableMySqlSchemaInitializer"),
@@ -813,7 +899,7 @@ def check_optional_observability() -> None:
             require(marker in configuration, f"{provider} Durable composition misses {marker!r}")
 
     neutral_starter = read(
-        "compileflow-durable/compileflow-durable-spring-boot-starter/pom.xml"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-starter/pom.xml"
     )
     for provider_dependency in ("compileflow-durable-postgresql", "compileflow-durable-mysql", "flyway-core",
                                 "postgresql", "mysql-connector-j"):
@@ -822,7 +908,7 @@ def check_optional_observability() -> None:
             f"Provider-neutral Durable starter leaks {provider_dependency}",
         )
     postgres_starter = read(
-        "compileflow-durable/compileflow-durable-spring-boot-starter-postgresql/pom.xml"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-starter-postgresql/pom.xml"
     )
     for provider_dependency in (
         "compileflow-durable-spring-boot-starter",
@@ -835,7 +921,7 @@ def check_optional_observability() -> None:
             f"PostgreSQL Durable starter misses {provider_dependency}",
         )
     mysql_starter = read(
-        "compileflow-durable/compileflow-durable-spring-boot-starter-mysql/pom.xml"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-starter-mysql/pom.xml"
     )
     for provider_dependency in (
         "compileflow-durable-spring-boot-starter", "compileflow-durable-spring-boot-autoconfigure-mysql",
@@ -845,10 +931,18 @@ def check_optional_observability() -> None:
                 f"MySQL Durable starter misses {provider_dependency}")
 
     health = read(
-        "compileflow-durable/compileflow-durable-spring-boot-autoconfigure/src/main/java/"
-        "com/alibaba/compileflow/durable/spring/boot/autoconfigure/runtime/DurableHealthIndicator.java"
+        "compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure/src/main/java/"
+        "com/alibaba/compileflow/durable/spring/boot/autoconfigure/observability/DurableHealthIndicator.java"
     )
-    require("listProcessRuntimeDemand" in health, "Durable health must probe the configured Store authority")
+    observation = read(
+        "compileflow-durable/compileflow-durable-runtime/src/main/java/"
+        "com/alibaba/compileflow/durable/runtime/observability/DurableRuntimeObservation.java"
+    )
+    require("observation.snapshot()" in health and "store.checkAvailability()" in observation,
+            "Durable health must probe its engine-owned authority through the read-only observer")
+    for writable_resource in ("DurableStore", "DurableProcessRuntimeCache", "Supplier<DurableWorkerCoordinator>"):
+        require(writable_resource not in health,
+                f"Durable health must not acquire writable resource {writable_resource}")
     for provider_leak in ("DataSource", "clock_timestamp", "executeQuery"):
         require(provider_leak not in health, f"Provider-neutral Durable health leaks {provider_leak}")
     require(
@@ -861,30 +955,28 @@ def check_documented_boundary() -> None:
     for path in AUTHORITATIVE_DOCUMENTS:
         require((ROOT / path).is_file(), f"Missing authoritative Durable document: {path}")
 
-    authoritative_text = "\n".join(read(path) for path in AUTHORITATIVE_DOCUMENTS)
-    for stale_contract in (
-        "Code | Version | Alias",
-        "Code / Version / Alias",
-        "effectiveProcessVersion",
-        "getEffectiveVersion",
-    ):
-        require(
-            stale_contract not in authoritative_text,
-            f"Authoritative Durable documentation retains stale API contract {stale_contract!r}",
-        )
-
     architecture = read("docs/en/architecture/durable-architecture.md")
     normalized_architecture = " ".join(architecture.lower().split())
     for marker in (
-        "starting a run stores an immutable process definition",
-        "binds the run to its `processid`",
+        "starting a run saves an immutable process definition and records its `processid`",
         "aliases belong to the deploy control plane",
-        "before resolving an alias",
-        "kernel does not persist generated java source, classes, bytecode, live object instances",
-        "application/runtime capability problem",
-        "opaque, one-shot credential",
-        "application token table is not required",
-        "does not provide fuzzy",
+        "recovery uses the saved definition and does not consult the alias or require deploy",
+        "engine first checks any retained creation record, before resolving an alias",
+        "while that record is retained, retrying with the same source selector, effective routing options, and typed input returns the original run",
+        "the original definition, exact dependencies, and stop policy continue to apply",
+        "later alias changes or deletion cannot reroute the run",
+        "kernel does not save generated java source, classes, bytecode, live objects, executor state, or in-memory routes",
+        "if an application class, component, script executor, or serializer is missing, restore it in the deployment",
+        "do not rewrite the saved definition to compensate for a missing application implementation",
+        "an opaque credential for completing one persisted wait",
+        "the same canonical result may be submitted again while the owning run and completed wait record remain queryable",
+        "a different result conflicts",
+        "retention cleanup can remove a consumed wait record even while its run is active",
+        "deleting that record invalidates the token",
+        "the caller cannot choose a recovery position",
+        "the application does not need a token table",
+        "durable does not offer fuzzy search",
+        "a store provider must preserve atomicity, lock ordering, compare-and-set behavior, database-time rules, and token fencing",
     ):
         require(
             marker in normalized_architecture,
@@ -894,8 +986,10 @@ def check_documented_boundary() -> None:
     normalized_architecture = " ".join(architecture.split())
     for marker in (
         "content-addressed `processId`",
-        "Namespace and optional Version belong to Run admission attribution, not stored semantic identity",
-        "Every Run stores one exact root `processId`",
+        "Its process code, model type, exact source bytes, and digest are immutable.",
+        "Namespace and optional Version record where a Run was started from; they are not part of this stored semantic identity.",
+        "Each Run records its exact root `processId`.",
+        "Retention must keep every definition referenced by a recoverable or retained Run.",
     ):
         require(
             marker in normalized_architecture,

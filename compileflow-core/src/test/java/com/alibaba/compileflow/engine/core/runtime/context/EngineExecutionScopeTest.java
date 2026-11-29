@@ -15,6 +15,8 @@ package com.alibaba.compileflow.engine.core.runtime.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.rejectingProcessCallInvoker;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 class EngineExecutionScopeTest {
     private ProcessEngineExecutors executors;
@@ -50,15 +53,31 @@ class EngineExecutionScopeTest {
         try (EngineExecutionScope scope = EngineExecutionScope.open(inner)) {
             assertThat(scope.context()).isSameAs(inner);
             assertThat(EngineExecutionContextHolder.current()).isSameAs(inner);
-            assertThat(LogContext.getContext())
+            assertThat(MDC.getCopyOfContextMap())
                 .containsExactlyInAnyOrderEntriesOf(Map.of("traceId", "inner-trace", "processCode", "inner", "requestId",
                         "request-1"));
         }
 
         assertThat(EngineExecutionContextHolder.current()).isSameAs(outer);
-        assertThat(LogContext.getContext())
+        assertThat(MDC.getCopyOfContextMap())
             .containsExactlyInAnyOrderEntriesOf(Map.of("traceId", "caller-trace", "processCode", "caller-process",
                     "requestId", "request-1"));
+    }
+
+    @Test
+    void leavesCallerMdcUntouchedWhenItsSnapshotCannotBeRead() {
+        EngineExecutionContext inner = context("inner", "inner-trace");
+        LogContext.setContext(Map.of("traceId", "caller-trace", "requestId", "request-1"));
+        try (var mdc = mockStatic(MDC.class, CALLS_REAL_METHODS)) {
+            mdc.when(MDC::getCopyOfContextMap).thenThrow(new IllegalStateException("capture failed"));
+            try (EngineExecutionScope scope = EngineExecutionScope.open(inner)) {
+                assertThat(scope.context()).isSameAs(inner);
+                assertThat(LogContext.getTraceId()).isEqualTo("caller-trace");
+            }
+        }
+        assertThat(EngineExecutionContextHolder.current()).isNull();
+        assertThat(MDC.getCopyOfContextMap())
+            .containsExactlyInAnyOrderEntriesOf(Map.of("traceId", "caller-trace", "requestId", "request-1"));
     }
 
     @Test
@@ -126,13 +145,13 @@ class EngineExecutionScopeTest {
                 assertThat(inner.context()).isSameAs(context);
                 assertThatThrownBy(outer::close).isInstanceOf(IllegalStateException.class).hasMessageContaining("LIFO");
                 assertThat(EngineExecutionContextHolder.current()).isSameAs(context);
-                assertThat(LogContext.getContext()).containsEntry("requestId", "outer");
+                assertThat(MDC.getCopyOfContextMap()).containsEntry("requestId", "outer");
             }
             assertThat(EngineExecutionContextHolder.current()).isSameAs(context);
-            assertThat(LogContext.getContext()).containsExactlyEntriesOf(Map.of("requestId", "outer"));
+            assertThat(MDC.getCopyOfContextMap()).containsExactlyEntriesOf(Map.of("requestId", "outer"));
         }
         assertThat(EngineExecutionContextHolder.current()).isNull();
-        assertThat(LogContext.getContext()).containsExactlyEntriesOf(Map.of("requestId", "caller"));
+        assertThat(MDC.getCopyOfContextMap()).containsExactlyEntriesOf(Map.of("requestId", "caller"));
     }
 
     @Test

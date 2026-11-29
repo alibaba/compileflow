@@ -27,7 +27,9 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
@@ -39,7 +41,8 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * Differential corpus shared by the default Process runtime and the Durable TBBPM target.
+ * Common TBBPM semantic corpus shared by both Process modes and both Durable program backends.
+ * Durable suspension and recovery are verified separately from ordinary Process execution.
  *
  * @author yusu
  */
@@ -70,6 +73,42 @@ public class TbbpmProcessDurableDifferentialTest {
                 Map.of("results", List.of("A", "B")));
         assertEquivalent(continuingAggregatingForEachFlow(), Map.of("items", List.of("A", "B", "C")),
                 Map.of("results", List.of("A", "unassigned", "C")));
+    }
+
+    @Test
+    void conditionalLoopControlsWithoutOutgoingTransitionsPreserveIterationResults() throws Exception {
+        for (String control : List.of("break", "continue")) {
+            String definition = breakingAggregatingForEachFlow()
+                .replace("differential.foreach.output.break",
+                        "differential.foreach.output." + control + ".withoutOutgoing")
+                .replace("<break id=\"stop\" condition=\"index == 1\"><transition to=\"loopEnd\"/></break>",
+                        "<%s id=\"stop\" condition=\"index == 1\"/>".formatted(control));
+            List<String> expected = "break".equals(control) ? List.of("A", "B") : List.of("A", "B", "C");
+
+            assertEquivalent(definition, Map.of("items", List.of("A", "B", "C")), Map.of("results", expected));
+        }
+    }
+
+    @Test
+    void untakenLoopControlsWithoutOutgoingTransitionsContinueAfterEmbeddedScope() throws Exception {
+        for (String control : List.of("break", "continue")) {
+            String entry = """
+                <start id="loopStart"><transition to="scope"/></start>
+                <subBpm id="scope">
+                  <start id="scopeStart"><transition to="stop"/></start>
+                  <%s id="stop" condition="false"/>
+                  <end id="scopeEnd"/>
+                  <transition to="work"/>
+                </subBpm>
+                """
+                .formatted(control);
+            String definition = aggregatingForEachFlow()
+                .replace("differential.foreach.output", "differential.foreach.output.embedded." + control)
+                .replace("<start id=\"loopStart\"><transition to=\"work\"/></start>", entry);
+
+            assertEquivalent(definition, Map.of("items", List.of("A", "B", "C")),
+                    Map.of("results", List.of("A", "B", "C")));
+        }
     }
 
     @Test
@@ -110,22 +149,30 @@ public class TbbpmProcessDurableDifferentialTest {
 
     private void assertEquivalent(String definition, Map<String, Object> input, Map<String, Object> expected)
             throws Exception {
-        Map<String, Object> processOutput = executeProcess(definition, input);
         Map<String, Object> durableOutput = executeDurable(definition, input);
-
-        assertThat(processOutput).containsExactlyInAnyOrderEntriesOf(expected);
         assertThat(durableOutput).containsExactlyInAnyOrderEntriesOf(expected);
-        assertThat(durableOutput).isEqualTo(processOutput);
+        for (ProcessRuntimeMode mode : ProcessRuntimeMode.values()) {
+            Map<String, Object> processOutput = executeProcess(definition, input, mode);
+            assertThat(processOutput).as("Process mode=%s", mode).containsExactlyInAnyOrderEntriesOf(expected);
+            assertThat(processOutput).as("Process mode=%s must match both Durable backends", mode).isEqualTo(
+                    durableOutput);
+        }
     }
 
-    private Map<String, Object> executeProcess(String definition, Map<String, Object> input) throws Exception {
+    private Map<String, Object> executeProcess(String definition, Map<String, Object> input, ProcessRuntimeMode mode)
+            throws Exception {
         String code = parse(definition).getCode();
-        try (ProcessEngine engine = ProcessEngineFactory.create()) {
+        try (ProcessEngine engine = ProcessEngineFactory.create(ProcessEngineConfig
+            .builder()
+            .runtimeMode(mode)
+            .build())) {
             ProcessDefinition.Inline source = ProcessDefinition.inline(ProcessModelType.TBBPM, code, definition);
-            engine.tooling().generateJavaCode(source);
+            if (mode == ProcessRuntimeMode.COMPILED) {
+                engine.tooling().generateJavaCode(source);
+            }
             ProcessResult<Map<String, Object>> result = engine.execute(source, input);
             assertThat(result.isSuccess())
-                .as("Process execution failed: %s %s",
+                .as("Process mode=%s execution failed: %s %s", mode,
                         result.getError() == null ? "<none>" : result.getError().getCode(),
                         result.getError() == null ? "<none>" : result.getError().getMessage())
                 .isTrue();
@@ -136,7 +183,7 @@ public class TbbpmProcessDurableDifferentialTest {
     private Map<String, Object> executeDurable(String definition, Map<String, Object> input) throws Exception {
         TbbpmModel model = parse(definition);
         CompiledMachineProgram compiled = DurableCompilerTestSupport.compile(model, getClass().getClassLoader());
-        DurableExecutionContext context = new DurableExecutionContext(compiled.machinePlan(),
+        DurableExecutionContext context = DurableCompilerTestSupport.context(compiled.machinePlan(),
                 new DurableActionInvoker(ProcessComponentResolver.disabled(), ScriptExecutorRegistry.from(List.of()),
                         getClass().getClassLoader()), DurableWaitDescriptionProvider.defaults(),
                 new DurableValueSerializer(compiled.machinePlan()));
@@ -148,7 +195,9 @@ public class TbbpmProcessDurableDifferentialTest {
         DurableProgram interpreted =
                 new DurableInterpretedProgramCompiler().compile(machine, getClass().getClassLoader());
         Map<String, Object> interpretedOutput = executeDurableProgram(interpreted, input, context, serializer);
-        assertThat(interpretedOutput).isEqualTo(compiledOutput);
+        assertThat(interpretedOutput)
+            .as("Durable interpreted output must match Durable compiled output")
+            .isEqualTo(compiledOutput);
         return compiledOutput;
     }
 
@@ -216,7 +265,7 @@ public class TbbpmProcessDurableDifferentialTest {
                 <transition to="end"/>
                 <start id="loopStart"><transition to="append"/></start>
                 <autoTask id="append" g="70,20,100,40">
-                  <action type="java" execution="replayable" class="%s" method="append">
+                  <action type="class" execution="replayable" class="%s" method="append">
                       <input target="path" dataType="java.lang.String" source="result"/>
                       <input target="item" dataType="java.lang.String" source="item"/>
                       <input target="index" dataType="java.lang.Integer" source="itemIndex"/>
@@ -246,8 +295,8 @@ public class TbbpmProcessDurableDifferentialTest {
                 <transition to="end"/>
                 <start id="loopStart"><transition to="work"/></start>
                 <autoTask id="work">
-                  <action type="java" execution="replayable" class="%s" method="identity">
-                      <input target="item" dataType="java.lang.String" source="item"/>
+                  <action type="class" execution="replayable" class="%s" method="identity">
+                      <input target="value" dataType="java.lang.String" source="item"/>
                       <output dataType="java.lang.String" target="slot"/>
 
                   </action>
@@ -285,8 +334,8 @@ public class TbbpmProcessDurableDifferentialTest {
                 <start id="loopStart"><transition to="skip"/></start>
                 <continue id="skip" condition="index == 1"><transition to="work"/></continue>
                 <autoTask id="work">
-                  <action type="java" execution="replayable" class="%s" method="identity">
-                      <input target="item" dataType="java.lang.String" source="item"/>
+                  <action type="class" execution="replayable" class="%s" method="identity">
+                      <input target="value" dataType="java.lang.String" source="item"/>
                       <output dataType="java.lang.String" target="slot"/>
 
                   </action>
@@ -307,7 +356,7 @@ public class TbbpmProcessDurableDifferentialTest {
               <var name="result" dataType="java.lang.String" inOutType="return"/>
               <start id="start" g="0,0,32,32"><transition to="copy"/></start>
               <autoTask id="copy" g="80,0,100,40">
-                <action type="java" execution="replayable" class="%s" method="identity">
+                <action type="class" execution="replayable" class="%s" method="identity">
                     <input target="value" dataType="java.lang.String" source="value"/>
                     <output dataType="java.lang.String" target="result"/>
 
@@ -334,7 +383,7 @@ public class TbbpmProcessDurableDifferentialTest {
                      item="innerItem" itemType="java.lang.String" index="innerIndex" g="70,20,220,120">
                   <start id="innerStart"><transition to="append"/></start>
                   <autoTask id="append" g="100,40,100,40">
-                    <action type="java" execution="replayable" class="%s" method="append">
+                    <action type="class" execution="replayable" class="%s" method="append">
                         <input target="path" dataType="java.lang.String" source="result"/>
                         <input target="item" dataType="java.lang.String" source="innerItem"/>
                         <input target="index" dataType="java.lang.Integer" source="innerIndex"/>
@@ -424,7 +473,7 @@ public class TbbpmProcessDurableDifferentialTest {
     private static String incrementTask(String id, String source, String target) {
         return """
             <autoTask id="%s" g="80,0,100,40">
-              <action type="java" execution="replayable" class="%s" method="increment">
+              <action type="class" execution="replayable" class="%s" method="increment">
                   <input target="value" dataType="java.lang.Integer" source="%s"/>
                   <output dataType="java.lang.Integer" target="result"/>
 
@@ -451,9 +500,9 @@ public class TbbpmProcessDurableDifferentialTest {
     private static String labelTask(String id, String output, String label, String target) {
         return """
             <autoTask id="%s" g="160,0,100,40">
-              <action type="java" execution="replayable" class="%s" method="label">
+              <action type="class" execution="replayable" class="%s" method="label">
                   <input target="value" dataType="java.lang.String" source="seed"/>
-                  <input target="label" dataType="java.lang.String" defaultValue="%s"/>
+                  <input target="label" dataType="java.lang.String" value="%s"/>
                   <output dataType="java.lang.String" target="%s"/>
 
               </action>

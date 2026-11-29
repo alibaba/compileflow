@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="standalone.quote.invalid" name="Standalone quote">
+    <var name="units" dataType="java.lang.Integer" inOutType="param"/>
+    <var name="unitPriceCents" dataType="java.lang.Integer" inOutType="param"/>
+    <var name="discountPercent" dataType="java.lang.Integer" inOutType="param"/>
+    <var name="totalCents" dataType="java.lang.Integer" inOutType="return"/>
+    <start id="start"><transition to="quote"/></start>
+    <autoTask id="quote" name="Quote">
+        <action type="class"
+                class="com.alibaba.compileflow.examples.standalone.PricingService" method="quote">
+            <input target="units" dataType="java.lang.Integer" source="units"/>
+            <input target="unitPriceCents" dataType="java.lang.Integer" source="unitPriceCents"/>
+            <input target="discountPercent" dataType="java.lang.Integer" source="discountPercent"/>
+            <output dataType="java.lang.Integer" target="totalCents"/>
+        </action>
+        <transition to="missing"/>
+    </autoTask>
+    <end id="end"/>
+</bpm>

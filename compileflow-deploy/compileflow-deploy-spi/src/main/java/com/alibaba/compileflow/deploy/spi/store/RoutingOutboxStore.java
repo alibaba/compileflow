@@ -18,8 +18,9 @@ import java.util.List;
 /**
  * Semantic persistence boundary for routing-outbox records awaiting delivery.
  *
- * <p>Rollout mutations append their outbox record inside the provider-owned rollout transaction;
- * the append operations here are reserved for explicit propagation and reconciliation workflows.
+ * <p>With {@link DeployStore.RoutingDelivery#OUTBOX}, rollout mutations append their outbox record
+ * inside the provider-owned rollout transaction. The append operations here are reserved for
+ * explicit propagation and reconciliation workflows.</p>
  *
  * @author yusu
  */
@@ -36,10 +37,9 @@ public interface RoutingOutboxStore {
 
     int markDelivered(long id, String leaseToken);
 
-    long appendPending(String eventType, String namespace, String code, String alias, String routingKey, String payload);
+    long appendPending(String namespace, String code, String alias, String routingKey, String payload);
 
-    boolean ensurePending(String eventType, String namespace, String code, String alias, String routingKey,
-            String payload);
+    boolean ensurePending(String namespace, String code, String alias, String routingKey, String payload);
 
     int markFailed(long id, String leaseToken, String error, int maxAttempts, long retryDelayMs);
 }

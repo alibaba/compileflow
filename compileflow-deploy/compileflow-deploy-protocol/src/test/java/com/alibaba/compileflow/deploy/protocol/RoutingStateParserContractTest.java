@@ -28,9 +28,11 @@ class RoutingStateParserContractTest {
     }
 
     @Test
-    void rejectsMissingAndMalformedPayloads() {
+    void distinguishesAbsentAndMalformedPayloads() {
         assertThat(RoutingStateCodec.parse(null)).isNull();
-        assertThat(RoutingStateCodec.parse("  ")).isNull();
+        assertInvalid("");
+        assertInvalid("  ");
+        assertInvalid("\t\r\n");
         assertThatThrownBy(() -> RoutingStateCodec.parse("not-json")).hasMessageContaining("JSON object");
         assertThatThrownBy(() -> RoutingStateCodec.parse("[]")).hasMessageContaining("JSON object");
         assertThatThrownBy(() -> RoutingStateCodec.parse("{}")).hasMessageContaining("must not be empty");
@@ -70,6 +72,27 @@ class RoutingStateParserContractTest {
         assertThat(update.getCandidateVersion()).isNull();
         assertThat(update.getCandidateWeightBps()).isZero();
         assertThat(update.getAliasRevision()).isEqualTo(7L);
+    }
+
+    @Test
+    void boundsIncomingRoutingDocumentsBeforeDecoding() {
+        String valid = validPayload();
+        String oversized = valid + " ".repeat(RoutingStateCodec.MAX_JSON_CHARACTERS);
+        assertThatThrownBy(() -> RoutingStateCodec.parse(oversized))
+            .isInstanceOf(DeploymentException.class)
+            .hasMessageContaining("protocol resource limit");
+    }
+
+    @Test
+    void acceptsHeavilyEscapedTargetingParametersNearTheirDomainLimit() {
+        Map<String, String> parameters = new java.util.LinkedHashMap<>();
+        for (int index = 0; index < 15; index++) {
+            parameters.put("p" + index, "\u0001".repeat(2_048));
+        }
+        AliasTargeting targeting = new AliasTargeting("enterprise-cohort", parameters);
+        String json = RoutingStateCodec.aliasStateJson("default", "order.flow", "prod", "v1", "v2", 500, targeting, 1L,
+                "system", UPDATED_AT);
+        assertThat(RoutingStateCodec.parse(json).getTargeting()).isEqualTo(targeting);
     }
 
     @Test
@@ -123,9 +146,27 @@ class RoutingStateParserContractTest {
         assertInvalid(validPayload()
             .replace("\"stableVersion\":\"v1\"", "\"stableVersion\":\"v1\",\"candidateVersion\":null"));
         assertInvalid(validPayload().replace("\"revision\":1", "\"deleted\":null,\"revision\":1"));
-        assertInvalid(validPayload()
+        String targetingWithoutCandidate = validPayload()
             .replace("\"stableVersion\":\"v1\"",
-                    "\\\"stableVersion\\\":\\\"v1\\\",\\\"targetingPolicy\\\":" + "\\\"enterprise-cohort\\\""));
+                    """
+            "stableVersion":"v1","targetingPolicy":"enterprise-cohort"
+            """);
+        assertThatThrownBy(() -> RoutingStateCodec.parse(targetingWithoutCandidate))
+            .isInstanceOf(DeploymentException.class)
+            .hasMessageContaining("targetingPolicy is not allowed for this alias state");
+    }
+
+    @Test
+    void targetingParametersMustBeAnObjectWhenPresent() {
+        String json = RoutingStateCodec.aliasStateJson("default", "order.flow", "prod", "v1", "v2", 500,
+                new AliasTargeting("enterprise-cohort"), 1L, "system", UPDATED_AT);
+        assertThat(RoutingStateCodec.parse(json).getTargeting()).isEqualTo(new AliasTargeting("enterprise-cohort"));
+        String omitted = json.replace(",\"targetingParameters\":{}", "");
+        assertThat(RoutingStateCodec.parse(omitted).getTargeting()).isEqualTo(new AliasTargeting("enterprise-cohort"));
+        assertThatThrownBy(() -> RoutingStateCodec.parse(json.replace("\"targetingParameters\":{}",
+                "\"targetingParameters\":null")))
+            .isInstanceOf(DeploymentException.class)
+            .hasMessageContaining("targetingParameters must be an object");
     }
 
     @Test
@@ -135,7 +176,9 @@ class RoutingStateParserContractTest {
     }
 
     private String payloadWithout(String field) {
-        return validPayload().replaceAll(",?\"" + field + "\":(?:\"[^\"]*\"|-?[0-9]+)", "");
+        Map<String, Object> payload = DeploymentProtocolJson.readObject(validPayload());
+        payload.remove(field);
+        return DeploymentProtocolJson.write(payload);
     }
 
     private String validPayload() {

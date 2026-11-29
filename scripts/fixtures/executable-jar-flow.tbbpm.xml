@@ -1,18 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <bpm code="fatjar.nested" name="Executable JAR workflow smoke">
+    <var name="prefix" dataType="java.lang.String" inOutType="inner"/>
     <var name="message" dataType="java.lang.String" inOutType="return"/>
     <start id="start" name="Start" g="50,50,32,32">
         <transition to="nested"/>
     </start>
-    <scriptTask id="nested" name="Build message" g="150,40,88,48">
+    <scriptTask id="nested" name="Build prefix with QLExpress" g="150,40,88,48">
         <action type="script" language="qlexpress">
-                <output
-                     dataType="java.lang.String"
-                     target="message"/>
-                <code>"NESTED-OK"</code>
-
+            <output target="prefix" dataType="java.lang.String"/>
+            <code>"NESTED"</code>
+        </action>
+        <transition to="finishMessage"/>
+    </scriptTask>
+    <scriptTask id="finishMessage" name="Complete message with MVEL" g="300,40,88,48">
+        <action type="script" language="mvel">
+            <input source="prefix" target="prefix" dataType="java.lang.String"/>
+            <output target="message" dataType="java.lang.String"/>
+            <code>prefix + "-OK"</code>
         </action>
         <transition to="end"/>
     </scriptTask>
-    <end id="end" name="End" g="300,50,32,32"/>
+    <end id="end" name="End" g="450,50,32,32"/>
 </bpm>

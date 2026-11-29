@@ -21,7 +21,6 @@ public class DeliveryValidateActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Validate delivery information
-        // String orderId = businessContext.getOrderId();
         String orderId = businessContext.getOrderId();
         if (orderId == null) {
             throw new IllegalArgumentException("Order ID is required for delivery validation");

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import functools
 import json
-import os
 import re
 import subprocess
 import sys
@@ -14,23 +13,16 @@ from collections.abc import Iterable
 from pathlib import Path
 
 
+if __package__:
+    from .java_source_analysis import JavaSourceAnalysis, JavaSourceAnalysisError, analyze_sources, source_references
+    from .source_paths import inventory
+else:
+    from java_source_analysis import JavaSourceAnalysis, JavaSourceAnalysisError, analyze_sources, source_references
+    from source_paths import inventory
+
+
 ROOT = Path(__file__).resolve().parents[1]
 MAVEN_NAMESPACE = {"m": "http://maven.apache.org/POM/4.0.0"}
-SKIP_DIRECTORIES = {
-    ".git",
-    ".idea",
-    ".mvn",
-    ".next",
-    ".turbo",
-    "__pycache__",
-    "bin",
-    "coverage",
-    "dist",
-    "node_modules",
-    "playwright-report",
-    "target",
-    "test-results",
-}
 TEXT_SUFFIXES = {
     ".bpm",
     ".bpmn",
@@ -49,37 +41,31 @@ TEXT_SUFFIXES = {
     ".yml",
 }
 
-DEPLOY_API = ROOT / "compileflow-deploy" / "compileflow-deploy-api"
-DEPLOY_PROTOCOL = ROOT / "compileflow-deploy" / "compileflow-deploy-protocol"
-DEPLOY_CONTROL_PLANE = ROOT / "compileflow-deploy" / "compileflow-deploy-control-plane"
-DEPLOY_RUNTIME = ROOT / "compileflow-deploy" / "compileflow-deploy-runtime"
-DEPLOY_SPI = ROOT / "compileflow-deploy" / "compileflow-deploy-spi"
-DEPLOY_JDBC = ROOT / "compileflow-deploy" / "compileflow-deploy-jdbc"
-DEPLOY_POSTGRES = ROOT / "compileflow-deploy" / "compileflow-deploy-postgresql"
-DEPLOY_MYSQL = ROOT / "compileflow-deploy" / "compileflow-deploy-mysql"
-DEPLOY_AUTOCONFIGURE = (
-    ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-autoconfigure"
-)
-DEPLOY_POSTGRES_AUTOCONFIGURE = (
-    ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-autoconfigure-postgresql"
-)
-DEPLOY_MYSQL_AUTOCONFIGURE = (
-    ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-autoconfigure-mysql"
-)
-DEPLOY_STARTER = ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-starter"
-DEPLOY_POSTGRES_STARTER = (
-    ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-starter-postgresql"
-)
-DEPLOY_MYSQL_STARTER = (
-    ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-starter-mysql"
-)
-SERVER = ROOT / "compileflow-workbench-server"
-WORKBENCH_WEB_SOURCE = ROOT / "compileflow-workbench" / "apps" / "web" / "src"
-AUTOCONFIGURE = ROOT / "compileflow-spring-boot-autoconfigure"
-ENGINE_STARTER = ROOT / "compileflow-spring-boot-starter"
-TBBPM_STARTER = ROOT / "compileflow-spring-boot-starter-tbbpm"
-BPMN_STARTER = ROOT / "compileflow-spring-boot-starter-bpmn"
+DEPLOY = ROOT / "compileflow-deploy"
+DEPLOY_API = DEPLOY / "compileflow-deploy-api"
+DEPLOY_PROTOCOL = DEPLOY / "compileflow-deploy-protocol"
+DEPLOY_CONTROL_PLANE = DEPLOY / "compileflow-deploy-control-plane"
+DEPLOY_RUNTIME = DEPLOY / "compileflow-deploy-runtime"
+DEPLOY_SPI = DEPLOY / "compileflow-deploy-spi"
+DEPLOY_STORAGE = DEPLOY / "storage"
+DEPLOY_JDBC = DEPLOY_STORAGE / "compileflow-deploy-jdbc"
+DEPLOY_POSTGRES = DEPLOY_STORAGE / "compileflow-deploy-postgresql"
+DEPLOY_MYSQL = DEPLOY_STORAGE / "compileflow-deploy-mysql"
+DEPLOY_SPRING_BOOT = DEPLOY / "spring-boot"
+DEPLOY_AUTOCONFIGURE = DEPLOY_SPRING_BOOT / "compileflow-deploy-spring-boot-autoconfigure"
+DEPLOY_POSTGRES_AUTOCONFIGURE = DEPLOY_SPRING_BOOT / "compileflow-deploy-spring-boot-autoconfigure-postgresql"
+DEPLOY_MYSQL_AUTOCONFIGURE = DEPLOY_SPRING_BOOT / "compileflow-deploy-spring-boot-autoconfigure-mysql"
+DEPLOY_STARTER = DEPLOY_SPRING_BOOT / "compileflow-deploy-spring-boot-starter"
+DEPLOY_POSTGRES_STARTER = DEPLOY_SPRING_BOOT / "compileflow-deploy-spring-boot-starter-postgresql"
+DEPLOY_MYSQL_STARTER = DEPLOY_SPRING_BOOT / "compileflow-deploy-spring-boot-starter-mysql"
+SERVER = ROOT / "compileflow-workbench" / "server"
+WORKBENCH_WEB_SOURCE = ROOT / "compileflow-workbench" / "web" / "src"
+AUTOCONFIGURE = ROOT / "compileflow-spring-boot/compileflow-spring-boot-autoconfigure"
+ENGINE_STARTER = ROOT / "compileflow-spring-boot/compileflow-spring-boot-starter"
+TBBPM_STARTER = ROOT / "compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm"
+BPMN_STARTER = ROOT / "compileflow-spring-boot/compileflow-spring-boot-starter-bpmn"
 ENGINE_MODULES = (
+    ROOT / "compileflow-common",
     ROOT / "compileflow-api",
     ROOT / "compileflow-core",
     ROOT / "compileflow-tbbpm",
@@ -90,27 +76,23 @@ DURABLE_API = DURABLE / "compileflow-durable-api"
 DURABLE_SPI = DURABLE / "compileflow-durable-spi"
 DURABLE_TESTKIT = DURABLE / "compileflow-durable-testkit"
 DURABLE_RUNTIME = DURABLE / "compileflow-durable-runtime"
-DURABLE_POSTGRES = DURABLE / "compileflow-durable-postgresql"
-DURABLE_MYSQL = DURABLE / "compileflow-durable-mysql"
-DURABLE_AUTOCONFIGURE = (
-    DURABLE / "compileflow-durable-spring-boot-autoconfigure"
-)
-DURABLE_POSTGRES_AUTOCONFIGURE = (
-    DURABLE / "compileflow-durable-spring-boot-autoconfigure-postgresql"
-)
-DURABLE_MYSQL_AUTOCONFIGURE = (
-    DURABLE / "compileflow-durable-spring-boot-autoconfigure-mysql"
-)
-DURABLE_STARTER = DURABLE / "compileflow-durable-spring-boot-starter"
-DURABLE_POSTGRES_STARTER = (
-    DURABLE / "compileflow-durable-spring-boot-starter-postgresql"
-)
-DURABLE_MYSQL_STARTER = (
-    DURABLE / "compileflow-durable-spring-boot-starter-mysql"
-)
+DURABLE_STORAGE = DURABLE / "storage"
+DURABLE_JDBC = DURABLE_STORAGE / "compileflow-durable-jdbc"
+DURABLE_POSTGRES = DURABLE_STORAGE / "compileflow-durable-postgresql"
+DURABLE_MYSQL = DURABLE_STORAGE / "compileflow-durable-mysql"
+DURABLE_SPRING_BOOT = DURABLE / "spring-boot"
+DURABLE_AUTOCONFIGURE = DURABLE_SPRING_BOOT / "compileflow-durable-spring-boot-autoconfigure"
+DURABLE_POSTGRES_AUTOCONFIGURE = DURABLE_SPRING_BOOT / "compileflow-durable-spring-boot-autoconfigure-postgresql"
+DURABLE_MYSQL_AUTOCONFIGURE = DURABLE_SPRING_BOOT / "compileflow-durable-spring-boot-autoconfigure-mysql"
+DURABLE_STARTER = DURABLE_SPRING_BOOT / "compileflow-durable-spring-boot-starter"
+DURABLE_POSTGRES_STARTER = DURABLE_SPRING_BOOT / "compileflow-durable-spring-boot-starter-postgresql"
+DURABLE_MYSQL_STARTER = DURABLE_SPRING_BOOT / "compileflow-durable-spring-boot-starter-mysql"
 LIBRARY_MODULES = (
+    ROOT / "compileflow-common",
     ROOT / "compileflow-api",
     ROOT / "compileflow-core",
+    ROOT / "compileflow-scripts" / "compileflow-script-qlexpress",
+    ROOT / "compileflow-scripts" / "compileflow-script-mvel",
     ROOT / "compileflow-tbbpm",
     ROOT / "compileflow-bpmn",
     ROOT / "compileflow-deploy" / "compileflow-deploy-api",
@@ -136,6 +118,7 @@ LIBRARY_MODULES = (
     DURABLE_SPI,
     DURABLE_TESTKIT,
     DURABLE_RUNTIME,
+    DURABLE_JDBC,
     DURABLE_POSTGRES,
     DURABLE_MYSQL,
     DURABLE_AUTOCONFIGURE,
@@ -156,10 +139,8 @@ LOGGING_CONFIGURATION_NAMES = {
     "simplelogger.properties",
 }
 DEPLOY_MIGRATION_OWNERS = (
-    ROOT / "compileflow-deploy" / "compileflow-deploy-postgresql" / "src" / "main" / "resources"
-    / "db" / "compileflow-deploy" / "postgres" / "migration",
-    ROOT / "compileflow-deploy" / "compileflow-deploy-mysql" / "src" / "main" / "resources"
-    / "db" / "compileflow-deploy" / "mysql" / "migration",
+    DEPLOY_POSTGRES / "src/main/resources/db/compileflow-deploy/postgres/migration",
+    DEPLOY_MYSQL / "src/main/resources/db/compileflow-deploy/mysql/migration",
 )
 WORKBENCH_MIGRATION_ROOT = (
     SERVER
@@ -193,22 +174,6 @@ WORKBENCH_TABLES = {
     "cf_async_invocation",
     "cf_async_invocation_attempt",
 }
-LEGACY_DEPLOY_MARKERS = (
-    "compileflow-deploy-common",
-    "com.alibaba.compileflow.deploy.common",
-    "com/alibaba/compileflow/deploy/common",
-    "DeploymentSyncChannel",
-    "VersionDemandPlanner",
-    "RuntimeInstaller",
-    "RuntimeInstallationLease",
-    "RoutingProjectionReconciler",
-    "ChannelProcessArtifactResolver",
-    "RepositoryProcessArtifactResolver",
-    "CompileFlowDeployDataPlaneAutoConfiguration",
-    "CompileFlowEmbeddedDataPlaneAutoConfiguration",
-)
-REMOVED_AUTOMATION_FIELDS = ("abortOnFailure", "abortTriggered")
-LEGACY_ROUTING_KEY_MARKERS = ("stickyKey", "StickyKey")
 FORBIDDEN_DEFAULT_METRIC_TAGS = (
     "alias",
     "artifactId",
@@ -227,29 +192,31 @@ def relative(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
-@functools.lru_cache(maxsize=None)
 def read_text(path: Path) -> str:
-    """Read repository text without hiding malformed bytes."""
+    """Read current repository text without hiding malformed bytes or caching stale paths."""
     return path.read_text(encoding="utf-8")
+
+
+def analyze_java_files(paths: Iterable[Path]) -> tuple[JavaSourceAnalysis, ...]:
+    """Analyze one source batch; analysis caching is keyed by path and complete current text."""
+    return analyze_sources(tuple((relative(path), read_text(path)) for path in sorted(paths)))
+
+
+@functools.lru_cache(maxsize=1)
+def repository_files(root: Path) -> tuple[Path, ...]:
+    """Discover authored files, including untracked files, without entering generated trees."""
+    return tuple(root / name for name in inventory(root))
 
 
 @functools.lru_cache(maxsize=1)
 def iter_repository_text_files() -> tuple[Path, ...]:
-    """Return relevant source and documentation files without traversing generated trees."""
+    """Return relevant source and documentation files from the shared repository scan."""
     this_script = Path(__file__).resolve()
-    paths: list[Path] = []
-    for directory, directory_names, file_names in os.walk(ROOT):
-        directory_names[:] = sorted(
-            name for name in directory_names if name not in SKIP_DIRECTORIES
-        )
-        parent = Path(directory)
-        for file_name in sorted(file_names):
-            path = parent / file_name
-            if path.resolve() == this_script:
-                continue
-            if path.name == "pom.xml" or path.suffix in TEXT_SUFFIXES:
-                paths.append(path)
-    return tuple(paths)
+    return tuple(
+        path for path in repository_files(ROOT)
+        if (path.name == "pom.xml" or path.suffix in TEXT_SUFFIXES)
+        and path.resolve() != this_script
+    )
 
 
 def all_dependency_coordinates(pom: Path) -> list[tuple[str, str, str]]:
@@ -306,12 +273,14 @@ def check_deploy_api_dependencies() -> list[str]:
         for group_id, artifact_id, _ in dependencies
         if group_id == "com.alibaba.compileflow"
     ]
-    if internal_dependencies.count("compileflow-api") != 1:
-        errors.append(
-            f"{relative(pom)} must have exactly one non-test dependency on compileflow-api"
-        )
+    for required in ("compileflow-common", "compileflow-api"):
+        if internal_dependencies.count(required) != 1:
+            errors.append(
+                f"{relative(pom)} must have exactly one non-test dependency on {required}"
+            )
     unexpected_internal = sorted(
-        artifact_id for artifact_id in internal_dependencies if artifact_id != "compileflow-api"
+        artifact_id for artifact_id in internal_dependencies
+        if artifact_id not in {"compileflow-common", "compileflow-api"}
     )
     for artifact_id in unexpected_internal:
         errors.append(
@@ -351,9 +320,9 @@ def check_deploy_protocol_dependencies() -> list[str]:
         for group_id, artifact_id, _ in dependency_coordinates(pom)
         if group_id == "com.alibaba.compileflow"
     ]
-    if internal_dependencies != ["compileflow-api", "compileflow-deploy-api"]:
+    if sorted(internal_dependencies) != ["compileflow-api", "compileflow-common", "compileflow-deploy-api"]:
         errors.append(
-            f"{relative(pom)} may depend only on compileflow-api and "
+            f"{relative(pom)} may depend only on compileflow-common, compileflow-api, and "
             "compileflow-deploy-api internally"
         )
     return errors
@@ -368,9 +337,9 @@ def check_provider_persistence_boundaries() -> list[str]:
         for group_id, artifact_id, _ in dependency_coordinates(spi_pom)
         if group_id == "com.alibaba.compileflow"
     }
-    if spi_internal != {"compileflow-api", "compileflow-deploy-api"}:
+    if spi_internal != {"compileflow-common", "compileflow-api", "compileflow-deploy-api"}:
         errors.append(
-            f"{relative(spi_pom)} may depend only on compileflow-api and "
+            f"{relative(spi_pom)} may depend only on compileflow-common, compileflow-api and "
             f"compileflow-deploy-api internally; found {sorted(spi_internal)}"
         )
     jdbc_internal = {
@@ -422,28 +391,23 @@ def check_provider_persistence_boundaries() -> list[str]:
         errors.extend(
             check_imports(
                 provider / "src" / "main" / "java",
-                (other_package, "com.alibaba.compileflow.deploy.control"),
+                (other_package, "com.alibaba.compileflow.deploy.controlplane"),
                 "Deploy Provider production code must select only its JDBC dialect and remain independent "
                 "of other Providers and Control Plane",
             )
         )
 
-    forbidden_abstractions = ("DatabaseProvider.java", "SqlDialect.java", "StoreRouter.java")
-    for name in forbidden_abstractions:
-        matches = [path for path in ROOT.rglob(name) if "target" not in path.parts]
-        for path in matches:
-            errors.append(f"{relative(path)} is a forbidden cross-context persistence abstraction")
     return errors
 
 
 def check_provider_selection_and_workbench_store() -> list[str]:
-    """Freeze fail-closed Provider selection and product-private Workbench Store ownership."""
+    """Check fail-closed Provider selection and Workbench Store ownership."""
     errors: list[str] = []
     condition_files = (
-        ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-autoconfigure-postgresql" / "src"
+        DEPLOY_POSTGRES_AUTOCONFIGURE / "src"
         / "main" / "java" / "com" / "alibaba" / "compileflow" / "deploy" / "spring" / "boot"
         / "autoconfigure" / "postgres" / "PostgresDeployProviderCondition.java",
-        ROOT / "compileflow-deploy" / "compileflow-deploy-spring-boot-autoconfigure-mysql" / "src"
+        DEPLOY_MYSQL_AUTOCONFIGURE / "src"
         / "main" / "java" / "com" / "alibaba" / "compileflow" / "deploy" / "spring" / "boot"
         / "autoconfigure" / "mysql" / "MySqlDeployProviderCondition.java",
         DURABLE_POSTGRES_AUTOCONFIGURE / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
@@ -455,7 +419,7 @@ def check_provider_selection_and_workbench_store() -> list[str]:
     )
     for path in condition_files:
         text = read_text(path) if path.is_file() else ""
-        for marker in ("database.provider", "equalsIgnoreCase", "Class.forName"):
+        for marker in ("database.provider", "Binder.get(", ".bind(SELECTOR, Provider.class)", "Class.forName"):
             if marker not in text:
                 errors.append(f"{relative(path)} must retain fail-closed Provider selection marker: {marker}")
 
@@ -469,10 +433,15 @@ def check_provider_selection_and_workbench_store() -> list[str]:
         if not path.is_file():
             errors.append(f"{relative(path)} is required")
     repository = stores[0].with_name("AsyncInvocationRepository.java")
-    for path in (stores[0], repository):
-        text = read_text(path) if path.is_file() else ""
-        if re.search(r"(?m)^public\s+(?:interface|class)\s+", text):
-            errors.append(f"{relative(path)} must remain product-private")
+    private_sources = {relative(stores[0]), relative(repository)}
+    try:
+        # Reuse the same cached source batch as the Workbench package graph check.
+        analyses = analyze_java_files((SERVER / "src/main/java").rglob("*.java"))
+        for analysis in analyses:
+            if analysis.path in private_sources and analysis.public_types:
+                errors.append(f"{analysis.path} must remain product-private")
+    except JavaSourceAnalysisError as error:
+        errors.append(str(error))
     repository_text = read_text(repository) if repository.is_file() else ""
     if "createNativeQuery" in repository_text or "CURRENT_TIMESTAMP" in repository_text:
         errors.append(f"{relative(repository)} must not own Provider-specific SQL or authority time")
@@ -492,12 +461,14 @@ def check_deploy_protocol_public_surface() -> list[str]:
     }
     actual: dict[str, set[str]] = {}
     source_root = DEPLOY_PROTOCOL / "src" / "main" / "java"
-    for path in sorted(source_root.rglob("*.java")):
-        source = read_text(path)
-        type_name = public_top_level_type_name(source)
-        package_name = java_package(path)
-        if type_name is not None and package_name is not None:
-            actual.setdefault(package_name, set()).add(type_name)
+    sources = tuple((relative(path), read_text(path)) for path in sorted(source_root.rglob("*.java")))
+    try:
+        analyses = analyze_sources(sources)
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
+    for analysis in analyses:
+        if analysis.package_name is not None and analysis.public_types:
+            actual.setdefault(analysis.package_name, set()).update(analysis.public_types)
     if actual != expected:
         return [
             f"{relative(source_root)} public protocol surface differs from the explicit contract: "
@@ -506,9 +477,9 @@ def check_deploy_protocol_public_surface() -> list[str]:
     return []
 
 
-def check_engine_api_dependencies() -> list[str]:
-    """Keep compileflow-api a zero-runtime-dependency public contract artifact."""
-    pom = ROOT / "compileflow-api" / "pom.xml"
+def check_common_dependencies() -> list[str]:
+    """Keep the shared foundation independent of engine and third-party libraries."""
+    pom = ROOT / "compileflow-common" / "pom.xml"
     if not pom.is_file():
         return [f"{relative(pom)} is required"]
     dependencies = dependency_coordinates(pom)
@@ -518,24 +489,35 @@ def check_engine_api_dependencies() -> list[str]:
         f"{group_id}:{artifact_id}:{scope}"
         for group_id, artifact_id, scope in dependencies
     )
+    return [f"{relative(pom)} must have zero non-test dependencies; found {rendered}"]
+
+
+def check_engine_api_dependencies() -> list[str]:
+    """Keep the engine contracts dependent only on the shared foundation."""
+    pom = ROOT / "compileflow-api" / "pom.xml"
+    if not pom.is_file():
+        return [f"{relative(pom)} is required"]
+    dependencies = dependency_coordinates(pom)
+    if dependencies == [("com.alibaba.compileflow", "compileflow-common", "compile")]:
+        return []
     return [
-        f"{relative(pom)} must have zero non-test dependencies; found {rendered}"
+        f"{relative(pom)} must have exactly one compile dependency on "
+        f"com.alibaba.compileflow:compileflow-common; found {dependencies}"
     ]
 
 
 def check_java_script_provider_boundary() -> list[str]:
-    """Keep trusted Java Script execution as a built-in Core capability."""
+    """Keep trusted Java Script execution declared by the Core distribution."""
     errors: list[str] = []
-    core_root = ROOT / "compileflow-core" / "src" / "main" / "java"
-    provider = core_root / "com" / "alibaba" / "compileflow" / "engine" / "core" / "runtime" / "script" \
-        / "JavaSourceScriptExecutor.java"
-    registry = core_root / "com" / "alibaba" / "compileflow" / "engine" / "core" / "runtime" / "script" \
-        / "ScriptExecutorRegistry.java"
+    core = ROOT / "compileflow-core"
+    provider = core / "src/main/java/com/alibaba/compileflow/engine/core/runtime/script/JavaSourceScriptExecutor.java"
+    declaration = core / "src/main/resources/META-INF/services/com.alibaba.compileflow.common.extension.Extension"
     if not provider.is_file():
         errors.append(f"{relative(provider)} is required as the built-in Java Script executor")
-    registry_text = read_text(registry) if registry.is_file() else ""
-    if 'resolved.put("java", new JavaSourceScriptExecutor())' not in registry_text:
-        errors.append(f"{relative(registry)} must register JavaSourceScriptExecutor as a built-in language")
+    entries = [line.partition("#")[0].strip() for line in read_text(declaration).splitlines()] \
+        if declaration.is_file() else []
+    if entries.count("com.alibaba.compileflow.engine.core.runtime.script.JavaSourceScriptExecutor") != 1:
+        errors.append(f"{relative(declaration)} must declare JavaSourceScriptExecutor exactly once")
     return errors
 
 
@@ -552,7 +534,7 @@ def check_documented_semantic_contracts() -> list[str]:
                           "DurableRuntime --> Tbbpm", "DurableRuntime --> Bpmn"):
             if forbidden in text:
                 errors.append(f"{relative(path)} contains stale production edge: {forbidden}")
-        for required in ("compileflow-api", "compileflow-durable-runtime", "compileflow-core"):
+        for required in ("compileflow-common", "compileflow-api", "compileflow-durable-runtime", "compileflow-core"):
             if required not in text:
                 errors.append(f"{relative(path)} must document current module boundary: {required}")
 
@@ -564,10 +546,6 @@ def check_documented_semantic_contracts() -> list[str]:
     )
     for path in ontology_docs:
         text = read_text(path) if path.is_file() else ""
-        for forbidden in ('effect="pure"', "effect=pure", "effect=idempotent",
-                          "effect=non-idempotent", "pure or idempotent", "pure` or `idempotent"):
-            if forbidden in text:
-                errors.append(f"{relative(path)} contains removed Action ontology: {forbidden}")
         if "execution=" not in text:
             errors.append(f"{relative(path)} must describe execution=replayable|effect")
 
@@ -578,71 +556,62 @@ def check_documented_semantic_contracts() -> list[str]:
             "AliasRoutingOptions",
             "ProcessDefinitionDigest",
             "ProcessIdentifiers",
-            "ProcessText",
+            "UnicodeText",
             "spi.script.*",
             "compileflow-core",
         ):
             if required not in text:
-                errors.append(f"{relative(path)} must freeze supported surface: {required}")
+                errors.append(f"{relative(path)} must document supported surface: {required}")
     return errors
 
 
-def check_release_compatibility_contracts() -> list[str]:
-    """Keep pre-release compatibility decisions explicit and aligned with implementation."""
+DEPLOY_CONTRACT_SOURCES = {
+    "routing_keys": DEPLOY_PROTOCOL / "src/main/java/com/alibaba/compileflow/deploy/protocol/RoutingStateKeys.java",
+    "metadata_keys": DEPLOY_API / "src/main/java/com/alibaba/compileflow/deploy/api/release/ReleaseMetadataKeys.java",
+    "metrics_binder": DEPLOY_AUTOCONFIGURE / "src/main/java/com/alibaba/compileflow/deploy/spring/boot/autoconfigure/observability/CompileFlowDeploymentMetricsBinder.java",
+}
+
+
+def check_deploy_protocol_contracts() -> list[str]:
+    """Validate the current Deploy protocol, routing keys, and metadata boundaries."""
     errors: list[str] = []
-    policy = ROOT / "docs" / "en" / "compatibility-policy.md"
-    policy_text = read_text(policy) if policy.is_file() else ""
-    for marker in (
-        "ProcessEvent` is a sealed lifecycle hierarchy and is closed for the 2.x line",
-        "Supported by deployment",
-        "Every published Flyway migration is immutable",
-        "expectedArtifactDigest",
-        "compileflow.deploy.*",
-        "coordinated homogeneous protocol upgrades",
-    ):
-        if marker not in policy_text:
-            errors.append(f"{relative(policy)} must retain compatibility fact: {marker}")
+
+    def required_text(path: Path) -> str:
+        if not path.is_file():
+            errors.append(f"{relative(path)} is a required Deploy contract target but is missing")
+            return ""
+        return read_text(path)
 
     protocol = DEPLOY_API.parent / "docs" / "PROTOCOL.md"
-    protocol_text = read_text(protocol) if protocol.is_file() else ""
+    protocol_text = " ".join(required_text(protocol).split())
     for marker in (
-        "coordinated homogeneous upgrades only",
         "Alias-state and artifact parsers accept exactly schema `1`",
-        "Every key-construction call requires an explicit canonical alias",
+        "`RoutingStateKeys.aliasState` requires an explicit canonical alias",
+        "`ProcessArtifactKeys.versioned` requires an exact version",
     ):
         if marker not in protocol_text:
             errors.append(f"{relative(protocol)} must retain Deploy protocol fact: {marker}")
 
-    routing_keys = (
-        DEPLOY_PROTOCOL / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "deploy" / "protocol" / "routing" / "RoutingStateKeys.java"
-    )
-    routing_text = read_text(routing_keys) if routing_keys.is_file() else ""
+    routing_keys = DEPLOY_CONTRACT_SOURCES["routing_keys"]
+    routing_text = required_text(routing_keys)
     for forbidden in ("DEFAULT_ALIAS", "canonicalAlias"):
         if forbidden in routing_text:
             errors.append(f"{relative(routing_keys)} must require an explicit Alias; found {forbidden}")
 
-    metadata_keys = (
-        DEPLOY_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "deploy" / "api" / "release" / "ReleaseMetadataKeys.java"
-    )
-    metadata_text = read_text(metadata_keys) if metadata_keys.is_file() else ""
+    metadata_keys = DEPLOY_CONTRACT_SOURCES["metadata_keys"]
+    metadata_text = required_text(metadata_keys)
     if "ARTIFACT_DIGEST" in metadata_text:
         errors.append(f"{relative(metadata_keys)} must not encode integrity preconditions as metadata")
 
-    binder = (
-        AUTOCONFIGURE / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "engine" / "spring" / "boot" / "autoconfigure" / "observability"
-        / "CompileFlowDeploymentMetricsBinder.java"
-    )
-    binder_text = read_text(binder) if binder.is_file() else ""
-    for forbidden in (
-        '"compileflow.runtime.',
-        '"compileflow.alias.',
-        '.tag("errorCode"',
+    binder = DEPLOY_CONTRACT_SOURCES["metrics_binder"]
+    binder_text = required_text(binder)
+    for required in (
+        '"compileflow.deploy.errors"',
+        '"compileflow.deploy.runtime.retained.count"',
+        '.tag("error.code"',
     ):
-        if forbidden in binder_text:
-            errors.append(f"{relative(binder)} contains legacy Deploy telemetry fact: {forbidden}")
+        if required not in binder_text:
+            errors.append(f"{relative(binder)} must expose the Deploy telemetry contract: {required}")
     return errors
 
 
@@ -675,7 +644,7 @@ def check_optional_deploy_configuration_binding() -> list[str]:
 
 
 def check_module_dependency_directions() -> list[str]:
-    """Prevent deploy implementation modules from depending back on their adapters."""
+    """Keep optional products out of Core and implementations independent of adapters."""
     errors: list[str] = []
     rules = (
         (
@@ -714,13 +683,66 @@ def check_module_dependency_directions() -> list[str]:
         for group_id, artifact_id, _ in dependency_coordinates(pom):
             if group_id == "com.alibaba.compileflow" and artifact_id in forbidden_artifacts:
                 errors.append(f"{relative(pom)}: {message}: {artifact_id}")
+
+    core_pom = ROOT / "compileflow-core" / "pom.xml"
+    if not core_pom.is_file():
+        errors.append(f"{relative(core_pom)} is required")
+    else:
+        core = ET.parse(core_pom).getroot()
+        # Inactive profiles must not introduce a product dependency when later selected.
+        for declaration in ("m:dependencies/m:dependency",
+                            "m:profiles/m:profile/m:dependencies/m:dependency"):
+            for dependency in core.findall(declaration, MAVEN_NAMESPACE):
+                group_id = dependency.findtext("m:groupId", default="", namespaces=MAVEN_NAMESPACE).strip()
+                artifact_id = dependency.findtext("m:artifactId", default="", namespaces=MAVEN_NAMESPACE).strip()
+                scope = dependency.findtext("m:scope", default="compile", namespaces=MAVEN_NAMESPACE).strip()
+                if group_id == "com.alibaba.compileflow" and scope != "test" and any(
+                    artifact_id == product or artifact_id.startswith(product + "-")
+                    for product in ("compileflow-durable", "compileflow-deploy")
+                ):
+                    errors.append(
+                        f"{relative(core_pom)} must keep Durable and Deploy dependencies test-scoped: {artifact_id}"
+                    )
+    return errors
+
+
+def check_product_module_layout(aggregator_pom: Path) -> list[str]:
+    """Check product aggregation, direct inheritance and the physical grouping directories."""
+    product = aggregator_pom.parent
+    modules = tuple(module for module in LIBRARY_MODULES if product in module.parents)
+    expected = {module.relative_to(product).as_posix() for module in modules}
+    errors: list[str] = []
+    if sorted(reactor_modules(aggregator_pom)) != sorted(expected):
+        errors.append(f"{relative(aggregator_pom)} must declare each required product module exactly once")
+    for module in modules:
+        if (ROOT / module.name).exists():
+            errors.append(f"{module.name} must be a child of {product.name}, not a root sibling")
+        pom = module / "pom.xml"
+        if not pom.is_file():
+            errors.append(f"{relative(pom)} is required")
+        elif module.parent != product:
+            project = ET.parse(pom).getroot()
+            parent = project.findtext("m:parent/m:artifactId", default="", namespaces=MAVEN_NAMESPACE).strip()
+            parent_path = project.findtext(
+                "m:parent/m:relativePath", default="../pom.xml", namespaces=MAVEN_NAMESPACE
+            ).strip()
+            if parent != product.name or (module / parent_path).resolve() != aggregator_pom:
+                errors.append(f"{relative(pom)} must inherit {product.name} through ../../pom.xml")
+    groups = {module.parent for module in modules if module.parent != product}
+    actual = {
+        pom.parent.relative_to(product).as_posix()
+        for pom in repository_files(ROOT)
+        if pom.name == "pom.xml" and (pom.parent.parent == product or groups.intersection(pom.parents))
+    }
+    if unexpected := sorted(actual - expected):
+        errors.append(f"{relative(aggregator_pom)} has unexpected modules: {unexpected}")
     return errors
 
 
 def check_deploy_product_boundary() -> list[str]:
     """Keep Deploy optional, layered, and isolated from the Engine starter."""
     errors: list[str] = []
-    aggregator_pom = ROOT / "compileflow-deploy" / "pom.xml"
+    aggregator_pom = DEPLOY / "pom.xml"
     if not aggregator_pom.is_file():
         return [f"{relative(aggregator_pom)} is required"]
 
@@ -733,51 +755,13 @@ def check_deploy_product_boundary() -> list[str]:
             "root pom.xml must expose Deploy only through the compileflow-deploy product aggregator"
         )
 
-    expected_children = (
-        "compileflow-deploy-api",
-        "compileflow-deploy-protocol",
-        "compileflow-deploy-spi",
-        "compileflow-deploy-testkit",
-        "compileflow-deploy-control-plane",
-        "compileflow-deploy-runtime",
-        "compileflow-deploy-jdbc",
-        "compileflow-deploy-postgresql",
-        "compileflow-deploy-mysql",
-        "compileflow-deploy-spring-boot-autoconfigure",
-        "compileflow-deploy-spring-boot-autoconfigure-postgresql",
-        "compileflow-deploy-spring-boot-autoconfigure-mysql",
-        "compileflow-deploy-spring-boot-starter",
-        "compileflow-deploy-spring-boot-starter-postgresql",
-        "compileflow-deploy-spring-boot-starter-mysql",
-    )
-    if reactor_modules(aggregator_pom) != expected_children:
-        errors.append(
-            f"{relative(aggregator_pom)} must declare the canonical Deploy layer order exactly"
-        )
-
-    deploy = ROOT / "compileflow-deploy"
-    for child in expected_children:
-        if not (deploy / child / "pom.xml").is_file():
-            errors.append(f"{relative(deploy / child / 'pom.xml')} is required")
-        if (ROOT / child).exists():
-            errors.append(f"{child} must be a child of compileflow-deploy, not a root sibling")
-    unexpected_children = sorted(
-        path.name
-        for path in deploy.iterdir()
-        if path.is_dir()
-        and (path / "pom.xml").is_file()
-        and path.name not in expected_children
-    )
-    if unexpected_children:
-        errors.append(
-            "CompileFlow Deploy must retain its explicit semantic and Provider module set; "
-            f"unexpected modules: {unexpected_children}"
-        )
+    errors.extend(check_product_module_layout(aggregator_pom))
 
     dependency_rules = (
         (
             DEPLOY_AUTOCONFIGURE / "pom.xml",
             {
+                "compileflow-common",
                 "compileflow-api",
                 "compileflow-core",
                 "compileflow-spring-boot-autoconfigure",
@@ -812,14 +796,17 @@ def check_deploy_product_boundary() -> list[str]:
             {
                 "compileflow-spring-boot-starter",
                 "compileflow-deploy-spring-boot-autoconfigure",
+                "compileflow-deploy-control-plane",
+                "compileflow-deploy-runtime",
             },
-            "Provider-neutral Deploy starter may aggregate only Engine and neutral Deploy integration",
+            "Provider-neutral Deploy starter must compose Engine, Deploy implementations, and neutral integration",
         ),
         (
             DEPLOY_POSTGRES_STARTER / "pom.xml",
             {
                 "compileflow-deploy-spring-boot-starter",
                 "compileflow-deploy-spring-boot-autoconfigure-postgresql",
+                "compileflow-deploy-postgresql",
             },
             "Deploy PostgreSQL starter may aggregate only neutral Deploy and PostgreSQL composition",
         ),
@@ -828,6 +815,7 @@ def check_deploy_product_boundary() -> list[str]:
             {
                 "compileflow-deploy-spring-boot-starter",
                 "compileflow-deploy-spring-boot-autoconfigure-mysql",
+                "compileflow-deploy-mysql",
             },
             "Deploy MySQL starter may aggregate only neutral Deploy and MySQL composition",
         ),
@@ -873,7 +861,7 @@ def check_spring_starter_boundaries() -> list[str]:
     dependency_rules = (
         (
             ENGINE_STARTER / "pom.xml",
-            {"compileflow-spring-boot-autoconfigure"},
+            {"compileflow-core", "compileflow-spring-boot-autoconfigure"},
             "The base Engine starter must remain format-neutral",
         ),
         (
@@ -903,6 +891,136 @@ def check_spring_starter_boundaries() -> list[str]:
     return errors
 
 
+def check_spring_implementation_dependencies() -> list[str]:
+    """Require optional adapters and complete, explicit starter compositions."""
+    contracts = (
+        (AUTOCONFIGURE, True, (
+            "com.alibaba.compileflow:compileflow-core",
+        )),
+        (DEPLOY_AUTOCONFIGURE, True, (
+            "com.alibaba.compileflow:compileflow-core",
+            "com.alibaba.compileflow:compileflow-deploy-control-plane",
+            "com.alibaba.compileflow:compileflow-deploy-runtime",
+        )),
+        (DURABLE_AUTOCONFIGURE, True, (
+            "com.alibaba.compileflow:compileflow-durable-runtime",
+        )),
+        (DEPLOY_POSTGRES_AUTOCONFIGURE, True, (
+            "com.alibaba.compileflow:compileflow-deploy-postgresql",
+            "org.flywaydb:flyway-core",
+        )),
+        (DEPLOY_MYSQL_AUTOCONFIGURE, True, (
+            "com.alibaba.compileflow:compileflow-deploy-mysql",
+            "org.flywaydb:flyway-core",
+        )),
+        (DURABLE_POSTGRES_AUTOCONFIGURE, True, (
+            "com.alibaba.compileflow:compileflow-durable-postgresql",
+            "org.flywaydb:flyway-core",
+        )),
+        (DURABLE_MYSQL_AUTOCONFIGURE, True, (
+            "com.alibaba.compileflow:compileflow-durable-mysql",
+            "org.flywaydb:flyway-core",
+        )),
+        (ENGINE_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-core",
+            "com.alibaba.compileflow:compileflow-spring-boot-autoconfigure",
+        )),
+        (TBBPM_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-spring-boot-starter",
+            "com.alibaba.compileflow:compileflow-tbbpm",
+        )),
+        (BPMN_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-spring-boot-starter",
+            "com.alibaba.compileflow:compileflow-bpmn",
+        )),
+        (DEPLOY_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-spring-boot-starter",
+            "com.alibaba.compileflow:compileflow-deploy-control-plane",
+            "com.alibaba.compileflow:compileflow-deploy-runtime",
+            "com.alibaba.compileflow:compileflow-deploy-spring-boot-autoconfigure",
+        )),
+        (DURABLE_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-durable-runtime",
+            "com.alibaba.compileflow:compileflow-durable-spring-boot-autoconfigure",
+        )),
+        (DEPLOY_POSTGRES_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-deploy-spring-boot-starter",
+            "com.alibaba.compileflow:compileflow-deploy-postgresql",
+            "com.alibaba.compileflow:compileflow-deploy-spring-boot-autoconfigure-postgresql",
+            "org.flywaydb:flyway-core",
+        )),
+        (DEPLOY_MYSQL_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-deploy-spring-boot-starter",
+            "com.alibaba.compileflow:compileflow-deploy-mysql",
+            "com.alibaba.compileflow:compileflow-deploy-spring-boot-autoconfigure-mysql",
+            "org.flywaydb:flyway-core",
+        )),
+        (DURABLE_POSTGRES_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-durable-spring-boot-starter",
+            "com.alibaba.compileflow:compileflow-durable-postgresql",
+            "com.alibaba.compileflow:compileflow-durable-spring-boot-autoconfigure-postgresql",
+            "org.flywaydb:flyway-core",
+        )),
+        (DURABLE_MYSQL_STARTER, False, (
+            "com.alibaba.compileflow:compileflow-durable-spring-boot-starter",
+            "com.alibaba.compileflow:compileflow-durable-mysql",
+            "com.alibaba.compileflow:compileflow-durable-spring-boot-autoconfigure-mysql",
+            "org.flywaydb:flyway-core",
+        )),
+        (SERVER, False, (
+            "com.alibaba.compileflow:compileflow-deploy-postgresql",
+            "com.alibaba.compileflow:compileflow-deploy-mysql",
+            "com.alibaba.compileflow:compileflow-durable-postgresql",
+            "com.alibaba.compileflow:compileflow-durable-mysql",
+        )),
+    )
+    errors: list[str] = []
+    for module, optional, coordinates in contracts:
+        pom = module / "pom.xml"
+        if not pom.is_file():
+            errors.append(f"{relative(pom)} is required")
+            continue
+        dependencies = ET.parse(pom).getroot().findall(
+            "m:dependencies/m:dependency", MAVEN_NAMESPACE
+        )
+        for coordinate in coordinates:
+            group_id, artifact_id = coordinate.split(":", 1)
+            matching = [
+                dependency for dependency in dependencies
+                if dependency.findtext("m:groupId", default="", namespaces=MAVEN_NAMESPACE).strip() == group_id
+                and dependency.findtext("m:artifactId", default="", namespaces=MAVEN_NAMESPACE).strip() == artifact_id
+            ]
+            valid = len(matching) == 1
+            if valid:
+                dependency = matching[0]
+                scope = dependency.findtext("m:scope", default="compile", namespaces=MAVEN_NAMESPACE).strip()
+                declared_optional = dependency.findtext(
+                    "m:optional", default="false", namespaces=MAVEN_NAMESPACE
+                ).strip().lower()
+                dependency_type = dependency.findtext("m:type", default="jar", namespaces=MAVEN_NAMESPACE).strip()
+                classifier = dependency.findtext("m:classifier", default="", namespaces=MAVEN_NAMESPACE).strip()
+                valid = scope == "compile" and declared_optional == str(optional).lower() \
+                    and dependency_type == "jar" and not classifier
+            if not valid:
+                role = "optional" if optional else "required"
+                errors.append(
+                    f"{relative(pom)} must declare exactly one {role} compile-scoped JAR dependency on {coordinate}"
+                )
+    # Jackson belongs to metadata and mapper-isolation tests; Core owns the runtime mapper.
+    engine_pom = AUTOCONFIGURE / "pom.xml"
+    if engine_pom.is_file():
+        jackson_scopes = [
+            scope for group_id, artifact_id, scope in all_dependency_coordinates(engine_pom)
+            if (group_id, artifact_id) == ("tools.jackson.core", "jackson-databind")
+        ]
+        if jackson_scopes != ["test"]:
+            errors.append(
+                f"{relative(engine_pom)} must declare exactly one test-scoped dependency on "
+                "tools.jackson.core:jackson-databind"
+            )
+    return errors
+
+
 def check_durable_product_boundary() -> list[str]:
     """Keep Durable opt-in, layered, and isolated from generic engine modules."""
     errors: list[str] = []
@@ -920,73 +1038,35 @@ def check_durable_product_boundary() -> list[str]:
             "compileflow-durable product aggregator"
         )
 
-    expected_children = (
-        "compileflow-durable-api",
-        "compileflow-durable-spi",
-        "compileflow-durable-testkit",
-        "compileflow-durable-runtime",
-        "compileflow-durable-postgresql",
-        "compileflow-durable-mysql",
-        "compileflow-durable-spring-boot-autoconfigure",
-        "compileflow-durable-spring-boot-autoconfigure-postgresql",
-        "compileflow-durable-spring-boot-autoconfigure-mysql",
-        "compileflow-durable-spring-boot-starter",
-        "compileflow-durable-spring-boot-starter-postgresql",
-        "compileflow-durable-spring-boot-starter-mysql",
-    )
-    if reactor_modules(aggregator_pom) != expected_children:
-        errors.append(
-            f"{relative(aggregator_pom)} must declare the canonical Durable "
-            "layer order exactly"
-        )
-    for child in expected_children:
-        if not (DURABLE / child / "pom.xml").is_file():
-            errors.append(
-                f"{relative(DURABLE / child / 'pom.xml')} is required"
-            )
-        if (ROOT / child).exists():
-            errors.append(
-                f"{child} must be a child of compileflow-durable, not a "
-                "root sibling"
-            )
-    unexpected_children = sorted(
-        path.name
-        for path in DURABLE.iterdir()
-        if path.is_dir()
-        and (path / "pom.xml").is_file()
-        and path.name not in expected_children
-    )
-    if unexpected_children:
-        errors.append(
-            "CompileFlow Durable must retain its explicit semantic and Provider module set; "
-            f"unexpected modules: {unexpected_children}"
-        )
+    errors.extend(check_product_module_layout(aggregator_pom))
 
     dependency_rules = (
         (
             DURABLE_API / "pom.xml",
-            {"compileflow-api"},
-            "Durable API may depend only on compileflow-api",
+            {"compileflow-common", "compileflow-api"},
+            "Durable API may depend only on compileflow-common and compileflow-api",
         ),
         (
             DURABLE_SPI / "pom.xml",
-            {"compileflow-api", "compileflow-durable-api"},
-            "Durable SPI may depend only on the foundational CompileFlow API"
+            {"compileflow-common", "compileflow-api", "compileflow-durable-api"},
+            "Durable SPI may depend only on the shared foundation, CompileFlow API,"
             " and Durable API",
         ),
         (
             DURABLE_TESTKIT / "pom.xml",
             {
+                "compileflow-common",
                 "compileflow-api",
                 "compileflow-durable-api",
                 "compileflow-durable-spi",
             },
-            "Durable Testkit may depend only on the foundational CompileFlow"
-            " API, Durable API, and Kernel Provider SPI",
+            "Durable Testkit may depend only on compileflow-common, CompileFlow API,"
+            " Durable API, and Kernel Provider SPI",
         ),
         (
             DURABLE_RUNTIME / "pom.xml",
             {
+                "compileflow-common",
                 "compileflow-api",
                 "compileflow-core",
                 "compileflow-durable-api",
@@ -996,35 +1076,51 @@ def check_durable_product_boundary() -> list[str]:
             " and required CompileFlow engine contracts internally",
         ),
         (
-            DURABLE_POSTGRES / "pom.xml",
+            DURABLE_JDBC / "pom.xml",
             {
+                "compileflow-common",
                 "compileflow-api",
                 "compileflow-durable-api",
                 "compileflow-durable-spi",
             },
-            "Durable PostgreSQL production code may depend only on the public"
-            " API and Kernel Provider SPI",
+            "Durable JDBC implementation support must remain independent of Runtime and Providers",
+        ),
+        (
+            DURABLE_POSTGRES / "pom.xml",
+            {
+                "compileflow-common",
+                "compileflow-api",
+                "compileflow-durable-api",
+                "compileflow-durable-spi",
+                "compileflow-durable-jdbc",
+            },
+            "Durable PostgreSQL production code may depend only on compileflow-common, the public API,"
+            " Kernel Provider SPI, and internal JDBC support",
         ),
         (
             DURABLE_MYSQL / "pom.xml",
             {
+                "compileflow-common",
                 "compileflow-api",
                 "compileflow-durable-api",
                 "compileflow-durable-spi",
+                "compileflow-durable-jdbc",
             },
-            "Durable MySQL production code may depend only on the public API and Kernel Provider SPI",
+            "Durable MySQL production code may depend only on compileflow-common, the public API,"
+            " Kernel Provider SPI, and internal JDBC support",
         ),
         (
             DURABLE_AUTOCONFIGURE / "pom.xml",
             {
+                "compileflow-common",
                 "compileflow-api",
                 "compileflow-durable-api",
                 "compileflow-durable-runtime",
                 "compileflow-durable-spi",
                 "compileflow-deploy-api",
             },
-            "Durable auto-configuration may depend only on the engine contracts,"
-            " Durable kernel, optional Deploy composition API,"
+            "Durable auto-configuration may depend only on the shared foundation,"
+            " engine contracts, Durable kernel, optional Deploy composition API,"
             " without assembling a ProcessEngine",
         ),
         (
@@ -1049,14 +1145,16 @@ def check_durable_product_boundary() -> list[str]:
             DURABLE_STARTER / "pom.xml",
             {
                 "compileflow-durable-spring-boot-autoconfigure",
+                "compileflow-durable-runtime",
             },
-            "Format-neutral Durable starter may only aggregate Durable integration internally",
+            "Format-neutral Durable starter must compose the Durable runtime and neutral integration",
         ),
         (
             DURABLE_POSTGRES_STARTER / "pom.xml",
             {
                 "compileflow-durable-spring-boot-starter",
                 "compileflow-durable-spring-boot-autoconfigure-postgresql",
+                "compileflow-durable-postgresql",
             },
             "Durable PostgreSQL starter may only aggregate the provider-neutral"
             " Durable starter and PostgreSQL implementation internally",
@@ -1066,6 +1164,7 @@ def check_durable_product_boundary() -> list[str]:
             {
                 "compileflow-durable-spring-boot-starter",
                 "compileflow-durable-spring-boot-autoconfigure-mysql",
+                "compileflow-durable-mysql",
             },
             "Durable MySQL starter may only aggregate the Provider-neutral Durable starter and MySQL composition",
         ),
@@ -1082,26 +1181,6 @@ def check_durable_product_boundary() -> list[str]:
             errors.append(
                 f"{relative(pom)}: {message}; found "
                 f"{sorted(actual_internal)}"
-            )
-
-    postgres_pom = DURABLE_POSTGRES / "pom.xml"
-    if postgres_pom.is_file():
-        postgres_main_internal = {
-            artifact_id
-            for group_id, artifact_id, scope
-            in dependency_coordinates(postgres_pom)
-            if group_id == "com.alibaba.compileflow" and scope != "test"
-        }
-        expected_postgres_internal = {
-            "compileflow-api",
-            "compileflow-durable-api",
-            "compileflow-durable-spi",
-        }
-        if postgres_main_internal != expected_postgres_internal:
-            errors.append(
-                f"{relative(postgres_pom)} production code must depend only on "
-                "compileflow-api, compileflow-durable-api, and "
-                "compileflow-durable-spi among CompileFlow modules"
             )
 
     framework_prefixes = (
@@ -1135,13 +1214,7 @@ def check_durable_product_boundary() -> list[str]:
             "Durable runtime must remain storage-framework-independent",
         )
     )
-    errors.extend(
-        check_imports(
-            DURABLE_POSTGRES / "src" / "main" / "java",
-            ("com.alibaba.compileflow.durable.runtime",),
-            "Durable PostgreSQL Provider must depend on SPI rather than Runtime",
-        )
-    )
+    errors.extend(check_durable_postgres_admission_boundary())
     errors.extend(
         check_imports(
             DURABLE_MYSQL / "src" / "main" / "java",
@@ -1185,36 +1258,49 @@ def check_durable_product_boundary() -> list[str]:
     durable_autoconfigure_package = (
         "com.alibaba.compileflow.durable.spring.boot.autoconfigure"
     )
-    for path in sorted(durable_autoconfigure_root.rglob("*.java")):
-        match = PACKAGE_RE.search(read_text(path))
-        if match is None or not (
-            match.group(1) == durable_autoconfigure_package
-            or match.group(1).startswith(
-                durable_autoconfigure_package + "."
-            )
+    try:
+        analyses = analyze_java_files(durable_autoconfigure_root.rglob("*.java"))
+    except JavaSourceAnalysisError as error:
+        return errors + [str(error)]
+    for analysis in analyses:
+        package_name = analysis.package_name
+        if package_name is None or not (
+            package_name == durable_autoconfigure_package
+            or package_name.startswith(durable_autoconfigure_package + ".")
         ):
             errors.append(
-                f"{relative(path)} must use the Durable-owned Spring "
+                f"{analysis.path} must use the Durable-owned Spring "
                 "auto-configuration package"
             )
     return errors
 
 
-IMPORT_RE = re.compile(r"(?m)^\s*import\s+(?:static\s+)?([^;]+);")
-PACKAGE_RE = re.compile(r"(?m)^\s*package\s+([^;]+);")
-PUBLIC_TOP_LEVEL_TYPE_RE = re.compile(
-    r"(?m)^public\s+"
-    r"(?:(?:abstract|final|sealed|non-sealed|strictfp)\s+)*"
-    r"(?:class|interface|enum|record|@interface)\s+"
-    r"([A-Za-z_$][A-Za-z0-9_$]*)"
-)
+def check_durable_postgres_admission_boundary() -> list[str]:
+    """The PostgreSQL adapter consumes admission SPI, never the Runtime implementation."""
+    errors = []
+    pom = DURABLE_POSTGRES / "pom.xml"
+    runtime_scopes = [
+        scope
+        for group_id, artifact_id, scope in all_dependency_coordinates(pom)
+        if (group_id, artifact_id)
+        == ("com.alibaba.compileflow", "compileflow-durable-runtime")
+    ]
+    if runtime_scopes != ["test"]:
+        errors.append(f"{relative(pom)} must keep the Runtime dependency test-scoped")
+    source_root = DURABLE_POSTGRES / "src/main/java"
+    sources = tuple((relative(path), read_text(path)) for path in sorted(source_root.rglob("*.java")))
+    try:
+        references = source_references(sources)
+    except JavaSourceAnalysisError as error:
+        return errors + [str(error)]
+    prefix = "com.alibaba.compileflow.durable.runtime"
+    for path, line, name in references:
+        if name == prefix or name.startswith(prefix + "."):
+            errors.append(f"{path}:{line} references {name}: PostgreSQL production code must remain Runtime-independent")
+    return errors
+
+
 WORKBENCH_SERVER_PACKAGE = "com.alibaba.compileflow.workbench.server."
-
-
-def java_package(path: Path) -> str | None:
-    """Return the declared Java package without coupling checks to source layout."""
-    match = PACKAGE_RE.search(read_text(path))
-    return match.group(1) if match is not None else None
 
 
 def has_internal_package_segment(path: Path, package_name: str | None) -> bool:
@@ -1227,26 +1313,32 @@ def has_internal_package_segment(path: Path, package_name: str | None) -> bool:
 def check_no_internal_java_packages() -> list[str]:
     """Require every Java package to communicate a concrete architectural responsibility."""
     errors: list[str] = []
-    for path in iter_repository_text_files():
-        if path.suffix != ".java":
-            continue
-        package_name = java_package(path)
-        if has_internal_package_segment(path.relative_to(ROOT), package_name):
+    paths = (path for path in iter_repository_text_files() if path.suffix == ".java")
+    try:
+        analyses = analyze_java_files(paths)
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
+    for analysis in analyses:
+        if has_internal_package_segment(Path(analysis.path), analysis.package_name):
             errors.append(
-                f"{relative(path)} uses the forbidden generic package segment 'internal'"
+                f"{analysis.path} uses the forbidden generic package segment 'internal'"
             )
     return errors
 
-
 def check_imports(source_root: Path, forbidden_prefixes: tuple[str, ...], rule: str) -> list[str]:
-    """Reject Java imports that cross a declared package boundary."""
-    errors: list[str] = []
+    """Check Java imports and qualified references with the JDK 17 source parser."""
     if not source_root.is_dir():
         return [f"{relative(source_root)} is required"]
-    for path in sorted(source_root.rglob("*.java")):
-        for imported_name in IMPORT_RE.findall(read_text(path)):
-            if imported_name.startswith(forbidden_prefixes):
-                errors.append(f"{relative(path)} imports {imported_name}: {rule}")
+    sources = tuple((relative(path), read_text(path)) for path in sorted(source_root.rglob("*.java")))
+    try:
+        references = source_references(sources)
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
+    errors = []
+    for path, line, name in references:
+        if any(name == prefix.rstrip(".") or name.startswith(prefix.rstrip(".") + ".")
+               for prefix in forbidden_prefixes):
+            errors.append(f"{path}:{line} references {name}: {rule}")
     return errors
 
 
@@ -1255,12 +1347,19 @@ def check_java_package_boundaries() -> list[str]:
     errors: list[str] = []
     errors.extend(
         check_imports(
+            ROOT / "compileflow-core" / "src" / "main" / "java",
+            ("com.alibaba.compileflow.durable", "com.alibaba.compileflow.deploy"),
+            "Core production code must remain independent of optional Durable and Deploy products",
+        )
+    )
+    errors.extend(
+        check_imports(
             DEPLOY_API / "src" / "main" / "java",
             (
                 "com.alibaba.compileflow.engine.core",
                 "com.alibaba.compileflow.deploy.protocol",
                 "com.alibaba.compileflow.deploy.spi",
-                "com.alibaba.compileflow.deploy.control",
+                "com.alibaba.compileflow.deploy.controlplane",
                 "com.alibaba.compileflow.deploy.integration",
                 "com.alibaba.compileflow.deploy.runtime",
                 "com.alibaba.nacos",
@@ -1280,7 +1379,7 @@ def check_java_package_boundaries() -> list[str]:
             DEPLOY_PROTOCOL / "src" / "main" / "java",
             (
                 "com.alibaba.compileflow.engine.core",
-                "com.alibaba.compileflow.deploy.control",
+                "com.alibaba.compileflow.deploy.controlplane",
                 "com.alibaba.compileflow.deploy.runtime",
                 "com.alibaba.compileflow.workbench.server",
                 "org.springframework",
@@ -1292,7 +1391,7 @@ def check_java_package_boundaries() -> list[str]:
         check_imports(
             DEPLOY_RUNTIME / "src" / "main" / "java",
             (
-                "com.alibaba.compileflow.deploy.control",
+                "com.alibaba.compileflow.deploy.controlplane",
                 "com.alibaba.compileflow.workbench.server",
             ),
             "deploy-runtime must not depend on control-plane or HTTP-adapter implementations",
@@ -1308,18 +1407,19 @@ def check_java_package_boundaries() -> list[str]:
     errors.extend(
         check_imports(
             SERVER / "src" / "main" / "java",
-            ("com.alibaba.compileflow.deploy.control.repository",),
-            "server must use the deploy facade instead of repositories",
+            ("com.alibaba.compileflow.deploy.controlplane.DeploymentCursorCodec",),
+            "server pagination must use the deploy facade instead of its internal cursor codec",
         )
     )
     return errors
 
 
 def check_java_source_layout() -> list[str]:
-    """Keep Java declarations and tracked paths aligned with the source layout."""
+    """Keep parsed Java declarations and tracked paths aligned with the source layout."""
     errors: list[str] = []
     source_markers = (("src", "main", "java"), ("src", "test", "java"))
-    actual_java_paths: list[str] = []
+    sources: list[tuple[str, str]] = []
+    expected_packages: dict[str, str] = {}
     for path in iter_repository_text_files():
         if path.suffix != ".java":
             continue
@@ -1335,41 +1435,40 @@ def check_java_source_layout() -> list[str]:
         )
         if marker_index is None:
             continue
-        actual_java_paths.append(relative(path))
         source_start = marker_index + 3
-        expected_directory = Path(*parts[source_start:-1])
-        text = read_text(path)
-        match = PACKAGE_RE.search(text)
-        if match is None:
-            errors.append(f"{relative(path)} must declare its Java package")
+        source_path = relative(path)
+        sources.append((source_path, read_text(path)))
+        expected_packages[source_path] = ".".join(parts[source_start:-1])
+
+    try:
+        analyses = analyze_sources(tuple(sources))
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
+    for analysis in analyses:
+        if analysis.package_name is None:
+            errors.append(f"{analysis.path} must declare its Java package")
             continue
-        declared_directory = Path(*match.group(1).split("."))
-        if expected_directory != declared_directory:
+        expected_package = expected_packages[analysis.path]
+        if analysis.package_name != expected_package:
             errors.append(
-                f"{relative(path)} declares package {match.group(1)} but its "
-                f"source path requires {'.'.join(expected_directory.parts)}"
+                f"{analysis.path} declares package {analysis.package_name} but its "
+                f"source path requires {expected_package}"
             )
-        public_type_name = public_top_level_type_name(text)
-        if public_type_name is not None and path.stem != public_type_name:
-            errors.append(
-                f"{relative(path)} declares public type {public_type_name} "
-                "but the source filename must match it exactly"
-            )
+        for public_type_name in analysis.public_types:
+            if Path(analysis.path).stem != public_type_name:
+                errors.append(
+                    f"{analysis.path} declares public type {public_type_name} "
+                    "but the source filename must match it exactly"
+                )
 
     for tracked_path, actual_path in find_case_mismatched_paths(
-        tracked_java_source_paths(), actual_java_paths
+        tracked_java_source_paths(), expected_packages
     ):
         errors.append(
             f"Git tracks {tracked_path} but the working tree uses {actual_path}; "
             "Java source path case must match exactly"
         )
     return errors
-
-
-def public_top_level_type_name(source: str) -> str | None:
-    """Return the repository-style top-level public Java type, if present."""
-    match = PUBLIC_TOP_LEVEL_TYPE_RE.search(source)
-    return match.group(1) if match is not None else None
 
 
 def tracked_java_source_paths() -> tuple[str, ...]:
@@ -1406,19 +1505,59 @@ def find_case_mismatched_paths(
     return tuple(sorted(mismatches))
 
 
+def check_library_module_coverage() -> list[str]:
+    """Require every library artifact to participate in package and logging checks."""
+    errors: list[str] = []
+    libraries: set[Path] = set()
+    applications = {
+        ROOT / "compileflow-benchmarks",
+        ROOT / "compileflow-integration-tests",
+        ROOT / "compileflow-workbench" / "server",
+    }
+    for pom in repository_files(ROOT):
+        parts = pom.relative_to(ROOT).parts
+        if pom.name != "pom.xml" or len(parts) < 2 or not parts[0].startswith("compileflow-"):
+            continue
+        if pom.parent in applications:
+            continue
+        try:
+            project = ET.parse(pom).getroot()
+        except ET.ParseError as error:
+            errors.append(f"{relative(pom)} is not valid XML: {error}")
+            continue
+        packaging = project.findtext("m:packaging", default="jar", namespaces=MAVEN_NAMESPACE).strip()
+        if packaging != "pom":
+            libraries.add(pom.parent)
+    declared = set(LIBRARY_MODULES)
+    for module in sorted(libraries - declared):
+        errors.append(
+            f"{relative(module)} must be classified in LIBRARY_MODULES so library boundaries cover it"
+        )
+    for module in sorted(declared - libraries):
+        errors.append(
+            f"{relative(module)} is listed in LIBRARY_MODULES but is not an authored library artifact"
+        )
+    return errors
+
+
 def check_library_split_packages() -> list[str]:
     """Keep every production Java package owned by exactly one library artifact."""
     errors: list[str] = []
     owners: dict[str, set[str]] = {}
+    source_owners: dict[str, str] = {}
+    paths: list[Path] = []
     for module in LIBRARY_MODULES:
         source_root = module / "src" / "main" / "java"
-        if not source_root.is_dir():
-            continue
         for path in sorted(source_root.rglob("*.java")):
-            match = PACKAGE_RE.search(read_text(path))
-            if match is None:
-                continue
-            owners.setdefault(match.group(1), set()).add(relative(module))
+            paths.append(path)
+            source_owners[relative(path)] = relative(module)
+    try:
+        analyses = analyze_java_files(paths)
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
+    for analysis in analyses:
+        if analysis.package_name is not None:
+            owners.setdefault(analysis.package_name, set()).add(source_owners[analysis.path])
     for package_name, modules in sorted(owners.items()):
         if len(modules) > 1:
             errors.append(
@@ -1427,11 +1566,15 @@ def check_library_split_packages() -> list[str]:
             )
     return errors
 
-
 def check_workbench_server_package_graph() -> list[str]:
-    """Keep Workbench Server package slices and application roles explicit."""
+    """Keep Workbench Server slices explicit for imports and qualified references."""
     errors: list[str] = []
     source_root = SERVER / "src" / "main" / "java"
+    sources = tuple((relative(path), read_text(path)) for path in sorted(source_root.rglob("*.java")))
+    try:
+        analyses = analyze_sources(sources)
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
     edges: dict[str, set[str]] = {}
     restricted_targets = {
         "api": {"config"},
@@ -1439,27 +1582,23 @@ def check_workbench_server_package_graph() -> list[str]:
         "security": {"api", "config"},
     }
 
-    for path in sorted(source_root.rglob("*.java")):
-        text = read_text(path)
-        package_match = PACKAGE_RE.search(text)
-        if package_match is None:
-            continue
-        package_name = package_match.group(1)
-        if not package_name.startswith(WORKBENCH_SERVER_PACKAGE):
+    for analysis in analyses:
+        package_name = analysis.package_name
+        if package_name is None or not package_name.startswith(WORKBENCH_SERVER_PACKAGE):
             continue
         source_slice = package_name[len(WORKBENCH_SERVER_PACKAGE):].split(".", 1)[0]
         edges.setdefault(source_slice, set())
-        for imported_name in IMPORT_RE.findall(text):
-            if not imported_name.startswith(WORKBENCH_SERVER_PACKAGE):
+        for line, reference in analysis.references:
+            if not reference.startswith(WORKBENCH_SERVER_PACKAGE):
                 continue
-            target_slice = imported_name[len(WORKBENCH_SERVER_PACKAGE):].split(".", 1)[0]
+            target_slice = reference[len(WORKBENCH_SERVER_PACKAGE):].split(".", 1)[0]
             if target_slice == source_slice:
                 continue
             edges[source_slice].add(target_slice)
             allowed = restricted_targets.get(source_slice)
             if allowed is not None and target_slice not in allowed:
                 errors.append(
-                    f"{relative(path)} imports {imported_name}: {source_slice} "
+                    f"{analysis.path}:{line} references {reference}: {source_slice} "
                     f"must not depend on feature package {target_slice}"
                 )
 
@@ -1489,7 +1628,9 @@ def check_workbench_server_package_graph() -> list[str]:
 def production_migrations() -> list[Path]:
     """Return Flyway migrations shipped from main resources."""
     migrations: list[Path] = []
-    for path in ROOT.rglob("V*.sql"):
+    for path in repository_files(ROOT):
+        if not path.match("V*.sql"):
+            continue
         parts = path.relative_to(ROOT).parts
         if "src" not in parts or "main" not in parts or "resources" not in parts:
             continue
@@ -1505,8 +1646,8 @@ def check_migration_discovery_boundaries() -> list[str]:
     errors: list[str] = []
     default_root_fragment = "/src/main/resources/db/migration/"
     leaked = [
-        path for path in ROOT.rglob("V*.sql")
-        if default_root_fragment in path.as_posix()
+        path for path in repository_files(ROOT)
+        if path.match("V*.sql") and default_root_fragment in path.as_posix()
     ]
     for path in leaked:
         errors.append(
@@ -1560,7 +1701,7 @@ def check_deploy_migration_owner() -> list[str]:
             continue
         text = read_text(path)
         for table in sorted(DEPLOY_TABLES):
-            if re.search(rf"\b{table}\b", text):
+            if re.search(rf"\b{table}\b", text, re.IGNORECASE):
                 errors.append(
                     f"{relative(path)} references Deploy-owned table {table}; cross-context SQL is forbidden"
                 )
@@ -1591,9 +1732,7 @@ def check_project_storage_boundaries() -> list[str]:
             )
         )
 
-    for pom in sorted(ROOT.rglob("pom.xml")):
-        if "target" in pom.parts:
-            continue
+    for pom in sorted(path for path in repository_files(ROOT) if path.name == "pom.xml"):
         for group_id, artifact_id, scope in all_dependency_coordinates(pom):
             if group_id == "com.h2database" and scope != "test":
                 errors.append(
@@ -1637,10 +1776,38 @@ def check_project_storage_boundaries() -> list[str]:
                 group_id == "com.alibaba.compileflow"
                 and artifact_id.startswith("compileflow-durable")
                 and scope != "test"
+                and artifact_id not in {
+                    "compileflow-durable-api",
+                    "compileflow-durable-runtime",
+                    "compileflow-durable-postgresql",
+                    "compileflow-durable-mysql",
+                    "compileflow-durable-spring-boot-autoconfigure-postgresql",
+                    "compileflow-durable-spring-boot-autoconfigure-mysql",
+                }
             ):
                 errors.append(
-                    f"{relative(SERVER / 'pom.xml')} must not merge the "
-                    f"Workbench async queue with Durable: {artifact_id}"
+                    f"{relative(SERVER / 'pom.xml')} must compose Durable through its API, fixed JSON integration, selected providers and their auto-configuration: {artifact_id}"
+                )
+        server_source = SERVER / "src/main/java/com/alibaba/compileflow/workbench/server"
+        for path in (server_source / "execution").glob("AsyncInvocation*.java"):
+            if "com.alibaba.compileflow.durable" in read_text(path):
+                errors.append(f"{relative(path)} must not use the Durable runtime for persisted ProcessEngine invocations")
+        for path in (server_source / "durable").glob("*.java"):
+            text = read_text(path)
+            if "AsyncInvocation" in text:
+                errors.append(f"{relative(path)} must use native Durable API contracts, without a second Run lifecycle")
+        allowed_json_entry = "com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands"
+        for path in server_source.rglob("*.java"):
+            runtime_references = re.findall(
+                r"com\.alibaba\.compileflow\.durable\.runtime(?:\.[A-Za-z_$][\w$]*)*", read_text(path)
+            )
+            if any(
+                reference != allowed_json_entry
+                and not reference.startswith(allowed_json_entry + ".")
+                for reference in runtime_references
+            ):
+                errors.append(
+                    f"{relative(path)} may reference only DurableJsonCommands from Durable Runtime, not its implementation types"
                 )
 
     owned_tables = tuple(
@@ -1665,8 +1832,8 @@ def check_project_storage_boundaries() -> list[str]:
                 "CONSTRAINT ck_async_invocation_lifecycle",
                 "status <> 'succeeded' OR error_code IS NULL",
                 "status <> 'dead_letter' OR error_code IS NOT NULL",
-                "available_at >= created_at",
-                "completed_at >= started_at AND completed_at >= updated_at",
+                "available_at > 0",
+                "completed_at IS NULL OR (started_at IS NOT NULL AND completed_at > 0)",
             ):
                 if marker not in owner_text:
                     errors.append(f"{relative(owner)} must enforce async invocation marker {marker}")
@@ -1686,18 +1853,18 @@ def check_project_storage_boundaries() -> list[str]:
                 f"{relative(owner)} must own cf_durable_*"
             )
 
-    context_owners = DEPLOY_MIGRATION_OWNERS + WORKBENCH_MIGRATION_OWNERS + DURABLE_MIGRATION_OWNERS
     for path in migrations:
-        if any(owner in path.parents for owner in context_owners):
-            continue
         text = read_text(path)
-        if re.search(r"\bcf_durable_[a-z0-9_]+\b", text, re.IGNORECASE):
+        if not any(owner in path.parents for owner in DURABLE_MIGRATION_OWNERS) and re.search(
+            r"\bcf_durable_[a-z0-9_]+\b", text, re.IGNORECASE
+        ):
             errors.append(f"{relative(path)} references Durable-owned tables; cross-context SQL is forbidden")
-        for table in sorted(WORKBENCH_TABLES):
-            if re.search(rf"\b{table}\b", text, re.IGNORECASE):
-                errors.append(
-                    f"{relative(path)} references Workbench-owned table {table}; cross-context SQL is forbidden"
-                )
+        if not any(owner in path.parents for owner in WORKBENCH_MIGRATION_OWNERS):
+            for table in sorted(WORKBENCH_TABLES):
+                if re.search(rf"\b{table}\b", text, re.IGNORECASE):
+                    errors.append(
+                        f"{relative(path)} references Workbench-owned table {table}; cross-context SQL is forbidden"
+                    )
     return errors
 
 
@@ -1782,9 +1949,9 @@ def check_workbench_schema_admission() -> list[str]:
     elif workflow.is_file():
         workflow_text = read_text(workflow)
         for marker in (
-            "postgres: '16.15'",
-            "postgres: '17.11'",
-            "postgres: '18.6'",
+            "postgres: '16.16'",
+            "postgres: '17.12'",
+            "postgres: '18.7'",
             "Reject missing, failed, or skipped PostgreSQL evidence",
             "compileflow-integration-tests/**",
             "ProcessDraftServicePersistenceTest",
@@ -1818,56 +1985,6 @@ def check_workbench_schema_admission() -> list[str]:
     return errors
 
 
-def check_legacy_deploy_names() -> list[str]:
-    """Prevent the removed deploy-common boundary from returning."""
-    errors: list[str] = []
-    for path in iter_repository_text_files():
-        text = read_text(path)
-        for marker in LEGACY_DEPLOY_MARKERS:
-            if marker in text:
-                errors.append(f"{relative(path)} contains removed deploy boundary name: {marker}")
-    return errors
-
-
-def check_removed_rollout_automation_contract() -> list[str]:
-    """Keep deferred automatic rollout controls out of public documentation and UI contracts."""
-    errors: list[str] = []
-    guarded_roots = (
-        ROOT / "docs",
-        ROOT / "compileflow-deploy" / "docs",
-        ROOT / "compileflow-workbench" / "apps" / "web" / "src" / "operate",
-        ROOT / "compileflow-workbench" / "packages" / "shared",
-    )
-    for guarded_root in guarded_roots:
-        if not guarded_root.exists():
-            continue
-        for path in sorted(guarded_root.rglob("*")):
-            if not path.is_file() or path.suffix not in TEXT_SUFFIXES:
-                continue
-            if "__tests__" in path.parts or path.name.endswith((".test.ts", ".test.tsx")):
-                continue
-            text = read_text(path)
-            for field in REMOVED_AUTOMATION_FIELDS:
-                if field in text:
-                    errors.append(
-                        f"{relative(path)} documents removed automatic rollout field: {field}"
-                    )
-    return errors
-
-
-def check_legacy_routing_key_name() -> list[str]:
-    """Keep one routing-key name across Java, HTTP, Workbench, and docs."""
-    errors: list[str] = []
-    for path in iter_repository_text_files():
-        text = read_text(path)
-        for marker in LEGACY_ROUTING_KEY_MARKERS:
-            if marker in text:
-                errors.append(
-                    f"{relative(path)} contains removed routing-key name: {marker}"
-                )
-    return errors
-
-
 def check_routing_key_persistence_boundary() -> list[str]:
     """Permit admission inputs while preventing their raw async persistence."""
     errors: list[str] = []
@@ -1887,7 +2004,7 @@ def check_routing_key_persistence_boundary() -> list[str]:
     persisted_routing = service.with_name("PersistedInvocationRouting.java")
     routing_request = (
         ROOT
-        / "compileflow-workbench-server"
+        / "compileflow-workbench" / "server"
         / "src"
         / "main"
         / "java"
@@ -1950,8 +2067,8 @@ def check_workbench_product_boundary() -> list[str]:
     )
     for package_json in (
         ROOT / "compileflow-workbench" / "package.json",
-        ROOT / "compileflow-workbench" / "apps" / "web" / "package.json",
-        ROOT / "compileflow-workbench" / "apps" / "dev-gateway" / "package.json",
+        ROOT / "compileflow-workbench" / "web" / "package.json",
+        ROOT / "compileflow-workbench" / "dev-gateway" / "package.json",
     ):
         if not package_json.is_file():
             errors.append(f"{relative(package_json)} is required")
@@ -1963,7 +2080,7 @@ def check_workbench_product_boundary() -> list[str]:
                 f"the project version {root_version!r}"
             )
 
-    dev_gateway = ROOT / "compileflow-workbench" / "apps" / "dev-gateway"
+    dev_gateway = ROOT / "compileflow-workbench" / "dev-gateway"
     config = dev_gateway / "src" / "config.ts"
     if not config.is_file():
         errors.append(f"{relative(config)} is required")
@@ -1990,7 +2107,7 @@ def check_workbench_product_boundary() -> list[str]:
                     f"{marker}"
                 )
 
-    vite_config = ROOT / "compileflow-workbench" / "apps" / "web" / "vite.config.ts"
+    vite_config = ROOT / "compileflow-workbench" / "web" / "vite.config.ts"
     if not vite_config.is_file():
         errors.append(f"{relative(vite_config)} is required")
     elif "host: '127.0.0.1'" not in read_text(vite_config):
@@ -2126,7 +2243,7 @@ def check_workbench_web_dependency_directions() -> list[str]:
     errors: list[str] = []
     domains = {"authoring", "learn", "operate", "settings"}
     import_pattern = re.compile(
-        r"(?:\bfrom\s+|\bimport\s*\(\s*)['\"]([^'\"]+)['\"]"
+        r"(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['\"]([^'\"]+)['\"]"
     )
     for path in sorted(
         source
@@ -2146,6 +2263,8 @@ def check_workbench_web_dependency_directions() -> list[str]:
             target_owner: str | None = None
             if specifier.startswith("@/"):
                 target_owner = specifier[2:].split("/", 1)[0]
+            elif specifier.startswith("@"):
+                target_owner = specifier[1:].split("/", 1)[0]
             elif specifier.startswith("."):
                 target = (path.parent / specifier).resolve()
                 try:
@@ -2176,72 +2295,21 @@ def check_workbench_web_dependency_directions() -> list[str]:
     return errors
 
 
-def check_workbench_public_terminology() -> list[str]:
-    """Freeze Process as the Workbench resource and wire-contract vocabulary."""
-    errors: list[str] = []
-    roots = (
-        SERVER / "src" / "main",
-        SERVER / "src" / "test",
-        ROOT / "compileflow-workbench" / "apps" / "web" / "src",
-        ROOT / "compileflow-workbench" / "apps" / "dev-gateway" / "src",
-    )
-    contract = ROOT / "docs" / "specs" / "openapi" / "compileflow-workbench-server.openapi.json"
-    candidates = [contract] if contract.is_file() else []
-    for root in roots:
-        if root.is_dir():
-            candidates.extend(
-                path
-                for path in root.rglob("*")
-                if path.is_file() and path.suffix in TEXT_SUFFIXES
-            )
-
-    forbidden_markers = (
-        "/api/flows",
-        "top-flows",
-        "flowCode",
-        "flow_code",
-        "cf_flow",
-        ".server.flow",
-        "FlowController",
-        "FlowService",
-        "FlowDefinitionResponse",
-    )
-    for path in sorted(set(candidates)):
-        text = read_text(path)
-        for marker in forbidden_markers:
-            if marker in text:
-                errors.append(
-                    f"{relative(path)} must use Process as the Workbench public "
-                    f"resource vocabulary; found {marker!r}"
-                )
-        retired_workbench_terms = (
-            "DeploymentEnvironment",
-            "DeleteExecutionLogs",
-            "LogDelete",
-            "VersionHistory",
-            "saveVersion(",
-            "restoreVersion(",
-            "getAllVersions(",
-            "routedProcesses",
-            "countRoutedProcesses",
-        )
-        for term in retired_workbench_terms:
-            if term in text:
-                errors.append(
-                    f"{relative(path)} reintroduces retired Workbench vocabulary: {term!r}"
-                )
-        if re.search(r"['\"]\/api\/logs(?:['\"/?])", text):
-            errors.append(
-                f"{relative(path)} must use the /api/execution-logs HTTP resource"
-            )
-    return errors
-
-
-def check_api_freeze_contracts() -> list[str]:
-    """Keep the canonical identity, opaque-handle, and public-view API decisions frozen."""
+def check_public_api_contracts() -> list[str]:
+    """Validate canonical identities, opaque handles, and public API views."""
     errors: list[str] = []
 
     contracts: tuple[tuple[Path, tuple[str, ...], tuple[str, ...]], ...] = (
+        (
+            ROOT / "compileflow-common" / "src" / "main" / "java" / "com" / "alibaba"
+            / "compileflow" / "common" / "codec" / "Sha256.java",
+            (
+                "public final class Sha256",
+                "public static MessageDigest newDigest()",
+                'return MessageDigest.getInstance("SHA-256");',
+            ),
+            (),
+        ),
         (
             ROOT / "compileflow-api" / "src" / "main" / "java" / "com" / "alibaba"
             / "compileflow" / "engine" / "ProcessExecution.java",
@@ -2259,9 +2327,9 @@ def check_api_freeze_contracts() -> list[str]:
                 "private static final int MAX_ROUTING_KEY_CHARACTERS = 512;",
                 "private static final int MAX_ATTRIBUTE_ENTRIES = 32;",
                 'private static final String ENGINE_METADATA_PREFIX = "__cf_";',
-                'ProcessText.requireUnicode(routingKey, "routingKey");',
+                'UnicodeText.requireUnicode(routingKey, "routingKey");',
             ),
-            ("ProcessAliasRoutingPolicy", "ProcessAliasRoutingContext"),
+            (),
         ),
         (
             ROOT / "compileflow-core" / "src" / "main" / "java" / "com" / "alibaba"
@@ -2270,20 +2338,21 @@ def check_api_freeze_contracts() -> list[str]:
                 "public final class DeterministicAliasSelector",
                 'private static final byte[] MAGIC = "CFROUTE1"',
                 "private static final int BUCKET_COUNT = 10_000;",
-                "MessageDigest.getInstance(\"SHA-256\")",
+                "Sha256.newDigest()",
+                "CanonicalEncoding.updateLengthPrefixedBytes",
                 "effective routing key is required for candidate selection",
             ),
-            ("ProcessAliasRoutingPolicy", "ProcessAliasRoutingContext"),
+            (),
         ),
         (
             ROOT / "compileflow-api" / "src" / "main" / "java" / "com" / "alibaba"
             / "compileflow" / "engine" / "ProcessRef.java",
             (
-                "public sealed interface ProcessRef permits ProcessRef.Version, ProcessRef.Alias",
+                re.compile(r"public\s+sealed\s+interface\s+ProcessRef\s+permits\s+ProcessRef\.Version\s*,\s*ProcessRef\.Alias\s*\{"),
                 "record Version(",
                 "record Alias(",
             ),
-            ("ProcessRef.Code", "record Code(", "static Code code("),
+            (),
         ),
         (
             ROOT / "compileflow-api" / "src" / "main" / "java" / "com" / "alibaba"
@@ -2314,18 +2383,6 @@ def check_api_freeze_contracts() -> list[str]:
             / "compileflow" / "engine" / "spi" / "ProcessComponentResolver.java",
             ("<T> T resolve(String name, Class<T> requiredType);",),
             ("Object resolve(String name)",),
-        ),
-        (
-            ROOT / "compileflow-api" / "src" / "main" / "java" / "com" / "alibaba"
-            / "compileflow" / "engine" / "spi" / "ProcessEnginePluginContext.java",
-            (
-                "ProcessEnginePluginContext eventListener(ProcessEventListener listener);",
-                "ProcessEnginePluginContext scriptExecutor(ScriptExecutor executor);",
-                "ProcessEnginePluginContext aliasTargetingPolicy(ProcessAliasTargetingPolicy policy);",
-                "ProcessEnginePluginContext retryPolicy(String name, RetryPolicy policy);",
-                "ProcessEnginePluginContext failureHandler(String name, FailureHandler handler);",
-            ),
-            ("traceIdProvider(", "componentResolver(", "contextPropagator(", "aliasRouteSource("),
         ),
         (
             ROOT / "compileflow-api" / "src" / "main" / "java" / "com" / "alibaba"
@@ -2360,7 +2417,7 @@ def check_api_freeze_contracts() -> list[str]:
         (
             ROOT / "compileflow-api" / "src" / "main" / "java" / "com" / "alibaba"
             / "compileflow" / "engine" / "spi" / "script" / "ScriptExecutor.java",
-            ("Object evaluate(ScriptProgram script, Map<String, Object> context);",),
+            ("Object evaluate(ScriptProgram script, Map<String, ?> context);",),
             ("ScriptEvaluationLimits", "ProcessCompilationConfig", "ProcessScriptConfig", "QlConfig"),
         ),
         (
@@ -2389,8 +2446,9 @@ def check_api_freeze_contracts() -> list[str]:
             / "durable" / "api" / "DurableProcessEngine.java",
             (
                 "start(ProcessRunId runId, ProcessDefinition definition, Map<String, ?> input)",
-                "start(ProcessRunId runId, ProcessRef.Version version, Map<String, ?> input)",
-                "start(ProcessRunId runId, ProcessRef.Alias alias, Map<String, ?> input)",
+                "start(ProcessRunId runId, ProcessRef process, Map<String, ?> input)",
+                "DurableOperatorService operator()",
+                "DurableProcessTooling tooling()",
                 "start(ProcessRunId runId, ProcessRef.Alias alias, Map<String, ?> input, AliasRoutingOptions options)",
                 "completeWait(WaitToken waitToken, Map<String, ?> result)",
                 "getRun(ProcessRunId runId)",
@@ -2415,6 +2473,7 @@ def check_api_freeze_contracts() -> list[str]:
             DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
             / "durable" / "api" / "DurableOperatorService.java",
             (
+                "getRunDefinition(ProcessRunId runId)",
                 "pauseRun(PauseRunCommand command)",
                 "resumeRun(ResumeRunCommand command)",
                 "resolveEffect(ResolveEffectCommand command)",
@@ -2426,7 +2485,7 @@ def check_api_freeze_contracts() -> list[str]:
             DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
             / "durable" / "api" / "error" / "DurableErrorCode.java",
             ("PROCESS_NOT_FOUND", "PROCESS_IDENTITY_MISMATCH", "UNSUPPORTED_PROCESS"),
-            ("DEFINITION_NOT_FOUND", "PREPARATION_CONFLICT", "WORKER_NOT_READY"),
+            (),
         ),
         (
             DURABLE_SPI / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
@@ -2448,8 +2507,14 @@ def check_api_freeze_contracts() -> list[str]:
             DURABLE_SPI / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
             / "durable" / "spi" / "wait" / "DurableWaitDescriptionContext.java",
             (
-                "public record DurableWaitDescriptionContext(String processCode, String semanticDigest, String nodeId,",
-                "Map<String, Object> state, Map<String, Object> lexicalBindings)",
+                re.compile(
+                    r"\bpublic\s+record\s+DurableWaitDescriptionContext\s*\(\s*"
+                    r"String\s+processCode\s*,\s*String\s+semanticDigest\s*,\s*String\s+nodeId\s*,"
+                ),
+                re.compile(
+                    r"\bMap\s*<\s*String\s*,\s*Object\s*>\s+state\s*,\s*"
+                    r"Map\s*<\s*String\s*,\s*Object\s*>\s+lexicalBindings\s*\)"
+                ),
             ),
             ("DataSource", "DurableStore", "ApplicationContext", "ProcessEngine"),
         ),
@@ -2478,143 +2543,49 @@ def check_api_freeze_contracts() -> list[str]:
     )
     for path, required, forbidden in contracts:
         if not path.is_file():
-            errors.append(f"{relative(path)} is required by the API Freeze contract")
+            errors.append(f"{relative(path)} is required by the public API contract")
             continue
         text = read_text(path)
         for marker in required:
-            if marker not in text:
-                errors.append(f"{relative(path)} must retain API Freeze marker: {marker}")
+            present = marker.search(text) is not None if isinstance(marker, re.Pattern) else marker in text
+            if not present:
+                errors.append(f"{relative(path)} must retain public API marker: {marker}")
         for marker in forbidden:
             if marker in text:
-                errors.append(f"{relative(path)} contains removed API Freeze marker: {marker}")
-
-    forbidden_spi_types = (
-        "ProcessAuthorizationProvider",
-        "SecretResolver",
-        "HumanTaskProvider",
-        "MessageCorrelationProvider",
-        "BusinessKeyProvider",
-        "ProcessRepository",
-        "VersionRepository",
-        "AliasRepository",
-        "DurableSerializer",
-        "ObjectCodec",
-        "ClockProvider",
-        "TransactionManager",
-        "ProcessExecutionInterceptor",
-        "AroundActionInterceptor",
-        "RuntimeCacheProvider",
-        "CompilerProvider",
-        "ProcessCallResolver",
-        "VersionResolver",
-        "ProcessAliasRoutingPolicy",
-        "ResourceResolver",
-    )
-    public_source_roots = (
-        ROOT / "compileflow-api" / "src" / "main" / "java",
-        DEPLOY_API / "src" / "main" / "java",
-        DURABLE_API / "src" / "main" / "java",
-        DURABLE_SPI / "src" / "main" / "java",
-    )
-    for source_root in public_source_roots:
-        for type_name in forbidden_spi_types:
-            for path in source_root.rglob(f"{type_name}.java"):
-                errors.append(f"{relative(path)} reintroduces forbidden public SPI {type_name}")
+                errors.append(f"{relative(path)} contains unsupported public API marker: {marker}")
 
     routing_docs = (
         (ROOT / "docs" / "en" / "architecture" / "version-routing.md", "occurrence identity"),
         (ROOT / "docs" / "zh" / "architecture" / "version-routing.md", "执行实例标识"),
         (ROOT / "docs" / "en" / "troubleshooting.md", "persisted invocation ID is"),
-        (ROOT / "docs" / "zh" / "troubleshooting.md", "持久化调用 ID 作为分组键"),
+        (ROOT / "docs" / "zh" / "troubleshooting.md", "持久化调用 ID 作为路由键"),
     )
     for path, required in routing_docs:
         text = read_text(path) if path.is_file() else ""
         if required not in text:
             errors.append(f"{relative(path)} must retain occurrence-based Alias admission semantics")
-        for retired in ("missing routing keys select stable", "没有 key 的 Alias 固定选择 stable"):
-            if retired in text:
-                errors.append(f"{relative(path)} retains retired missing-key Alias semantics")
-
-    removed_types = (
-        DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "durable" / "api" / "DurableProcessAdminService.java",
-        DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "durable" / "api" / "model" / "RegisteredProcess.java",
-        DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "durable" / "api" / "model" / "ProcessReadinessReport.java",
-    )
-    for path in removed_types:
-        if path.exists():
-            errors.append(f"{relative(path)} must remain outside the minimal Durable public API")
-
-    canonical_durable_surfaces = (
-        DURABLE / "README.md",
-        ROOT / "docs" / "en" / "api-reference.md",
-        ROOT / "docs" / "zh" / "api-reference.md",
-        ROOT / "docs" / "en" / "configuration.md",
-        ROOT / "docs" / "zh" / "configuration.md",
-        ROOT / "docs" / "en" / "architecture" / "supported-surfaces.md",
-        ROOT / "docs" / "zh" / "architecture" / "supported-surfaces.md",
-        ROOT / "examples" / "spring-boot-durable-postgresql" / "src",
-    )
-    removed_durable_names = (
-        "DurableProcessAdminService",
-        "RegisteredProcess",
-        "ProcessReadinessReport",
-        "ActiveChildView",
-    )
-    for root in canonical_durable_surfaces:
-        paths = (root,) if root.is_file() else tuple(
-            path for path in sorted(root.rglob("*"))
-            if path.is_file() and path.suffix in TEXT_SUFFIXES
-            and not any(part in SKIP_DIRECTORIES for part in path.parts)
-        )
-        for path in paths:
-            text = read_text(path)
-            for name in removed_durable_names:
-                if name in text:
-                    errors.append(
-                        f"{relative(path)} documents or uses removed Durable API: {name}"
-                    )
-
     durable_runtime_sources = DURABLE_RUNTIME / "src" / "main" / "java"
-    obsolete_process_call_names = (
-        "ChildRequest",
-        "ChildWaiting",
-        "Step.Child",
-        "materializeChildRequest",
-        "mapChildOutput",
-        "requireChildCall",
-        "DURABLE_CHILD_DEFAULT_EXPRESSION_UNSUPPORTED",
-        "DURABLE_CHILD_INPUT_SOURCE_UNSUPPORTED",
-    )
     for path in sorted(durable_runtime_sources.rglob("*.java")):
         text = read_text(path)
         if re.search(r"^import\s+org\.springframework\.", text, re.MULTILINE):
             errors.append(f"{relative(path)} must keep Durable runtime ownership independent of Spring")
-        for name in obsolete_process_call_names:
-            if name in text:
-                errors.append(
-                    f"{relative(path)} must use same-Run ProcessCall terminology, not {name}"
-                )
-
     opaque_models = (
-        "WaitToken",
-        "ProcessRunCursor",
-        "ProcessTimelineCursor",
-        "OutboxEventCursor",
+        ("wait", "WaitToken"),
+        ("run", "ProcessRunCursor"),
+        ("timeline", "ProcessTimelineCursor"),
+        ("outbox", "OutboxEventCursor"),
     )
-    model_root = (
+    api_root = (
         DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "durable" / "api" / "model"
+        / "durable" / "api"
     )
-    for type_name in opaque_models:
-        path = model_root / f"{type_name}.java"
+    for domain, type_name in opaque_models:
+        path = api_root / domain / f"{type_name}.java"
         marker = f"record {type_name}(String value)"
         if not path.is_file() or marker not in read_text(path):
             errors.append(f"{relative(path)} must remain an opaque scalar record")
 
-    active_wait = model_root / "ActiveWait.java"
+    active_wait = api_root / "work" / "ActiveWait.java"
     if not active_wait.is_file() or "String elementId" not in read_text(active_wait):
         errors.append(f"{relative(active_wait)} must expose format-neutral elementId")
 
@@ -2632,8 +2603,6 @@ def check_api_freeze_contracts() -> list[str]:
         DEPLOY_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
         / "deploy" / "api" / "artifact" / "ProcessArtifact.java"
     )
-    legacy_artifact = DEPLOY_PROTOCOL / "src" / "main" / "java" / "com" / "alibaba" / "compileflow" \
-        / "deploy" / "protocol" / "artifact" / "ProcessArtifact.java"
     if not artifact.is_file():
         errors.append(f"{relative(artifact)} must own the Deploy domain artifact")
     else:
@@ -2643,43 +2612,44 @@ def check_api_freeze_contracts() -> list[str]:
                 errors.append(
                     f"{relative(artifact)} must not project Control Plane release metadata: {forbidden}"
                 )
-    if legacy_artifact.exists():
-        errors.append(f"{relative(legacy_artifact)} must not mix the domain artifact with wire helpers")
-
-    artifact_protocol = DEPLOY_PROTOCOL / "src" / "main" / "java" / "com" / "alibaba" / "compileflow" \
-        / "deploy" / "protocol" / "artifact"
-    for protocol_type in ("ProcessArtifactPayload.java", "ProcessArtifactPayloads.java"):
-        protocol_path = artifact_protocol / protocol_type
-        if protocol_path.is_file() and re.search(r"\bmetadata\b", read_text(protocol_path)):
-            errors.append(
-                f"{relative(protocol_path)} must not carry Control Plane release metadata"
-            )
+    artifact_payload = DEPLOY_PROTOCOL / (
+        "src/main/java/com/alibaba/compileflow/deploy/protocol/ProcessArtifactPayload.java"
+    )
+    if not artifact_payload.is_file():
+        errors.append(f"{relative(artifact_payload)} is missing from the Deploy artifact protocol")
+    elif re.search(r"\bmetadata\b", read_text(artifact_payload)):
+        errors.append(
+            f"{relative(artifact_payload)} must not carry Control Plane release metadata"
+        )
 
     deploy_api_sources = DEPLOY_API / "src" / "main" / "java"
-    for path in sorted(deploy_api_sources.rglob("*Metrics.java")):
-        package = java_package(path)
-        if package != "com.alibaba.compileflow.deploy.api.observability":
+    try:
+        metric_analyses = analyze_java_files(deploy_api_sources.rglob("*Metrics.java"))
+    except JavaSourceAnalysisError as error:
+        return errors + [str(error)]
+    for analysis in metric_analyses:
+        if analysis.package_name != "com.alibaba.compileflow.deploy.api.observability":
             errors.append(
-                f"{relative(path)} is a cross-component Deploy metrics contract and must be owned by "
+                f"{analysis.path} is a cross-component Deploy metrics contract and must be owned by "
                 "deploy.api.observability"
             )
 
     for locale in ("en", "zh"):
         constitution = ROOT / "docs" / locale / "architecture" / "api-design.md"
         if not constitution.is_file():
-            errors.append(f"{relative(constitution)} is required by the API Freeze contract")
+            errors.append(f"{relative(constitution)} is required by the public API contract")
     return errors
 
 
-def check_durable_evolution_contract() -> list[str]:
-    """Keep format evolution and released semantic recovery executable."""
+def check_durable_persistence_contract() -> list[str]:
+    """Validate the current envelope, database schema, and semantic execution boundaries."""
     errors: list[str] = []
     store = (
         DURABLE_SPI / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
         / "durable" / "spi" / "store" / "DurableStore.java"
     )
     if not store.is_file():
-        errors.append(f"{relative(store)} is required by the Durable evolution contract")
+        errors.append(f"{relative(store)} is required by the Durable persistence contract")
     else:
         text = read_text(store)
         for marker in (
@@ -2693,56 +2663,7 @@ def check_durable_evolution_contract() -> list[str]:
                 errors.append(f"{relative(store)} must retain persisted-envelope marker: {marker}")
         for forbidden in ("codecVersion", "ApplicationBuildId", "WorkerBuildId"):
             if forbidden in text:
-                errors.append(f"{relative(store)} must not turn format evolution into identity: {forbidden}")
-
-    corpus = DURABLE_RUNTIME / "src" / "test" / "resources" / "durable-compatibility" / "v1"
-    required_fixtures = (
-        "README.md",
-        "bpmn-wait-process.bpmn",
-        "bpmn-timer-process.bpmn",
-        "bpmn-effect-process.bpmn",
-        "bpmn-structured-process.bpmn",
-        "wait-process.bpm",
-        "timer-process.bpm",
-        "effect-process.bpm",
-        "foreach-loop.bpm",
-        "wait-snapshot.base64",
-        "loop-snapshot.base64",
-        "wait-result.base64",
-        "empty-snapshot.base64",
-        "empty-result.base64",
-        "kernel-fact.base64",
-    )
-    for name in required_fixtures:
-        fixture = corpus / name
-        if not fixture.is_file():
-            errors.append(f"{relative(fixture)} is required by the Durable compatibility corpus")
-
-    corpus_test = (
-        DURABLE_RUNTIME / "src" / "test" / "java" / "com" / "alibaba" / "compileflow"
-        / "durable" / "runtime" / "program" / "DurableCompatibilityCorpusTest.java"
-    )
-    corpus_text = read_text(corpus_test) if corpus_test.is_file() else ""
-    for marker in (
-        "resumesTheFrozenWaitSnapshotAndCommittedResult",
-        "resumesTheFrozenTimerSnapshot",
-        "resumesTheFrozenEffectSnapshotAndCommittedResult",
-        "resumesTheFrozenLoopSnapshotWithoutImplementationVersionRouting",
-        "decodesTheFrozenKernelFactWithoutTreatingFormatAsIdentity",
-        "compilesTheFrozenBpmnProfileThroughProductionDiscovery",
-    ):
-        if marker not in corpus_text:
-            errors.append(f"{relative(corpus_test)} must exercise frozen corpus case: {marker}")
-
-    compatibility = ROOT / "docs" / "en" / "compatibility-policy.md"
-    compatibility_text = read_text(compatibility) if compatibility.is_file() else ""
-    for marker in (
-        "CompileFlow-owned Process semantic compatibility",
-        "Operational tuning",
-        "Java native serialization",
-    ):
-        if marker not in compatibility_text:
-            errors.append(f"{relative(compatibility)} must retain evolution policy: {marker}")
+                errors.append(f"{relative(store)} must not use application implementation details as persistence identity: {forbidden}")
 
     migration = DURABLE_MIGRATION_OWNERS[0] / "V1__durable_kernel.sql"
     migration_text = read_text(migration) if migration.is_file() else ""
@@ -2754,14 +2675,13 @@ def check_durable_evolution_contract() -> list[str]:
         "CONSTRAINT ck_cf_durable_effect_readiness CHECK",
         "turn_fault_streak = 0 AND retry_code IS NULL AND retry_observed_at IS NULL",
         "turn_fault_streak > 0 AND retry_code IS NOT NULL AND retry_observed_at IS NOT NULL",
-        "completed_at IS NULL OR completed_at >= updated_at",
+        "status IN ('SUCCEEDED', 'FAILED', 'CANCELLED') AND completed_at IS NOT NULL",
+        "status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED') AND completed_at IS NULL",
         "status <> 'RUNNING' OR control_state <> 'PAUSED'",
         "status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED') OR control_state = 'ACTIVE'",
     ):
         if marker not in migration_text:
             errors.append(f"{relative(migration)} must retain Durable V1 schema fact: {marker}")
-    if "ck_cf_durable_effect_capability" in migration_text:
-        errors.append(f"{relative(migration)} uses retired Effect capability constraint naming")
     process_table = migration_text.partition("CREATE TABLE public.cf_durable_process")[2].partition(
         "CREATE FUNCTION public.cf_durable_process_reject_update"
     )[0]
@@ -2783,7 +2703,8 @@ def check_durable_evolution_contract() -> list[str]:
         "uq_cf_durable_process_definition_digest",
         "ck_cf_durable_effect_readiness",
         "turn_fault_streak = 0 AND retry_code IS NULL AND retry_observed_at IS NULL",
-        "completed_at IS NULL OR completed_at >= updated_at",
+        "status IN ('SUCCEEDED', 'FAILED', 'CANCELLED') AND completed_at IS NOT NULL",
+        "status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED') AND completed_at IS NULL",
         "status <> 'RUNNING' OR control_state <> 'PAUSED'",
         "status NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED') OR control_state = 'ACTIVE'",
     ):
@@ -2850,16 +2771,6 @@ def check_durable_evolution_contract() -> list[str]:
                     f"{relative(path)} must not recover admission attribution from stored Process semantics: {marker}"
                 )
 
-    process_engine_source = (
-        ROOT / "compileflow-core" / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "engine" / "core" / "DefaultProcessEngine.java"
-    )
-    process_engine_text = read_text(process_engine_source) if process_engine_source.is_file() else ""
-    for marker in ("preparePublishedCall",):
-        if marker in process_engine_text:
-            errors.append(
-                f"{relative(process_engine_source)} contains a removed Process-call resolution marker: {marker}"
-            )
     semantic_compiler_users = [
         path for path in durable_sources if "new ProcessSemanticCompilerRegistry(" in read_text(path)
     ]
@@ -2882,9 +2793,13 @@ def check_durable_evolution_contract() -> list[str]:
             "compileflow-core must own the semantic compiler, provider contract, and frontend registry; "
             f"found {[relative(path) for path in compiler_sources]}"
         )
-    for path in compiler_sources:
-        if java_package(path) != "com.alibaba.compileflow.engine.core.semantic":
-            errors.append(f"{relative(path)} must be owned by the target-neutral core.semantic package")
+    try:
+        compiler_analyses = analyze_java_files(compiler_sources)
+    except JavaSourceAnalysisError as error:
+        return errors + [str(error)]
+    for analysis in compiler_analyses:
+        if analysis.package_name != "com.alibaba.compileflow.engine.core.semantic":
+            errors.append(f"{analysis.path} must be owned by the target-neutral core.semantic package")
 
     provider_service = "com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompilerProvider"
     for module in (ROOT / "compileflow-tbbpm", ROOT / "compileflow-bpmn"):
@@ -2928,8 +2843,8 @@ def check_default_metric_dimensions() -> list[str]:
     return errors
 
 
-def check_execution_surface_vocabulary() -> list[str]:
-    """Freeze the current execution surfaces, package roots, and Definition format binding."""
+def check_execution_surface_contracts() -> list[str]:
+    """Check execution surfaces, package roots, and Definition format binding."""
     errors: list[str] = []
     module_map = ROOT / "docs" / "en" / "architecture" / "module-map.md"
     module_map_text = read_text(module_map) if module_map.is_file() else ""
@@ -2956,110 +2871,6 @@ def check_execution_surface_vocabulary() -> list[str]:
                 f"{relative(process_spec)} must retain Process-call binding marker: {marker}"
             )
 
-    java_sources = tuple(
-        path for path in iter_repository_text_files()
-        if path.suffix == ".java" and "/src/main/java/" in path.as_posix()
-    )
-    retired_java_terms = (
-        "DurableProcessService",
-        "DefaultDurableProcessService",
-        "OrdinaryProcessEngine",
-        "NonDurableProcessEngine",
-        "Invocation.ordinary(",
-        "ExecutionMode.DURABLE",
-        "RoutedProcessEngine",
-        "VersioningSnapshots",
-        "AliasRouteSnapshot",
-        "InstalledVersionSnapshot",
-        "RoutingSnapshots",
-        "AliasRouteMissHandler",
-        "LocalReadyRoutingStateApplier",
-        "RoutingStateReconciliationTask",
-        "ProcessFamilyKey",
-        "RuntimeTaskExecutors",
-        "ConditionExecutor",
-        "LoopExecutor",
-        "TriggerExecutor",
-        "StructuredProcessPlan",
-        "StructuredProcessPlanAnalyzer",
-        "ProcessVariableModel",
-        "DurableProcessProgram",
-        "MultiInstanceController",
-        "WorkerDurationPolicy",
-        "DurableRuntimeIdentity",
-        "ProcessActor",
-        "EffectCapabilityCode",
-        "ProcessArtifactPublisher",
-        "ArtifactPublishCoordinator",
-        "ProcessDemandDecision",
-        "ProcessDefinitionOrigin",
-        "ProcessResourceBase",
-        "ProcessResourceReference",
-        "ResolvedProcessDefinition",
-        "ProcessEntity",
-        "ProcessRepository",
-        "ProcessSummaryProjection",
-        "DeploymentCreateCommand",
-        "CanaryUpdateRequest",
-        "CanaryAbortRequest",
-        "CanaryEvaluationRequest",
-        "CanaryRevisionRequest",
-        "DeploymentRollbackRequest",
-        "ActionConcurrency",
-        "ProcessCallResourceResolver",
-        "ProcessCallTarget.Resource",
-        "getCalledProcessResource",
-        "CF_ATTRIBUTE_RESOURCE",
-        "ATTRIBUTE_RESOURCE",
-    )
-    retired_package_roots = (
-        "com.alibaba.compileflow.engine.core.executor",
-        "com.alibaba.compileflow.engine.core.runtime.executor",
-        "com.alibaba.compileflow.engine.core.analysis",
-        "com.alibaba.compileflow.durable.spi.execution",
-    )
-    for path in java_sources:
-        text = read_text(path)
-        for term in retired_java_terms:
-            if term == "ActionConcurrency":
-                found = re.search(
-                    r"(?<![A-Za-z0-9_$])ActionConcurrency(?![A-Za-z0-9_$])",
-                    text,
-                )
-            else:
-                found = term in text
-            if found:
-                errors.append(f"{relative(path)} uses retired execution vocabulary: {term}")
-        package = java_package(path)
-        if package is not None and package.startswith("com.alibaba.compileflow.engine.deploy"):
-            errors.append(f"{relative(path)} must use the top-level com.alibaba.compileflow.deploy package")
-        if package is not None and package.startswith(retired_package_roots):
-            errors.append(f"{relative(path)} uses retired package vocabulary: {package}")
-    process_format_files = tuple(
-        path for path in iter_repository_text_files()
-        if path.suffix in {".bpm", ".bpmn", ".md", ".xml"}
-    )
-    retired_call_attribute = re.compile(r"cf:resource\s*=|<bpmCall\b[^>]*\bresource\s*=", re.DOTALL)
-    for path in process_format_files:
-        if retired_call_attribute.search(read_text(path)):
-            errors.append(f"{relative(path)} uses retired Process-call resource attribute")
-
-    retired_call_message = "exactly one of " + "resource or version is required"
-    for path in iter_repository_text_files():
-        if retired_call_message in read_text(path):
-            errors.append(f"{relative(path)} uses retired Process-call validation vocabulary")
-
-    retired_ontology = re.compile(
-        r"(?i)\bordinary\s+(?:execution|runtime|engine|invocation|ProcessEngine|ProcessRuntime)\b"
-        r"|\bnon[- ]durable\b"
-    )
-    for path in iter_repository_text_files():
-        text = read_text(path)
-        if retired_ontology.search(text):
-            errors.append(f"{relative(path)} reintroduces the retired execution-mode ontology")
-        if "com.alibaba.compileflow.engine.deploy" in text or "com/alibaba/compileflow/engine/deploy" in text:
-            errors.append(f"{relative(path)} references the retired Deploy package root")
-
     engine = (
         DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
         / "durable" / "api" / "DurableProcessEngine.java"
@@ -3072,8 +2883,18 @@ def check_execution_surface_vocabulary() -> list[str]:
         DURABLE_RUNTIME / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
         / "durable" / "runtime" / "DefaultDurableProcessEngine.java"
     )
-    if not implementation.is_file() or "package com.alibaba.compileflow.durable.runtime;" not in read_text(implementation):
+    if not implementation.is_file():
         errors.append(f"{relative(implementation)} must own the default DurableProcessEngine implementation")
+    else:
+        try:
+            implementation_analysis = analyze_java_files((implementation,))[0]
+        except JavaSourceAnalysisError as error:
+            errors.append(str(error))
+        else:
+            if implementation_analysis.package_name != "com.alibaba.compileflow.durable.runtime":
+                errors.append(
+                    f"{relative(implementation)} must own the default DurableProcessEngine implementation"
+                )
 
     effect_policy_plan = (
         ROOT / "compileflow-core" / "src" / "main" / "java" / "com" / "alibaba"
@@ -3100,55 +2921,35 @@ def check_execution_surface_vocabulary() -> list[str]:
     return errors
 
 
-def check_durable_domain_model_vocabulary() -> list[str]:
-    """Keep Durable application models in domain vocabulary, not transport vocabulary."""
+def check_durable_domain_models() -> list[str]:
+    """Validate current Durable domain models and active-work variants."""
     errors: list[str] = []
-    model_root = (
+    api_root = (
         DURABLE_API / "src" / "main" / "java" / "com" / "alibaba" / "compileflow"
-        / "durable" / "api" / "model"
+        / "durable" / "api"
     )
     required = (
-        "ProcessRun.java",
-        "ProcessRunControl.java",
-        "ProcessRunRetryState.java",
-        "ActiveWork.java",
-        "ActiveWait.java",
-        "ActiveTimer.java",
-        "ActiveEffect.java",
-        "ProcessTimelineEvent.java",
-        "OutboxEvent.java",
+        "run/ProcessRun.java",
+        "run/ProcessRunControl.java",
+        "run/ProcessRunRetryState.java",
+        "work/ActiveWork.java",
+        "work/ActiveWait.java",
+        "work/ActiveTimer.java",
+        "work/ActiveEffect.java",
+        "timeline/ProcessTimelineEvent.java",
+        "outbox/OutboxEvent.java",
     )
     for name in required:
-        if not (model_root / name).is_file():
-            errors.append(f"{relative(model_root / name)} must remain a Durable domain model")
+        if not (api_root / name).is_file():
+            errors.append(f"{relative(api_root / name)} must remain a Durable domain model")
 
-    retired = (
-        "ProcessRunView",
-        "ProcessRunControlView",
-        "ProcessRunRetryView",
-        "ActiveWorkView",
-        "ActiveWaitView",
-        "ActiveEffectView",
-        "ProcessTimelineEventView",
-        "OutboxEventView",
-        "WaitKind",
-    )
-    checker = Path(__file__).resolve()
-    for path in iter_repository_text_files():
-        if path == checker:
-            continue
-        text = read_text(path)
-        for term in retired:
-            if re.search(rf"\b{re.escape(term)}\b", text):
-                errors.append(f"{relative(path)} retains retired Durable domain type: {term}")
-
-    active_work = model_root / "ActiveWork.java"
+    active_work = api_root / "work" / "ActiveWork.java"
     active_work_text = read_text(active_work) if active_work.is_file() else ""
     if "permits ActiveWait, ActiveTimer, ActiveEffect" not in active_work_text:
         errors.append(f"{relative(active_work)} must expose Wait, Timer, and Effect variants")
-    summary = model_root / "ActiveWorkSummary.java"
+    summary = api_root / "run" / "ActiveWorkSummary.java"
     summary_text = read_text(summary) if summary.is_file() else ""
-    if "record ActiveWorkSummary(int waits," not in summary_text:
+    if not re.search(r"\brecord\s+ActiveWorkSummary\s*\(\s*int\s+waits\s*,", summary_text):
         errors.append(f"{relative(summary)} must use the domain field name 'waits'")
     return errors
 
@@ -3165,7 +2966,7 @@ def check_api_artifact_public_classification() -> list[str]:
         (
             DEPLOY_API / "src" / "main" / "java",
             ("com.alibaba.compileflow.deploy.api",),
-            ("com.alibaba.compileflow.deploy.api.spi", "com.alibaba.compileflow.deploy.api.spi"),
+            ("com.alibaba.compileflow.deploy.api.spi",),
         ),
         (
             DEPLOY_PROTOCOL / "src" / "main" / "java",
@@ -3183,29 +2984,32 @@ def check_api_artifact_public_classification() -> list[str]:
             ("com.alibaba.compileflow.durable.spi",),
         ),
     )
+    paths: list[Path] = []
+    allowed_prefixes: dict[str, tuple[str, ...]] = {}
     for source_root, api_prefixes, spi_prefixes in artifacts:
         for path in sorted(source_root.rglob("*.java")):
-            if PUBLIC_TOP_LEVEL_TYPE_RE.search(read_text(path)) is None:
-                continue
-            package = java_package(path)
-            classified = any(
-                package == prefix or package is not None and package.startswith(prefix + ".")
-                for prefix in api_prefixes + spi_prefixes
-            )
-            if not classified:
-                errors.append(f"{relative(path)} exposes an unclassified JVM-public type")
+            paths.append(path)
+            allowed_prefixes[relative(path)] = api_prefixes + spi_prefixes
+    try:
+        analyses = analyze_java_files(paths)
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
+    for analysis in analyses:
+        if not analysis.public_types:
+            continue
+        package = analysis.package_name
+        classified = any(
+            package == prefix or package is not None and package.startswith(prefix + ".")
+            for prefix in allowed_prefixes[analysis.path]
+        )
+        if not classified:
+            errors.append(f"{analysis.path} exposes an unclassified JVM-public type")
     return errors
 
 
 def check_public_default_constants() -> list[str]:
     """Keep implementation tuning defaults out of compile-time public API constants."""
     errors: list[str] = []
-    allowed = {
-        "compileflow-deploy/compileflow-deploy-protocol/src/main/java/com/alibaba/compileflow/deploy/"
-        "protocol/artifact/ProcessArtifactKeys.java": {"DEFAULT_PREFIX"},
-        "compileflow-deploy/compileflow-deploy-protocol/src/main/java/com/alibaba/compileflow/deploy/"
-        "protocol/routing/RoutingStateKeys.java": {"DEFAULT_PREFIX"},
-    }
     source_roots = (
         ROOT / "compileflow-api" / "src" / "main" / "java",
         DEPLOY_API / "src" / "main" / "java",
@@ -3220,41 +3024,31 @@ def check_public_default_constants() -> list[str]:
         for path in sorted(source_root.rglob("*.java")):
             path_name = relative(path)
             for name in pattern.findall(read_text(path)):
-                if name not in allowed.get(path_name, set()):
-                    errors.append(
-                        f"{path_name} exposes tuning default {name}; use defaults()/builder state instead"
-                    )
+                errors.append(
+                    f"{path_name} exposes tuning default {name}; use defaults()/builder state instead"
+                )
     return errors
 
 
-def check_supported_spring_bean_seams() -> list[str]:
-    """Freeze the small API/SPI bean seam allowlist without freezing all auto-config details."""
+def check_supported_spring_integration_types() -> list[str]:
+    """Check documented configuration, lifecycle, storage, and authority beans."""
     errors: list[str] = []
-    seams = (
-        "ProcessDataMapper",
+    integration_types = (
         "ProcessEngineConfig",
         "ProcessEngine",
-        "ProcessEventListener",
-        "TraceIdProvider",
-        "ProcessComponentResolver",
-        "ProcessContextPropagator",
         "ProcessAliasRouteSource",
-        "ProcessAliasTargetingPolicy",
-        "ScriptExecutor",
-        "ProcessEnginePlugin",
         "ProcessDeploymentService",
+        "DeployStore",
         "DeploymentProjectionStore",
         "ProcessArtifactSource",
         "DurableProcessEngine",
-        "DurableOperatorService",
+        "DurableProcessEngineConfig",
         "DurableStore",
-        "DurableWaitDescriptionProvider",
         "DurableVersionDefinitionSource",
         "DurableAliasStateSource",
-        "DurableOutboxSink",
     )
     auto_configuration_roots = (
-        ROOT / "compileflow-spring-boot-autoconfigure" / "src" / "main" / "java",
+        ROOT / "compileflow-spring-boot/compileflow-spring-boot-autoconfigure" / "src" / "main" / "java",
         DEPLOY_AUTOCONFIGURE / "src" / "main" / "java",
         DURABLE_AUTOCONFIGURE / "src" / "main" / "java",
     )
@@ -3266,31 +3060,18 @@ def check_supported_spring_bean_seams() -> list[str]:
     for suffix in ("en", "zh"):
         path = ROOT / "docs" / suffix / "configuration.md"
         text = read_text(path)
-        for seam in seams:
-            if f"`{seam}`" not in text:
-                errors.append(f"{relative(path)} must list Supported Spring bean seam {seam}")
-    for seam in seams:
-        if re.search(rf"\b{re.escape(seam)}\b", auto_configuration) is None:
-            errors.append(f"Supported Spring bean seam {seam} is not consumed by auto-configuration")
+        for integration_type in integration_types:
+            if f"`{integration_type}`" not in text:
+                errors.append(f"{relative(path)} must document Spring integration type {integration_type}")
+    for integration_type in integration_types:
+        if re.search(rf"\b{re.escape(integration_type)}\b", auto_configuration) is None:
+            errors.append(f"Spring integration type {integration_type} is not consumed by auto-configuration")
     return errors
 
 
 def check_configuration_ownership() -> list[str]:
-    """Keep owner packages and retired public configuration keys exact."""
+    """Keep Spring configuration in its owning module."""
     errors: list[str] = []
-    retired_keys = (
-        "compileflow.durable.worker.idle-poll-interval",
-        "compileflow.deploy.outbox.batch-size",
-        "compileflow.workbench.server.async-invocation.lease-renewal-interval",
-    )
-    for path in iter_repository_text_files():
-        if "test" in path.parts and "src" in path.parts:
-            continue
-        text = read_text(path)
-        for key in retired_keys:
-            if key in text:
-                errors.append(f"{relative(path)} uses retired configuration key {key}")
-
     deploy_root = (
         DEPLOY_AUTOCONFIGURE
         / "src"
@@ -3304,12 +3085,17 @@ def check_configuration_ownership() -> list[str]:
         / "boot"
         / "autoconfigure"
     )
-    for path in sorted(deploy_root.rglob("*.java")):
-        match = PACKAGE_RE.search(read_text(path))
-        if match is None or not match.group(1).startswith(
-            "com.alibaba.compileflow.deploy.spring.boot.autoconfigure"
+    deploy_package = "com.alibaba.compileflow.deploy.spring.boot.autoconfigure"
+    try:
+        deploy_analyses = analyze_java_files(deploy_root.rglob("*.java"))
+    except JavaSourceAnalysisError as error:
+        return errors + [str(error)]
+    for analysis in deploy_analyses:
+        package_name = analysis.package_name
+        if package_name is None or not (
+            package_name == deploy_package or package_name.startswith(deploy_package + ".")
         ):
-            errors.append(f"{relative(path)} must remain in the Deploy-owned Spring package")
+            errors.append(f"{analysis.path} must remain in the Deploy-owned Spring package")
 
     engine_root = (
         AUTOCONFIGURE
@@ -3327,94 +3113,6 @@ def check_configuration_ownership() -> list[str]:
     for path in sorted(engine_root.rglob("*.java")):
         if re.search(r"\b(?:Deploy|Deployment|RoutingOutbox|Reconciliation)", path.stem):
             errors.append(f"{relative(path)} places Deploy configuration under the Engine owner")
-    return errors
-
-
-def check_role_accurate_names() -> list[str]:
-    """Prevent removed phase-oriented and context-free names from returning."""
-    errors: list[str] = []
-    obsolete_names = (
-        "PreparedProcessGraph",
-        "ProcessInvocationGraph",
-        "ProcessInvocationExecutor",
-        "PreparedProcessExecutor",
-        "ProcessCallExecutor",
-        "PreparedExpressionEvaluator",
-        "PreparedDurableProgram",
-        "PreparedProgramCache",
-        "InMemoryPreparedProgramCache",
-        "DurablePreparationWorker",
-        "PreparationDemand",
-        "ManagedProcessExecutionService",
-        "ProcessCallSupport",
-        "VarSupport",
-        "JavaExpressionParserSupport",
-        "AbstractFlowWriterSupport",
-        "OrdinaryTargetEligibilityChecker",
-        "DurableTargetEligibilityChecker",
-        "prepareAliasExecution",
-        "ManagedLifecycle",
-        "ManagedProcessKey",
-        "PreparedInstallation",
-        "PreparedScript",
-        "ScriptPreparationRequest",
-        "PreparedScriptCatalog",
-        "ManagedExecutionRouting",
-        "CompileOption",
-        "RuntimeSpec",
-        "ResolvedProcessRuntime",
-        "ResolvedProcessDefinition",
-        "ResolvedInvocationPolicy",
-        "ResolvedEffectPolicy",
-        "ResolvedOccurrence",
-        "ResolvedDefinition",
-        "resolvedProcess",
-        "VariableManager",
-        "BucketSpec",
-        "ExpressionSpec",
-        "DurablePreparationManager",
-    )
-    java_source_files = sorted(
-        path for path in ROOT.rglob("*.java")
-        if "/src/main/java/" in path.as_posix()
-    )
-    role_name_files = java_source_files + sorted(
-        path for suffix in ("*.ts", "*.tsx")
-        for path in (ROOT / "compileflow-workbench" / "apps" / "web" / "src").rglob(suffix)
-    )
-    for path in role_name_files:
-        text = read_text(path)
-        for name in obsolete_names:
-            if re.search(rf"\b{re.escape(name)}\b", text):
-                errors.append(f"{relative(path)} uses removed ambiguous role name: {name}")
-    for path in java_source_files:
-        text = read_text(path)
-        if "runtime/preparation" in path.as_posix():
-            errors.append(
-                f"{relative(path)} must use responsibility-based runtime packages, not preparation"
-            )
-        generic_role_match = re.search(
-            r"\b[A-Z][A-Za-z0-9]*(?:Spec|Request|Result|Report|Descriptor|Plan|Graph|Snapshot|Policy|Route|"
-            r"Options|Config|Context|Scope|Query|Command)\s+(?:value|data|info)\b",
-            text,
-        )
-        if generic_role_match:
-            errors.append(
-                f"{relative(path)} erases a domain role with a generic identifier: "
-                f"{generic_role_match.group(0)}"
-            )
-        script_request_match = re.search(r"\bScriptProgramSpec\s+request\b", text)
-        if script_request_match:
-            errors.append(
-                f"{relative(path)} must name ScriptProgramSpec values 'spec' or by a more specific role"
-            )
-    stale_process_target_terms = ("exact member", "target member", "member identities", "精确 member")
-    documentation_files = sorted((ROOT / "docs").rglob("*.md"))
-    for path in documentation_files:
-        text = read_text(path)
-        for term in stale_process_target_terms:
-            if term in text:
-                errors.append(f"{relative(path)} uses obsolete Process-call target term: {term}")
     return errors
 
 
@@ -3447,18 +3145,57 @@ def check_runtime_realization_boundary() -> list[str]:
     return errors
 
 
+def check_definition_source_boundary() -> list[str]:
+    """Keep definition loading independent of runtime orchestration and assembly."""
+    return check_imports(
+        ROOT / "compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/source",
+        (
+            "com.alibaba.compileflow.engine.core.runtime",
+            "com.alibaba.compileflow.engine.core.assembly",
+        ),
+        "definition loading must depend on definition contracts, not runtime orchestration",
+    )
+
+
+def check_format_parser_surfaces() -> list[str]:
+    """Expose only the XML parser entry point from each format parser package."""
+    errors: list[str] = []
+    for model_type, entry_point in (("tbbpm", "TbbpmXmlParser"), ("bpmn", "BpmnXmlParser")):
+        source_root = ROOT / (
+            f"compileflow-{model_type}/src/main/java/com/alibaba/compileflow/engine/{model_type}/parser"
+        )
+        sources = tuple((relative(path), read_text(path)) for path in sorted(source_root.rglob("*.java")))
+        try:
+            analyses = analyze_sources(sources)
+        except JavaSourceAnalysisError as error:
+            errors.append(str(error))
+            continue
+        actual = {
+            f"{analysis.package_name}.{name}"
+            for analysis in analyses
+            for name in analysis.public_types
+        }
+        expected = {f"com.alibaba.compileflow.engine.{model_type}.parser.{entry_point}"}
+        if actual != expected:
+            errors.append(
+                f"{relative(source_root)} public parser surface must remain {sorted(expected)}; "
+                f"actual={sorted(actual)}"
+            )
+    return errors
+
+
 def check_definition_and_lifecycle_ownership() -> list[str]:
     """Reject format-bound resource ownership and framework-owned Durable runtime."""
     errors = []
-    for path in ROOT.rglob("*.java"):
+    for path in repository_files(ROOT):
         repository_path = path.relative_to(ROOT)
-        if "src/main/java" not in repository_path.as_posix() or "target" in repository_path.parts:
+        if path.suffix != ".java" or "src/main/java" not in repository_path.as_posix():
             continue
         source = read_text(path)
         if re.search(r"\bProcessEngineRegistry\b|Map<ProcessModelType,\s*ProcessEngine>", source):
             errors.append(f"{relative(path)} must not route definitions through format-bound engines")
         if path.name in ("ProcessEngineConfig.java", "DurableProcessEngineConfig.java",
-                         "ProcessEnginePluginContext.java", "ProcessEngineProperties.java"):
+                         "ProcessEngineProperties.java"):
             if re.search(r"\bProcessModelType\b|\bgetModelType\s*\(", source):
                 errors.append(f"{relative(path)} must leave model type ownership with ProcessDefinition")
         if "compileflow-durable-runtime" in path.parts:
@@ -3468,7 +3205,7 @@ def check_definition_and_lifecycle_ownership() -> list[str]:
             if "new ScheduledThreadPoolExecutor" in source or "new DurableTurnWorker(" in source:
                 errors.append(f"{relative(path)} must delegate Worker ownership to the Durable engine factory")
     for module in (ROOT / "compileflow-tbbpm", ROOT / "compileflow-bpmn"):
-        descriptor = module / "src/main/resources/META-INF/services/com.alibaba.compileflow.engine.spi.ProcessEngineProvider"
+        descriptor = module / "src/main/resources/META-INF/services/com.alibaba.compileflow.engine.bootstrap.ProcessEngineProvider"
         if descriptor.exists():
             errors.append(f"{relative(descriptor)} must register a semantic frontend, not another engine bootstrap")
     return errors
@@ -3477,9 +3214,12 @@ def check_definition_and_lifecycle_ownership() -> list[str]:
 def main() -> int:
     """Run every architecture boundary check."""
     checks = (
+        check_common_dependencies,
         check_engine_api_dependencies,
         check_java_script_provider_boundary,
         check_runtime_realization_boundary,
+        check_definition_source_boundary,
+        check_format_parser_surfaces,
         check_definition_and_lifecycle_ownership,
         check_deploy_api_dependencies,
         check_deploy_protocol_dependencies,
@@ -3489,35 +3229,32 @@ def main() -> int:
         check_optional_deploy_configuration_binding,
         check_module_dependency_directions,
         check_spring_starter_boundaries,
+        check_spring_implementation_dependencies,
         check_deploy_product_boundary,
         check_durable_product_boundary,
         check_no_internal_java_packages,
         check_java_package_boundaries,
         check_java_source_layout,
+        check_library_module_coverage,
         check_library_split_packages,
         check_workbench_server_package_graph,
         check_migration_discovery_boundaries,
         check_deploy_migration_owner,
         check_project_storage_boundaries,
         check_workbench_schema_admission,
-        check_legacy_deploy_names,
         check_documented_semantic_contracts,
-        check_release_compatibility_contracts,
-        check_removed_rollout_automation_contract,
-        check_legacy_routing_key_name,
+        check_deploy_protocol_contracts,
         check_routing_key_persistence_boundary,
         check_workbench_product_boundary,
         check_workbench_web_dependency_directions,
-        check_workbench_public_terminology,
-        check_api_freeze_contracts,
-        check_durable_evolution_contract,
-        check_execution_surface_vocabulary,
-        check_durable_domain_model_vocabulary,
+        check_public_api_contracts,
+        check_durable_persistence_contract,
+        check_execution_surface_contracts,
+        check_durable_domain_models,
         check_api_artifact_public_classification,
         check_public_default_constants,
-        check_supported_spring_bean_seams,
+        check_supported_spring_integration_types,
         check_configuration_ownership,
-        check_role_accurate_names,
         check_default_metric_dimensions,
         check_library_logging_configuration,
     )

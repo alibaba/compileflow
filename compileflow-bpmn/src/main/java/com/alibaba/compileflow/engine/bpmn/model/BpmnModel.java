@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.bpmn.model;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.bpmn.BpmnModelReader;
 import com.alibaba.compileflow.engine.core.model.AbstractFlowElement;
 import com.alibaba.compileflow.engine.core.model.FlowModel;
 import com.alibaba.compileflow.engine.core.model.Element;
@@ -28,7 +29,7 @@ import java.util.stream.Stream;
  * In-memory object representation of a BPMN process definition.
  *
  * <p>Root of the object graph created by
- * {@link com.alibaba.compileflow.engine.bpmn.BpmnModelReader}
+ * {@link BpmnModelReader}
  * when parsing a BPMN definition.
  *
  * @author yusu
@@ -119,13 +120,14 @@ public class BpmnModel implements FlowModel<FlowNode> {
     }
 
     public Element getFlowElement(String id) {
+        String elementId = Objects.requireNonNull(id, "id");
         return Stream
             .concat(descendants(process.getFlowElements()), messages.stream())
             .filter(Objects::nonNull)
-            .filter(element -> Objects.equals(element.getId(), id))
+            .filter(element -> elementId.equals(element.getId()))
             .findFirst()
-            .orElseThrow(() -> new CompileFlowException(ErrorCode.CF_RESOURCE_001,
-                    "Undefined element, element id is " + id));
+            .orElseThrow(() -> new CompileFlowException(ErrorCode.CF_VALIDATION_004,
+                    "Undefined element, element id is " + elementId));
     }
 
     public <T extends Element> T getFlowElement(String id, Class<T> elementType) {

@@ -17,13 +17,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
 import com.alibaba.compileflow.engine.tbbpm.model.ScriptTaskNode;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
 import com.alibaba.compileflow.engine.tbbpm.model.WhileNode;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
-import com.alibaba.compileflow.engine.tbbpm.model.WaitEventTaskNode;
 import com.alibaba.compileflow.engine.tbbpm.model.WaitTaskNode;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -34,8 +33,8 @@ class TbbpmActionValidationTest {
 
     @Test
     void rejectsInvalidJavaTargetBeforeCodeGeneration() {
-        assertFailure(flowWithAction("java", "class=\"invalid/class\" method=\"not-valid\"", ""), "invalid class");
-        assertFailure(flowWithAction("java", "class=\"invalid/class\" method=\"not-valid\"", ""), "invalid Java method");
+        assertFailure(flowWithAction("class", "class=\"invalid/class\" method=\"not-valid\"", ""), "invalid class");
+        assertFailure(flowWithAction("class", "class=\"invalid/class\" method=\"not-valid\"", ""), "invalid Java method");
     }
 
     @Test
@@ -172,6 +171,37 @@ class TbbpmActionValidationTest {
     }
 
     @Test
+    void explicitBlankTransitionIsNotADefaultTransition() {
+        TbbpmModel model = parse(
+                """
+            <bpm code="test.explicit.condition">
+                <start id="start"><transition to="decision"/></start>
+                <exclusive id="decision">
+                    <transition to="end" condition="true"/>
+                    <transition to="end"/>
+                </exclusive>
+                <end id="end"/>
+            </bpm>
+            """);
+        assertThat(validator.validate(model)).isEmpty();
+
+        for (String blank : List.of("", " ", Character.toString(0x0085), Character.toString(0x00A0))) {
+            model.getNode("decision").getOutgoingTransitions().get(0).setCondition(blank);
+            assertThat(validator.validate(model))
+                .extracting(ValidationFailure::message)
+                .anyMatch(message -> message.contains("condition must not be blank"))
+                .noneMatch(message -> message.contains("multiple default transitions"));
+        }
+
+        model.getNode("decision").getOutgoingTransitions().get(0).setCondition("true");
+        model.getNode("start").getOutgoingTransitions().get(0).setCondition(" ");
+        assertThat(validator.validate(model))
+            .extracting(ValidationFailure::message)
+            .anyMatch(message -> message.contains("condition must not be blank"))
+            .anyMatch(message -> message.contains("Conditional outgoing transitions are supported only"));
+    }
+
+    @Test
     void rejectsAmbiguousOrIgnoredGatewayRouting() {
         assertFailure("""
             <bpm code="test.multiple.defaults">
@@ -235,9 +265,9 @@ class TbbpmActionValidationTest {
                     <transition to="task"/>
                 </start>
                 <scriptTask id="task" g="60,0,100,40">
-                    <action type="java" class="java.lang.String" method="valueOf">
+                    <action type="class" class="java.lang.String" method="valueOf">
                             <input target="value" dataType="java.lang.Integer"
-                                 defaultValue="1"/>
+                                 value="1"/>
 
                     </action>
                     <transition to="end"/>
@@ -260,20 +290,20 @@ class TbbpmActionValidationTest {
                 <end id="end"/>
             </bpm>
             """,
-                "autoTask action type must be java or spring-bean");
+                "autoTask action type must be class or bean");
     }
 
     @Test
-    void acceptsInvocationPolicyForExplicitScript() {
+    void acceptsInvocationPolicyForJavaSourceScript() {
         TbbpmModel model = parse(
                 """
-            <bpm code="test.inline.retry">
+            <bpm code="test.java.invocation-policy">
                 <start id="start" g="0,0,32,32">
                     <transition to="task"/>
                 </start>
                 <scriptTask id="task" g="60,0,100,40">
                     <action type="script" language="java">
-                            <code>value++;</code>
+                            <code>int value = 1;</code>
 
                         <invocationPolicy maxAttempts="1"/>
                     </action>
@@ -287,10 +317,10 @@ class TbbpmActionValidationTest {
     }
 
     @Test
-    void acceptsLocalManagedReplayWithoutDurableExecutionDeclaration() {
+    void acceptsInvocationPolicyForQlexpressWithoutExecutionDeclaration() {
         TbbpmModel model = parse(
                 """
-            <bpm code="test.non.idempotent.retry">
+            <bpm code="test.qlexpress.invocation-policy">
                 <start id="start" g="0,0,32,32">
                     <transition to="task"/>
                 </start>
@@ -308,18 +338,7 @@ class TbbpmActionValidationTest {
     }
 
     @Test
-    void rejectsLegacyScriptImportsAtSchemaBoundary() {
-        assertThatThrownBy(() -> parse(
-                flowWithAction("script", "language=\"java\"",
-                        """
-                <imports><import>java.util.*</import></imports>
-                <code>value = 1;</code>
-            """)))
-            .isInstanceOf(RuntimeException.class);
-    }
-
-    @Test
-    void rejectsMultipleReturnVariables() {
+    void rejectsMultipleActionOutputs() {
         assertThatThrownBy(() -> parse(
                 flowWithAction("script", "language=\"qlexpress\"",
                         """
@@ -419,7 +438,7 @@ class TbbpmActionValidationTest {
         TbbpmModel model = parse(
                 flowWithAction("script", "language=\"qlexpress\"",
                         """
-            <input target="value" dataType="java.lang.String" defaultValue="sample"/>
+            <input target="value" dataType="java.lang.String" value="sample"/>
             <code>value</code>
             """));
         ScriptTaskNode task = (ScriptTaskNode) model.getNode("task");
@@ -433,14 +452,14 @@ class TbbpmActionValidationTest {
     }
 
     @Test
-    void rejectsMappingDefaultsThatGeneratedCodeWouldIgnore() {
+    void rejectsAmbiguousInputSourcesAndDefaultsOnOutputs() {
         assertFailure(flowWithAction("script", "language=\"qlexpress\"",
                         """
                 <input target="value" dataType="java.lang.Integer" source="value"
-                     defaultValue="1"/>
+                     value="1"/>
                 <code>value</code>
             """),
-                "must declare exactly one of source or defaultValue");
+                "must declare exactly one of source or value");
         assertThatThrownBy(() -> parse(
                 flowWithAction("script", "language=\"qlexpress\"",
                         """
@@ -590,21 +609,21 @@ class TbbpmActionValidationTest {
                 <start id="start" g="0,0,32,32">
                     <transition to="wait"/>
                 </start>
-                <waitEventTask id="wait"
+                <waitTask id="wait"
                                event="approved" g="60,0,100,40">
                     <transition to="end"/>
-                </waitEventTask>
+                </waitTask>
                 <end id="end" g="200,0,32,32"/>
             </bpm>
             """);
-        ((WaitEventTaskNode) model.getNode("wait")).setEvent(" ");
+        ((WaitTaskNode) model.getNode("wait")).setEvent(" ");
 
         List<ValidationFailure> messages = validator.validate(model);
 
         assertThat(messages
             .stream()
             .map(ValidationFailure::message)
-            .anyMatch(message -> message.contains("must declare a non-blank event")))
+            .anyMatch(message -> message.contains("waitTask") && message.contains("event")))
             .isTrue();
     }
 
@@ -614,13 +633,13 @@ class TbbpmActionValidationTest {
                 """
             <bpm code="test.wait-deadline.validation">
                 <start id="start" g="0,0,32,32"><transition to="wait"/></start>
-                <waitEventTask id="wait" event="approved" timeout="PT1M" g="60,0,100,40">
+                <waitTask id="wait" event="approved" timeout="PT1M" g="60,0,100,40">
                     <transition to="end"/>
-                </waitEventTask>
+                </waitTask>
                 <end id="end" g="200,0,32,32"/>
             </bpm>
             """);
-        ((WaitEventTaskNode) model.getNode("wait")).setTimeout("tomorrow");
+        ((WaitTaskNode) model.getNode("wait")).setTimeout("tomorrow");
 
         List<ValidationFailure> messages = validator.validate(model);
 
@@ -652,22 +671,22 @@ class TbbpmActionValidationTest {
 
     @Test
     void parallelForEachAcceptsOptionalPairedOutputAggregation() {
-        TbbpmModel valid = parse(parallelLoopFlow("execution=\"parallel\"", true));
+        TbbpmModel valid = parse(forEachFlow("execution=\"parallel\"", true));
 
         assertThat(validator.validate(valid)).isEmpty();
-        assertThat(validator.validate(parse(parallelLoopFlow("execution=\"parallel\"", false)))).isEmpty();
+        assertThat(validator.validate(parse(forEachFlow("execution=\"parallel\"", false)))).isEmpty();
     }
 
     @Test
     void sequentialForEachAcceptsOutputAggregation() {
-        TbbpmModel model = parse(parallelLoopFlow("", true));
+        TbbpmModel model = parse(forEachFlow("", true));
 
         assertThat(validator.validate(model)).isEmpty();
     }
 
     @Test
     void rejectsForEachOutputElementThatIsNotInnerState() {
-        TbbpmModel model = parse(parallelLoopFlow("", true)
+        TbbpmModel model = parse(forEachFlow("", true)
             .replace("name=\"slot\" dataType=\"java.lang.String\" inOutType=\"inner\"",
                     "name=\"slot\" dataType=\"java.lang.String\" inOutType=\"return\""));
 
@@ -698,7 +717,7 @@ class TbbpmActionValidationTest {
         assertThatThrownBy(() -> parse(loopFlow("while", "condition=\"   \" maxIterations=\"1\"")))
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("Flow schema validation failed");
-        assertThatThrownBy(() -> parse(loopFlow("while", "condition=\"\u00a0\" maxIterations=\"1\"")))
+        assertThatThrownBy(() -> parse(loopFlow("while", ("condition=\"" + (char) 0x00a0 + "\" maxIterations=\"1\""))))
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("Flow schema validation failed");
         assertThatThrownBy(() -> parse(loopFlow("while", "condition=\"false\" maxIterations=\"1\"")
@@ -706,7 +725,7 @@ class TbbpmActionValidationTest {
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("Flow schema validation failed");
         assertThatThrownBy(() -> parse(loopFlow("while", "condition=\"false\" maxIterations=\"1\"")
-            .replace("id=\"loop\"", "id=\"loop\u202e\"")))
+            .replace("id=\"loop\"", ("id=\"loop" + (char) 0x202e + "\""))))
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("Flow schema validation failed");
     }
@@ -786,18 +805,18 @@ class TbbpmActionValidationTest {
                         <transition to="right"/>
                     </parallel>
                     <autoTask id="left" g="140,0,80,40">
-                        <action type="java" class="java.lang.System" method="currentTimeMillis"/>
+                        <action type="class" class="java.lang.System" method="currentTimeMillis"/>
                         <transition to="join"/>
                     </autoTask>
                     <autoTask id="right" g="140,80,80,40">
-                        <action type="java" class="java.lang.System" method="currentTimeMillis"/>
+                        <action type="class" class="java.lang.System" method="currentTimeMillis"/>
                         <transition to="join"/>
                     </autoTask>
                     <parallel id="join" g="240,40,40,40">
                         <transition to="bodyEnd"/>
                     </parallel>
                     <autoTask id="bodyEnd" g="300,40,80,40">
-                        <action type="java" class="java.lang.System" method="currentTimeMillis"/>
+                        <action type="class" class="java.lang.System" method="currentTimeMillis"/>
                         <transition to="loopEnd"/>
                     </autoTask>
                     <end id="loopEnd"/>
@@ -992,9 +1011,9 @@ class TbbpmActionValidationTest {
             .formatted(taskType, actionType, actionAttributes, actionBody, taskType);
     }
 
-    private String parallelLoopFlow(String loopAttributes, boolean output) {
+    private String forEachFlow(String loopAttributes, boolean output) {
         return """
-            <bpm code="test.parallel.loop">
+            <bpm code="test.foreach.output">
               <var name="items" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="param"/>
               <var name="slot" dataType="java.lang.String" inOutType="inner"/>
               <var name="results" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="return"/>

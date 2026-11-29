@@ -1,5 +1,10 @@
 * text=auto eol=lf
 
+# Exclude generated output from source distributions.
+/logs export-ignore
+/out export-ignore
+/artifacts/quality-review export-ignore
+
 # Windows command scripts must keep CRLF for native command prompt execution.
 *.bat text eol=crlf
 *.cmd text eol=crlf
@@ -20,3 +25,13 @@ mvnw text eol=lf
 *.woff binary
 *.woff2 binary
 *.zip binary
+
+# Preserve the required space prefix on empty unified-diff context lines.
+compileflow-workbench/patches/*.patch whitespace=-blank-at-eol
+
+# Keep the upstream license bytes used by build-time SHA-256 verification.
+compileflow-workbench/web/licenses/*.LICENSE.txt -text -whitespace
+compileflow-workbench/server/src/main/resources/META-INF/third-party/EPL-2.0.txt -text -whitespace
+compileflow-workbench/server/src/main/resources/META-INF/third-party/istack-commons-runtime-4.1.2-LICENSE.txt -text -whitespace
+compileflow-workbench/server/src/main/resources/META-INF/third-party/logback-1.5.38-LICENSE.txt -text -whitespace
+compileflow-workbench/server/src/main/resources/META-INF/third-party/logback-1.5.38-SOURCE-HEADER.txt -text -whitespace

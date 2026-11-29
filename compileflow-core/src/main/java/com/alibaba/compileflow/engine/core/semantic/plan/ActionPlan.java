@@ -13,9 +13,9 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalExpression;
+import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalReadOnlyExpression;
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
@@ -103,7 +103,7 @@ public record ActionPlan(ActionExecution execution, ActionInvocation invocation,
          */
         record Expression(String value) implements InputSource {
             public Expression {
-                value = optionalExpression(value, "expression");
+                value = optionalReadOnlyExpression(value, "expression");
                 if (value == null) {
                     throw new IllegalArgumentException("expression is required");
                 }

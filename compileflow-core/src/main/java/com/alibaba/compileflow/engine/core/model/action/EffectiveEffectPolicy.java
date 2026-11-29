@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.model.action;
 
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import com.alibaba.compileflow.engine.core.semantic.ProtocolDuration;
 import java.time.Duration;
 import java.util.Objects;
@@ -155,7 +156,7 @@ public final class EffectiveEffectPolicy {
         if (!value.equals(value.trim())) {
             throw new IllegalArgumentException("recoveryPlanVariable must not contain surrounding whitespace");
         }
-        if (!javax.lang.model.SourceVersion.isIdentifier(value) || javax.lang.model.SourceVersion.isKeyword(value)) {
+        if (!JavaNames.isIdentifier(value)) {
             throw new IllegalArgumentException("recoveryPlanVariable must be a variable name");
         }
         return value;

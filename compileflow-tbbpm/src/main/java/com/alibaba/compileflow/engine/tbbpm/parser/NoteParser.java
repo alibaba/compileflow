@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  * @author wuxiang
  * @author yusu
  */
-public class NoteParser extends AbstractTbbpmElementParser<NoteNode> {
+class NoteParser extends AbstractTbbpmElementParser<NoteNode> {
     @Override
     protected NoteNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         NoteNode noteNode = new NoteNode();

@@ -7,6 +7,11 @@ import argparse
 import tarfile
 from pathlib import Path, PurePosixPath
 
+if __package__:
+    from .source_paths import is_excluded_source_file, is_local_artifact, is_private_source_path
+else:
+    from source_paths import is_excluded_source_file, is_local_artifact, is_private_source_path
+
 
 FORBIDDEN_DIRECTORIES = {
     ".AppleDouble",
@@ -17,10 +22,6 @@ FORBIDDEN_DIRECTORIES = {
     "playwright-report",
     "target",
     "test-results",
-}
-ALLOWED_HIDDEN_DIRECTORIES = {
-    ".github",
-    ".mvn",
 }
 FORBIDDEN_FILES = {
     ".DS_Store",
@@ -92,18 +93,19 @@ def validate_archive(archive_path: Path, version: str) -> int:
             seen.add(normalized)
 
             relative_parts = path.parts[1:]
+            if is_local_artifact(PurePosixPath(*relative_parts)):
+                raise ValueError(f"source archive contains local output: {normalized}")
             if any(part in FORBIDDEN_DIRECTORIES for part in relative_parts):
                 raise ValueError(f"source archive contains a generated or private directory: {normalized}")
             directory_parts = relative_parts if member.isdir() else relative_parts[:-1]
-            if any(
-                part.startswith(".") and part not in ALLOWED_HIDDEN_DIRECTORIES
-                for part in directory_parts
-            ):
+            if is_private_source_path(PurePosixPath(*directory_parts), directory=True):
                 raise ValueError(f"source archive contains an unapproved hidden directory: {normalized}")
             if relative_parts:
                 basename = relative_parts[-1]
                 if (
                     basename in FORBIDDEN_FILES
+                    or (member.isfile() and is_excluded_source_file(PurePosixPath(*relative_parts)))
+                    or is_private_source_path(PurePosixPath(*relative_parts))
                     or basename.startswith("._")
                     or any(basename.endswith(suffix) for suffix in FORBIDDEN_SUFFIXES)
                 ):
@@ -119,6 +121,13 @@ def validate_archive(archive_path: Path, version: str) -> int:
                 file_sizes[relative] = member.size
                 if member.mode & 0o111:
                     executable_files.add(relative)
+
+    for name in sorted(seen):
+        for parent in PurePosixPath(name).parents:
+            if not parent.parts:
+                break
+            if parent.relative_to(root).as_posix() in regular_files:
+                raise ValueError(f"source archive regular file is an ancestor of another member: {parent}")
 
     missing = sorted(REQUIRED_FILES - regular_files)
     if missing:

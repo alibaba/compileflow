@@ -21,11 +21,18 @@ import org.junit.jupiter.api.Test;
 class ProcessExecutorConfigTest {
     @Test
     void exposesExplicitConcurrencyBudgets() {
-        ProcessExecutorConfig config =
-                ProcessExecutorConfig.builder().runtimeLoadMaxConcurrency(3).actionTimeoutMaxConcurrency(7).build();
+        ProcessExecutorConfig config = ProcessExecutorConfig
+            .builder()
+            .runtimeLoadMaxConcurrency(3)
+            .actionTimeoutMaxConcurrency(7)
+            .parallelCoordinatorMaxConcurrency(2)
+            .parallelCoordinatorMaxPending(3)
+            .build();
 
         assertThat(config.getRuntimeLoadMaxConcurrency()).isEqualTo(3);
         assertThat(config.getActionTimeoutMaxConcurrency()).isEqualTo(7);
+        assertThat(config.getParallelCoordinatorMaxConcurrency()).isEqualTo(2);
+        assertThat(config.getParallelCoordinatorMaxPending()).isEqualTo(3);
     }
 
     @Test
@@ -34,12 +41,16 @@ class ProcessExecutorConfigTest {
             .builder()
             .runtimeLoadMaxPending(-1)
             .actionTimeoutMaxPending(-1)
+            .parallelCoordinatorMaxConcurrency(0)
+            .parallelCoordinatorMaxPending(-1)
             .parallelCancellationGracePeriod(Duration.ofMillis(-1))
             .actionTimeoutCancellationGracePeriod(Duration.ofMillis(-1))
             .build())
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("runtimeLoadMaxPending")
             .hasMessageContaining("actionTimeoutMaxPending")
+            .hasMessageContaining("parallelCoordinatorMaxConcurrency")
+            .hasMessageContaining("parallelCoordinatorMaxPending")
             .hasMessageContaining("parallelCancellationGracePeriod")
             .hasMessageContaining("actionTimeoutCancellationGracePeriod");
     }

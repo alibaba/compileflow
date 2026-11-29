@@ -16,9 +16,13 @@ package com.alibaba.compileflow.engine.core.concurrent;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
 import com.alibaba.compileflow.engine.config.ProcessObservabilityConfig;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -26,7 +30,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 class ProcessEngineExecutorsTest {
     private static ProcessExecutorConfig singleThreadConfig() {
@@ -55,6 +61,66 @@ class ProcessEngineExecutorsTest {
         }
         if (interrupted) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    void uncaughtWorkerFailuresDoNotLogApplicationMessagesOrThrowableObjects() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(ProcessEngineExecutors.class);
+        CountDownLatch failures = new CountDownLatch(2);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>() {
+            @Override
+            protected void append(ILoggingEvent event) {
+                if (event.getLevel() == ch.qos.logback.classic.Level.ERROR) {
+                    super.append(event);
+                    failures.countDown();
+                }
+            }
+        };
+        appender.start();
+        logger.addAppender(appender);
+        try (ProcessEngineExecutors executors = ProcessEngineExecutors.create("redaction-test", singleThreadConfig())) {
+            Runnable failure =
+                    () -> {
+                var cause = new IllegalArgumentException("secret-cause");
+                var exception = new IllegalStateException("secret-message", cause);
+                exception.addSuppressed(new IllegalStateException("secret-suppressed"));
+                throw exception;
+            };
+            executors.action().execute(failure);
+            executors.parallel().execute(failure);
+            assertThat(failures.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(appender.list)
+                .hasSize(2)
+                .allSatisfy(event -> {
+                    assertThat(event.getFormattedMessage())
+                        .contains("java.lang.IllegalStateException", "redaction-test")
+                        .doesNotContain("secret-message", "secret-cause", "secret-suppressed");
+                    assertThat(event.getThrowableProxy()).isNull();
+                });
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void engineWorkersDoNotRetainInheritedRequestContext() throws Exception {
+        InheritableThreadLocal<String> ambient = new InheritableThreadLocal<>();
+        ambient.set("first-request");
+        try (ProcessEngineExecutors executors = ProcessEngineExecutors.create("context-isolation", singleThreadConfig())) {
+            List<ExecutorService> pools = List.of(executors.runtimeLoad(), executors.preflight(), executors.action(),
+                    executors.parallelCoordinator(), executors.parallel(), executors.event());
+            for (ExecutorService pool : pools) {
+                assertThat(pool.submit(() -> ambient.get()).get(5, TimeUnit.SECONDS)).isNull();
+            }
+            ambient.set("second-request");
+            for (ExecutorService pool : pools) {
+                assertThat(pool.submit(() -> ambient.get()).get(5, TimeUnit.SECONDS)).isNull();
+            }
+            assertThat(ambient.get()).isEqualTo("second-request");
+        } finally {
+            ambient.remove();
         }
     }
 
@@ -192,6 +258,41 @@ class ProcessEngineExecutorsTest {
     }
 
     @Test
+    void deferredTerminationWaitsForResidualTaskEvenAfterAnEarlierBoundedClose() throws Exception {
+        ProcessEngineExecutors executors = ProcessEngineExecutors.create("deferred-termination", singleThreadConfig());
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        executors
+            .action()
+            .execute(() -> awaitIgnoringInterrupt(started, release));
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+        AtomicBoolean interruptionPreserved = new AtomicBoolean();
+        Thread cleanup = new Thread(() -> {
+            Thread.currentThread().interrupt();
+            executors.closeAndAwaitTermination();
+            interruptionPreserved.set(Thread.currentThread().isInterrupted());
+        });
+        try {
+            assertThatThrownBy(() -> executors.close(Duration.ofMillis(30)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("did not terminate");
+            cleanup.start();
+            cleanup.join(100);
+            assertThat(cleanup.isAlive()).isTrue();
+            assertThat(executors.action().isTerminated()).isFalse();
+            release.countDown();
+            cleanup.join(5_000);
+            assertThat(cleanup.isAlive()).isFalse();
+            assertThat(interruptionPreserved).isTrue();
+            assertThat(executors.action().isTerminated()).isTrue();
+        } finally {
+            release.countDown();
+            cleanup.join(5_000);
+            executors.closeAndAwaitTermination();
+        }
+    }
+
+    @Test
     void closedManagedExecutorsRejectNewWork() {
         ProcessEngineExecutors executors = ProcessEngineExecutors.create("shutdown-test", singleThreadConfig());
         ExecutorService preflight = executors.preflight();
@@ -278,7 +379,7 @@ class ProcessEngineExecutorsTest {
             int platformThreads = JdkTaskExecutors.defaultMaxPlatformThreads();
             CountDownLatch workerStarted = new CountDownLatch(platformThreads);
             CountDownLatch releaseWorker = new CountDownLatch(1);
-            List<Future<?>> occupied = new java.util.ArrayList<>();
+            List<Future<?>> occupied = new ArrayList<>();
             for (int index = 0; index < platformThreads; index++) {
                 occupied.add(executors
                     .parallel()

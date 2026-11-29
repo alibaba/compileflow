@@ -66,16 +66,15 @@ class ProcessExecutionRoutingIntegrationTest {
         List<ProcessEvent> events = new CopyOnWriteArrayList<>();
         ProcessEngineConfig config = ProcessEngineTestFactory
             .builder()
-            .discoverPlugins(false)
             .observability(ProcessObservabilityConfig.builder().eventsAsync(false).build())
-            .eventListener(events::add)
             .build();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessRef.Alias alias = ProcessRef.alias("default", CODE, "prod");
         ProcessAliasRoute route = ProcessAliasRoute.canary(alias, "v1", "v2", 5_000, 1L);
         localRoutingState.applyAliasRoute(route);
 
-        try (ProcessEngine engine = EngineAssembly.create(config, EngineAssembly.assemble(config, localRoutingState))) {
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(config, localRoutingState,
+                ProcessEngineTestFactory.eventListener(events::add))) {
             engine
                 .runtime()
                 .load(ProcessRef.version("default", CODE, "v1"),
@@ -135,8 +134,8 @@ class ProcessExecutionRoutingIntegrationTest {
 
     @Test
     void routeAndRuntimeAvailabilityRemainDistinctPublicProcessOutcomes() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
-        LocalRoutingState localRoutingState = LocalRoutingState.requiringLocalInstallation();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
+        LocalRoutingState localRoutingState = new LocalRoutingState();
 
         try (ProcessEngine engine = EngineAssembly.create(config, EngineAssembly.assemble(config, localRoutingState))) {
             ProcessResult<Map<String, Object>> missingRoute =

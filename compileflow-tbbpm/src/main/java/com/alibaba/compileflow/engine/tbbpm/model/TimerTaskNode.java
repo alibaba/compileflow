@@ -14,9 +14,9 @@
 package com.alibaba.compileflow.engine.tbbpm.model;
 
 /**
- * Suspends process progress until a duration or wake-at expression becomes due.
+ * Suspends process progress until a duration or absolute wake time becomes due.
  *
- * <p>Exactly one of {@code duration}, {@code durationExpression}, and
+ * <p>Exactly one of {@code duration}, {@code durationExpression}, {@code wakeAt}, and
  * {@code wakeAtExpression} must be configured. Whether a runtime can schedule and recover the
  * suspension is decided by target eligibility, not by the TBBPM source model.</p>
  *
@@ -25,6 +25,7 @@ package com.alibaba.compileflow.engine.tbbpm.model;
 public class TimerTaskNode extends FlowNode {
     private String duration;
     private String durationExpression;
+    private String wakeAt;
     private String wakeAtExpression;
 
     public String getDuration() {
@@ -41,6 +42,14 @@ public class TimerTaskNode extends FlowNode {
 
     public void setDurationExpression(String durationExpression) {
         this.durationExpression = durationExpression;
+    }
+
+    public String getWakeAt() {
+        return wakeAt;
+    }
+
+    public void setWakeAt(String wakeAt) {
+        this.wakeAt = wakeAt;
     }
 
     public String getWakeAtExpression() {

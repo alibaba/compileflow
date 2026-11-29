@@ -15,6 +15,7 @@ package com.alibaba.compileflow.durable.runtime.kernel;
 
 import com.alibaba.compileflow.durable.runtime.program.DurableExecutionContext;
 import com.alibaba.compileflow.durable.runtime.program.DurableProgram;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,8 +62,8 @@ public final class DurableProgramTestRunner {
         if (!activeWait.triggerToken().equals(token)) {
             throw new IllegalArgumentException("Stale or invalid trigger token");
         }
-        BoundaryCompletion.WaitCompleted result =
-                new BoundaryCompletion.WaitCompleted(token.occurrenceSequence(), token.boundaryId(), event, payload);
+        BoundaryCompletion.WaitCompleted result = new BoundaryCompletion.WaitCompleted(token.occurrenceSequence(),
+                token.boundaryId(), event, payload, Instant.EPOCH);
         ActiveWait committedWait = activeWait;
         FrontierStepResult frontierStep = program
             .advance(new ContinuationSnapshot(committedWait.checkpoint().resumePoint(), committedWait.state(),

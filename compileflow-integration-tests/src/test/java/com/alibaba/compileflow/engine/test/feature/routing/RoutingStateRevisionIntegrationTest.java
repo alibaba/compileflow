@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -86,8 +87,8 @@ class RoutingStateRevisionIntegrationTest {
     @BeforeEach
     void setUp() {
         versionRepository = new InMemoryProcessVersionStore();
-        engine = ProcessEngineTestFactory.create();
         localRoutingState = new LocalRoutingState();
+        engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(), localRoutingState);
         projectionStore = new InMemoryDeploymentProjectionStore();
         executor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "test-deploy-runtime");
@@ -111,7 +112,7 @@ class RoutingStateRevisionIntegrationTest {
             } finally {
                 if (executor != null) {
                     executor.shutdownNow();
-                    assertThat(executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
                 }
             }
         }
@@ -137,6 +138,9 @@ class RoutingStateRevisionIntegrationTest {
         assertThat(route(code)).isEqualTo("v2");
         assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, code, ALIAS))
             .hasValueSatisfying(route -> assertThat(route.revision()).isEqualTo(10L));
+        var result = engine.execute(ProcessRef.alias(NAMESPACE, code, ALIAS), Map.of());
+        assertThat(result.orElseThrow()).containsEntry("version_marker", "v2");
+        assertThat(result.getExecution().getProcessVersion()).isEqualTo(ProcessRef.version(NAMESPACE, code, "v2"));
     }
 
     private void deployReady(String code, String version, String content) {

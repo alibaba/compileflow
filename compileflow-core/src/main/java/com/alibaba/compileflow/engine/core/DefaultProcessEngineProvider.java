@@ -16,7 +16,9 @@ package com.alibaba.compileflow.engine.core;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
-import com.alibaba.compileflow.engine.spi.ProcessEngineProvider;
+import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
+import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
+import com.alibaba.compileflow.engine.bootstrap.ProcessEngineProvider;
 
 /**
  * API-to-Core bootstrap adapter for the canonical engine assembly.
@@ -25,7 +27,8 @@ import com.alibaba.compileflow.engine.spi.ProcessEngineProvider;
  */
 public final class DefaultProcessEngineProvider implements ProcessEngineProvider {
     @Override
-    public ProcessEngine createEngine(ProcessEngineConfig config) {
-        return EngineAssembly.create(config);
+    public ProcessEngine createEngine(ProcessEngineConfig config, ProcessComponentResolver componentResolver) {
+        return EngineAssembly.create(config,
+                EngineAssembly.assemble(config, new LocalRoutingState(), null, componentResolver));
     }
 }

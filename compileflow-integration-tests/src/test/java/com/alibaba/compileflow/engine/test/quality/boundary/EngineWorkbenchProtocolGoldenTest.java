@@ -18,7 +18,7 @@ import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
 import com.alibaba.compileflow.engine.bpmn.semantic.BpmnSemanticFrontend;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
 import com.alibaba.compileflow.engine.tbbpm.semantic.TbbpmSemanticFrontend;
 import com.fasterxml.jackson.databind.JsonNode;

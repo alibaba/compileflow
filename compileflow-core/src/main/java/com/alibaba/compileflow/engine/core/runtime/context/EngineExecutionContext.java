@@ -20,6 +20,8 @@ import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
+import com.alibaba.compileflow.engine.ProcessTrigger;
+import com.alibaba.compileflow.common.lifecycle.OperationGate;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
 import com.alibaba.compileflow.engine.core.runtime.ProcessCallGraph;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
@@ -32,7 +34,6 @@ import com.alibaba.compileflow.engine.spi.event.ProcessEvent;
 import com.alibaba.compileflow.engine.spi.execution.FailureHandler;
 import com.alibaba.compileflow.engine.spi.execution.ProcessContextPropagator;
 import com.alibaba.compileflow.engine.spi.execution.RetryPolicy;
-import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -77,8 +78,10 @@ public final class EngineExecutionContext {
     private final ConcurrentMap<String, AtomicLong> actionInvocationOrdinals = new ConcurrentHashMap<>();
     // Engine resources
     private final ProcessCallInvoker processCallInvoker;
+    private final OperationGate.Admission admission;
     private final ExecutorService actionExecutor;
     private final ExecutorService parallelExecutor;
+    private final ExecutorService parallelCoordinatorExecutor;
     private final Duration actionTimeoutCancellationGracePeriod;
     private final Duration parallelCancellationGracePeriod;
     private final ProcessComponentResolver componentResolver;
@@ -104,8 +107,10 @@ public final class EngineExecutionContext {
         this.startedAt = builder.startedAt;
         this.startedAtNanos = builder.startedAtNanos;
         this.processCallInvoker = builder.processCallInvoker;
+        this.admission = builder.admission;
         this.actionExecutor = builder.executors.action();
         this.parallelExecutor = builder.executors.parallel();
+        this.parallelCoordinatorExecutor = builder.executors.parallelCoordinator();
         this.actionTimeoutCancellationGracePeriod = builder.executors.actionTimeoutCancellationGracePeriod();
         this.parallelCancellationGracePeriod = builder.executors.parallelCancellationGracePeriod();
         this.componentResolver = builder.componentResolver;
@@ -149,11 +154,15 @@ public final class EngineExecutionContext {
         return parallelExecutor;
     }
 
+    public ExecutorService parallelCoordinator() {
+        return parallelCoordinatorExecutor;
+    }
+
     /**
      * Resolves an application component for generated process code.
      * <p>
      * The configured resolver is authoritative. A missing or type-incompatible component
-     * fails execution; {@code spring-bean} actions never instantiate arbitrary classes as a
+     * fails execution; {@code component} actions never instantiate arbitrary classes as a
      * fallback. Applications should expose narrow service interfaces through the resolver.
      *
      * @param name         component name declared in the flow definition
@@ -163,10 +172,6 @@ public final class EngineExecutionContext {
      */
     public <T> T component(String name, Class<T> requiredType) {
         return componentResolver.resolve(name, requiredType);
-    }
-
-    public ScriptExecutor scriptExecutor(String name) {
-        return scriptExecutors.getScriptExecutor(name);
     }
 
     public ProcessContextPropagator contextPropagator() {
@@ -379,6 +384,10 @@ public final class EngineExecutionContext {
     }
 
     public ProcessExecution processExecution() {
+        return processExecution(null);
+    }
+
+    public ProcessExecution processExecution(ProcessTrigger reachedTrigger) {
         String version = boundExecution.version();
         return ProcessExecution
             .builder()
@@ -388,6 +397,7 @@ public final class EngineExecutionContext {
             .processCode(processCode)
             .processVersion(version == null ? null : ProcessRef.version(namespace, processCode, version))
             .startedAt(startedAt)
+            .reachedTrigger(reachedTrigger)
             .completedAt(completionTime(startedAt, startedAtNanos, System.nanoTime()))
             .build();
     }
@@ -451,6 +461,10 @@ public final class EngineExecutionContext {
         return processCallInvoker == Objects.requireNonNull(candidate, "candidate");
     }
 
+    public OperationGate.Admission admission() {
+        return admission;
+    }
+
     public Duration actionTimeoutCancellationGracePeriod() {
         return actionTimeoutCancellationGracePeriod;
     }
@@ -477,6 +491,7 @@ public final class EngineExecutionContext {
         private Instant startedAt = Instant.now();
         private long startedAtNanos = System.nanoTime();
         private ProcessCallInvoker processCallInvoker;
+        private OperationGate.Admission admission;
         private ProcessEngineExecutors executors;
         private ProcessComponentResolver componentResolver;
         private ScriptExecutorRegistry scriptExecutors;
@@ -541,6 +556,11 @@ public final class EngineExecutionContext {
 
         public Builder processCallInvoker(ProcessCallInvoker value) {
             this.processCallInvoker = Objects.requireNonNull(value, "processCallInvoker");
+            return this;
+        }
+
+        public Builder admission(OperationGate.Admission value) {
+            this.admission = Objects.requireNonNull(value, "admission");
             return this;
         }
 

@@ -16,6 +16,11 @@ package com.alibaba.compileflow.deploy.protocol;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
 import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.exc.StreamConstraintsException;
 
@@ -24,6 +29,39 @@ class DeploymentProtocolJsonTest {
     void keepsConstructionClosed() {
         assertThat(DeploymentProtocolJson.class.getDeclaredConstructors())
             .allSatisfy(constructor -> assertThat(Modifier.isPrivate(constructor.getModifiers())).isTrue());
+    }
+
+    @Test
+    void writeChecksTheFinalDocumentAgainstTheReadersTokenBudget() {
+        // Object, property, array boundaries, and 199,995 scalar values total 200,000 tokens.
+        Map<String, Object> atLimit = Map.of("values", Collections.nCopies(199_995, 0));
+        String json = DeploymentProtocolJson.write(atLimit);
+        assertThat(DeploymentProtocolJson.readObject(json)).isEqualTo(atLimit);
+
+        assertThatThrownBy(() -> DeploymentProtocolJson.write(Map.of("values", Collections.nCopies(199_996, 0))))
+            .isInstanceOf(StreamConstraintsException.class);
+    }
+
+    @Test
+    void writePreservesScalarValuesAndChecksNamesNumbersAndNesting() {
+        assertThat(DeploymentProtocolJson.write(null)).isEqualTo("null");
+        assertThat(DeploymentProtocolJson.write("text")).isEqualTo("\"text\"");
+        assertThat(DeploymentProtocolJson.write(new BigDecimal("1.00"))).isEqualTo("1.00");
+        Map<String, Object> text =
+                Map.of("x".repeat(512), (" \\ \" \n " + (char) 0x2028 + " " + (char) 0x2029 + " ").repeat(1_024));
+        assertThat(DeploymentProtocolJson.readObject(DeploymentProtocolJson.write(text))).isEqualTo(text);
+
+        assertThatThrownBy(() -> DeploymentProtocolJson.write(Map.of("x".repeat(513), true)))
+            .isInstanceOf(StreamConstraintsException.class);
+        assertThatThrownBy(() -> DeploymentProtocolJson.write(new BigInteger("1".repeat(1_001))))
+            .isInstanceOf(StreamConstraintsException.class);
+        Object nested = 0;
+        for (int depth = 0; depth < 65; depth++) {
+            nested = List.of(nested);
+        }
+        Object excessiveNesting = nested;
+        assertThatThrownBy(() -> DeploymentProtocolJson.write(excessiveNesting)).isInstanceOf(
+                StreamConstraintsException.class);
     }
 
     @Test

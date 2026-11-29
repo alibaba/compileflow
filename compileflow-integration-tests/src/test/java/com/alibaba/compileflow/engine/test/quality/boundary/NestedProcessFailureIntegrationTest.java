@@ -48,7 +48,7 @@ class NestedProcessFailureIntegrationTest {
 
     @Test
     void nestedExecutionPreservesTheChildTypedFailureAndParentAttribution() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
 
         try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
             ProcessResult<Map<String, Object>> directChild = engine.execute(ProcessDefinition.classpath(ProcessModelType.TBBPM,
@@ -65,7 +65,7 @@ class NestedProcessFailureIntegrationTest {
 
     @Test
     void recursiveProcessCallsAreRejectedDuringGraphResolution() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
 
         try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
             ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.TBBPM,
@@ -81,7 +81,7 @@ class NestedProcessFailureIntegrationTest {
     @Test
     void invalidProcessCallContractIsRejectedBeforeParentActionsRun() {
         ProcessCallAdmissionTestService.reset();
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
 
         try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
             ProcessResult<Map<String, Object>> result = engine.execute(invalidMappingParent(), Map.of("value", 1));
@@ -99,7 +99,7 @@ class NestedProcessFailureIntegrationTest {
               <var name="value" dataType="java.lang.Integer" inOutType="param"/>
               <start id="start" g="0,0,32,32"><transition to="sideEffect"/></start>
               <autoTask id="sideEffect" g="50,0,100,40">
-                <action type="java" class="%s" method="mark"/>
+                <action type="class" class="%s" method="mark"/>
                 <transition to="child"/>
               </autoTask>
               <bpmCall id="child" code="bpm.java-code.javaCodeSum"

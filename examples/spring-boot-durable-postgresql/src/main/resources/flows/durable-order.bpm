@@ -13,7 +13,7 @@
     </timerTask>
 
     <autoTask id="charge" name="Charge payment" g="220,0,140,48">
-        <action type="java" execution="effect"
+        <action type="class" execution="effect"
                 class="com.alibaba.compileflow.examples.durable.DurableSampleApplication$DemoChargeAction"
                 method="charge">
                 <input target="orderId" dataType="java.lang.String" source="orderId"/>
@@ -23,9 +23,10 @@
         <transition to="approval"/>
     </autoTask>
 
-    <waitEventTask id="approval" name="Approval" event="approved" g="380,0,120,48">
+    <waitTask id="approval" name="Approval" event="approved" g="380,0,120,48">
+        <output source="approved" target="approved"/>
         <transition to="end"/>
-    </waitEventTask>
+    </waitTask>
 
     <end id="end" name="End" g="540,0,32,32"/>
 </bpm>

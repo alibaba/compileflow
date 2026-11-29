@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.core.runtime.execution;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.core.type.DataTypes;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -41,7 +42,7 @@ public final class LoopSemantics {
      * @param loopId      model node identifier used for diagnostics
      * @param itemType declared foreach item type
      * @param <T>      generated foreach item type
-     * @return immutable snapshot that preserves source order and null items
+     * @return immutable snapshot preserving source order and null items for reference item types
      */
     public static <T> List<T> snapshot(Object source, String loopId, Class<T> itemType) {
         if (source == null) {
@@ -96,11 +97,12 @@ public final class LoopSemantics {
 
     @SuppressWarnings("unchecked")
     private static <T> void addItem(List<T> snapshot, Object item, Class<T> itemType, String loopId) {
-        if (item != null && !itemType.isInstance(item)) {
+        Class<?> valueType = DataTypes.getWrapperClass(itemType);
+        if (item == null ? itemType.isPrimitive() : !valueType.isInstance(item)) {
+            String sourceType = item == null ? null : item.getClass().getName();
             CompileFlowException failure = invalid(loopId,
-                    "item at index " + snapshot.size() + " must be " + itemType.getName() + ", found " + item
-                        .getClass()
-                        .getName(), item.getClass().getName());
+                    "item at index " + snapshot.size() + " must be " + itemType.getName() + ", found " + sourceType,
+                    sourceType);
             failure.withContext("itemIndex", snapshot.size());
             failure.withContext("expectedItemType", itemType.getName());
             throw failure;

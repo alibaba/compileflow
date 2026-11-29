@@ -22,7 +22,7 @@ import java.util.Objects;
  * Immutable report produced by preflight validation.
  *
  * <p>The report identifies the local definition being checked, summarizes the overall
- * outcome, and records lint and compilation stage results. Publication namespace and
+ * outcome, and records semantic validation and runtime preparation results. Publication namespace and
  * version belong to the version publication command, not to this local source report.
  *
  * @author yusu
@@ -126,13 +126,13 @@ public final class ProcessPreflightReport {
      */
     public enum ItemType {
         /**
-         * Static process-definition linting.
+         * Source structure and shared process semantics.
          */
         LINT,
         /**
-         * Generated Java compilation.
+         * Preparation of the selected execution backend without invoking process actions.
          */
-        COMPILE
+        RUNTIME_CHECK
     }
 
     /**

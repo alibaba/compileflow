@@ -90,8 +90,8 @@ class RoutingStateConcurrentIntegrationTest {
     @BeforeEach
     void setUp() {
         versionRepository = new InMemoryProcessVersionStore();
-        engine = ProcessEngineTestFactory.create();
         localRoutingState = new LocalRoutingState();
+        engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(), localRoutingState);
         projectionStore = new InMemoryDeploymentProjectionStore();
         runtimeExecutor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "test-deploy-runtime");
@@ -115,7 +115,7 @@ class RoutingStateConcurrentIntegrationTest {
             } finally {
                 if (runtimeExecutor != null) {
                     runtimeExecutor.shutdownNow();
-                    assertThat(runtimeExecutor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    assertThat(runtimeExecutor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
                 }
             }
         }
@@ -166,8 +166,13 @@ class RoutingStateConcurrentIntegrationTest {
             .filter(route -> route.revision() == writers && route.stableVersion().version().equals("v2"))
             .isPresent(), () -> "localRoutingState=" + localRoutingState);
         assertThat(route(code)).isEqualTo("v2");
+        var result = engine.execute(ProcessRef.alias(NAMESPACE, code, ALIAS), Map.of());
+        assertThat(result.orElseThrow()).containsEntry("version_marker", "v2");
+        assertThat(result.getExecution().getProcessVersion()).isEqualTo(ProcessRef.version(NAMESPACE, code, "v2"));
     }
 
+    // Deliberately inject out-of-order raw projection notifications. The production delivery target
+    // separately prevents older revisions from replacing newer authoritative projections.
     private void replaceProjectionStoreValue(String key, String payload) {
         for (int attempt = 0; attempt < 1_000; attempt++) {
             String current = projectionStore.read(key, OPERATION_TIMEOUT);

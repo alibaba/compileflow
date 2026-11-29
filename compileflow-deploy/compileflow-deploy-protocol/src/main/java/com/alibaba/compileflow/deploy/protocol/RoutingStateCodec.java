@@ -24,6 +24,10 @@ import tools.jackson.core.JacksonException;
  * @author yusu
  */
 public final class RoutingStateCodec {
+    // A valid 32 KiB targeting map may expand by up to six times when JSON-escaped.
+    // The remaining allowance covers every bounded identity and the envelope.
+    static final int MAX_JSON_CHARACTERS = 256 * 1024;
+
     private RoutingStateCodec() {
     }
 
@@ -70,8 +74,7 @@ public final class RoutingStateCodec {
         String candidate = candidateVersion == null
                 ? null
                 : ProcessRef.version(ref.namespace(), ref.code(), candidateVersion).version();
-        int weight = candidateWeightBps == null ? 0 : candidateWeightBps.intValue();
-        validateCandidate(stable, candidate, weight, targeting);
+        validateCandidate(stable, candidate, candidateWeightBps, targeting);
         String effectiveActor = DeploymentAudit.requireActor(actor);
         if (revision <= 0) {
             throw new IllegalArgumentException("revision must be > 0");
@@ -80,7 +83,7 @@ public final class RoutingStateCodec {
             throw new IllegalArgumentException("updatedAt must be > 0");
         }
         AliasStatePayload payload = new AliasStatePayload(ref.namespace(), ref.code(), ref.alias(), stable, candidate,
-                candidate == null ? null : Integer.valueOf(weight), targeting == null ? null : targeting.policy(),
+                candidateWeightBps, targeting == null ? null : targeting.policy(),
                 targeting == null ? null : targeting.parameters(), null, revision, effectiveActor, updatedAt);
         return writeJson(payload);
     }
@@ -111,10 +114,10 @@ public final class RoutingStateCodec {
         return writeJson(payload);
     }
 
-    private static void validateCandidate(String stableVersion, String candidateVersion, int candidateWeightBps,
+    private static void validateCandidate(String stableVersion, String candidateVersion, Integer candidateWeightBps,
             AliasTargeting targeting) {
         if (candidateVersion == null) {
-            if (candidateWeightBps != 0) {
+            if (candidateWeightBps != null) {
                 throw new IllegalArgumentException("candidateWeightBps must be absent without candidateVersion");
             }
             if (targeting != null) {
@@ -125,14 +128,18 @@ public final class RoutingStateCodec {
         if (stableVersion.equals(candidateVersion)) {
             throw new IllegalArgumentException("stableVersion and candidateVersion must differ");
         }
-        if (candidateWeightBps <= 0 || candidateWeightBps >= 10_000) {
+        if (candidateWeightBps == null || candidateWeightBps <= 0 || candidateWeightBps >= 10_000) {
             throw new IllegalArgumentException("candidateWeightBps must be between 1 and 9999");
         }
     }
 
     private static String writeJson(Object payload) {
         try {
-            return DeploymentProtocolJson.write(payload);
+            String json = DeploymentProtocolJson.write(payload);
+            if (json.length() > MAX_JSON_CHARACTERS) {
+                throw new IllegalStateException("Routing state payload exceeds the protocol resource limit");
+            }
+            return json;
         } catch (JacksonException failure) {
             throw new IllegalStateException("Failed to serialize routing state payload", failure);
         }
@@ -141,8 +148,8 @@ public final class RoutingStateCodec {
     /**
      * Parses and verifies one untrusted alias-routing payload.
      *
-     * @param json routing-state JSON, or blank when no value exists
-     * @return validated update, or {@code null} for blank input
+     * @param json routing-state JSON, or {@code null} when no value exists
+     * @return validated update, or {@code null} for absent input
      */
     public static RoutingStateUpdate parse(String json) {
         return RoutingStateParser.parse(json);

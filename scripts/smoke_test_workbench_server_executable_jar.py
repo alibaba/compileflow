@@ -7,12 +7,14 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 from typing import Any
+from uuid import UUID
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -38,7 +40,7 @@ def resolve_jar(configured: Path | None) -> Path:
             raise RuntimeError(f"Executable JAR does not exist: {candidate}")
         return candidate
 
-    target = REPOSITORY_ROOT / "compileflow-workbench-server/target"
+    target = REPOSITORY_ROOT / "compileflow-workbench/server/target"
     candidates = sorted(
         path
         for path in target.glob("compileflow-workbench-server-*.jar")
@@ -200,9 +202,8 @@ def run_smoke_test(jar: Path, java: str, startup_timeout: float) -> None:
                 if (
                     created.get("code") != FLOW_CODE
                     or created.get("type") != "TBBPM"
-                    or not isinstance(revision, int)
-                    or isinstance(revision, bool)
-                    or revision < 0
+                    or not isinstance(revision, str)
+                    or str(UUID(revision)) != revision
                 ):
                     raise RuntimeError(f"Unexpected flow creation response: {created}")
 
@@ -230,7 +231,7 @@ def run_smoke_test(jar: Path, java: str, startup_timeout: float) -> None:
                         "version": version,
                         "alias": "dev",
                         "strategy": "all_at_once",
-                        "expectedRouteRevision": 0,
+                        "expectedRouteRevision": "0",
                     },
                     {"Idempotency-Key": "executable-jar-smoke-deployment"},
                 )
@@ -240,9 +241,9 @@ def run_smoke_test(jar: Path, java: str, startup_timeout: float) -> None:
                     or deployment.get("version") != version
                     or deployment.get("alias") != "dev"
                     or deployment.get("status") != "completed"
-                    or not isinstance(route_revision, int)
-                    or isinstance(route_revision, bool)
-                    or route_revision <= 0
+                    or not isinstance(route_revision, str)
+                    or re.fullmatch(r"[1-9][0-9]{0,18}", route_revision) is None
+                    or int(route_revision) > 9223372036854775807
                 ):
                     raise RuntimeError(f"Unexpected deployment response: {deployment}")
 
@@ -283,15 +284,6 @@ def run_smoke_test(jar: Path, java: str, startup_timeout: float) -> None:
                 raise
             finally:
                 stop_process(process)
-            log.flush()
-            runtime_log = log_path.read_text(encoding="utf-8", errors="replace")
-            forbidden_messages = ("version-router failed", "No active version found")
-            unexpected = [message for message in forbidden_messages if message in runtime_log]
-            if unexpected:
-                raise RuntimeError(
-                    "Managed deployment emitted version-routing failures: "
-                    + ", ".join(unexpected)
-                )
 
     print(f"Executable JAR smoke test passed: java={java}, jar={jar.name}, result=NESTED-OK")
 

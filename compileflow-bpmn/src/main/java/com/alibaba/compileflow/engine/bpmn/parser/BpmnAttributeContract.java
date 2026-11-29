@@ -27,7 +27,8 @@ import java.util.Set;
  */
 final class BpmnAttributeContract {
     private static final Map<String, Set<String>> UNQUALIFIED_ATTRIBUTES = Map.ofEntries(Map.entry(BpmnModelConstants.BPMN_ELEMENT_DEFINITIONS,
-                    Set.of(BpmnModelConstants.BPMN_ATTRIBUTE_ID, BpmnModelConstants.BPMN_ATTRIBUTE_TARGET_NAMESPACE,
+                    Set.of(BpmnModelConstants.BPMN_ATTRIBUTE_ID, BpmnModelConstants.BPMN_ATTRIBUTE_NAME,
+                            BpmnModelConstants.BPMN_ATTRIBUTE_TARGET_NAMESPACE,
                             BpmnModelConstants.BPMN_ATTRIBUTE_EXPORTER,
                             BpmnModelConstants.BPMN_ATTRIBUTE_EXPORTER_VERSION,
                             BpmnModelConstants.BPMN_ATTRIBUTE_TYPE_LANGUAGE,
@@ -82,7 +83,13 @@ final class BpmnAttributeContract {
                     Set.of(BpmnModelConstants.BPMN_ATTRIBUTE_ID, BpmnModelConstants.BPMN_ATTRIBUTE_TEST_BEFORE,
                             BpmnModelConstants.BPMN_ATTRIBUTE_LOOP_MAXIMUM)),
             Map.entry(BpmnModelConstants.BPMN_ELEMENT_LOOP_CONDITION, Set.of(BpmnModelConstants.BPMN_ATTRIBUTE_LANGUAGE)));
-    private static final Map<String, Set<QualifiedAttribute>> QUALIFIED_ATTRIBUTES = Map.ofEntries(Map.entry(BpmnModelConstants.BPMN_ELEMENT_DEFINITIONS,
+    private static final Map<String, Set<QualifiedAttribute>> QUALIFIED_ATTRIBUTES = Map.ofEntries(Map.entry(BpmnModelConstants.BPMN_ELEMENT_RECEIVE_TASK,
+                    Set.of(cf("timeout"), cf("timeoutExpression"), cf("deadlineAt"), cf("deadlineAtExpression"),
+                            cf("outcomeVariable"), cf("resolvedAtVariable"))),
+            Map.entry(BpmnModelConstants.BPMN_ELEMENT_INTERMEDIATE_CATCH_EVENT,
+                    Set.of(cf("timeout"), cf("timeoutExpression"), cf("deadlineAt"), cf("deadlineAtExpression"),
+                            cf("outcomeVariable"), cf("resolvedAtVariable"))),
+            Map.entry(BpmnModelConstants.BPMN_ELEMENT_DEFINITIONS,
                     Set.of(new QualifiedAttribute(BpmnModelConstants.XSI_NS, "schemaLocation"))),
             Map.entry(BpmnModelConstants.BPMN_ELEMENT_CONDITION_EXPRESSION,
                     Set.of(new QualifiedAttribute(BpmnModelConstants.XSI_NS, BpmnModelConstants.XSI_ATTRIBUTE_TYPE))),
@@ -114,6 +121,7 @@ final class BpmnAttributeContract {
             throw unsupported("Unsupported namespace for BPMN element " + elementName + ": " + source.getNamespaceURI());
         }
 
+        BpmnLocalReferenceParser.validateId(source.getString(BpmnModelConstants.BPMN_ATTRIBUTE_ID), elementName);
         Set<String> unqualified = UNQUALIFIED_ATTRIBUTES.get(elementName);
         if (unqualified == null) {
             throw unsupported("Unsupported BPMN element: " + elementName);

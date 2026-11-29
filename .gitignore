@@ -1,6 +1,7 @@
 # Project-local build and runtime state
 .m2/
 target/
+/artifacts/quality-review/
 *.class
 *.pid
 
@@ -31,7 +32,7 @@ test-results/
 /compileflow-workbench/package-lock.json
 
 # Logs
-logs/
+/logs/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -41,9 +42,9 @@ lerna-debug.log*
 
 # Local environment files
 .env*
+*.env
 !.env.example
 !.env.template
-!/compileflow-workbench/apps/web/.env.development
 
 # Python tooling
 __pycache__/

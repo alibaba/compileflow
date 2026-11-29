@@ -19,9 +19,7 @@ package com.alibaba.compileflow.deploy.spi.store;
  * @author yusu
  */
 public final class RoutingOutboxRecord {
-    public static final String ALIAS_STATE_EVENT_TYPE = "ALIAS_STATE";
     private final long id;
-    private final String eventType;
     private final String namespace;
     private final String code;
     private final String alias;
@@ -36,11 +34,10 @@ public final class RoutingOutboxRecord {
     private final long createdAt;
     private final long updatedAt;
 
-    public RoutingOutboxRecord(long id, String eventType, String namespace, String code, String alias, String routingKey,
-            String payload, Status status, int attemptCount, Long nextAttemptAt, String lastError, String leaseToken,
-            Long leaseUntil, long createdAt, long updatedAt) {
+    public RoutingOutboxRecord(long id, String namespace, String code, String alias, String routingKey, String payload,
+            Status status, int attemptCount, Long nextAttemptAt, String lastError, String leaseToken, Long leaseUntil,
+            long createdAt, long updatedAt) {
         this.id = id;
-        this.eventType = eventType;
         this.namespace = namespace;
         this.code = code;
         this.alias = alias;
@@ -58,10 +55,6 @@ public final class RoutingOutboxRecord {
 
     public long getId() {
         return id;
-    }
-
-    public String getEventType() {
-        return eventType;
     }
 
     public String getNamespace() {

@@ -26,16 +26,8 @@ public final class LocalRoutingState {
     private final InstalledVersionState installedVersionState;
 
     public LocalRoutingState() {
-        this(false);
-    }
-
-    private LocalRoutingState(boolean localInstallationRequired) {
         this.aliasRouteState = new LocalAliasRouteState();
-        this.installedVersionState = new InstalledVersionState(localInstallationRequired);
-    }
-
-    public static LocalRoutingState requiringLocalInstallation() {
-        return new LocalRoutingState(true);
+        this.installedVersionState = new InstalledVersionState();
     }
 
     public LocalAliasRouteState getAliasRouteState() {

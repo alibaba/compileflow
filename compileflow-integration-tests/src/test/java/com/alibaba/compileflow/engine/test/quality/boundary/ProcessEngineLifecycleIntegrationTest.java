@@ -18,7 +18,6 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
@@ -152,14 +151,11 @@ class ProcessEngineLifecycleIntegrationTest {
     void closeWaitsForActiveOperationsAndRejectsEveryLaterEntryPoint() throws Exception {
         CountDownLatch executionStarted = new CountDownLatch(1);
         CountDownLatch allowExecutionToFinish = new CountDownLatch(1);
-        ProcessEngineConfig config = ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .scriptExecutor(blockingExecutor(executionStarted, allowExecutionToFinish))
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
 
         ExecutorService tasks = newTaskExecutor();
-        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(config,
+                ProcessEngineTestFactory.scriptExecutor(blockingExecutor(executionStarted, allowExecutionToFinish)))) {
             Future<ProcessResult<Map<String, Object>>> execution = tasks.submit(() -> engine.execute(SOURCE, Map.of()));
             assertThat(executionStarted.await(10, TimeUnit.SECONDS)).isTrue();
 
@@ -193,14 +189,11 @@ class ProcessEngineLifecycleIntegrationTest {
     void timedActionCannotDeadlockByClosingItsOwnEngine() throws Exception {
         AtomicReference<ProcessEngine> engineReference = new AtomicReference<>();
         AtomicReference<RuntimeException> closeFailure = new AtomicReference<>();
-        ProcessEngineConfig config = ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .scriptExecutor(closingExecutor(engineReference, closeFailure))
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
 
         ExecutorService tasks = newTaskExecutor();
-        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(config,
+                ProcessEngineTestFactory.scriptExecutor(closingExecutor(engineReference, closeFailure)))) {
             engineReference.set(engine);
 
             ProcessResult<Map<String, Object>> result =
@@ -220,6 +213,45 @@ class ProcessEngineLifecycleIntegrationTest {
     }
 
     @Test
+    void completedAsyncListenerCanStartNewWorkWhileEngineRemainsOpen() throws Exception {
+        CountDownLatch listenerStarted = new CountDownLatch(1);
+        CountDownLatch allowReentry = new CountDownLatch(1);
+        CountDownLatch listenerFinished = new CountDownLatch(1);
+        AtomicBoolean firstEvent = new AtomicBoolean(true);
+        AtomicReference<ProcessEngine> engineReference = new AtomicReference<>();
+        AtomicReference<Throwable> listenerFailure = new AtomicReference<>();
+        var listener = ProcessEngineTestFactory.eventListener(event -> {
+            if (!firstEvent.compareAndSet(true, false)) {
+                return;
+            }
+            listenerStarted.countDown();
+            try {
+                assertThat(allowReentry.await(10, TimeUnit.SECONDS)).isTrue();
+                assertThat(engineReference.get().tooling().generateJavaCode(SIMPLE_SOURCE)).isNotBlank();
+                assertThat(engineReference.get().execute(SIMPLE_SOURCE, Map.of()).isSuccess()).isTrue();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                listenerFailure.set(interrupted);
+            } catch (Throwable failure) {
+                listenerFailure.set(failure);
+            } finally {
+                listenerFinished.countDown();
+            }
+        });
+
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(), listener)) {
+            engineReference.set(engine);
+            assertThat(engine.execute(SIMPLE_SOURCE, Map.of()).isSuccess()).isTrue();
+            assertThat(listenerStarted.await(10, TimeUnit.SECONDS)).isTrue();
+            allowReentry.countDown();
+            assertThat(listenerFinished.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(listenerFailure.get()).isNull();
+        } finally {
+            allowReentry.countDown();
+        }
+    }
+
+    @Test
     void closeDrainsAReentrantAsyncListenerWithoutHoldingTheLifecycleWriteLock() throws Exception {
         CountDownLatch listenerStarted = new CountDownLatch(1);
         CountDownLatch allowReentry = new CountDownLatch(1);
@@ -227,29 +259,25 @@ class ProcessEngineLifecycleIntegrationTest {
         AtomicReference<ProcessEngine> engineReference = new AtomicReference<>();
         AtomicReference<Throwable> listenerFailure = new AtomicReference<>();
 
-        ProcessEngineConfig config =
-                ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .eventListener(event -> {
-                if (!firstEvent.compareAndSet(true, false)) {
-                    return;
-                }
-                listenerStarted.countDown();
-                try {
-                    assertThat(allowReentry.await(10, TimeUnit.SECONDS)).isTrue();
-                    engineReference.get().tooling().generateJavaCode(SIMPLE_SOURCE);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    listenerFailure.set(interrupted);
-                } catch (Throwable failure) {
-                    listenerFailure.set(failure);
-                }
-            })
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
+        var listener = ProcessEngineTestFactory.eventListener(event -> {
+            if (!firstEvent.compareAndSet(true, false)) {
+                return;
+            }
+            listenerStarted.countDown();
+            try {
+                assertThat(allowReentry.await(10, TimeUnit.SECONDS)).isTrue();
+                engineReference.get().tooling().generateJavaCode(SIMPLE_SOURCE);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                listenerFailure.set(interrupted);
+            } catch (Throwable failure) {
+                listenerFailure.set(failure);
+            }
+        });
 
         AtomicReference<Throwable> closeFailure = new AtomicReference<>();
-        ProcessEngine engine = ProcessEngineFactory.create(config);
+        ProcessEngine engine = ProcessEngineTestFactory.create(config, listener);
         engineReference.set(engine);
         Thread shutdown = new Thread(() -> {
             try {

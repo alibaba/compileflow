@@ -33,15 +33,27 @@ class ReleaseArtifactCollectionTest(unittest.TestCase):
         for artifact in self.artifacts:
             for classifier in ("", "-sources", "-javadoc"):
                 self.write_jar(self.artifact_path(artifact, classifier), artifact)
-        self.bundled = self.root / "compileflow-workbench-server/target" / f"compileflow-workbench-all-in-one-{VERSION}.jar"
+        self.bundled = self.root / "compileflow-workbench/server/target" / f"compileflow-workbench-all-in-one-{VERSION}.jar"
         self.write_jar(self.bundled, "compileflow-workbench-server")
         self.expected = {f"{artifact}-{VERSION}{classifier}.jar"
                          for artifact in self.artifacts for classifier in ("", "-sources", "-javadoc")}
         self.expected.add(self.bundled.name)
 
     def artifact_path(self, artifact: str, classifier: str = "", version: str = VERSION) -> Path:
-        parent = "compileflow-durable" if artifact.startswith("compileflow-durable-") else (
-            "compileflow-deploy" if artifact.startswith("compileflow-deploy-") else "")
+        parent = ""
+        if artifact.startswith("compileflow-script-"):
+            parent = "compileflow-scripts"
+        elif artifact.startswith("compileflow-spring-boot-"):
+            parent = "compileflow-spring-boot"
+        elif artifact.startswith(("compileflow-deploy-", "compileflow-durable-")):
+            _, product, suffix = artifact.split("-", 2)
+            parent = f"compileflow-{product}"
+            if suffix in ("jdbc", "mysql", "postgresql"):
+                parent += "/storage"
+            elif suffix.startswith("spring-boot-"):
+                parent += "/spring-boot"
+        if artifact == "compileflow-workbench-server":
+            return self.root / "compileflow-workbench/server/target" / f"{artifact}-{version}{classifier}.jar"
         return self.root / parent / artifact / "target" / f"{artifact}-{version}{classifier}.jar"
 
     def write_jar(self, path: Path, artifact: str, version: str = VERSION) -> None:
@@ -62,9 +74,37 @@ class ReleaseArtifactCollectionTest(unittest.TestCase):
         self.assertEqual(self.expected, {path.name for path in (self.root / "staging").iterdir()})
 
     def test_collects_exact_release_set_including_published_testkits(self) -> None:
+        self.assertIn("compileflow-common", self.artifacts)
         self.assertIn("compileflow-deploy-testkit", self.artifacts)
         self.assertIn("compileflow-durable-testkit", self.artifacts)
         self.assert_exact_collection()
+
+    def test_requires_optional_script_executors_and_classifiers(self) -> None:
+        for artifact in ("compileflow-script-qlexpress", "compileflow-script-mvel"):
+            self.assertIn(artifact, self.artifacts)
+            for classifier in ("", "-sources", "-javadoc"):
+                with self.subTest(artifact=artifact, classifier=classifier):
+                    path = self.artifact_path(artifact, classifier)
+                    path.unlink()
+                    result = self.run_collector()
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertIn(path.name, result.stdout + result.stderr)
+                    self.write_jar(path, artifact)
+                    for staged in (self.root / "staging").iterdir():
+                        staged.unlink()
+
+    def test_requires_internal_durable_jdbc_binary_and_sources(self) -> None:
+        self.assertIn("compileflow-durable-jdbc", self.artifacts)
+        for classifier in ("", "-sources", "-javadoc"):
+            with self.subTest(classifier=classifier):
+                path = self.artifact_path("compileflow-durable-jdbc", classifier)
+                path.unlink()
+                result = self.run_collector()
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(path.name, result.stdout + result.stderr)
+                self.write_jar(path, "compileflow-durable-jdbc")
+                for staged in (self.root / "staging").iterdir():
+                    staged.unlink()
 
     def test_ignores_real_integration_module_shape_without_javadoc(self) -> None:
         pom = ET.parse(ROOT / "compileflow-integration-tests/pom.xml").getroot()

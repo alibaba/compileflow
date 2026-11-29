@@ -24,19 +24,69 @@ import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import com.alibaba.compileflow.engine.test.support.mocks.MockJavaService;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import org.assertj.core.api.Assertions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 @Tag("integration")
 @DisplayName("Compiled and interpreted ProcessRuntime differential contract")
 class ProcessRuntimeModeDifferentialTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"java.lang.Thread.State", "java.lang.Thread$State"})
+    void memberTypesRetainTheirOwnerInDefaultsAndExpressionBindings(String memberType) {
+        ProcessDefinition definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.runtime.member-types",
+                """
+            <bpm code="test.runtime.member-types">
+              <var name="state" dataType="%1$s" inOutType="param"/>
+              <var name="states" dataType="%1$s[]" inOutType="param"/>
+              <var name="history" dataType="java.util.List&lt;%1$s&gt;" inOutType="param"/>
+              <var name="emptyState" dataType="%1$s" inOutType="return"/>
+              <var name="emptyStates" dataType="%1$s[]" inOutType="return"/>
+              <var name="emptyHistory" dataType="java.util.List&lt;%1$s&gt;" inOutType="return"/>
+              <var name="matched" dataType="java.lang.Boolean" defaultValue="false" inOutType="return"/>
+              <start id="start"><transition to="choose"/></start>
+              <exclusive id="choose">
+                <transition to="match" condition="state == states[0] &amp;&amp; state == history.get(0)"/>
+                <transition to="end"/>
+              </exclusive>
+              <scriptTask id="match">
+                <action type="script" language="java">
+                  <output dataType="java.lang.Boolean" target="matched"/>
+                  <code>return true;</code>
+                </action>
+                <transition to="end"/>
+              </scriptTask>
+              <end id="end"/>
+            </bpm>
+            """
+                    .formatted(memberType));
+        DifferentialResult result = executeBoth(ProcessEngineTestFactory::builder, engine -> engine.execute(definition,
+                Map.of("state", Thread.State.RUNNABLE, "states", new Thread.State[] {Thread.State.RUNNABLE}, "history",
+                        List.of(Thread.State.RUNNABLE))));
+
+        for (ProcessResult<Map<String, Object>> execution : List.of(result.compiled(), result.interpreted())) {
+            assertThat(execution.orElseThrow())
+                .containsEntry("emptyState", null)
+                .containsEntry("emptyStates", null)
+                .containsEntry("emptyHistory", null)
+                .containsEntry("matched", true);
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"java.util.List", "java.util.ArrayList", "java.util.LinkedList"})
     void concurrentBranchesValidateAndCommitLoopOutputsInBothModes(String outputType) {
@@ -100,7 +150,7 @@ class ProcessRuntimeModeDifferentialTest {
                 executeBoth(ProcessEngineTestFactory::builder, engine -> engine.execute(definition, Map.of()));
 
         Map<String, Object> expected =
-                Map.of("Boolean", true, "LocalDate", java.time.LocalDate.of(2026, 9, 7), "String", "String");
+                Map.of("Boolean", true, "LocalDate", LocalDate.of(2026, 9, 7), "String", "String");
         assertThat(result.compiled().orElseThrow()).isEqualTo(expected);
         assertThat(result.interpreted().orElseThrow()).isEqualTo(expected);
     }
@@ -139,13 +189,13 @@ class ProcessRuntimeModeDifferentialTest {
     @Test
     @DisplayName("BPMN Java actions and standard-loop limits have identical observable semantics")
     void bpmnActionsAndLoopLimitsAreEquivalent() {
-        ProcessDefinition service = ProcessDefinition.classpath(ProcessModelType.BPMN, "bpmn20.compat.simple_service",
-                "bpmn20/compat/simple_service.bpmn");
+        ProcessDefinition service = ProcessDefinition.classpath(ProcessModelType.BPMN, "bpmn20.features.simple_service",
+                "bpmn20/features/simple_service.bpmn");
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(service,
                 Map.of("a", 5, "b", 3)));
 
-        ProcessDefinition loop = ProcessDefinition.classpath(ProcessModelType.BPMN, "bpmn20.compat.standard_loop",
-                "bpmn20/compat/standard_loop.bpmn");
+        ProcessDefinition loop = ProcessDefinition.classpath(ProcessModelType.BPMN, "bpmn20.features.standard_loop",
+                "bpmn20/features/standard_loop.bpmn");
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(loop,
                 Map.of("i", 0, "msg", "hello")));
 
@@ -154,7 +204,7 @@ class ProcessRuntimeModeDifferentialTest {
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(afterLoop, Map.of()));
 
         ProcessDefinition nested = ProcessDefinition.classpath(ProcessModelType.BPMN,
-                "bpmn20.compat.nested_multi_instance", "bpmn20/compat/nested_multi_instance.bpmn");
+                "bpmn20.features.nested_multi_instance", "bpmn20/features/nested_multi_instance.bpmn");
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(nested,
                 Map.of("pList", List.of("A", "B"), "subList", List.of(1, 2))));
     }
@@ -168,9 +218,9 @@ class ProcessRuntimeModeDifferentialTest {
         try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
             assertThat(engine.tooling().generateJavaCode(loop))
                 .contains("private int _cf$foreachLoopWithBreak()")
-                .contains("private void _cf$executeCheckAndSetIndex(String _cf$nodeId, int i)")
-                .contains("private Integer _cf$invokeCheckAndSetIndex(int i)")
-                .doesNotContain("_cf$invokeCheckAndSetIndex(Integer num");
+                .contains("private void _cf$executeCheckAndSetIndex(String _cf$nodeId, int _cf$var$i)")
+                .contains("private java.lang.Integer _cf$invokeCheckAndSetIndex(int _cf$var$i)")
+                .doesNotContain("_cf$invokeCheckAndSetIndex(java.lang.Integer _cf$var$num");
         }
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(loop,
                 Map.of("numbers", List.of(1, 2, 3, 4, 5, 6))));
@@ -245,15 +295,107 @@ class ProcessRuntimeModeDifferentialTest {
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(child, Map.of()));
 
         ProcessDefinition defaultInput =
-                ProcessDefinition.inline(ProcessModelType.TBBPM, "test.runtime.child-default", processCallDefault());
+                ProcessDefinition.inline(ProcessModelType.TBBPM, "test.runtime.child-default", processCallDefault(""));
         DifferentialResult defaultResult =
                 executeBoth(ProcessEngineTestFactory::builder, engine -> engine.execute(defaultInput, Map.of()));
         assertThat(defaultResult.compiled().getOutput()).containsEntry("defaultWasNull", true);
         assertThat(defaultResult.interpreted().getOutput()).containsEntry("defaultWasNull", true);
 
+        ProcessDefinition blankInput = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.runtime.child-default",
+                processCallDefault("<input target='value' value=' '/>"));
+        assertFailedEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(blankInput, Map.of()));
+
         ProcessDefinition policy = ProcessDefinition.classpath(ProcessModelType.TBBPM,
                 "bpm.invocation-policy.fullConfiguration", "bpm/invocation-policy/fullConfiguration.bpm");
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(policy, Map.of()));
+    }
+
+    @Test
+    void incompatibleChildOutputTypesFailGraphAdmissionBeforeBusinessCode(@TempDir Path directory) throws IOException {
+        Files.writeString(directory.resolve("typed-child.bpm"),
+                """
+                <bpm code="test.runtime.typed-child">
+                  <var name="result" dataType="java.util.List&lt;String&gt;" inOutType="return"/>
+                  <start id="start"><transition to="task"/></start>
+                  <autoTask id="task"><action type="class" class="%s">
+                    <output target="result" dataType="java.util.List&lt;String&gt;"/>
+                  </action><transition to="end"/></autoTask><end id="end"/>
+                </bpm>
+                """
+                    .formatted(FlowProtocolNamingIntegrationTest.ChildTypeProbe.class.getName()));
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {directory.toUri().toURL()},
+                ProcessRuntimeModeDifferentialTest.class.getClassLoader())) {
+            for (ProcessRuntimeMode mode : ProcessRuntimeMode.values()) {
+                try (var engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory
+                    .builder()
+                    .classLoader(loader)
+                    .runtimeMode(mode)
+                    .build())) {
+                    for (String type : List.of("java.util.List&lt;String&gt;", "java.util.List&lt;Integer&gt;",
+                            "java.lang.Integer[]")) {
+                        var parent = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.runtime.typed-parent",
+                                """
+                                <bpm code="test.runtime.typed-parent">
+                                  <var name="result" dataType="%s" inOutType="return"/>
+                                  <start id="start"><transition to="child"/></start>
+                                  <bpmCall id="child" code="test.runtime.typed-child" classpath="typed-child.bpm">
+                                    <output source="result" target="result"/><transition to="end"/>
+                                  </bpmCall><end id="end"/>
+                                </bpm>
+                                """
+                                    .formatted(type));
+                        boolean valid = type.contains("String");
+                        FlowProtocolNamingIntegrationTest.ChildTypeProbe.CALLS.set(0);
+                        assertThat(engine.execute(parent, Map.of()).isSuccess()).isEqualTo(valid);
+                        assertThat(FlowProtocolNamingIntegrationTest.ChildTypeProbe.CALLS).hasValue(valid ? 1 : 0);
+                    }
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " ", "literal-value"})
+    void processCallStringLiteralsPreserveExactValuesInBothModes(String value, @TempDir Path directory)
+            throws IOException {
+        Files.writeString(directory.resolve("literal-child.bpm"),
+                """
+            <bpm code="test.runtime.literal-child">
+              <var name="value" dataType="java.lang.String" inOutType="param" defaultValue="fallback"/>
+              <var name="result" dataType="java.lang.String" inOutType="return"/>
+              <start id="start"><transition to="echo"/></start>
+              <scriptTask id="echo">
+                <action type="script" language="java">
+                  <input target="value" dataType="java.lang.String" source="value"/>
+                  <output dataType="java.lang.String" target="result"/>
+                  <code>return value;</code>
+                </action>
+                <transition to="end"/>
+              </scriptTask>
+              <end id="end"/>
+            </bpm>
+            """);
+        ProcessDefinition parent = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.runtime.literal-parent",
+                """
+            <bpm code="test.runtime.literal-parent">
+              <var name="result" dataType="java.lang.String" inOutType="return"/>
+              <start id="start"><transition to="child"/></start>
+              <bpmCall id="child" code="test.runtime.literal-child" classpath="literal-child.bpm">
+                <input target="value" value="%s"/>
+                <output source="result" target="result"/>
+                <transition to="end"/>
+              </bpmCall>
+              <end id="end"/>
+            </bpm>
+            """
+                    .formatted(value));
+        try (URLClassLoader classLoader = new URLClassLoader(new URL[] {directory.toUri().toURL()},
+                ProcessRuntimeModeDifferentialTest.class.getClassLoader())) {
+            DifferentialResult result = executeBoth(() -> ProcessEngineTestFactory.builder().classLoader(classLoader), engine -> engine.execute(parent,
+                    Map.of()));
+            assertThat(result.compiled().orElseThrow()).containsEntry("result", value);
+            assertThat(result.interpreted().orElseThrow()).containsEntry("result", value);
+        }
     }
 
     @Test
@@ -265,18 +407,18 @@ class ProcessRuntimeModeDifferentialTest {
     }
 
     @Test
-    @DisplayName("Effect actions execute in process in both runtime modes")
-    void effectActionIsSuccessfulInBothRuntimeModes() {
+    @DisplayName("Effect actions require Durable execution in both runtime modes")
+    void effectActionIsRejectedInBothRuntimeModes() {
         ProcessDefinition effect =
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "test.runtime.effect", effectProcess());
-        assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(effect, Map.of()));
+        assertFailedEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(effect, Map.of()));
     }
 
     @Test
     @DisplayName("TBBPM trigger entries have identical downstream semantics")
     void tbbpmTriggerIsEquivalent() {
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.trigger(ProcessDefinition.classpath(ProcessModelType.TBBPM,
-                        "bpm.stateful.waitTaskProcess", "bpm/stateful/waitTaskProcess.bpm"),
+                        "bpm.trigger.waitTaskProcess", "bpm/trigger/waitTaskProcess.bpm"),
                 ProcessTrigger.at("waitTask1"), Map.of("taskData", "task")));
     }
 
@@ -284,10 +426,10 @@ class ProcessRuntimeModeDifferentialTest {
     @DisplayName("BPMN message catches accept and reject the same event")
     void bpmnMessageCatchIsEquivalent() {
         assertSuccessfulEquivalent(ProcessEngineTestFactory::builder, engine -> engine.trigger(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.stateful.stateful_receive_task", "bpmn20/stateful/stateful_receive_task.bpmn"),
+                        "bpmn20.trigger.receive_task", "bpmn20/trigger/receive_task.bpmn"),
                 ProcessTrigger.on("receiveTask1", "approval.received"), Map.of("taskData", "task")));
         assertFailedEquivalent(ProcessEngineTestFactory::builder, engine -> engine.trigger(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.stateful.stateful_receive_task", "bpmn20/stateful/stateful_receive_task.bpmn"),
+                        "bpmn20.trigger.receive_task", "bpmn20/trigger/receive_task.bpmn"),
                 ProcessTrigger.on("receiveTask1", "approvalMessage"), Map.of("taskData", "task")));
     }
 
@@ -340,7 +482,7 @@ class ProcessRuntimeModeDifferentialTest {
     void failureEquivalenceRejectsTwoSuccessfulExecutions() {
         ProcessDefinition definition = ProcessDefinition.classpath(ProcessModelType.TBBPM, "bpm.java-code.javaCodeSum",
                 "bpm/java-code/javaCodeSum.bpm");
-        org.assertj.core.api.Assertions
+        Assertions
             .assertThatThrownBy(() -> assertFailedEquivalent(ProcessEngineTestFactory::builder, engine -> engine.execute(definition,
                     Map.of("inputA", 1, "inputB", 2))))
             .isInstanceOf(AssertionError.class);
@@ -371,7 +513,7 @@ class ProcessRuntimeModeDifferentialTest {
     }
 
     private static ProcessEngine engine(ProcessEngineConfig.Builder builder, ProcessRuntimeMode mode) {
-        return ProcessEngineFactory.create(builder.runtimeMode(mode).discoverPlugins(true).build());
+        return ProcessEngineFactory.create(builder.runtimeMode(mode).build());
     }
 
     private static String parallelProcess() {
@@ -388,7 +530,7 @@ class ProcessRuntimeModeDifferentialTest {
                         <transition to="productTask"/>
                     </parallel>
                     <autoTask id="sumTask" g="180,0,100,48">
-                        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                                           method="add">
                                 <input target="a" dataType="java.lang.Integer" source="a"/>
                                 <input target="b" dataType="java.lang.Integer" source="b"/>
@@ -398,7 +540,7 @@ class ProcessRuntimeModeDifferentialTest {
                         <transition to="join"/>
                     </autoTask>
                     <autoTask id="productTask" g="180,80,100,48">
-                        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                                           method="multiply">
                                 <input target="a" dataType="java.lang.Integer" source="a"/>
                                 <input target="b" dataType="java.lang.Integer" source="b"/>
@@ -423,7 +565,7 @@ class ProcessRuntimeModeDifferentialTest {
               <subBpm id="calculation" g="60,0,180,100">
                 <start id="scopeStart" g="0,0,32,32"><transition to="add"/></start>
                 <autoTask id="add" g="60,0,100,48">
-                  <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                  <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                                   method="add">
                       <input target="a" dataType="java.lang.Integer" source="a"/>
                       <input target="b" dataType="java.lang.Integer" source="b"/>
@@ -491,8 +633,8 @@ class ProcessRuntimeModeDifferentialTest {
     private static String labelTask(String id, String value, String target) {
         return """
             <autoTask id="%s" g="180,0,100,40">
-              <action type="java" class="%s" method="processStep">
-                <input target="value" dataType="java.lang.String" defaultValue="%s"/>
+              <action type="class" class="%s" method="processStep">
+                <input target="input" dataType="java.lang.String" value="%s"/>
                 <output dataType="java.lang.String" target="route"/>
               </action>
               <transition to="%s"/>
@@ -504,8 +646,8 @@ class ProcessRuntimeModeDifferentialTest {
     private static String concurrentLabelTask(String id, String value, String output, String target) {
         return """
             <autoTask id="%s" g="180,0,100,40">
-              <action type="java" class="%s" method="processStep">
-                <input target="value" dataType="java.lang.String" defaultValue="%s"/>
+              <action type="class" class="%s" method="processStep">
+                <input target="input" dataType="java.lang.String" value="%s"/>
                 <output dataType="java.lang.String" target="%s"/>
               </action>
               <transition to="%s"/>
@@ -529,20 +671,21 @@ class ProcessRuntimeModeDifferentialTest {
             """;
     }
 
-    private static String processCallDefault() {
+    private static String processCallDefault(String inputMapping) {
         return """
             <bpm code="test.runtime.child-default">
               <var name="defaultWasNull" dataType="java.lang.Boolean" inOutType="return"/>
               <start id="start" g="0,0,32,32"><transition to="child"/></start>
               <bpmCall id="child" code="bpm.subprocess.defaultInputChild"
                       classpath="bpm/subprocess/defaultInputChild.bpm" g="80,0,120,48">
-                <input target="value" defaultValue=" "/>
+                %s
                 <output source="wasNull" target="defaultWasNull"/>
                 <transition to="end"/>
               </bpmCall>
               <end id="end" g="240,0,32,32"/>
             </bpm>
-            """;
+            """
+            .formatted(inputMapping);
     }
 
     private static String failingLoop() {
@@ -554,9 +697,9 @@ class ProcessRuntimeModeDifferentialTest {
                 <transition to="end"/>
                 <start id="loopStart"><transition to="increment"/></start>
                 <autoTask id="increment" g="90,20,100,40">
-                  <action type="java" class="%s" method="add">
+                  <action type="class" class="%s" method="add">
                     <input target="a" dataType="java.lang.Integer" source="count"/>
-                    <input target="b" dataType="java.lang.Integer" defaultValue="1"/>
+                    <input target="b" dataType="java.lang.Integer" value="1"/>
                     <output dataType="java.lang.Integer" target="count"/>
                   </action>
                   <transition to="loopEnd"/>
@@ -581,9 +724,9 @@ class ProcessRuntimeModeDifferentialTest {
                 <subBpm id="scope">
                   <start id="scopeStart"><transition to="increment"/></start>
                   <autoTask id="increment">
-                    <action type="java" class="%s" method="add">
+                    <action type="class" class="%s" method="add">
                       <input target="a" dataType="java.lang.Integer" source="count"/>
-                      <input target="b" dataType="java.lang.Integer" defaultValue="1"/>
+                      <input target="b" dataType="java.lang.Integer" value="1"/>
                       <output dataType="java.lang.Integer" target="count"/>
                     </action>
                     <transition to="stop"/>
@@ -613,9 +756,9 @@ class ProcessRuntimeModeDifferentialTest {
                 </extensionElements>
                 <startEvent id="start"/>
                 <serviceTask id="task">
-                  <extensionElements><cf:action type="java" class="%s" method="add">
+                  <extensionElements><cf:action type="class" class="%s" method="add">
                     <cf:input target="a" dataType="java.lang.Integer" source="executions"/>
-                    <cf:input target="b" dataType="java.lang.Integer" defaultValue="1"/>
+                    <cf:input target="b" dataType="java.lang.Integer" value="1"/>
                     <cf:output dataType="java.lang.Integer" target="executions"/>
                   </cf:action></extensionElements>
                   <standardLoopCharacteristics testBefore="false" loopMaximum="3">
@@ -636,7 +779,7 @@ class ProcessRuntimeModeDifferentialTest {
             <bpm code="test.runtime.effect">
               <start id="start" g="0,0,32,32"><transition to="effect"/></start>
               <autoTask id="effect" g="80,0,100,40">
-                <action type="java" execution="effect" class="%s" method="logWaitPaymentTask"/>
+                <action type="class" execution="effect" class="%s" method="logWaitPaymentTask"/>
                 <transition to="end"/>
               </autoTask>
               <end id="end" g="220,0,32,32"/>

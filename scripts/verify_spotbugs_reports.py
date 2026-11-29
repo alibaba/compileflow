@@ -20,7 +20,7 @@ def parse_non_negative_count(element: ET.Element, attribute: str, report: Path) 
         count = -1
     if count < 0:
         raise ValueError(
-            f"{report}: Errors.{attribute} must be a non-negative integer, got {value!r}"
+            f"{report}: {element.tag}.{attribute} must be a non-negative integer, got {value!r}"
         )
     return count
 
@@ -38,10 +38,20 @@ def verify_report(report: Path) -> list[str]:
     if root.tag != "BugCollection":
         errors.append(f"{report}: expected BugCollection root, got {root.tag!r}")
 
-    analysis_errors = root.find("Errors")
-    if analysis_errors is None:
-        errors.append(f"{report}: Errors summary is missing")
+    # SpotBugs emits these report-level elements as direct children.
+    for tag in ("Errors", "FindBugsSummary", "BugInstance"):
+        if len(root.findall(tag)) != sum(1 for _ in root.iter(tag)):
+            errors.append(f"{report}: {tag} must be a direct child of BugCollection")
+
+    error_summaries = root.findall("Errors")
+    if len(error_summaries) != 1:
+        errors.append(f"{report}: exactly one Errors summary is required")
         return errors
+    analysis_errors = error_summaries[0]
+
+    for tag in ("Error", "MissingClass"):
+        if len(analysis_errors.findall(tag)) != sum(1 for _ in root.iter(tag)):
+            errors.append(f"{report}: {tag} must be a direct child of the Errors summary")
 
     try:
         missing_count = parse_non_negative_count(analysis_errors, "missingClasses", report)
@@ -51,9 +61,8 @@ def verify_report(report: Path) -> list[str]:
         return errors
 
     missing_classes = [
-        child.text.strip()
+        (child.text or "").strip()
         for child in analysis_errors.findall("MissingClass")
-        if child.text and child.text.strip()
     ]
     if missing_count != len(missing_classes):
         errors.append(
@@ -61,14 +70,35 @@ def verify_report(report: Path) -> list[str]:
             f"{len(missing_classes)} missing classes"
         )
     if missing_count:
-        details = ", ".join(missing_classes) if missing_classes else "details unavailable"
+        details = ", ".join(missing_classes) or "details unavailable"
         errors.append(f"{report}: analysis is incomplete; missing classes: {details}")
+    error_details = len(analysis_errors.findall("Error"))
+    if error_count != error_details:
+        errors.append(f"{report}: errors={error_count}, but the report contains {error_details} Error element(s)")
     if error_count:
         errors.append(f"{report}: SpotBugs recorded {error_count} analysis error(s)")
 
     violations = len(root.findall("BugInstance"))
     if violations:
         errors.append(f"{report}: SpotBugs recorded {violations} violation(s)")
+    summaries = root.findall("FindBugsSummary")
+    if len(summaries) != 1:
+        errors.append(f"{report}: exactly one FindBugsSummary is required")
+    else:
+        try:
+            if parse_non_negative_count(summaries[0], "total_classes", report) == 0:
+                errors.append(f"{report}: FindBugsSummary.total_classes must be positive")
+        except ValueError as failure:
+            errors.append(str(failure))
+        try:
+            bug_count = parse_non_negative_count(summaries[0], "total_bugs", report)
+            if bug_count != violations:
+                errors.append(
+                    f"{report}: total_bugs={bug_count}, but the report contains "
+                    f"{violations} BugInstance element(s)"
+                )
+        except ValueError as failure:
+            errors.append(str(failure))
     return errors
 
 

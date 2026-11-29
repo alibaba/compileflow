@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 
-NON_FINITE_TOKENS = frozenset({"NaN", "Infinity", "+Infinity", "-Infinity"})
+NON_FINITE_TOKENS = frozenset({"NaN", "Infinity", "+Infinity", "-Infinity", "+INF", "-INF"})
 SAMPLE_TIME_MODE = "sample"
 REQUIRED_SAMPLE_PERCENTILES = ("0.0", "50.0", "90.0", "95.0", "99.0", "100.0")
 
@@ -75,6 +75,78 @@ def is_finite_number(value: Any) -> bool:
     )
 
 
+def is_positive_integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def has_known_gc_sum_error(
+    name: str, metric: Any, expected_forks: int, expected_iterations: int
+) -> bool:
+    """Recognize JMH 1.37's undefined error for its two GC SUM counters only."""
+    units = {"gc.count": "counts", "gc.time": "ms"}
+    if name not in units or not isinstance(metric, dict):
+        return False
+    score = metric.get("score")
+    confidence = metric.get("scoreConfidence")
+    raw_data = metric.get("rawData")
+    return (
+        metric.get("scoreUnit") == units[name]
+        and metric.get("scoreError") == "NaN"
+        and is_finite_number(score)
+        and isinstance(confidence, list)
+        and len(confidence) == 2
+        and all(is_finite_number(value) for value in confidence)
+        and confidence == [score, score]
+        and isinstance(raw_data, list)
+        and len(raw_data) == expected_forks
+        and all(
+            isinstance(fork, list)
+            and len(fork) == expected_iterations
+            and all(is_finite_number(value) for value in fork)
+            for fork in raw_data
+        )
+    )
+
+
+def has_known_sample_percentile_error(
+    name: str, metric: Any, primary_metric: dict[str, Any],
+    expected_forks: int, expected_iterations: int,
+) -> bool:
+    """Recognize JMH 1.37's single-value primary percentile derivatives only."""
+    percentiles = {
+        "p0.00": "0.0", "p0.50": "50.0", "p0.90": "90.0", "p0.95": "95.0",
+        "p0.99": "99.0", "p0.999": "99.9", "p0.9999": "99.99", "p1.00": "100.0",
+    }
+    if name not in percentiles or not isinstance(metric, dict):
+        return False
+    score = metric.get("score")
+    primary_percentiles = primary_metric.get("scorePercentiles")
+    score_percentiles = metric.get("scorePercentiles")
+    raw_data = metric.get("rawData")
+    return (
+        is_finite_number(score)
+        and metric.get("scoreError") == "NaN"
+        and metric.get("scoreConfidence") == ["NaN", "NaN"]
+        and isinstance(primary_percentiles, dict)
+        and is_finite_number(primary_percentiles.get(percentiles[name]))
+        and score == primary_percentiles[percentiles[name]]
+        and isinstance(metric.get("scoreUnit"), str)
+        and bool(metric["scoreUnit"])
+        and metric["scoreUnit"] == primary_metric.get("scoreUnit")
+        and isinstance(score_percentiles, dict)
+        and bool(score_percentiles)
+        and all(is_finite_number(value) and value == score for value in score_percentiles.values())
+        and isinstance(raw_data, list)
+        and len(raw_data) == expected_forks
+        and all(
+            isinstance(fork, list)
+            and len(fork) == expected_iterations
+            and all(is_finite_number(value) for value in fork)
+            for fork in raw_data
+        )
+    )
+
+
 def verify_measurement_matrix(
     matrix: Any,
     field: str,
@@ -118,6 +190,12 @@ def verify_primary_metric_identity(
         errors.append(
             f"{location} {benchmark}: primaryMetric.score must be a finite number"
         )
+    if not is_finite_number(primary_metric.get("scoreError")):
+        errors.append(f"{location} {benchmark}: primaryMetric.scoreError must be a finite number")
+    confidence = primary_metric.get("scoreConfidence")
+    if (not isinstance(confidence, list) or len(confidence) != 2
+            or any(not is_finite_number(value) for value in confidence)):
+        errors.append(f"{location} {benchmark}: primaryMetric.scoreConfidence must contain two finite numbers")
     if not isinstance(primary_metric.get("scoreUnit"), str) or not primary_metric[
         "scoreUnit"
     ]:
@@ -245,17 +323,22 @@ def verify_results(
                     f"{parameters.get(name)!r}, expected {expected_value!r}"
                 )
 
-        if result.get("forks") != expected_forks:
+        if not is_positive_integer(result.get("forks")) or result["forks"] != expected_forks:
             errors.append(
                 f"{location} {benchmark}: forks={result.get('forks')!r}, "
                 f"expected {expected_forks}"
             )
-        if result.get("measurementIterations") != expected_iterations:
+        if (
+            not is_positive_integer(result.get("measurementIterations"))
+            or result["measurementIterations"] != expected_iterations
+        ):
             errors.append(
                 f"{location} {benchmark}: measurementIterations="
                 f"{result.get('measurementIterations')!r}, expected {expected_iterations}"
             )
-        if expected_threads is not None and result.get("threads") != expected_threads:
+        if expected_threads is not None and (
+            not is_positive_integer(result.get("threads")) or result["threads"] != expected_threads
+        ):
             errors.append(
                 f"{location} {benchmark}: threads={result.get('threads')!r}, "
                 f"expected {expected_threads}"
@@ -293,10 +376,31 @@ def verify_results(
         secondary_metrics = result.get("secondaryMetrics")
         if not isinstance(secondary_metrics, dict):
             errors.append(f"{location} {benchmark}: secondaryMetrics is missing")
-        elif result.get("mode") != SAMPLE_TIME_MODE:
-            errors.extend(
-                find_non_finite(secondary_metrics, f"{location}.secondaryMetrics")
-            )
+        else:
+            for name, metric in secondary_metrics.items():
+                checked_metric = metric
+                if has_known_gc_sum_error(
+                    name, metric, expected_forks, expected_iterations
+                ):
+                    # SUM has no sampling error; every actual value and the point
+                    # interval still passed the exact shape checks above.
+                    checked_metric = {
+                        key: value for key, value in metric.items() if key != "scoreError"
+                    }
+                elif result.get("mode") == SAMPLE_TIME_MODE and has_known_sample_percentile_error(
+                    name, metric, primary_metric, expected_forks, expected_iterations
+                ):
+                    # Percentile derivatives contain one finite value; only their
+                    # statistical uncertainty is undefined in JMH's JSON output.
+                    checked_metric = {
+                        key: value for key, value in metric.items()
+                        if key not in {"scoreError", "scoreConfidence"}
+                    }
+                errors.extend(
+                    find_non_finite(
+                        checked_metric, f"{location}.secondaryMetrics.{name}"
+                    )
+                )
 
     actual_set = set(actual_benchmarks)
     duplicates = sorted(

@@ -26,7 +26,7 @@ import java.time.format.DateTimeParseException;
  *
  * @author yusu
  */
-public final class TimerValueParser extends AbstractBpmnElementParser<TimerValue> {
+final class TimerValueParser extends AbstractBpmnElementParser<TimerValue> {
     private final String name;
     private final TimerValue.Kind kind;
 
@@ -41,8 +41,10 @@ public final class TimerValueParser extends AbstractBpmnElementParser<TimerValue
                 BpmnJavaExpressionParser.contract(source, context);
         String raw = source.getElementText();
         String value = raw == null ? "" : raw.trim();
-        boolean literal = kind == TimerValue.Kind.DURATION && isDuration(value)
-                || kind == TimerValue.Kind.DATE && isInstant(value) || kind == TimerValue.Kind.CYCLE;
+        // Element-level language is authored intent; inherited language still permits ISO literals.
+        boolean literal = expressionContract.language() == null
+                && (kind == TimerValue.Kind.DURATION && isDuration(value)
+                || kind == TimerValue.Kind.DATE && isInstant(value) || kind == TimerValue.Kind.CYCLE);
         return new TimerValue(kind,
                 literal ? value : BpmnJavaExpressionParser.validateExpression(expressionContract, raw), !literal);
     }

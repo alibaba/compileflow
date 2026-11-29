@@ -57,12 +57,12 @@ public final class ProcessDefinitionConfig {
         return maxBytes;
     }
 
-    private ValidationResult validate() {
-        ValidationResult result = ValidationResult.success();
+    private void validate() {
+        ProcessConfigValidator validation = new ProcessConfigValidator();
         if (maxBytes <= 0 || maxBytes > MAX_BYTES) {
-            result = result.addError("definition.maxBytes must be between 1 and " + MAX_BYTES);
+            validation.addError("definition.maxBytes must be between 1 and " + MAX_BYTES);
         }
-        return result;
+        validation.throwIfInvalid();
     }
 
     @Override
@@ -98,7 +98,7 @@ public final class ProcessDefinitionConfig {
          */
         public ProcessDefinitionConfig build() {
             ProcessDefinitionConfig config = new ProcessDefinitionConfig(this);
-            config.validate().throwIfInvalid();
+            config.validate();
             return config;
         }
     }

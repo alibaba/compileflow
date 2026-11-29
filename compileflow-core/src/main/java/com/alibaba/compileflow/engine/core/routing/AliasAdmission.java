@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.routing;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.AliasRoutingOptions;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
@@ -24,6 +25,7 @@ import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -60,6 +62,25 @@ public final class AliasAdmission {
             Map<String, ProcessAliasTargetingPolicy> targetingPolicies) {
         this.routeSource = Objects.requireNonNull(routeSource, "routeSource");
         this.targetSelector = new AliasTargetSelector(targetingPolicies);
+    }
+
+    /**
+     * Returns the immutable names of policies bound to this admission boundary.
+     *
+     * @return supported targeting policy names
+     */
+    public Set<String> targetingPolicyNames() {
+        return targetSelector.targetingPolicyNames();
+    }
+
+    /**
+     * Binds this engine's policies while retaining the same serving-route authority.
+     *
+     * @param targetingPolicies resolved engine policies
+     * @return admission view with unchanged route lookup and convergence behavior
+     */
+    public AliasAdmission withTargetingPolicies(Map<String, ProcessAliasTargetingPolicy> targetingPolicies) {
+        return new AliasAdmission(routeSource, targetingPolicies);
     }
 
     /**
@@ -113,9 +134,8 @@ public final class AliasAdmission {
                     "Alias route does not authorize the selected target: ns=" + request.namespace() + " code="
                     + request.code() + " alias=" + request.alias() + " target=" + target, invalidTarget);
         }
-        if (LOGGER.isDebugEnabled()) {
-            LOGGER.debug("Alias route selected: revision={}, target={}", route.revision(), target);
-        }
+        BestEffortLogging.run(() -> LOGGER.debug("Alias route selected: revision={}, target={}", route.revision(),
+                target));
         return new AliasSelection(selectedVersion, target, route.revision());
     }
 

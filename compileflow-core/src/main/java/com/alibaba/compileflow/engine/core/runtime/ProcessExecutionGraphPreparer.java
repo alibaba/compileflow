@@ -44,10 +44,31 @@ public interface ProcessExecutionGraphPreparer {
     }
 
     /**
+     * Returns the limits used by this engine for exact graph preparation.
+     *
+     * @return immutable graph limits, including the root in the depth and each declared call site
+     */
+    Limits graphLimits();
+
+    /**
      * Prepares and validates the complete graph rooted at an installed exact Version.
      *
      * @param root exact immutable root Version
      * @return prepared graph retained by the engine cache
      */
     ProcessCallGraph prepareExact(ProcessRef.Version root);
+
+    /**
+     * Bounds graph expansion before its complete semantic validation.
+     *
+     * @param maxCallDepth maximum number of processes on a path, including the root
+     * @param maxCallSites maximum number of distinct caller and call-site pairs in a graph
+     */
+    record Limits(int maxCallDepth, int maxCallSites) {
+        public Limits {
+            if (maxCallDepth <= 0 || maxCallSites <= 0) {
+                throw new IllegalArgumentException("Process call graph limits must be positive");
+            }
+        }
+    }
 }

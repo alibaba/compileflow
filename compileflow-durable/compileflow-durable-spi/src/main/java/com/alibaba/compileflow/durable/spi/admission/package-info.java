@@ -13,6 +13,8 @@
  */
 /**
  * Admission-only sources for committed Alias state, explicit definitions, and published Versions.
+ * Transactional admission capability binds preparation to an engine view's Store and lifecycle;
+ * transaction resources and commit knowledge remain owned by provider adapters.
  *
  * @author yusu
  */

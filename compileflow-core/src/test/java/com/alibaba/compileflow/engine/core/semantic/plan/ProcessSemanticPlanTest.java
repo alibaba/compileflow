@@ -21,16 +21,103 @@ import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.model.action.EffectRecovery;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import com.alibaba.compileflow.engine.core.model.action.RetryJitter;
-import com.alibaba.compileflow.engine.core.semantic.CanonicalEncoding;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ProcessSemanticPlanTest {
+    @Test
+    void semanticV1CanonicalFormAndDigestRemainStable() {
+        ProcessSemanticPlan fixture = plan(List.of("left", "right"), false, false);
+        // Protocol fixture: variable declaration order, sorted node identities, authored transition order,
+        // length-prefixed values and -1 for null. Update deliberately with a canonical format change.
+        String canonical =
+                """
+                6:format=11:semantic-v1
+                12:process.code=11:digest.test
+                13:variable.name=5:value
+                13:variable.type=16:java.lang.String
+                13:variable.role=5:INNER
+                16:variable.default=-1:
+                13:variable.name=6:result
+                13:variable.type=16:java.lang.String
+                13:variable.role=5:INNER
+                16:variable.default=-1:
+                7:node.id=4:left
+                9:node.kind=3:END
+                10:node.scope=5:$root
+                16:node.scope.start=-1:
+                14:node.scope.end=-1:
+                21:node.controlCondition=-1:
+                14:operation.kind=-1:
+                14:iteration.kind=-1:
+                7:node.id=5:right
+                9:node.kind=3:END
+                10:node.scope=5:$root
+                16:node.scope.start=-1:
+                14:node.scope.end=-1:
+                21:node.controlCondition=-1:
+                14:operation.kind=-1:
+                14:iteration.kind=-1:
+                7:node.id=5:start
+                9:node.kind=5:START
+                10:node.scope=5:$root
+                16:node.scope.start=-1:
+                14:node.scope.end=-1:
+                21:node.controlCondition=-1:
+                17:transition.target=4:left
+                20:transition.condition=-1:
+                18:transition.default=5:false
+                17:transition.target=5:right
+                20:transition.condition=-1:
+                18:transition.default=5:false
+                14:operation.kind=-1:
+                14:iteration.kind=-1:
+                """;
+
+        assertThat(fixture.canonicalForm()).isEqualTo(canonical);
+        assertThat(fixture.getDigest()).isEqualTo("968741b1b4888cf0ef9fe9c94ac93b47c9339a5ffd7c7cef7e75217148e977dc");
+    }
+
+    @Test
+    void semanticGatewayRejectsAmbiguousDefaultsAndInvalidParallelBranches() {
+        var implicitDefault = new ProcessSemanticPlan.TransitionPlan("left", null, false);
+        var explicitDefault = new ProcessSemanticPlan.TransitionPlan("right", null, true);
+        var conditional = new ProcessSemanticPlan.TransitionPlan("right", "true", false);
+        for (var kind : List.of(ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY,
+                ProcessSemanticPlan.NodeKind.INCLUSIVE_GATEWAY)) {
+            assertThatThrownBy(() -> new ProcessSemanticPlan.NodePlan("gateway", kind, ProcessSemanticPlan.ROOT_SCOPE_ID,
+                    null, List.of(implicitDefault, explicitDefault), null, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("more than one default flow");
+            assertThatThrownBy(() -> new ProcessSemanticPlan.NodePlan("gateway", kind, ProcessSemanticPlan.ROOT_SCOPE_ID,
+                    null, List.of(implicitDefault, new ProcessSemanticPlan.TransitionPlan("right", null, false)), null,
+                    null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("more than one default flow");
+            assertThat(new ProcessSemanticPlan.NodePlan("gateway", kind, ProcessSemanticPlan.ROOT_SCOPE_ID, null,
+                    List.of(implicitDefault, conditional), null, null, null)
+                .outgoingTransitions())
+                .containsExactly(implicitDefault, conditional);
+        }
+        assertThatThrownBy(() -> new ProcessSemanticPlan.NodePlan("gateway",
+                ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY, ProcessSemanticPlan.ROOT_SCOPE_ID, null,
+                List.of(implicitDefault, explicitDefault), null, null, null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("default flow");
+        assertThatThrownBy(() -> new ProcessSemanticPlan.NodePlan("gateway",
+                ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY, ProcessSemanticPlan.ROOT_SCOPE_ID, null,
+                List.of(implicitDefault, conditional), null, null, null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("conditional flows");
+    }
+
     @Test
     void digestRetainsVariableAndTransitionOrderButIgnoresNodeMapOrder() {
         ProcessSemanticPlan first = plan(List.of("left", "right"), false, false);
@@ -80,7 +167,7 @@ class ProcessSemanticPlanTest {
         IterationPlan.ForEach iteration = new IterationPlan.ForEach("items", "item", String.class.getName(), "index",
                 IterationPlan.Execution.SEQUENTIAL, null, null);
         ActionPlan operation = new ActionPlan(ActionExecution.REPLAYABLE,
-                new ActionInvocation.Java("example.Action", "execute"),
+                new ActionInvocation.ClassMethod("example.Action", "execute"),
                 List.of(ActionPlan.Input.expression("item", "value", String.class.getName())), null,
                 EffectiveInvocationPolicy.defaults(), null);
         ProcessSemanticPlan.NodePlan activity = new ProcessSemanticPlan.NodePlan("activity",
@@ -153,10 +240,10 @@ class ProcessSemanticPlanTest {
             .isInstanceOf(CompileFlowException.ConfigurationException.class)
             .hasMessageContaining("lowercase kebab-case");
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new ActionInvocation.SpringBean("orders", null, "execute"))
+            .isThrownBy(() -> new ActionInvocation.Bean("orders", null, "execute"))
             .withMessageContaining("declaredClass");
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new ActionInvocation.Java("example.Action", "not-valid"))
+            .isThrownBy(() -> new ActionInvocation.ClassMethod("example.Action", "not-valid"))
             .withMessageContaining("valid Java identifier");
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new ActionInvocation.Script("qlexpress", "   "))
@@ -202,7 +289,7 @@ class ProcessSemanticPlanTest {
     void rejectsInvalidControlScopeAndVariableReferences() {
         ProcessSemanticPlan.NodePlan action = new ProcessSemanticPlan.NodePlan("task",
                 ProcessSemanticPlan.NodeKind.ACTIVITY, ProcessSemanticPlan.ROOT_SCOPE_ID, null, List.of(), null,
-                new ActionPlan(null, new ActionInvocation.Java("example.Action", "execute"),
+                new ActionPlan(null, new ActionInvocation.ClassMethod("example.Action", "execute"),
                         List.of(ActionPlan.Input.expression("missing", "value", String.class.getName())), null,
                         EffectiveInvocationPolicy.defaults(), null), null);
 
@@ -227,7 +314,7 @@ class ProcessSemanticPlanTest {
     void acceptsLiteralActionInputsWithoutAStateBinding() {
         ProcessSemanticPlan.NodePlan action = new ProcessSemanticPlan.NodePlan("task",
                 ProcessSemanticPlan.NodeKind.ACTIVITY, ProcessSemanticPlan.ROOT_SCOPE_ID, null, List.of(), null,
-                new ActionPlan(null, new ActionInvocation.Java("example.Action", "execute"),
+                new ActionPlan(null, new ActionInvocation.ClassMethod("example.Action", "execute"),
                         List.of(ActionPlan.Input.literal("literal", "value", String.class.getName())), null,
                         EffectiveInvocationPolicy.defaults(), null), null);
 
@@ -239,7 +326,7 @@ class ProcessSemanticPlanTest {
     void acceptsExpressionActionInputsBoundToVisibleState() {
         ProcessSemanticPlan.NodePlan action = new ProcessSemanticPlan.NodePlan("task",
                 ProcessSemanticPlan.NodeKind.ACTIVITY, ProcessSemanticPlan.ROOT_SCOPE_ID, null, List.of(), null,
-                new ActionPlan(null, new ActionInvocation.Java("example.Action", "execute"),
+                new ActionPlan(null, new ActionInvocation.ClassMethod("example.Action", "execute"),
                         List.of(ActionPlan.Input.expression("input.value", "value", String.class.getName())), null,
                         EffectiveInvocationPolicy.defaults(), null), null);
 
@@ -261,7 +348,7 @@ class ProcessSemanticPlanTest {
         assertThat(emptyVariable.defaultValue()).isEmpty();
         assertThat(whitespaceVariable.defaultValue()).isEqualTo("  ");
         assertThat(((ActionPlan.InputSource.Literal) actionInput.source()).value()).isEqualTo("  ");
-        assertThat(childInput.defaultValue()).isEmpty();
+        assertThat(childInput.value()).isEmpty();
     }
 
     @Test
@@ -277,7 +364,7 @@ class ProcessSemanticPlanTest {
             .isThrownBy(() -> ProcessCallTarget.from("", null))
             .withMessageContaining("resourcePath must not be blank");
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new ProcessSemanticPlan.TransitionPlan("end", "\u00a0", false))
+            .isThrownBy(() -> new ProcessSemanticPlan.TransitionPlan("end", ("" + (char) 0x00a0), false))
             .withMessage("condition must not be blank");
         assertThat(new ProcessSemanticPlan.TransitionPlan("end", "  ready  ", false).condition()).isEqualTo("  ready  ");
     }
@@ -308,22 +395,24 @@ class ProcessSemanticPlanTest {
         assertThat(absent.canonicalForm()).isNotEqualTo(literal.canonicalForm());
         assertThat(absent.getDigest()).isNotEqualTo(literal.getDigest());
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> CanonicalEncoding.sha256("malformed\ud800"))
+            .isThrownBy(() -> new ProcessSemanticPlan("invalid.encoding",
+                    Map.of("value",
+                            new ProcessSemanticPlan.VariablePlan("value", String.class.getName(),
+                                    ProcessSemanticPlan.VariableRole.INNER, "malformed\uD800")), Map.of()))
             .withMessageContaining("valid Unicode");
     }
 
     @Test
     void nodeIdentityBoundsUnicodeCodePointsWithoutNormalizing() {
-        String maximum = "\ud83d\ude00".repeat(512);
+        String maximum = "😀".repeat(512);
 
         assertThat(new ProcessSemanticPlan.NodePlan(maximum, ProcessSemanticPlan.NodeKind.END,
                 ProcessSemanticPlan.ROOT_SCOPE_ID, null, List.of(), null, null, null)
             .id())
             .isEqualTo(maximum);
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new ProcessSemanticPlan.NodePlan("\ud83d\ude00".repeat(513),
-                    ProcessSemanticPlan.NodeKind.END, ProcessSemanticPlan.ROOT_SCOPE_ID, null, List.of(), null, null,
-                    null))
+            .isThrownBy(() -> new ProcessSemanticPlan.NodePlan("😀".repeat(513), ProcessSemanticPlan.NodeKind.END,
+                    ProcessSemanticPlan.ROOT_SCOPE_ID, null, List.of(), null, null, null))
             .withMessageContaining("512 characters");
     }
 
@@ -334,13 +423,13 @@ class ProcessSemanticPlanTest {
             .isThrownBy(() -> new TimerPlan(TimerPlan.Kind.DURATION_LITERAL, " PT1S"))
             .withMessageContaining("surrounding whitespace");
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new TimerPlan(TimerPlan.Kind.WAKE_AT_EXPRESSION, "\u00a0"))
+            .isThrownBy(() -> new TimerPlan(TimerPlan.Kind.WAKE_AT_EXPRESSION, ("" + (char) 0x00a0)))
             .withMessage("value must not be blank");
     }
 
     @Test
     void actionPlanRejectsIncompleteEffectSemantics() {
-        ActionInvocation invocation = new ActionInvocation.Java("example.Action", "execute");
+        ActionInvocation invocation = new ActionInvocation.ClassMethod("example.Action", "execute");
 
         assertThatIllegalArgumentException()
             .isThrownBy(() -> new ActionPlan(ActionExecution.EFFECT, invocation, List.of(), null,
@@ -353,13 +442,63 @@ class ProcessSemanticPlanTest {
             .withMessageContaining("requires exactly one resolved effectPolicy");
     }
 
+    @ParameterizedTest
+    @CsvSource({",,,,e8b972488103442018778148b5cdea667e4dc0671557dacd55d644c82c1c1443",
+            "PT60S,,,,f6bfc2a8e82397671853dc1ac35b019aac05cd271bc0870402f13d3e185e6e37",
+            ",'  delay  ',,,fc63e097f0c86bbe083ebc5c3803f9c48e22331aa8a204be8b6b18db245cb517",
+            ",,2030-01-02T03:04:05.000Z,,686fa2cf2d0d4f1a8952c4b88bd7400569dbe03d43e823ddcfc6daa4899eb6f8",
+            ",,,'  expires  ',464a0bc8642c09aed5772bba3a1279b7f4b6e09a27bf466183187364f18a7f5d"})
+    void waitDeadlineFormsHaveDefinedSemanticFingerprints(String timeout, String timeoutExpression, String deadlineAt,
+            String deadlineAtExpression, String expectedDigest) {
+        WaitDeadline deadline = WaitDeadline.from(timeout, timeoutExpression, deadlineAt, deadlineAtExpression);
+        AwaitPlan wait = new AwaitPlan("approved", deadline, "outcome", "resolvedAt",
+                List.of(new StateOutputBinding("receipt", "decision", "java.lang.String")));
+        assertThat(operationPlan(wait).getDigest()).isEqualTo(expectedDigest);
+    }
+
+    @Test
+    void digestDistinguishesOutcomeVariablesAndOmission() {
+        ProcessSemanticPlan unbound = operationPlan(new AwaitPlan("approved"));
+        ProcessSemanticPlan first =
+                operationPlan(new AwaitPlan("approved", WaitDeadline.None.INSTANCE, "firstOutcome", null, List.of()));
+        ProcessSemanticPlan second =
+                operationPlan(new AwaitPlan("approved", WaitDeadline.None.INSTANCE, "secondOutcome", null, List.of()));
+
+        assertThat(unbound.canonicalForm()).contains("await.outcomeVariable=-1:\n").contains(
+                "await.resolvedAtVariable=-1:\n");
+        assertThat(first.getDigest()).isNotEqualTo(unbound.getDigest()).isNotEqualTo(second.getDigest());
+    }
+
+    @Test
+    void digestIncludesClosedWaitOutputsAndNativeDecisionTimeProjection() {
+        String base = operationPlan(new AwaitPlan("approved")).getDigest();
+        String time = operationPlan(
+                new AwaitPlan("approved", WaitDeadline.None.INSTANCE, null, "resolvedAt", List.of()))
+            .getDigest();
+        String mapped = operationPlan(
+                new AwaitPlan("approved", WaitDeadline.None.INSTANCE, null, null,
+                        List.of(new StateOutputBinding("response", "choice", "java.lang.String"))))
+            .getDigest();
+        String renamed = operationPlan(
+                new AwaitPlan("approved", WaitDeadline.None.INSTANCE, null, null,
+                        List.of(new StateOutputBinding("answer", "choice", "java.lang.String"))))
+            .getDigest();
+        assertThat(base).isNotEqualTo(time).isNotEqualTo(mapped);
+        assertThat(mapped).isNotEqualTo(renamed);
+    }
+
     @Test
     void digestIncludesEveryBehaviorChangingSemanticField() {
         assertThat(defaultFlowPlan(false).getDigest()).isNotEqualTo(defaultFlowPlan(true).getDigest());
         assertThat(controlPlan("count > 1").getDigest()).isNotEqualTo(controlPlan("count > 2").getDigest());
-        assertThat(operationPlan(new AwaitPlan("approved", Duration.ofMinutes(1))).getDigest())
-            .isNotEqualTo(operationPlan(new AwaitPlan("approved", Duration.ofMinutes(2))).getDigest());
-        assertThat(operationPlan(action(EffectiveInvocationPolicy.defaults(), null)).getDigest())
+        assertThat(operationPlan(new AwaitPlan("approved", new WaitDeadline.After(Duration.ofMinutes(1)))).getDigest())
+            .isNotEqualTo(operationPlan(new AwaitPlan("approved", new WaitDeadline.After(Duration.ofMinutes(2))))
+                .getDigest());
+        ProcessSemanticPlan classAction = operationPlan(action(EffectiveInvocationPolicy.defaults(), null));
+        assertThat(classAction.canonicalForm())
+            .contains("action.invocation.kind=5:class\n", "action.class.name=14:example.Action\n",
+                    "action.class.method=7:execute\n");
+        assertThat(classAction.getDigest())
             .isNotEqualTo(operationPlan(
                     action(EffectiveInvocationPolicy.of(0L, 500L, 2, 100L, 2.0d, 1_000L, RetryJitter.NONE, "transient",
                                     "propagate"), null))
@@ -414,7 +553,7 @@ class ProcessSemanticPlanTest {
             .isThrownBy(() -> new EffectPolicyPlan("class", null, 0, 0, null, null, null))
             .withMessageContaining("recoveryPlanVariable must be a variable name");
         assertThatIllegalArgumentException()
-            .isThrownBy(() -> new ReconcilePlan(new ActionInvocation.Java("example.Action", "reconcile"),
+            .isThrownBy(() -> new ReconcilePlan(new ActionInvocation.ClassMethod("example.Action", "reconcile"),
                     List.of(ReconcilePlan.Input.requestField("request", "value", String.class.getName()),
                             ReconcilePlan.Input.requestField("request", "value", String.class.getName()))))
             .withMessageContaining("duplicate targets");
@@ -444,6 +583,54 @@ class ProcessSemanticPlanTest {
 
         assertThat(forEachPlan("java.util.List", "java.lang.String", null, null, null)).isNotNull();
         assertThat(forEachPlan("java.lang.String[]", "java.lang.CharSequence", null, null, null)).isNotNull();
+    }
+
+    @Test
+    void resolvesIterableElementThroughTheActualGenericSupertype() {
+        assertThat(
+                forEachPlan(TaggedItems.class.getName() + "<java.lang.Integer>", "java.lang.String", null, null, null))
+            .isNotNull();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> forEachPlan(TaggedItems.class.getName() + "<java.lang.Integer>", "java.lang.Integer", null,
+                    null, null))
+            .withMessageContaining("incompatible with collection type");
+        assertThat(
+                forEachPlan(KeyedItems.class.getName() + "<java.lang.Integer, java.lang.String>", "java.lang.String",
+                        null, null, null))
+            .isNotNull();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> forEachPlan(KeyedItems.class.getName() + "<java.lang.Integer, java.lang.String>",
+                    "java.lang.Integer", null, null, null))
+            .withMessageContaining("incompatible with collection type");
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> forEachPlan("java.nio.file.Path", "java.lang.String", null, null, null))
+            .withMessageContaining("incompatible with collection type");
+
+        assertThat(forEachPlan("java.util.List<? extends java.lang.Number>", "java.lang.Number", null, null, null)).isNotNull();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> forEachPlan("java.util.List<? super java.lang.String>", "java.lang.String", null, null,
+                    null))
+            .withMessageContaining("incompatible with collection type");
+    }
+
+    @Test
+    void aggregationPreservesExactNestedWildcardTypes() {
+        assertThat(
+                forEachPlan("java.util.List<java.lang.String>", "java.lang.String",
+                        "java.util.List<java.util.List<? extends java.lang.Number>>",
+                        "java.util.List<? extends java.lang.Number>", ProcessSemanticPlan.VariableRole.INNER))
+            .isNotNull();
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> forEachPlan("java.util.List<java.lang.String>", "java.lang.String",
+                    "java.util.List<java.util.List<? extends java.lang.Integer>>",
+                    "java.util.List<? extends java.lang.Number>", ProcessSemanticPlan.VariableRole.INNER))
+            .withMessageContaining("must contain output source type");
+    }
+
+    private abstract static class TaggedItems<Tag> implements Iterable<String> {
+    }
+
+    private abstract static class KeyedItems<Key, Item> implements Iterable<Item> {
     }
 
     @Test
@@ -479,6 +666,24 @@ class ProcessSemanticPlanTest {
                 forEachPlan("java.util.List<java.lang.String>", "java.lang.String", "java.util.List", "java.lang.String",
                         ProcessSemanticPlan.VariableRole.INNER))
             .isNotNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"boolean, Boolean", "byte, Byte", "short, Short", "int, Integer", "long, Long", "float, Float",
+            "double, Double", "char, Character"})
+    void foreachOutputsUseTheirExactBoxedType(String primitive, String boxed) {
+        assertThat(
+                forEachPlan("java.util.List<java.lang.String>", "java.lang.String",
+                        "java.util.List<java.lang." + boxed + ">", primitive, ProcessSemanticPlan.VariableRole.INNER))
+            .isNotNull();
+    }
+
+    @Test
+    void foreachOutputsDoNotWidenTheirBoxedType() {
+        assertThatIllegalArgumentException()
+            .isThrownBy(() -> forEachPlan("java.util.List<java.lang.String>", "java.lang.String",
+                    "java.util.List<java.lang.Long>", "int", ProcessSemanticPlan.VariableRole.INNER))
+            .withMessageContaining("must contain output source type");
     }
 
     @ParameterizedTest
@@ -531,7 +736,8 @@ class ProcessSemanticPlanTest {
         ProcessSemanticPlan.NodePlan activity = new ProcessSemanticPlan.NodePlan("activity",
                 ProcessSemanticPlan.NodeKind.ACTIVITY, ProcessSemanticPlan.ROOT_SCOPE_ID, null, List.of(), null,
                 operation, null);
-        return new ProcessSemanticPlan("digest.operation", semanticVariables(), Map.of("activity", activity));
+        return new ProcessSemanticPlan("digest.operation", new TreeMap<>(semanticVariables()),
+                Map.of("activity", activity));
     }
 
     private static ProcessSemanticPlan iterationPlan(IterationPlan iteration) {
@@ -543,7 +749,7 @@ class ProcessSemanticPlanTest {
 
     private static ActionPlan action(EffectiveInvocationPolicy invocationPolicy, EffectPolicyPlan effectPolicy) {
         return new ActionPlan(effectPolicy == null ? ActionExecution.REPLAYABLE : ActionExecution.EFFECT,
-                new ActionInvocation.Java("example.Action", "execute"), List.of(),
+                new ActionInvocation.ClassMethod("example.Action", "execute"), List.of(),
                 new ActionPlan.Output("result", String.class.getName(), String.class.getName()), invocationPolicy,
                 effectPolicy);
     }

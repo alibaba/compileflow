@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.spi.event;
 
 import com.alibaba.compileflow.engine.ProcessError;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
 import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessExecution;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
@@ -33,7 +34,7 @@ import java.util.Objects;
  *
  * @author yusu
  */
-public sealed interface ProcessEvent
+public sealed interface ProcessEvent extends ExtensionContext
         permits ProcessEvent.ExecutionStarted, ProcessEvent.ExecutionCompleted, ProcessEvent.ExecutionFailed,
         ProcessEvent.TriggerStarted, ProcessEvent.TriggerCompleted, ProcessEvent.TriggerFailed {
     private static long requireDuration(long value) {

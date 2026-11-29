@@ -28,10 +28,17 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public final class IntermediateCatchEventParser extends AbstractBpmnElementParser<IntermediateCatchEvent> {
+final class IntermediateCatchEventParser extends AbstractBpmnElementParser<IntermediateCatchEvent> {
     @Override
     protected IntermediateCatchEvent doParse(XmlSource source, ParseContext context) {
         IntermediateCatchEvent event = new IntermediateCatchEvent();
+        event.setTimeout(source.getCfString("timeout"));
+        event.setTimeoutExpression(source.getCfString("timeoutExpression"));
+        event.setOutcomeVariable(source.getCfString("outcomeVariable"));
+        event.setResolvedAtVariable(source.getCfString("resolvedAtVariable"));
+        event.setDeadlineAt(source.getCfString("deadlineAt"));
+        event.setDeadlineAtExpression(source.getCfString("deadlineAtExpression"));
+
         event.setId(source.getString(BpmnModelConstants.BPMN_ATTRIBUTE_ID));
         return event;
     }

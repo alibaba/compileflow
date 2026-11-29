@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.junit.jupiter.api.Test;
 
 class MultiInstanceFrontierOperationsTest {
@@ -29,8 +30,9 @@ class MultiInstanceFrontierOperationsTest {
         FrontierSnapshot parent = FrontierSnapshot.root(ResumePoint.beforeElement("loop"),
                 Map.of("slot", "", "results", List.of(), "items", items), List.of());
 
-        List<FrontierSnapshot> frontiers = MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "loop",
-                "items", null, "slot", () -> "", items, 1);
+        List<FrontierSnapshot> frontiers =
+                MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "loop", "items", null, "slot", () -> "",
+                        1);
 
         assertThat(frontiers)
             .filteredOn(frontier -> frontier.multiInstanceController() == null)
@@ -55,12 +57,38 @@ class MultiInstanceFrontierOperationsTest {
     }
 
     @Test
+    void completionRejectsAScopeIndexDifferentFromItsBranchIdentity() {
+        List<String> items = List.of("A", "B");
+        FrontierSnapshot parent = FrontierSnapshot.root(ResumePoint.beforeElement("loop"),
+                Map.of("slot", "", "results", List.of(), "items", items), List.of());
+        List<FrontierSnapshot> frontiers =
+                MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body", "items", null, "slot", () -> "",
+                        2);
+        FrontierSnapshot iteration =
+                frontiers
+            .stream()
+            .filter(frontier -> frontier.multiInstanceController() == null)
+            .findFirst()
+            .orElseThrow();
+        FrontierSnapshot mismatched = new FrontierSnapshot(iteration.frontierId(), iteration.resumePoint(),
+                iteration.variables(), List.of(new ParallelForEachFrame("loop", 1, "B")), iteration.branchFrames());
+        List<FrontierSnapshot> remaining = new ArrayList<>(frontiers);
+        remaining.remove(iteration);
+
+        assertThatThrownBy(() -> MultiInstanceFrontierOperations.completeIteration(remaining, mismatched, "loop", "body",
+                "items", null, "slot", "results", () -> "", Map.of("slot", "wrong"), 2, END))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("does not match its controller");
+    }
+
+    @Test
     void currentRuntimeBudgetControlsFutureIssuanceAfterRecovery() {
         List<Integer> items = List.of(0, 1, 2, 3);
         FrontierSnapshot parent = FrontierSnapshot.root(ResumePoint.beforeElement("loop"),
                 Map.of("slot", -1, "results", List.of(), "items", items), List.of());
-        List<FrontierSnapshot> frontiers = MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body",
-                "items", null, "slot", () -> -1, items, 3);
+        List<FrontierSnapshot> frontiers =
+                MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body", "items", null, "slot", () -> -1,
+                        3);
 
         assertThat(controller(frontiers).activeIndices()).containsExactly(0, 1, 2);
         assertThat(controller(frontiers).canIssue(1)).isFalse();
@@ -76,25 +104,25 @@ class MultiInstanceFrontierOperationsTest {
     }
 
     @Test
-    void thousandItemsRemainWindowBoundedAndCollectByInputIndex() {
+    void thousandItemsRemainWindowBoundedAndCollectByInputIndexDespiteOutOfOrderCompletion() {
         List<Integer> items = new ArrayList<>();
         for (int index = 0; index < 1_000; index++) {
             items.add(index);
         }
         FrontierSnapshot parent = FrontierSnapshot.root(ResumePoint.beforeElement("loop"),
                 Map.of("slot", -1, "results", List.of(), "items", items), List.of());
-        List<FrontierSnapshot> frontiers = MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body",
-                "items", null, "slot", () -> -1, items, 8);
+        List<FrontierSnapshot> frontiers =
+                MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body", "items", null, "slot", () -> -1,
+                        8);
 
         while (frontiers
             .stream()
             .anyMatch(frontier -> frontier.multiInstanceController() != null)) {
             assertThat(frontiers).hasSizeLessThanOrEqualTo(9);
-            FrontierSnapshot iteration =
-                    frontiers
+            FrontierSnapshot iteration = frontiers
                 .stream()
                 .filter(frontier -> frontier.multiInstanceController() == null)
-                .findFirst()
+                .reduce((first, last) -> last)
                 .orElseThrow();
             ParallelForEachFrame frame = (ParallelForEachFrame) iteration.scopeFrames().get(0);
             List<FrontierSnapshot> remaining = new ArrayList<>(frontiers);
@@ -109,9 +137,54 @@ class MultiInstanceFrontierOperationsTest {
             .satisfies(frontier -> {
                 @SuppressWarnings("unchecked")
                 List<Integer> results = (List<Integer>) frontier.variables().get("results");
-                assertThat(results).hasSize(1_000);
-                assertThat(results.get(0)).isZero();
-                assertThat(results.get(999)).isEqualTo(1_998);
+                assertThat(results).containsExactlyElementsOf(items.stream().map(index -> index * 2).toList());
+            });
+    }
+
+    @Test
+    void parallelCollectionReferencesRetainTheCompleteProcessStateNameRange() {
+        for (String variable : List.of("v".repeat(128), "v".repeat(129), "v".repeat(256), "𐐀".repeat(256))) {
+            FrontierSnapshot parent =
+                    FrontierSnapshot.root(ResumePoint.beforeElement("loop"), Map.of(variable, List.of("A")), List.of());
+            List<FrontierSnapshot> frontiers =
+                    MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body", variable, null, null, null,
+                            1);
+
+            assertThat(controller(frontiers).activeIndices()).containsExactly(0);
+            FrontierSnapshot iteration =
+                    frontiers
+                .stream()
+                .filter(frontier -> frontier.multiInstanceController() == null)
+                .findFirst()
+                .orElseThrow();
+            List<FrontierSnapshot> remaining = new ArrayList<>(frontiers);
+            remaining.remove(iteration);
+            assertThat(MultiInstanceFrontierOperations.completeIteration(remaining, iteration, "loop", "body", variable,
+                    null, null, null, null, iteration.variables(), 1, END))
+                .singleElement()
+                .satisfies(completed -> {
+                    assertThat(completed.resumePoint()).isEqualTo(ResumePoint.beforeElement("end"));
+                    assertThat(completed.variables()).containsEntry(variable, List.of("A"));
+                });
+        }
+    }
+
+    @Test
+    void lexicalCollectionUsesItsOwnerCoordinateWithoutAStateNameLimit() {
+        String lexicalName = "batch".repeat(60);
+        List<String> items = List.of("A");
+        FrontierSnapshot parent = FrontierSnapshot.root(ResumePoint.beforeElement("loop"),
+                Map.of("batches", List.of(items)), List.of(new ForEachFrame("outer", 0, List.of(items))));
+
+        List<FrontierSnapshot> frontiers = MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body",
+                lexicalName, "outer", null, null, 1);
+
+        assertThat(controller(frontiers).activeIndices()).containsExactly(0);
+        assertThat(frontiers)
+            .filteredOn(frontier -> frontier.multiInstanceController() == null)
+            .singleElement()
+            .satisfies(iteration -> {
+                assertThat(((ParallelForEachFrame) iteration.scopeFrames().get(1)).currentValue()).isEqualTo("A");
             });
     }
 
@@ -119,7 +192,7 @@ class MultiInstanceFrontierOperationsTest {
         return frontiers
             .stream()
             .map(FrontierSnapshot::multiInstanceController)
-            .filter(java.util.Objects::nonNull)
+            .filter(Objects::nonNull)
             .findFirst()
             .orElseThrow();
     }

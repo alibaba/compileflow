@@ -22,6 +22,7 @@ import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
 import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
 import com.alibaba.compileflow.engine.core.assembly.EngineDependencies;
 import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowAnalyzer;
+import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder;
 import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
@@ -55,29 +56,18 @@ public class ProcessCallInvocationIdentityTest {
     @CsvSource({"COMPILED,false", "COMPILED,true", "INTERPRETED,false", "INTERPRETED,true"})
     void repeatedAndConcurrentCallsIsolateChildActionIdentity(ProcessRuntimeMode mode, boolean parallel) {
         Recorder recorder = new Recorder(parallel);
-        ProcessComponentResolver resolver = new ProcessComponentResolver() {
-            @Override
-            public <T> T resolve(String name, Class<T> requiredType) {
-                assertThat(name).isEqualTo("recorder");
-                return requiredType.cast(recorder);
-            }
-        };
-        ProcessEngineConfig config = ProcessEngineConfig
-            .builder()
-            .discoverPlugins(false)
-            .classLoader(getClass().getClassLoader())
-            .componentResolver(resolver)
-            .runtimeMode(mode)
-            .build();
-        EngineDependencies dependencies = EngineAssembly.assemble(config);
-        try (DefaultProcessEngine engine = (DefaultProcessEngine) EngineAssembly.create(config, dependencies)) {
+        ProcessComponentResolver resolver = new RecorderResolver(recorder);
+        ProcessEngineConfig config =
+                ProcessEngineConfig.builder().classLoader(getClass().getClassLoader()).runtimeMode(mode).build();
+        EngineDependencies dependencies = EngineAssembly.assemble(config, new LocalRoutingState(), null, resolver);
+        try (DefaultProcessEngine engine = EngineAssembly.create(config, dependencies)) {
             ProcessRuntimeFactory factory = mode == ProcessRuntimeMode.COMPILED
                     ? new CompiledProcessRuntimeFactory(dependencies.scriptExecutors(), dependencies.javaCompiler(),
                             config.getJavaDiagnostics())
                     : new InterpretedProcessRuntimeFactory(dependencies.javaCompiler(), config.getJavaDiagnostics(),
                             resolver, dependencies.scriptExecutors());
             ActionPlan action = new ActionPlan(null,
-                    new ActionInvocation.SpringBean("recorder", Recorder.class.getName(), "capture"), List.of(), null,
+                    new ActionInvocation.Bean("recorder", Recorder.class.getName(), "capture"), List.of(), null,
                     EffectiveInvocationPolicy.defaults(), null);
             ProcessSemanticPlan child = plan("identity.child", node("start", NodeKind.START, null, null, "record"),
                     node("record", NodeKind.ACTIVITY, action, twice(), "end"), node("end", NodeKind.END, null, null));
@@ -144,6 +134,20 @@ public class ProcessCallInvocationIdentityTest {
                 ProcessRuntimeIdentity.of(source, ProcessRuntimeIdentity.newPipelineIdentity(), config.getClassLoader());
         return new ProcessCallGraph.ProcessNode(plan.getProcessCode(), "tenant", plan.getProcessCode(),
                 ProcessRef.version("tenant", plan.getProcessCode(), "v1"), new ProcessRuntimeEntry(runtime, identity));
+    }
+
+    private static final class RecorderResolver implements ProcessComponentResolver {
+        private final Recorder recorder;
+
+        private RecorderResolver(Recorder recorder) {
+            this.recorder = recorder;
+        }
+
+        @Override
+        public <T> T resolve(String name, Class<T> requiredType) {
+            assertThat(name).isEqualTo("recorder");
+            return requiredType.cast(recorder);
+        }
     }
 
     private static ProcessSemanticPlan plan(String code, NodePlan... nodes) {

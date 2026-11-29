@@ -13,8 +13,9 @@
  */
 package com.alibaba.compileflow.durable.runtime.machine;
 
-import static com.alibaba.compileflow.engine.core.semantic.CanonicalEncoding.append;
-import static com.alibaba.compileflow.engine.core.semantic.CanonicalEncoding.sha256;
+import static com.alibaba.compileflow.common.codec.CanonicalEncoding.append;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryKind;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchActivation;
 import com.alibaba.compileflow.durable.runtime.kernel.ResumeDescriptor;
@@ -25,6 +26,7 @@ import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.semantic.SemanticText;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
@@ -50,7 +52,7 @@ import java.util.TreeMap;
  * @author yusu
  */
 public final class DurableMachinePlan {
-    private static final String CANONICAL_FORMAT = "durable-machine-v2";
+    private static final String CANONICAL_FORMAT = "durable-machine-v1";
     private final ProcessSemanticPlan semanticPlan;
     private final String entryNodeId;
     private final ProcessStateSchema stateSchema;
@@ -70,7 +72,7 @@ public final class DurableMachinePlan {
         this.concurrentJoinIds = deriveConcurrentJoinIds(this.steps);
         validate();
         this.resumes = resumeDescriptors(this.semanticPlan, this.stateSchema, this.steps);
-        this.digest = sha256(canonicalForm());
+        this.digest = Sha256.hexDigest(UnicodeText.encodeUtf8(canonicalForm(), "Canonical source"));
     }
 
     public ProcessSemanticPlan semanticPlan() {
@@ -229,9 +231,10 @@ public final class DurableMachinePlan {
             requireAction(node, ActionExecution.REPLAYABLE);
             validateNext(replayable.next());
         } else if (step instanceof Step.Await await) {
-            if (!(node.operation() instanceof AwaitPlan)) {
+            if (!(node.operation() instanceof AwaitPlan semanticAwait)) {
                 throw incompatible(nodeId, "await");
             }
+            validateWaitExpression(nodeId, semanticAwait.deadline(), await.deadlineExpression());
             validateNext(await.next());
         } else if (step instanceof Step.Timer timer) {
             if (!(node.operation() instanceof TimerPlan semanticTimer)) {
@@ -374,12 +377,29 @@ public final class DurableMachinePlan {
                             "Iteration '" + iterationId + "' timer expression does not match its semantic operation");
                 }
                 validateBoundExpression(iterationId, operation.scheduleExpression());
+            } else if (owner.operation() instanceof AwaitPlan await) {
+                validateWaitExpression(iterationId, await.deadline(), operation.scheduleExpression());
             } else if (operation.scheduleExpression() != null) {
                 throw new IllegalArgumentException(
                         "Iteration '" + iterationId + "' declares a timer expression for a non-timer operation");
             }
         } else {
             throw unsupported(body);
+        }
+    }
+
+    private void validateWaitExpression(String nodeId, WaitDeadline deadline, BoundExpression bound) {
+        if (deadline instanceof WaitDeadline.Expression expression) {
+            BoundExpression.ResultKind expected = expression instanceof WaitDeadline.AfterExpression
+                    ? BoundExpression.ResultKind.DURATION
+                    : BoundExpression.ResultKind.INSTANT;
+            if (bound == null || bound.resultKind() != expected || !expression.expression().equals(bound.source())) {
+                throw new IllegalArgumentException(
+                        "Wait deadline expression does not match semantic node '" + nodeId + "'");
+            }
+            validateBoundExpression(nodeId, bound);
+        } else if (bound != null) {
+            throw new IllegalArgumentException("Wait deadline expression does not match semantic node '" + nodeId + "'");
         }
     }
 
@@ -391,8 +411,7 @@ public final class DurableMachinePlan {
         for (ProcessSemanticPlan.NodePlan node : semantics.getNodes().values()) {
             List<ResumeDescriptor.FrameDescriptor> frames = framePath(semantics, node);
             putResume(result, new ResumeDescriptor(ResumePoint.beforeElement(node.id()), null, frames, liveFields));
-            if (node.scopeBoundary() == null && node.iteration() instanceof IterationPlan.ForEach loop
-                    && loop.execution() == IterationPlan.Execution.PARALLEL) {
+            if (node.scopeBoundary() == null && node.iteration() != null) {
                 putResume(result,
                         new ResumeDescriptor(ResumePoint.beforeIterationBody(node.id()), null,
                                 appendOwnFrame(frames, node), liveFields));
@@ -607,6 +626,9 @@ public final class DurableMachinePlan {
             appendNext(target, value.next());
         } else if (step instanceof Step.Await value) {
             append(target, "step.kind", "await");
+            if (value.deadlineExpression() != null) {
+                appendExpression(target, value.deadlineExpression());
+            }
             appendNext(target, value.next());
         } else if (step instanceof Step.Timer value) {
             append(target, "step.kind", "timer");
@@ -772,7 +794,11 @@ public final class DurableMachinePlan {
             }
         }
 
-        record Await(Next next) implements Step {
+        record Await(BoundExpression deadlineExpression, Next next) implements Step {
+            public Await(Next next) {
+                this(null, next);
+            }
+
             public Await {
                 next = Objects.requireNonNull(next, "next");
             }

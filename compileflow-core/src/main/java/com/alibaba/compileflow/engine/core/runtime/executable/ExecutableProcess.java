@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.executable;
 
+import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import java.util.Map;
 
 /**
@@ -21,5 +22,5 @@ import java.util.Map;
  * @author yusu
  */
 public interface ExecutableProcess {
-    Map<String, Object> execute(Map<String, Object> context) throws Exception;
+    ProcessRuntime.Outcome execute(Map<String, ?> context) throws Exception;
 }

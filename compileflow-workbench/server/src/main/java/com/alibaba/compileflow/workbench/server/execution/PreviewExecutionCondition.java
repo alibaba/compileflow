@@ -1,0 +1,39 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.alibaba.compileflow.workbench.server.execution;
+
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.context.annotation.Condition;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.core.type.AnnotatedTypeMetadata;
+
+/**
+ * Keeps Process preview endpoints consistent with the host's bound preview capability.
+ */
+final class PreviewExecutionCondition implements Condition {
+    private static final String PROPERTY = "compileflow.workbench.server.preview-execution.enabled";
+
+    @Override
+    public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+        var binder = Binder.get(context.getEnvironment());
+        var bound = binder.bind(PROPERTY, Boolean.class);
+        if (bound.isBound()) {
+            return bound.get();
+        }
+        if (binder.bind(PROPERTY, String.class).isBound()) {
+            throw new IllegalArgumentException(PROPERTY + " must be a boolean");
+        }
+        return false;
+    }
+}

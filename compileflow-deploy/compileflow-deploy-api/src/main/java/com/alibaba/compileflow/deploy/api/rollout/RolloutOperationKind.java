@@ -26,5 +26,9 @@ public enum RolloutOperationKind {
     /**
      * Creates a new rollout toward a baseline captured by an earlier rollout.
      */
-    ROLLBACK
+    ROLLBACK,
+    /**
+     * Stops admission by an Alias while retaining its identity and revision.
+     */
+    RETIRE
 }

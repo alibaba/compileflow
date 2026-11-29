@@ -19,6 +19,9 @@ import java.util.Optional;
 /**
  * Kernel Integration Event delivery claim and completion transitions.
  *
+ * <p>Delay arguments must be nonnegative whole-millisecond durations of at most 30 days.
+ * Providers reject fractional milliseconds rather than truncating the requested delay.</p>
+ *
  * @author yusu
  */
 public interface DurableOutboxDeliveryStore {

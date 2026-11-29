@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.kernel;
 
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -49,9 +50,29 @@ public record ContinuationSnapshot(List<FrontierSnapshot> frontiers) {
                 throw new IllegalArgumentException("Continuation frontier identities must be unique");
             }
         }
+        validateConcurrentForks(ordered);
         validateMultiInstances(ordered);
         frontiers = ordered;
     }
+
+    private static void validateConcurrentForks(List<FrontierSnapshot> frontiers) {
+        Map<ForkCoordinate, ConcurrentFork> owners = new LinkedHashMap<>();
+        for (FrontierSnapshot frontier : frontiers) {
+            for (BranchFrame frame : frontier.branchFrames()) {
+                if (frame instanceof ConcurrentBranchFrame branch) {
+                    ConcurrentFork fork = branch.fork();
+                    ForkCoordinate coordinate = new ForkCoordinate(fork.parentFrontierId(), fork.splitId());
+                    ConcurrentFork previous = owners.putIfAbsent(coordinate, fork);
+                    if (previous != null && previous != fork) {
+                        throw new InvalidDurableStateException(
+                                "One concurrent split coordinate must have one shared fork owner");
+                    }
+                }
+            }
+        }
+    }
+
+    private record ForkCoordinate(FrontierId parentFrontierId, String splitId) {}
 
     private static void validateMultiInstances(List<FrontierSnapshot> frontiers) {
         Map<FrontierId, FrontierSnapshot> byId =
@@ -91,10 +112,7 @@ public record ContinuationSnapshot(List<FrontierSnapshot> frontiers) {
                     continue;
                 }
                 int index = branch.index();
-                if (candidate.scopeFrames().isEmpty()
-                        || !(candidate.scopeFrames().get(candidate.scopeFrames().size() - 1) instanceof ParallelForEachFrame frame)
-                        || !frame.loopId().equals(controller.loopId()) || frame.position() != index
-                        || !actual.add(index)) {
+                if (!matchesIterationScopes(candidate, controllerFrontier, index) || !actual.add(index)) {
                     throw new IllegalArgumentException("Parallel iteration frontier does not match its controller");
                 }
             }
@@ -102,6 +120,33 @@ public record ContinuationSnapshot(List<FrontierSnapshot> frontiers) {
                 throw new IllegalArgumentException("Parallel foreach active indices do not match its frontiers");
             }
         }
+    }
+
+    static boolean matchesIterationScopes(FrontierSnapshot iteration, FrontierSnapshot controller, int index) {
+        List<ScopeFrame> parentScopes = controller.scopeFrames();
+        List<ScopeFrame> scopes = iteration.scopeFrames();
+        if (scopes.size() <= parentScopes.size()) {
+            return false;
+        }
+        for (int position = 0; position < parentScopes.size(); position++) {
+            ScopeFrame parent = parentScopes.get(position);
+            ScopeFrame inherited = scopes.get(position);
+            if (parent.getClass() != inherited.getClass() || !parent.loopId().equals(inherited.loopId())
+                    || parent.position() != inherited.position()) {
+                return false;
+            }
+        }
+        // The owning iteration frame follows the inherited path; nested sequential scopes may follow it.
+        if (!(scopes.get(parentScopes.size()) instanceof ParallelForEachFrame frame)
+                || !frame.loopId().equals(controller.multiInstanceController().loopId()) || frame.position() != index) {
+            return false;
+        }
+        for (int position = parentScopes.size() + 1; position < scopes.size(); position++) {
+            if (scopes.get(position) instanceof ParallelForEachFrame) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public ContinuationSnapshot(ResumePoint resumePoint, Map<String, Object> variables, List<ScopeFrame> scopeFrames) {

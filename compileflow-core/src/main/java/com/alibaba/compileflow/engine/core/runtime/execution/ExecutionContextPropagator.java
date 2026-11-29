@@ -13,16 +13,15 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.execution;
 
+import com.alibaba.compileflow.engine.core.observability.LogContext;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContext;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder;
 import com.alibaba.compileflow.engine.spi.execution.ActionExecutionContext;
 import com.alibaba.compileflow.engine.spi.execution.ProcessContextPropagator;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Callable;
-import org.apache.commons.collections4.MapUtils;
-import org.slf4j.MDC;
 
 /**
  * Propagates engine execution context across async boundaries.
@@ -40,13 +39,14 @@ public final class ExecutionContextPropagator {
 
     public static ContextSnapshot capture(boolean includeMdc) {
         ClassLoader contextClassLoader = Thread.currentThread().getContextClassLoader();
-        Map<String, String> mdcContext = includeMdc ? captureMdc() : null;
+        Map<String, String> mdcContext = includeMdc ? LogContext.capture().orElse(null) : null;
         EngineExecutionContext engineContext = EngineExecutionContextHolder.current();
         ActionExecutionContext actionContext = ActionExecutionContext.currentOptional().orElse(null);
         ProcessContextPropagator.Snapshot applicationContext = engineContext == null
                 ? ProcessContextPropagator.none().capture()
                 : engineContext.contextPropagator().capture();
         return new ContextSnapshot(contextClassLoader, mdcContext, engineContext, actionContext,
+                ExecutionCancellation.capture(),
                 Objects.requireNonNull(applicationContext, "ProcessContextPropagator returned null snapshot"));
     }
 
@@ -54,9 +54,15 @@ public final class ExecutionContextPropagator {
         ContextSnapshot capturedContext = snapshot != null ? snapshot : capture();
         return () -> {
             BoundContext context = BoundContext.open(capturedContext);
-            try (context) {
-                return callable.call();
+            T result;
+            try {
+                result = callable.call();
+            } catch (Throwable failure) {
+                context.closeAfterFailure(failure);
+                throw failure;
             }
+            context.close();
+            return result;
         };
     }
 
@@ -64,34 +70,18 @@ public final class ExecutionContextPropagator {
         ContextSnapshot capturedContext = snapshot != null ? snapshot : capture();
         return () -> {
             BoundContext context = BoundContext.open(capturedContext);
-            try (context) {
+            try {
                 runnable.run();
+            } catch (Throwable failure) {
+                context.closeAfterFailure(failure);
+                throw failure;
             }
+            context.close();
         };
     }
 
     private static ActionExecutionContext.Scope bindActionContext(ActionExecutionContext context) {
         return context == null ? ActionExecutionContext.suspend() : ActionExecutionContext.open(context);
-    }
-
-    private static Map<String, String> captureMdc() {
-        try {
-            return MDC.getCopyOfContextMap();
-        } catch (RuntimeException ignored) {
-            return null;
-        }
-    }
-
-    private static void replaceMdc(Map<String, String> context) {
-        try {
-            if (MapUtils.isNotEmpty(context)) {
-                MDC.setContextMap(new HashMap<>(context));
-            } else {
-                MDC.clear();
-            }
-        } catch (RuntimeException ignored) {
-            // Logging context must not change workflow behavior.
-        }
     }
 
     private static void replaceEngineContext(EngineExecutionContext context) {
@@ -112,36 +102,48 @@ public final class ExecutionContextPropagator {
 
     private static final class BoundContext implements AutoCloseable {
         private final ClassLoader originalClassLoader;
-        private final Map<String, String> originalMdc;
+        private final Optional<Map<String, String>> originalMdc;
         private final EngineExecutionContext originalEngineContext;
         private final ActionExecutionContext.Scope actionScope;
+        private final ExecutionCancellation.Scope cancellationScope;
         private ProcessContextPropagator.Scope applicationScope = () -> {};
 
-        private BoundContext(ClassLoader originalClassLoader, Map<String, String> originalMdc,
-                EngineExecutionContext originalEngineContext, ActionExecutionContext.Scope actionScope) {
+        private BoundContext(ClassLoader originalClassLoader, Optional<Map<String, String>> originalMdc,
+                EngineExecutionContext originalEngineContext, ActionExecutionContext.Scope actionScope,
+                ExecutionCancellation.Scope cancellationScope) {
             this.originalClassLoader = originalClassLoader;
             this.originalMdc = originalMdc;
             this.originalEngineContext = originalEngineContext;
             this.actionScope = actionScope;
+            this.cancellationScope = cancellationScope;
         }
 
         private static BoundContext open(ContextSnapshot snapshot) {
-            BoundContext context = new BoundContext(Thread.currentThread().getContextClassLoader(), captureMdc(),
-                    EngineExecutionContextHolder.current(), bindActionContext(snapshot.actionContext));
+            BoundContext context = new BoundContext(Thread.currentThread().getContextClassLoader(), LogContext.capture(),
+                    EngineExecutionContextHolder.current(), bindActionContext(snapshot.actionContext),
+                    ExecutionCancellation.bind(snapshot.cancellation));
             try {
                 replaceContextClassLoader(snapshot.classLoader);
-                replaceMdc(snapshot.mdcContext);
+                if (context.originalMdc.isPresent()) {
+                    LogContext.setContext(snapshot.mdcContext);
+                }
                 replaceEngineContext(snapshot.engineContext);
                 context.applicationScope = Objects.requireNonNull(snapshot.applicationContext.open(),
                         "ProcessContextPropagator snapshot returned null scope");
                 return context;
             } catch (RuntimeException | Error failure) {
-                try {
-                    context.close();
-                } catch (RuntimeException | Error cleanupFailure) {
+                context.closeAfterFailure(failure);
+                throw failure;
+            }
+        }
+
+        private void closeAfterFailure(Throwable failure) {
+            try {
+                close();
+            } catch (Throwable cleanupFailure) {
+                if (cleanupFailure != failure) {
                     failure.addSuppressed(cleanupFailure);
                 }
-                throw failure;
             }
         }
 
@@ -153,9 +155,16 @@ public final class ExecutionContextPropagator {
                     ambientScope) {
                 // Resource declarations restore application context before engine context.
             } finally {
-                replaceMdc(originalMdc);
-                replaceEngineContext(originalEngineContext);
-                replaceContextClassLoader(originalClassLoader);
+                try {
+                    try {
+                        originalMdc.ifPresent(LogContext::setContext);
+                    } finally {
+                        replaceEngineContext(originalEngineContext);
+                        replaceContextClassLoader(originalClassLoader);
+                    }
+                } finally {
+                    cancellationScope.close();
+                }
             }
         }
     }
@@ -165,14 +174,17 @@ public final class ExecutionContextPropagator {
         final Map<String, String> mdcContext;
         final EngineExecutionContext engineContext;
         final ActionExecutionContext actionContext;
+        final ExecutionCancellation.State cancellation;
         final ProcessContextPropagator.Snapshot applicationContext;
 
         ContextSnapshot(ClassLoader classLoader, Map<String, String> mdcContext, EngineExecutionContext engineContext,
-                ActionExecutionContext actionContext, ProcessContextPropagator.Snapshot applicationContext) {
+                ActionExecutionContext actionContext, ExecutionCancellation.State cancellation,
+                ProcessContextPropagator.Snapshot applicationContext) {
             this.classLoader = classLoader;
             this.mdcContext = mdcContext;
             this.engineContext = engineContext;
             this.actionContext = actionContext;
+            this.cancellation = cancellation;
             this.applicationContext = applicationContext;
         }
     }

@@ -20,6 +20,7 @@ import java.time.temporal.TemporalAmount;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,10 +29,13 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * The base exception for all runtime errors within the CompileFlow framework.
- * <p>
- * This class provides a structured exception with an {@link ErrorCode},
- * a descriptive message, an optional cause, and a context map for carrying diagnostic information.
+ * Base exception for classified technical failures of the Process engine and its shared infrastructure.
+ *
+ * <p>It carries an {@link ErrorCode}, a diagnostic message, an optional cause, and bounded diagnostic
+ * context. It covers configuration, resource access, definition validation, preparation, and
+ * execution infrastructure; it is not a common superclass of every CompileFlow exception.
+ * Ordinary invocation failures are represented by {@link ProcessResult} and {@link ProcessError};
+ * {@link ProcessResult#orElseThrow()} exposes them as {@link ProcessExecutionException}.
  *
  * @author yusu
  * @see ErrorCode
@@ -88,7 +92,8 @@ public class CompileFlowException extends RuntimeException {
      * most {@value #MAX_CONTEXT_ENTRIES} entries; keys are limited to {@value
      * #MAX_CONTEXT_KEY_LENGTH} characters and textual values to {@value
      * #MAX_CONTEXT_TEXT_LENGTH} characters. Unsafe or oversized diagnostic values are replaced
-     * with a fixed marker so diagnostic enrichment can never change process execution outcome.
+     * with a fixed marker. Diagnostic enrichment is best-effort; fatal JVM errors and thread death
+     * are not suppressed.
      *
      * @param key   The context key.
      * @param value The context value.
@@ -104,22 +109,25 @@ public class CompileFlowException extends RuntimeException {
      *
      * <p>Every entry is subject to the same bounded, non-sensitive metadata contract as {@link
      * #withContext(String, Object)}. Entries are normalized into an immutable bounded snapshot;
-     * unsafe entries beyond the context budget are ignored.
+     * unsafe entries are ignored. At most {@value #MAX_CONTEXT_ENTRIES} incoming entries are inspected,
+     * including entries that are rejected. Existing keys can be updated within that inspection budget.
+     * The supplied map is read-only input and is never mutated.
      *
      * @param contextMap A map containing context entries to add.
      * @return This exception instance for method chaining.
      */
-    public final CompileFlowException withContext(Map<String, Object> contextMap) {
+    public final CompileFlowException withContext(Map<String, ?> contextMap) {
         if (contextMap != null) {
             Map<String, Object> candidate = new LinkedHashMap<>(context);
             try {
-                for (Map.Entry<String, Object> entry : contextMap.entrySet()) {
+                Iterator<? extends Map.Entry<String, ?>> entries = contextMap.entrySet().iterator();
+                for (int index = 0; index < MAX_CONTEXT_ENTRIES && entries.hasNext(); index++) {
+                    Map.Entry<String, ?> entry = entries.next();
                     putBounded(candidate, entry.getKey(), entry.getValue());
-                    if (candidate.size() >= MAX_CONTEXT_ENTRIES) {
-                        break;
-                    }
                 }
-            } catch (RuntimeException ignored) {
+            } catch (VirtualMachineError | ThreadDeath fatal) {
+                throw fatal;
+            } catch (Throwable unavailable) {
                 return this;
             }
             context.clear();
@@ -172,25 +180,23 @@ public class CompileFlowException extends RuntimeException {
             if (allowCollection && value instanceof Collection<?> collection) {
                 return boundedCollection(collection);
             }
-        } catch (RuntimeException ignored) {
+        } catch (VirtualMachineError | ThreadDeath fatal) {
+            throw fatal;
+        } catch (Throwable unavailable) {
             return OMITTED_VALUE;
         }
         return OMITTED_VALUE;
     }
 
     private static List<Object> boundedCollection(Collection<?> collection) {
-        List<Object> result = new ArrayList<>(Math.min(collection.size(), MAX_CONTEXT_COLLECTION_ENTRIES));
-        int index = 0;
-        for (Object item : collection) {
-            if (index == MAX_CONTEXT_COLLECTION_ENTRIES - 1 && collection.size() > MAX_CONTEXT_COLLECTION_ENTRIES) {
-                result.add(TRUNCATED_VALUE);
-                break;
-            }
+        List<Object> result = new ArrayList<>(MAX_CONTEXT_COLLECTION_ENTRIES);
+        Iterator<?> items = collection.iterator();
+        while (result.size() < MAX_CONTEXT_COLLECTION_ENTRIES && items.hasNext()) {
+            Object item = items.next();
             result.add(item == null ? OMITTED_VALUE : normalizeContextValue(item, false));
-            index++;
-            if (index >= MAX_CONTEXT_COLLECTION_ENTRIES) {
-                break;
-            }
+        }
+        if (result.size() == MAX_CONTEXT_COLLECTION_ENTRIES && items.hasNext()) {
+            result.set(MAX_CONTEXT_COLLECTION_ENTRIES - 1, TRUNCATED_VALUE);
         }
         return List.copyOf(result);
     }
@@ -214,7 +220,7 @@ public class CompileFlowException extends RuntimeException {
      * <p>The returned map is an immutable snapshot. Context is process-local and is deliberately
      * discarded by Java serialization.
      *
-     * @return An unmodifiable view of the diagnostic context map.
+     * @return an immutable snapshot of the diagnostic context map
      */
     public Map<String, Object> getContext() {
         return Collections.unmodifiableMap(new LinkedHashMap<>(context));

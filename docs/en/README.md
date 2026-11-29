@@ -1,9 +1,6 @@
 # CompileFlow documentation
 
-Use these pages to embed CompileFlow, define and validate processes, operate the optional Deploy and Durable products,
-and understand the project's public contracts. For a product overview, installation example, and community links, see
-the [project README](../../README.md). [Supported surfaces](architecture/supported-surfaces.md) is the authoritative
-support matrix.
+New to CompileFlow? Follow the [quick start](quick-start.md) to run a process, then integrate the engine into your Java application. To evaluate the project first, see [When to use CompileFlow](when-to-use.md) and [Supported surfaces](architecture/supported-surfaces.md).
 
 ## Choose a path
 
@@ -11,21 +8,21 @@ support matrix.
   [Supported surfaces](architecture/supported-surfaces.md).
 - **Run a process:** [Quick start](quick-start.md), followed by the [examples](../../examples/README.md) and
   [API reference](api-reference.md).
-- **Publish and route versions:** [Hot deployment](hot-deploy.md).
-- **Persist process state:** [Durable process](durable-process.md) and
-  [Durable operations](durable-operations-runbook.md).
+- **Publish versions and update routes:** [Hot deployment](hot-deploy.md).
+- **Persist waits and recover after a restart:** run the [Wait and recovery example tests](../../examples/spring-boot-durable-postgresql/README.md#verification), then integrate with [Durable process](durable-process.md). Use the [Durable operations runbook](durable-operations-runbook.md) for troubleshooting.
 - **Model processes visually:** [CompileFlow Workbench](../../compileflow-workbench/README.md).
 - **Extend the engine:** [Extension guide](extension-guide.md).
 
 ## How-to guides
 
-- [Advanced features](advanced-features.md)
-- [Extension guide](extension-guide.md)
-- [Hot deployment](hot-deploy.md)
-- [Hot-deploy integration](hot-deploy-integration.md)
-- [Durable process](durable-process.md)
-- [Performance tuning](performance-tuning.md)
-- [Troubleshooting](troubleshooting.md)
+- [Advanced features](advanced-features.md): choose an execution mode, warm up definitions, and use invocation options.
+- [Extension guide](extension-guide.md): implement and declare listeners, script executors, and other extensions.
+- [Hot deployment](hot-deploy.md): publish versions, configure canary traffic, and roll back.
+- [Hot-deploy integration](hot-deploy-integration.md): connect the release service to execution nodes.
+- [Durable process](durable-process.md): save execution state, wait for external results, and recover.
+- [Resource management](resource-management.md): create, reuse, and close engines.
+- [Performance tuning](performance-tuning.md): examine caches, thread pools, and execution costs.
+- [Troubleshooting](troubleshooting.md): investigate errors and unexpected behavior.
 
 ## Reference
 
@@ -33,12 +30,11 @@ support matrix.
 - [API reference](api-reference.md)
 - [Process data types](type-system.md)
 - [Node support](node-support.md)
-- [Resource management](resource-management.md)
 - [Error model](error-model.md)
 - [Specifications](specifications/README.md)
 - [Workbench Server OpenAPI](specifications/workbench-server-openapi.md)
-- [Compatibility policy](compatibility-policy.md)
 - [Glossary](glossary.md)
+- [Versions and data integrity](data-integrity.md)
 
 ## Architecture
 
@@ -48,10 +44,11 @@ support matrix.
 - [Version routing](architecture/version-routing.md)
 - [Module map](architecture/module-map.md)
 - [Durable architecture](architecture/durable-architecture.md)
+- [Durable terminology](architecture/terminology.md)
 
 ## Operations and security
 
-- [Durable wait-token security](durable-key-rotation.md)
+- [Durable wait-token security](durable-wait-token-security.md)
 - [Durable operations runbook](durable-operations-runbook.md)
 - [Monitoring](monitoring.md)
 - [Operations playbook](operations-playbook.md)
@@ -61,6 +58,7 @@ support matrix.
 ## Contribute
 
 - [Testing](testing.md)
+- [Semantic verification](semantic-verification.md)
 - [Durable Provider testing](durable-testing.md)
 - [Architecture and API design](architecture/api-design.md)
 - [Contributing](../../CONTRIBUTING.md)
@@ -74,6 +72,3 @@ support matrix.
 - [Security reports](../../SECURITY.md)
 
 [简体中文](../zh/README.md)
-
-Guides provide task-oriented instructions, reference pages define contracts, and architecture pages explain component
-boundaries and design decisions.

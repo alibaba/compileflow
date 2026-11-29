@@ -20,8 +20,8 @@ import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -32,9 +32,7 @@ class CompilationDebugExporterTest {
     Path outputDirectory;
 
     private static void exportDummyBytecode(CompilationDebugExporter.DebugArtifacts artifacts) {
-        MemoryClassOutput output = new MemoryClassOutput(CLASS_NAME);
-        output.writeClass(CLASS_NAME, new byte[] {1, 2, 3});
-        artifacts.exportBytecode(output.finish());
+        artifacts.exportBytecode(CompiledClasses.copyOf(Map.of(CLASS_NAME, new byte[] {1, 2, 3})));
     }
 
     @Test
@@ -67,16 +65,29 @@ class CompilationDebugExporterTest {
     }
 
     @Test
-    void repeatedCompilationsReuseStableArtifactPaths() throws Exception {
-        JavaDiagnosticsConfig config = JavaDiagnosticsConfig.builder().debugOutputDirectory(outputDirectory).build();
+    void overlappingCompilationsHaveIndependentArtifactBundles() throws Exception {
+        JavaDiagnosticsConfig config =
+                JavaDiagnosticsConfig.builder().debugOutputDirectory(outputDirectory).debugBytecode(true).build();
 
         CompilationDebugExporter.DebugArtifacts first = openArtifacts(config);
-        CompilationDebugExporter.DebugArtifacts second = openArtifacts(config);
-
-        assertThat(first.getOutputDirectory()).isEqualTo(outputDirectory.toRealPath());
-        assertThat(second.getOutputDirectory()).isEqualTo(first.getOutputDirectory());
-        assertThat(first.getArtifactId()).isEqualTo("com.example.DebugProbe");
-        assertThat(outputDirectory.resolve("source/com/example/DebugProbe.java")).hasContent(SOURCE);
+        String secondSource = SOURCE.replace("{}", "{ public int revision = 2; }");
+        CompilationDebugExporter.DebugArtifacts second = new CompilationDebugExporter(config)
+            .open(JavaSource.of(secondSource, CLASS_NAME), new JavaCompileOptions(config.getDebugSymbols(), null));
+        assertThat(first.getOutputDirectory().resolve("complete")).doesNotExist();
+        second.exportBytecode(CompiledClasses.copyOf(Map.of(CLASS_NAME, new byte[] {4, 5, 6})));
+        exportDummyBytecode(first);
+        assertThat(second.getOutputDirectory().resolve("source/com/example/DebugProbe.java")).hasContent(secondSource);
+        assertThat(Files.readAllBytes(first.getOutputDirectory().resolve("classes/com/example/DebugProbe.class")))
+            .containsExactly(new byte[] {1, 2, 3});
+        assertThat(Files.readAllBytes(second.getOutputDirectory().resolve("classes/com/example/DebugProbe.class")))
+            .containsExactly(new byte[] {4, 5, 6});
+        assertThat(first.getOutputDirectory().getParent()).isEqualTo(outputDirectory.toRealPath());
+        assertThat(second.getOutputDirectory()).isNotEqualTo(first.getOutputDirectory());
+        assertThat(first.getArtifactId()).startsWith("compilation-");
+        assertThat(first.getArtifactId()).isNotEqualTo(second.getArtifactId());
+        assertThat(first.getOutputDirectory().resolve("source/com/example/DebugProbe.java")).hasContent(SOURCE);
+        assertThat(first.getOutputDirectory().resolve("complete")).exists();
+        assertThat(second.getOutputDirectory().resolve("complete")).exists();
     }
 
     @Test
@@ -98,11 +109,11 @@ class CompilationDebugExporterTest {
         JavaSource source = JavaSource.of(SOURCE, CLASS_NAME,
                 Map.of("process-code", "order.payment=approval", "program-digest", "abc123"));
 
-        new CompilationDebugExporter(config).open(source, options);
+        CompilationDebugExporter.DebugArtifacts artifacts = new CompilationDebugExporter(config).open(source, options);
 
-        assertThat(outputDirectory.resolve("metadata/com/example/DebugProbe.properties"))
+        assertThat(artifacts.getOutputDirectory().resolve("metadata/com/example/DebugProbe.properties"))
             .hasContent(
-                    "primary-class=com.example.DebugProbe\n"
+                    "compilation-id=" + artifacts.getArtifactId() + "\nprimary-class=com.example.DebugProbe\n"
                     + "source-sha256=ce125ac44c03d24b84b80b1e25049232f7782bdc469a420a461230001b36314e\n"
                     + "source-count=1\n" + "java-release=17\n" + "debug-symbols=LINES\n"
                     + "source-file=source/com/example/DebugProbe.java\n" + "process-code=order.payment\\=approval\n"
@@ -110,17 +121,23 @@ class CompilationDebugExporterTest {
     }
 
     @Test
-    void exportsCompanionSourcesAndTheirUnitCount() throws Exception {
+    void metadataRoundTripsWithoutOverwritingReservedProperties() throws Exception {
         JavaDiagnosticsConfig config = JavaDiagnosticsConfig.builder().debugOutputDirectory(outputDirectory).build();
         JavaCompileOptions options = new JavaCompileOptions(config.getDebugSymbols(), null);
-        JavaSource companion =
-                JavaSource.of("package com.example.source; public final class Rule {}", "com.example.source.Rule");
+        Map<String, String> custom = Map.of(" primary-class", "shadow", "#comment", "  leading whitespace", "!other",
+                "value\fwith form feed", "two words", "保留\\\n\t=:#!");
+        JavaSource source = JavaSource.of(SOURCE, CLASS_NAME, custom);
+        CompilationDebugExporter.DebugArtifacts artifacts = new CompilationDebugExporter(config).open(source, options);
 
-        new CompilationDebugExporter(config).open(JavaSource.of(SOURCE, CLASS_NAME), List.of(companion), options);
+        Properties properties = new Properties();
+        try (var reader = Files.newBufferedReader(artifacts
+            .getOutputDirectory()
+            .resolve("metadata/com/example/DebugProbe.properties"))) {
+            properties.load(reader);
+        }
 
-        assertThat(outputDirectory.resolve("source/com/example/source/Rule.java")).hasContent(companion.getJavaSourceCode());
-        assertThat(Files.readString(outputDirectory.resolve("metadata/com/example/DebugProbe.properties")))
-            .contains("source-count=2\n");
+        assertThat(properties.getProperty("primary-class")).isEqualTo(CLASS_NAME);
+        custom.forEach((key, value) -> assertThat(properties.getProperty(key)).isEqualTo(value));
     }
 
     @Test

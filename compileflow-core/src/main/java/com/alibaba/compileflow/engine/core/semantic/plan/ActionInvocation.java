@@ -15,7 +15,7 @@ package com.alibaba.compileflow.engine.core.semantic.plan;
 
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireExpression;
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 
 /**
@@ -26,23 +26,23 @@ import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
  * @author yusu
  */
 public sealed interface ActionInvocation
-        permits ActionInvocation.Java, ActionInvocation.SpringBean, ActionInvocation.Script {
+        permits ActionInvocation.ClassMethod, ActionInvocation.Bean, ActionInvocation.Script {
     /**
-     * Invokes a Java class method.
+     * Constructs the declared class and invokes its method.
      */
-    record Java(String className, String method) implements ActionInvocation {
-        public Java {
+    record ClassMethod(String className, String method) implements ActionInvocation {
+        public ClassMethod {
             className = validClassName(className, "className");
             method = validMethod(method);
         }
     }
 
     /**
-     * Invokes a component resolved by its stable bean name.
+     * Invokes a host bean resolved by its stable name and declared type.
      */
-    record SpringBean(String beanName, String declaredClass, String method) implements ActionInvocation {
-        public SpringBean {
-            beanName = requireIdentity(beanName, "beanName");
+    record Bean(String name, String declaredClass, String method) implements ActionInvocation {
+        public Bean {
+            name = requireIdentity(name, "name");
             declaredClass = validClassName(declaredClass, "declaredClass");
             method = validMethod(method);
         }
@@ -53,7 +53,7 @@ public sealed interface ActionInvocation
      */
     record Script(String language, String source) implements ActionInvocation {
         public Script {
-            language = ScriptExecutor.requireCanonicalName(language);
+            language = ScriptExecutor.requireCanonicalLanguage(language);
             source = requireExpression(source, "source");
         }
     }

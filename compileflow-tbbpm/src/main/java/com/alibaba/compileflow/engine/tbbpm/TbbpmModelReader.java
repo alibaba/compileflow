@@ -15,7 +15,7 @@ package com.alibaba.compileflow.engine.tbbpm;
 
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.core.source.AbstractFlowModelReader;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
 

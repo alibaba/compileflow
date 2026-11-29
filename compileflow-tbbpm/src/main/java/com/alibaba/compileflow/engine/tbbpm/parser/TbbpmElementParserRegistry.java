@@ -14,14 +14,6 @@
 package com.alibaba.compileflow.engine.tbbpm.parser;
 
 import com.alibaba.compileflow.engine.core.xml.parser.AbstractFlowElementParserRegistry;
-import com.alibaba.compileflow.engine.tbbpm.parser.action.ActionParser;
-import com.alibaba.compileflow.engine.tbbpm.parser.action.ReconcileActionParser;
-import com.alibaba.compileflow.engine.tbbpm.parser.action.ScriptSourceParser;
-import com.alibaba.compileflow.engine.tbbpm.parser.execution.InvocationPolicyParser;
-import com.alibaba.compileflow.engine.tbbpm.parser.execution.EffectPolicyParser;
-import com.alibaba.compileflow.engine.tbbpm.parser.var.VarParser;
-import com.alibaba.compileflow.engine.tbbpm.parser.var.InputParser;
-import com.alibaba.compileflow.engine.tbbpm.parser.var.OutputParser;
 import java.util.List;
 
 /**
@@ -36,9 +28,9 @@ final class TbbpmElementParserRegistry extends AbstractFlowElementParserRegistry
     private TbbpmElementParserRegistry() {
         super(List.of(new TbbpmDocumentParser(), new StartParser(), new EndParser(), new AutoTaskParser(),
                 new ScriptTaskParser(), new ExclusiveParser(), new SubBpmParser(), new BpmCallParser(),
-                new WaitTaskParser(), new WaitEventTaskParser(), new TimerTaskParser(), new WhileParser(),
-                new ForEachParser(), new ContinueParser(), new BreakParser(), new NoteParser(), new TransitionParser(),
-                new ParallelParser(), new InclusiveParser(), new VarParser(), new InputParser(), new OutputParser(),
+                new WaitTaskParser(), new TimerTaskParser(), new WhileParser(), new ForEachParser(),
+                new ContinueParser(), new BreakParser(), new NoteParser(), new TransitionParser(), new ParallelParser(),
+                new InclusiveParser(), new VarParser(), new InputParser(), new OutputParser(),
                 new InvocationPolicyParser(), new EffectPolicyParser(), new ActionParser(), new ReconcileActionParser(),
                 new ScriptSourceParser()));
     }

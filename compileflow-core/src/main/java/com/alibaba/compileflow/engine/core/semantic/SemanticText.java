@@ -14,7 +14,8 @@
 package com.alibaba.compileflow.engine.core.semantic;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
+import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
 
 /**
  * Exact validation shared by source-neutral semantic values.
@@ -40,10 +41,25 @@ public final class SemanticText {
         if (value == null) {
             throw new IllegalArgumentException(name + " must not be blank");
         }
-        return ProcessText.requireNonBlank(value, name);
+        return UnicodeText.requireNonBlank(value, name);
     }
 
-    public static String optionalExpression(String value, String name) {
-        return value == null ? null : requireExpression(value, name);
+    /**
+     * Validates the value-only Java expression contract, not arbitrary script source.
+     * Method purity remains the responsibility of the trusted author.
+     */
+    public static String requireReadOnlyExpression(String value, String name) {
+        String expression = requireExpression(value, name);
+        String mutation = JavaExpressionInspector.findDirectMutation(expression);
+        if (mutation != null) {
+            throw new IllegalArgumentException(
+                    name + " must be side-effect free by author contract; detected direct mutation '" + mutation
+                    + "'. Static validation does not prove purity");
+        }
+        return expression;
+    }
+
+    public static String optionalReadOnlyExpression(String value, String name) {
+        return value == null ? null : requireReadOnlyExpression(value, name);
     }
 }

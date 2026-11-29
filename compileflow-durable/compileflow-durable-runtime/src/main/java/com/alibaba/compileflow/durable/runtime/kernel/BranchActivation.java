@@ -27,7 +27,7 @@ import java.util.TreeMap;
 public record BranchActivation(int ordinal, String branchStartId) implements Comparable<BranchActivation> {
     public BranchActivation {
         if (ordinal < 0) {
-            throw new IllegalArgumentException("branch activation ordinal must be non-negative");
+            throw new InvalidDurableStateException("branch activation ordinal must be non-negative");
         }
         branchStartId = DurableIdentifiers.requireIdentity(branchStartId, "branchStartId", 128);
     }
@@ -52,15 +52,23 @@ public record BranchActivation(int ordinal, String branchStartId) implements Com
             int minimumSize, int maximumSize) {
         Collection<BranchActivation> values = Objects.requireNonNull(source, name);
         if (values.size() < minimumSize || values.size() > maximumSize) {
-            throw new IllegalArgumentException(
+            throw new InvalidDurableStateException(
                     name + " must contain " + minimumSize + ".." + maximumSize + " flow activations");
         }
         TreeMap<Integer, BranchActivation> ordered = new TreeMap<>();
         for (BranchActivation activation : values) {
             BranchActivation exact = Objects.requireNonNull(activation, name + " entry");
             if (ordered.putIfAbsent(exact.ordinal(), exact) != null) {
-                throw new IllegalArgumentException(name + " must contain distinct activation ordinals");
+                throw new InvalidDurableStateException(name + " must contain distinct activation ordinals");
             }
+            if (ordered.size() > maximumSize) {
+                throw new InvalidDurableStateException(
+                        name + " must contain " + minimumSize + ".." + maximumSize + " flow activations");
+            }
+        }
+        if (ordered.size() < minimumSize) {
+            throw new InvalidDurableStateException(
+                    name + " must contain " + minimumSize + ".." + maximumSize + " flow activations");
         }
         return List.copyOf(ordered.values());
     }

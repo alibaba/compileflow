@@ -26,7 +26,6 @@ import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessObservabilityConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
-import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
 import com.alibaba.compileflow.engine.core.routing.DeterministicAliasSelector;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.spi.event.ProcessEvent;
@@ -37,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class NestedProcessResolutionIntegrationTest {
@@ -93,16 +93,16 @@ class NestedProcessResolutionIntegrationTest {
                     assertThat(engine.execute(parent, Map.of()).orElseThrow()).containsEntry("marker", "first");
                     engine.runtime().unload(child);
                     assertThat(engine.execute(parent, Map.of()).getError().getCode()).isEqualTo(ErrorCode.CF_EXEC_012.getCode());
-                    engine.runtime().load(child,
-                            ProcessDefinition.inline(childType, CHILD, childSource.replace("first", "reloaded")));
-                    assertThat(engine.execute(parent, Map.of()).orElseThrow()).containsEntry("marker", "reloaded");
+                    engine.runtime().load(child, ProcessDefinition.inline(childType, CHILD, childSource));
+                    assertThat(engine.execute(parent, Map.of()).orElseThrow()).containsEntry("marker", "first");
                 }
             }
         }
     }
 
-    private static ProcessEngine engine(ProcessEngineConfig config, LocalRoutingState localRoutingState) {
-        return EngineAssembly.create(config, EngineAssembly.assemble(config, localRoutingState));
+    private static ProcessEngine engine(ProcessEngineConfig config, LocalRoutingState localRoutingState,
+            Object... extensions) {
+        return ProcessEngineTestFactory.create(config, localRoutingState, extensions);
     }
 
     private static void load(ProcessEngine engine, String code, String version, String definition) {
@@ -232,9 +232,7 @@ class NestedProcessResolutionIntegrationTest {
         List<ProcessEvent> events = new CopyOnWriteArrayList<>();
         ProcessEngineConfig config = ProcessEngineTestFactory
             .builder()
-            .discoverPlugins(false)
             .observability(ProcessObservabilityConfig.builder().eventsAsync(false).build())
-            .eventListener(events::add)
             .aliasRouteSource(requested -> {
                 routeReads.incrementAndGet();
                 assertThat(requested).isEqualTo(alias);
@@ -243,7 +241,8 @@ class NestedProcessResolutionIntegrationTest {
             .build();
         LocalRoutingState localRoutingState = new LocalRoutingState();
 
-        try (ProcessEngine engine = engine(config, localRoutingState)) {
+        try (ProcessEngine engine =
+                engine(config, localRoutingState, ProcessEngineTestFactory.eventListener(events::add))) {
             load(engine, CHILD, "child-v1", childFlow("child-v1"));
             load(engine, CHILD, "child-v2", childFlow("child-v2"));
             loadParent(engine, "parent-v1", "child-v1");
@@ -266,10 +265,8 @@ class NestedProcessResolutionIntegrationTest {
     @Test
     void callSitesCanBindTheSameCodeToDifferentExactVersions() {
         AtomicInteger aliasReads = new AtomicInteger();
-        ProcessEngineConfig config =
-                ProcessEngineTestFactory
+        ProcessEngineConfig config = ProcessEngineTestFactory
             .builder()
-            .discoverPlugins(false)
             .aliasRouteSource(alias -> {
                 aliasReads.incrementAndGet();
                 if (!PARENT.equals(alias.code())) {
@@ -296,7 +293,7 @@ class NestedProcessResolutionIntegrationTest {
     @Test
     void exactParentVersionExecutesItsDeclaredExactChild() {
         LocalRoutingState localRoutingState = new LocalRoutingState();
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
 
         try (ProcessEngine engine = engine(config, localRoutingState)) {
             load(engine, CHILD, "child-v1", childFlow("child-v1"));
@@ -313,7 +310,7 @@ class NestedProcessResolutionIntegrationTest {
 
     @Test
     void directParentMayUseAnExactChildVersion() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
 
         try (ProcessEngine engine = engine(config, new LocalRoutingState())) {
             engine
@@ -332,7 +329,7 @@ class NestedProcessResolutionIntegrationTest {
 
     @Test
     void exactParentVersionCannotUseAClasspathTarget() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
         String parent = parentFlow("child-v1")
             .replace("version=\"child-v1\"", "classpath=\"resource/calls/child.bpm\"");
 
@@ -349,7 +346,7 @@ class NestedProcessResolutionIntegrationTest {
 
     @Test
     void missingVersionTargetFailsBeforeTheProcessCanExecute() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
         LocalRoutingState localRoutingState = new LocalRoutingState();
 
         try (ProcessEngine engine = engine(config, localRoutingState)) {
@@ -365,11 +362,7 @@ class NestedProcessResolutionIntegrationTest {
 
     @Test
     void processCallDepthIsRootInclusiveAndRejectedBeforeExecution() {
-        ProcessEngineConfig config = ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .maxCallDepth(1)
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().maxCallDepth(1).build();
 
         try (ProcessEngine engine = engine(config, new LocalRoutingState())) {
             load(engine, CHILD, "child-v1", childFlow("child-v1"));
@@ -403,11 +396,7 @@ class NestedProcessResolutionIntegrationTest {
 
     @Test
     void processCallDepthUsesTheLongestPathForSharedDescendants() {
-        ProcessEngineConfig config = ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .maxCallDepth(4)
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().maxCallDepth(4).build();
         String root = "test.nested.depth-root";
         String first = "test.nested.depth-first";
         String second = "test.nested.depth-second";
@@ -434,7 +423,7 @@ class NestedProcessResolutionIntegrationTest {
 
     @Test
     void unloadingAChildInvalidatesResolvedExactCallGraphs() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
         ProcessRef.Version child = ProcessRef.version(NAMESPACE, CHILD, "child-v1");
         ProcessRef.Version parent = ProcessRef.version(NAMESPACE, PARENT, "parent-v1");
 
@@ -449,8 +438,8 @@ class NestedProcessResolutionIntegrationTest {
             assertThat(result.isFailure()).isTrue();
             assertThat(result.getError().getCode()).isEqualTo(ErrorCode.CF_EXEC_012.getCode());
 
-            load(engine, CHILD, child.version(), childFlow("child-reloaded"));
-            assertThat(engine.execute(parent, Map.of()).orElseThrow()).containsEntry("marker", "child-reloaded");
+            load(engine, CHILD, child.version(), childFlow("child-v1"));
+            assertThat(engine.execute(parent, Map.of()).orElseThrow()).containsEntry("marker", "child-v1");
         }
     }
 
@@ -459,7 +448,7 @@ class NestedProcessResolutionIntegrationTest {
             .stream()
             .filter(ProcessEvent.ExecutionCompleted.class::isInstance)
             .map(ProcessEvent.ExecutionCompleted.class::cast)
-            .collect(java.util.stream.Collectors.toMap(event -> event.execution().getProcessCode(), event -> event));
+            .collect(Collectors.toMap(event -> event.execution().getProcessCode(), event -> event));
         ProcessEvent.ExecutionCompleted parent = completed.get(PARENT);
         ProcessEvent.ExecutionCompleted child = completed.get(CHILD);
 

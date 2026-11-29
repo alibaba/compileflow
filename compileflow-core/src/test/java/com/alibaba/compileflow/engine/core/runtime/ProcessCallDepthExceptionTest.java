@@ -49,10 +49,10 @@ class ProcessCallDepthExceptionTest {
 
     @Test
     void requiresCanonicalProcessCodes() {
-        assertThatThrownBy(() -> new ProcessCallDepthException(List.of("\u00a0"), 1))
+        assertThatThrownBy(() -> new ProcessCallDepthException(List.of(("" + (char) 0x00a0)), 1))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("code must not be blank");
-        assertThatThrownBy(() -> new ProcessCallDepthException(List.of("parent\u202eflow"), 1))
+        assertThatThrownBy(() -> new ProcessCallDepthException(List.of(("parent" + (char) 0x202e + "flow")), 1))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("code must not contain control characters or Unicode format characters");
     }

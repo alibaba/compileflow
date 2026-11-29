@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.engine.spi.routing;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -59,12 +59,16 @@ public record AliasTargeting(String policy, Map<String, String> parameters) {
         LinkedHashMap<String, String> copy = new LinkedHashMap<>();
         long totalBytes = 0L;
         for (Map.Entry<String, String> parameter : source.entrySet()) {
+            if (copy.size() >= MAX_PARAMETER_ENTRIES) {
+                throw new IllegalArgumentException(
+                        "Alias targeting parameters must not contain more than " + MAX_PARAMETER_ENTRIES + " entries");
+            }
             String name = ProcessIdentifiers.requireExactIdentity(parameter.getKey(), "Alias targeting parameter name",
                     MAX_PARAMETER_NAME_CHARACTERS);
             String value =
                     Objects.requireNonNull(parameter.getValue(),
                             "Alias targeting parameter value must not be null: " + name);
-            ProcessText.requireUnicode(value, "Alias targeting parameter value");
+            UnicodeText.requireUnicode(value, "Alias targeting parameter value");
             requireMaximumCharacters(value, "Alias targeting parameter value", MAX_PARAMETER_VALUE_CHARACTERS);
             if (copy.putIfAbsent(name, value) != null) {
                 throw new IllegalArgumentException("Duplicate Alias targeting parameter name: " + name);

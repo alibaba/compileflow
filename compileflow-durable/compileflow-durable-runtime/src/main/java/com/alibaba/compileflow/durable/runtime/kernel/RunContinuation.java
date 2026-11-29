@@ -27,6 +27,9 @@ import java.util.UUID;
 /**
  * Persisted same-Run execution state and exact Process-call targets.
  *
+ * <p>Invocation order is persisted round-robin scheduler state. Advancing an invocation moves it
+ * behind its peers; exact invocation IDs, rather than list positions, identify roots and returns.
+ *
  * @author yusu
  */
 public record RunContinuation(long nextInvocationId, List<ProcessInvocation> invocations,
@@ -117,12 +120,25 @@ public record RunContinuation(long nextInvocationId, List<ProcessInvocation> inv
     }
 
     public RunContinuation replace(ProcessInvocation invocation) {
+        return replace(invocation, false);
+    }
+
+    /**
+     * Replaces one advanced invocation and gives its ready peers the next scheduling opportunity.
+     */
+    public RunContinuation advance(ProcessInvocation invocation) {
+        return replace(invocation, true);
+    }
+
+    private RunContinuation replace(ProcessInvocation invocation, boolean moveToTail) {
         ProcessInvocation replacement = Objects.requireNonNull(invocation, "invocation");
         List<ProcessInvocation> updated = new ArrayList<>(invocations.size());
         boolean found = false;
         for (ProcessInvocation current : invocations) {
             if (current.invocationId() == replacement.invocationId()) {
-                updated.add(replacement);
+                if (!moveToTail) {
+                    updated.add(replacement);
+                }
                 found = true;
             } else {
                 updated.add(current);
@@ -130,6 +146,9 @@ public record RunContinuation(long nextInvocationId, List<ProcessInvocation> inv
         }
         if (!found) {
             throw new IllegalArgumentException("Process invocation is absent: " + replacement.invocationId());
+        }
+        if (moveToTail) {
+            updated.add(replacement);
         }
         return new RunContinuation(nextInvocationId, updated, processCallTargets);
     }
@@ -163,8 +182,11 @@ public record RunContinuation(long nextInvocationId, List<ProcessInvocation> inv
                 new ReturnAddress(updatedCaller.invocationId(), frontier, callElement));
         List<ProcessInvocation> updated = new ArrayList<>(invocations.size() + 1);
         for (ProcessInvocation current : invocations) {
-            updated.add(current.invocationId() == updatedCaller.invocationId() ? updatedCaller : current);
+            if (current.invocationId() != updatedCaller.invocationId()) {
+                updated.add(current);
+            }
         }
+        updated.add(updatedCaller);
         updated.add(calledInvocation);
         return new RunContinuation(Math.addExact(nextInvocationId, 1), updated, processCallTargets);
     }

@@ -7,9 +7,9 @@
     </start>
 
     <autoTask id="fullConfigTask" name="Full Configuration Task" g="150,40,120,48">
-        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
                           method="defaultedValue">
-                <input target="value" dataType="java.lang.Integer" defaultValue="7"/>
+                <input target="value" dataType="java.lang.Integer" value="7"/>
                 <output dataType="java.lang.String" target="result"/>
 
 

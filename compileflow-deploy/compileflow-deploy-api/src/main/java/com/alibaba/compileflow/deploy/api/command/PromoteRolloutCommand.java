@@ -23,19 +23,20 @@ import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
  */
 public final class PromoteRolloutCommand {
     private final String rolloutId;
-    private final long expectedRevision;
+    private final long expectedRolloutRevision;
     private final String actor;
 
     /**
      * Creates a compare-and-set promotion command.
      *
      * @param rolloutId        canary rollout to promote
-     * @param expectedRevision current rollout revision expected by the caller
+     * @param expectedRolloutRevision current rollout revision expected by the caller
      * @param actor            authenticated actor requesting promotion
      */
-    public PromoteRolloutCommand(String rolloutId, long expectedRevision, String actor) {
+    public PromoteRolloutCommand(String rolloutId, long expectedRolloutRevision, String actor) {
         this.rolloutId = RolloutConstraints.requireId(rolloutId, "rolloutId");
-        this.expectedRevision = RolloutConstraints.requirePositiveRevision(expectedRevision, "expectedRevision");
+        this.expectedRolloutRevision = RolloutConstraints.requirePositiveRevision(expectedRolloutRevision,
+                "expectedRolloutRevision");
         this.actor = DeploymentAudit.requireActor(actor);
     }
 
@@ -53,8 +54,8 @@ public final class PromoteRolloutCommand {
      *
      * @return positive expected revision
      */
-    public long getExpectedRevision() {
-        return expectedRevision;
+    public long getExpectedRolloutRevision() {
+        return expectedRolloutRevision;
     }
 
     /**

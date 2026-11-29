@@ -21,7 +21,6 @@ public class PriceCalculateActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Calculate order price
-        // Double amount = businessContext.getOrderAmount();
         Double amount = businessContext.getOrderAmount();
         if (amount == null) {
             amount = 0.0;

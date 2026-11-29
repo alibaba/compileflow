@@ -13,6 +13,9 @@
  */
 package com.alibaba.compileflow.engine.spi.routing;
 
+import com.alibaba.compileflow.common.extension.Extension;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
 import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.util.Optional;
@@ -24,12 +27,16 @@ import java.util.Optional;
  * An empty result delegates to CompileFlow's fixed deterministic percentage selector. Policy
  * implementations must be thread-safe, deterministic, bounded, and free of blocking remote I/O
  * or mutable ambient state. A thrown exception or null result selects stable with explicit error
- * attribution; it never changes the fixed percentage algorithm. The application or
- * dependency-injection container owns the policy lifecycle.
+ * attribution; it never changes the fixed percentage algorithm. Framework-created policies belong to their
+ * engine and are closed on shutdown when they implement AutoCloseable.
  *
  * @author yusu
  */
-public interface ProcessAliasTargetingPolicy {
+public interface ProcessAliasTargetingPolicy extends Extension<ExtensionContext> {
+    /**
+     * Operation code used by the extension framework.
+     */
+    String EXT_CODE = "com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy.target";
     int MAX_NAME_CHARACTERS = 256;
 
     /**
@@ -59,5 +66,6 @@ public interface ProcessAliasTargetingPolicy {
      * @param context immutable route targeting configuration and invocation inputs
      * @return stable/candidate override or empty
      */
+    @ExtensionPoint(code = EXT_CODE)
     Optional<ProcessAliasTarget> target(ProcessAliasTargetingContext context);
 }

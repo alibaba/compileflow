@@ -14,13 +14,10 @@
 package com.alibaba.compileflow.engine.tbbpm.parser;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
-import com.alibaba.compileflow.engine.tbbpm.writer.TbbpmXmlWriter;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.tbbpm.model.ExclusiveNode;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
 import com.alibaba.compileflow.engine.tbbpm.model.Transition;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
@@ -60,28 +57,10 @@ class TbbpmTransitionDeclarationOrderTest {
     }
 
     @Test
-    void declarationOrderSurvivesRoundTrip() {
-        TbbpmModel first = parse(exclusiveXml());
-        assertThat(getExclusive(first, "decision").getOutgoingTransitions())
-            .extracting(Transition::getTarget)
-            .containsExactly("first", "second");
-
-        ByteArrayOutputStream output = (ByteArrayOutputStream) TbbpmXmlWriter.getInstance().write(first);
-        String written = output.toString(StandardCharsets.UTF_8);
-        assertThat(written).doesNotContain("priority=");
-
-        TbbpmModel second = parse(written);
-        assertThat(getExclusive(second, "decision").getOutgoingTransitions())
-            .extracting(Transition::getTarget)
-            .containsExactly("first", "second");
-    }
-
-    @Test
     void editorGeometryDoesNotChangeExecutableTransitions() {
-        String xml = exclusiveXml().replace(
-            "<transition to=\"decision\"/>",
-            "<transition to=\"decision\"><?workbench-edge {\"sourcePort\":\"right\",\"targetPort\":\"left\"}?></transition>"
-        );
+        String xml = exclusiveXml()
+            .replace("<transition to=\"decision\"/>",
+                    "<transition to=\"decision\"><?workbench-edge {\"sourcePort\":\"right\",\"targetPort\":\"left\"}?></transition>");
         TbbpmModel model = parse(xml);
         assertThat(model.getNode("start").getOutgoingTransitions())
             .extracting(Transition::getTarget)
@@ -89,11 +68,5 @@ class TbbpmTransitionDeclarationOrderTest {
         assertThat(getExclusive(model, "decision").getOutgoingTransitions())
             .extracting(Transition::getTarget)
             .containsExactly("first", "second");
-    }
-
-    @Test
-    void rejectsRemovedPriorityAttribute() {
-        assertThatThrownBy(() -> parse(exclusiveXml().replace("to=\"first\"", "to=\"first\" priority=\"1\"")))
-            .isInstanceOf(RuntimeException.class);
     }
 }

@@ -1,11 +1,20 @@
+import hashlib
+import io
+import json
+import os
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
+from scripts.record_durable_source import capture
 from scripts.verify_durable_test_evidence import (
     EvidenceError,
     build_evidence,
+    main as evidence_main,
     parse_metadata,
+    parse_report,
 )
 
 
@@ -49,6 +58,162 @@ def report(
 
 
 class VerifyDurableTestEvidenceTest(unittest.TestCase):
+
+    def test_cli_emits_only_the_verified_snapshot_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            (source / "pom.xml").write_text("<project/>", encoding="utf-8")
+            source_manifest = root / "source.json"
+            captured = capture(source, source_manifest)
+            raw = report(root, "snapshot")
+            os.utime(raw, (2000, 2000))
+            output = root / "evidence.json"
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                result = evidence_main([
+                    "--suite", "local-snapshot", "--report-root", str(root),
+                    "--minimum-tests", "1", "--minimum-passed", "1", "--reject-skips",
+                    "--source-root", str(source), "--source-manifest", str(source_manifest),
+                    "--reports-not-before", "1999", "--metadata", "build-start-epoch=1999",
+                    "--output", str(output),
+                ])
+            self.assertEqual(0, result)
+            evidence = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(captured["treeSha256"], evidence["metadata"]["source-sha256"])
+            self.assertEqual("1999", evidence["metadata"]["build-start-epoch"])
+            self.assertEqual(3, evidence["summary"]["passed"])
+
+    def test_cli_rejects_incomplete_or_disagreeing_snapshot_identity(self) -> None:
+        for variant in ("root-only", "manifest-only", "unverified-digest", "wrong-digest"):
+            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "source"
+                source.mkdir()
+                (source / "pom.xml").write_text("<project/>", encoding="utf-8")
+                source_manifest = root / "source.json"
+                capture(source, source_manifest)
+                report(root, "snapshot")
+                output = root / "evidence.json"
+                options = {
+                    "root-only": (["--source-root", str(source)], "must be supplied together"),
+                    "manifest-only": (["--source-manifest", str(source_manifest)], "must be supplied together"),
+                    "unverified-digest": (["--metadata", "source-sha256=" + "0" * 64],
+                                          "requires --source-root and --source-manifest"),
+                    "wrong-digest": (["--source-root", str(source), "--source-manifest", str(source_manifest),
+                                      "--metadata", "source-sha256=" + "0" * 64],
+                                     "disagrees with verified inputs"),
+                }
+                arguments, message = options[variant]
+                error = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(error):
+                    result = evidence_main([
+                        "--suite", "local-snapshot", "--report-root", str(root),
+                        "--minimum-tests", "1", "--minimum-passed", "1",
+                        "--output", str(output), *arguments,
+                    ])
+                self.assertEqual(1, result)
+                self.assertIn(message, error.getvalue())
+                self.assertFalse(output.exists())
+
+    def test_cli_rejects_changed_missing_or_added_snapshot_sources(self) -> None:
+        for mutation in ("changed", "missing", "added"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "source"
+                source.mkdir()
+                original = source / "pom.xml"
+                original.write_text("<project/>", encoding="utf-8")
+                (source / "unchanged.java").write_text("class Unchanged {}", encoding="utf-8")
+                source_manifest = root / "source.json"
+                capture(source, source_manifest)
+                report(root, "snapshot")
+                if mutation == "changed":
+                    original.write_text("<project>changed</project>", encoding="utf-8")
+                elif mutation == "missing":
+                    original.unlink()
+                else:
+                    (source / "extra.java").write_text("class Extra {}", encoding="utf-8")
+                output = root / "evidence.json"
+                error = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(error):
+                    result = evidence_main([
+                        "--suite", "local-snapshot", "--report-root", str(root),
+                        "--minimum-tests", "1", "--minimum-passed", "1",
+                        "--source-root", str(source), "--source-manifest", str(source_manifest),
+                        "--output", str(output),
+                    ])
+                self.assertEqual(1, result)
+                self.assertIn("source inputs changed", error.getvalue())
+                self.assertFalse(output.exists())
+
+    def test_freshness_rejects_stale_reports_and_invalid_cutoff(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = report(Path(directory), "fresh")
+            os.utime(path, (2000, 2000))
+            options = dict(suite="local", reports=[path], expected_reports=1,
+                           minimum_tests=1, reject_skips=True)
+            self.assertEqual(3, build_evidence(**options, reports_not_before=1999)["summary"]["passed"])
+            for cutoff in (2001, float("nan"), float("inf"), -1):
+                with self.subTest(cutoff=cutoff), self.assertRaises(EvidenceError):
+                    build_evidence(**options, reports_not_before=cutoff)
+
+    def test_accepts_unmodified_vitest_grouped_reports_with_child_outcomes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            suites = ET.Element("testsuites", name="vitest tests", tests="4", failures="0", errors="0")
+            suites.append(ET.parse(report(root, "first.test.ts", tests=2)).getroot())
+            suites.append(ET.parse(report(root, "second.test.tsx", tests=2, skipped=1)).getroot())
+            path = root / "TEST-durable-web.xml"
+            content = ET.tostring(suites)
+            path.write_bytes(content)
+            parsed = parse_report(path)
+            self.assertEqual(4, parsed["tests"])
+            self.assertEqual(3, parsed["passed"])
+            self.assertEqual(1, parsed["skipped"])
+            self.assertEqual(hashlib.sha256(content).hexdigest(), parsed["xmlSha256"])
+            with self.assertRaisesRegex(EvidenceError, "skipped"):
+                build_evidence(
+                    suite="kernel", reports=[path], expected_reports=1,
+                    minimum_tests=1, reject_skips=True,
+                )
+
+    def test_rejects_grouped_report_count_tampering_and_hidden_cases(self) -> None:
+        for corruption in ("aggregate", "child", "duplicate", "nested", "direct-case"):
+            with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                suites = ET.Element("testsuites", name="vitest tests", tests="2", failures="0", errors="0")
+                first = ET.parse(report(root, "first", tests=1)).getroot()
+                second = ET.parse(report(root, "second", tests=1)).getroot()
+                suites.extend([first, second])
+                if corruption == "aggregate":
+                    suites.set("tests", "3")
+                elif corruption == "child":
+                    second.set("tests", "2")
+                elif corruption == "duplicate":
+                    second[0].set("classname", "first")
+                elif corruption == "nested":
+                    first.append(ET.Element("testsuite", name="hidden"))
+                else:
+                    suites.append(ET.Element("testcase", classname="hidden", name="case"))
+                path = root / "TEST-durable-web.xml"
+                path.write_bytes(ET.tostring(suites))
+                with self.assertRaises(EvidenceError):
+                    parse_report(path)
+
+    def test_grouped_frontend_failures_cannot_satisfy_required_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            suites = ET.Element("testsuites", name="vitest tests", tests="2", failures="1", errors="0")
+            suites.append(ET.parse(report(root, "frontend.test.ts", tests=2, failures=1)).getroot())
+            path = root / "TEST-durable-web.xml"
+            path.write_bytes(ET.tostring(suites))
+            with self.assertRaisesRegex(EvidenceError, "failure"):
+                build_evidence(
+                    suite="kernel", reports=[path], expected_reports=1,
+                    minimum_tests=1, reject_skips=False,
+                    required_testcases=["frontend.test.ts#case0"],
+                )
 
     def test_builds_clean_deterministic_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -26,7 +26,7 @@ public enum ErrorCode {
      */
     CF_COMPILE_001("Process compilation failed"),
     /**
-     * The embedded Java code within the process definition failed to compile.
+     * Java source generation, compilation, or class loading failed.
      */
     CF_COMPILE_002("Java code compilation failed"),
     // ========== Runtime Readiness Errors ==========
@@ -37,7 +37,7 @@ public enum ErrorCode {
     CF_RUNTIME_001("Process runtime did not become ready"),
     // ========== Execution Errors ==========
     /**
-     * A general failure occurred during the execution of a process instance.
+     * An invocation failed during process execution.
      */
     CF_EXEC_001("Process execution failed"),
     /**
@@ -45,15 +45,15 @@ public enum ErrorCode {
      */
     CF_EXEC_003("Script execution error"),
     /**
-     * The execution of a process instance exceeded the configured timeout.
+     * An execution operation timed out, including an Action attempt or its invocation budget.
      */
     CF_EXEC_004("Execution timeout"),
     /**
-     * Local bounded execution capacity was exhausted.
+     * Local execution work was rejected, for example because capacity was exhausted or an executor was closing.
      */
     CF_EXEC_005("Local execution capacity exhausted"),
     /**
-     * The execution thread was interrupted.
+     * Execution was interrupted or cancelled, or an Action did not stop within its cancellation grace period.
      */
     CF_EXEC_007("Operation interrupted"),
     /**
@@ -61,19 +61,20 @@ public enum ErrorCode {
      */
     CF_EXEC_008("Process execution validation failed"),
     /**
-     * Typed result conversion failed after the process itself completed successfully.
+     * Typed output conversion failed after the invocation reached End or an ordinary Wait.
      */
-    CF_EXEC_009("Execution result mapping failed after process completion"),
+    CF_EXEC_009("Invocation output conversion failed"),
     /**
      * Typed input conversion failed before the process started.
      */
     CF_EXEC_010("Execution input mapping failed before process start"),
     /**
-     * The requested Alias route was unavailable or changed before any process action ran.
+     * Alias admission failed because the serving route was unavailable, target selection failed,
+     * or the route did not authorize the selected target.
      */
     CF_EXEC_011("Process route unavailable before action execution"),
     /**
-     * The selected process runtime was unavailable on this node before any process action ran.
+     * The selected root or a required exact child runtime was unavailable on this node at admission.
      */
     CF_EXEC_012("Process runtime unavailable before action execution"),
     /**

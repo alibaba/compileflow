@@ -53,10 +53,4 @@ public interface NodeContainer<T extends TransitionNode<?>> extends Node {
             .findFirst()
             .orElseThrow(() -> new CompileFlowException(ErrorCode.CF_VALIDATION_005, "No end node found"));
     }
-
-    default boolean isTriggerable() {
-        return getAllNodes()
-            .stream()
-            .anyMatch(node -> node instanceof TriggerEntryElement);
-    }
 }

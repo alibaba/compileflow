@@ -18,9 +18,12 @@ import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.bpmn.model.Activity;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnElementContainer;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModelConstants;
-import com.alibaba.compileflow.engine.bpmn.model.ExtensionElements;
+import com.alibaba.compileflow.engine.bpmn.model.CallActivity;
+import com.alibaba.compileflow.engine.bpmn.model.FlowNode;
 import com.alibaba.compileflow.engine.bpmn.model.LoopCharacteristics;
 import com.alibaba.compileflow.engine.bpmn.model.Process;
+import com.alibaba.compileflow.engine.bpmn.model.ReceiveTask;
+import com.alibaba.compileflow.engine.bpmn.model.IntermediateCatchEvent;
 import com.alibaba.compileflow.engine.bpmn.model.ScriptTask;
 import com.alibaba.compileflow.engine.core.xml.parser.AbstractFlowElementParser;
 import com.alibaba.compileflow.engine.core.xml.parser.ParseContext;
@@ -40,16 +43,16 @@ import com.alibaba.compileflow.engine.core.model.action.EffectiveEffectPolicy;
 import com.alibaba.compileflow.engine.core.model.action.RetryJitter;
 import com.alibaba.compileflow.engine.core.model.action.ReconcileAction;
 import com.alibaba.compileflow.engine.core.model.action.ReconcileInput;
-import com.alibaba.compileflow.engine.core.model.extension.ExtensionAttribute;
-import com.alibaba.compileflow.engine.core.model.extension.ExtensionElement;
 import com.alibaba.compileflow.engine.core.model.variable.VariableContainer;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import com.alibaba.compileflow.engine.core.model.mapping.InputMapping;
 import com.alibaba.compileflow.engine.core.model.mapping.MappingModel;
 import com.alibaba.compileflow.engine.core.model.mapping.OutputMapping;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import javax.xml.namespace.QName;
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -57,7 +60,7 @@ import org.apache.commons.lang3.StringUtils;
  *
  * @author yusu
  */
-public abstract class AbstractBpmnElementParser<E extends Element> extends AbstractFlowElementParser<E> {
+abstract class AbstractBpmnElementParser<E extends Element> extends AbstractFlowElementParser<E> {
     @Override
     public E parse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         BpmnAttributeContract.validate(xmlSource);
@@ -78,19 +81,20 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
 
     @Override
     protected boolean attachPlatformChildElement(Element childElement, E element, ParseContext parseContext) {
+        if (element instanceof FlowNode node && childElement instanceof SequenceFlowReferenceParser.Reference reference) {
+            if (BpmnModelConstants.BPMN_ELEMENT_INCOMING.equals(reference.direction())) {
+                node.addDeclaredIncomingFlowId(reference.flowId());
+            } else {
+                node.addDeclaredOutgoingFlowId(reference.flowId());
+            }
+            return true;
+        }
         if (childElement instanceof ExtensionElements extensionElements) {
             handleExtensionElements(extensionElements, element);
             return true;
         }
         if (element instanceof BpmnElementContainer container && childElement instanceof AbstractFlowElement flowElement) {
             container.addElement(flowElement);
-            return true;
-        }
-        if (element instanceof HasAction actionOwner && childElement instanceof Action action) {
-            if (actionOwner.getAction() != null) {
-                throw invalidExtension("A BPMN action owner must declare at most one action");
-            }
-            actionOwner.setAction(action);
             return true;
         }
         if (element instanceof Activity activity && childElement instanceof LoopCharacteristics loopCharacteristics) {
@@ -105,7 +109,7 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
 
     @Override
     protected void attachChildElement(Element childElement, E element, ParseContext parseContext) {
-        if (childElement instanceof IgnoredTextElementParser.IgnoredTextElement) {
+        if (childElement instanceof SkippedMetadataElementParser.Metadata) {
             return;
         }
         throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
@@ -119,19 +123,33 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
             extensionElements
                 .getExtensionElements()
                 .stream()
-                .filter(ext -> BpmnModelConstants.BPMN_EXT_ATTRIBUTE_VAR.equals(ext.getName()))
+                .filter(ext -> BpmnModelConstants.BPMN_EXT_ATTRIBUTE_VAR.equals(ext.name()))
                 .map(this::buildVar)
                 .forEach(varOwner::addVariable);
         }
         if (element instanceof MappingModel mappingOwner) {
-            boolean actionBoundary = !(element instanceof com.alibaba.compileflow.engine.bpmn.model.CallActivity);
+            boolean actionBoundary = !(element instanceof CallActivity);
             extensionElements
                 .getExtensionElements()
                 .forEach(extension -> {
-                    if (BpmnModelConstants.BPMN_EXT_ELEMENT_INPUT.equals(extension.getName())) {
+                    if (BpmnModelConstants.BPMN_EXT_ELEMENT_INPUT.equals(extension.name())) {
                         mappingOwner.addInputMapping(buildInput(extension));
-                    } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_OUTPUT.equals(extension.getName())) {
+                    } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_OUTPUT.equals(extension.name())) {
                         mappingOwner.addOutputMapping(buildOutput(extension, actionBoundary));
+                    }
+                });
+        }
+        if (element instanceof ReceiveTask || element instanceof IntermediateCatchEvent) {
+            extensionElements
+                .getExtensionElements()
+                .stream()
+                .filter(extension -> BpmnModelConstants.BPMN_EXT_ELEMENT_OUTPUT.equals(extension.name()))
+                .map(extension -> buildOutput(extension, false))
+                .forEach(output -> {
+                    if (element instanceof ReceiveTask wait) {
+                        wait.addOutputMapping(output);
+                    } else {
+                        ((IntermediateCatchEvent) element).addOutputMapping(output);
                     }
                 });
         }
@@ -166,13 +184,15 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
 
     private void validateExtensionElements(ExtensionElements extensionElements, E element) {
         for (ExtensionElement extension : extensionElements.getExtensionElements()) {
-            if (!BpmnModelConstants.CF_NS.equals(extension.getNamespaceURI())) {
-                throw invalidExtension("Unsupported BPMN extension namespace: " + extension.getNamespaceURI());
+            if (!BpmnModelConstants.CF_NS.equals(extension.namespaceURI())) {
+                throw invalidExtension("Unsupported BPMN extension namespace: " + extension.namespaceURI());
             }
-            String name = extension.getName();
+            String name = extension.name();
             boolean supported = BpmnModelConstants.BPMN_EXT_ATTRIBUTE_VAR.equals(name) && element instanceof Process
                     || (BpmnModelConstants.BPMN_EXT_ELEMENT_INPUT.equals(name)
                     || BpmnModelConstants.BPMN_EXT_ELEMENT_OUTPUT.equals(name)) && element instanceof MappingModel
+                    || BpmnModelConstants.BPMN_EXT_ELEMENT_OUTPUT.equals(name)
+                    && (element instanceof ReceiveTask || element instanceof IntermediateCatchEvent)
                     || BpmnModelConstants.BPMN_EXT_ATTRIBUTE_ACTION.equals(name) && element instanceof HasAction
                     || (BpmnModelConstants.BPMN_EXT_ELEMENT_INVOCATION_POLICY.equals(name)
                     || BpmnModelConstants.BPMN_EXT_ELEMENT_EFFECT_POLICY.equals(name)) && element instanceof ScriptTask;
@@ -188,7 +208,7 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
         List<ExtensionElement> matches = extensionElements
             .getExtensionElements()
             .stream()
-            .filter(extension -> name.equals(extension.getName()))
+            .filter(extension -> name.equals(extension.name()))
             .toList();
         if (matches.size() > 1) {
             throw invalidExtension("A BPMN element must declare at most one cf:" + name);
@@ -230,7 +250,7 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
             return null;
         }
         try {
-            return Integer.valueOf(rawValue);
+            return parseXmlInteger(rawValue);
         } catch (NumberFormatException exception) {
             throw invalidExtension("cf:" + ownerName + " attribute '" + attributeName + "' must be an integer",
                     exception);
@@ -243,14 +263,7 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
             return null;
         }
         try {
-            if (!rawValue.equals(rawValue.trim())) {
-                throw new NumberFormatException("surrounding whitespace");
-            }
-            double value = Double.parseDouble(rawValue);
-            if (!Double.isFinite(value)) {
-                throw new NumberFormatException("value must be finite");
-            }
-            return value;
+            return parseFiniteDouble(rawValue);
         } catch (NumberFormatException exception) {
             throw invalidExtension("cf:invocationPolicy attribute '" + attributeName + "' must be a finite number",
                     exception);
@@ -270,13 +283,14 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
     }
 
     private InputMapping buildInput(ExtensionElement element) {
-        validateAttributes(element, Set.of("source", "target", "dataType", "defaultValue"));
+        validateAttributes(element, Set.of("source", "target", "dataType", "value", "metadata"));
         requireNoChildren(element);
         InputMapping input = new InputMapping();
         input.setSource(element.getAttributeValue("source"));
+        input.setMetadata(element.getAttributeValue("metadata"));
         input.setTarget(element.getAttributeValue("target"));
         input.setDataType(element.getAttributeValue("dataType"));
-        input.setDefaultValue(element.getAttributeValue("defaultValue"));
+        input.setValue(element.getAttributeValue("value"));
         return input;
     }
 
@@ -322,7 +336,7 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
         if (invocationPolicies.size() > 1) {
             throw invalidExtension("A BPMN action must contain at most one cf:invocationPolicy");
         }
-        populateAction(action, extensionElement);
+        populateAction(action, extensionElement, children.codeElements());
         action.setInputMappings(children.inputs());
         action.setOutputMappings(children.outputs());
         if (!invocationPolicies.isEmpty()) {
@@ -350,18 +364,18 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
         ReconcileAction action = new ReconcileAction();
         action.setType(actionType);
         List<ExtensionElement> codeElements = new ArrayList<>();
-        for (ExtensionElement child : extensionElement.getChildElements()) {
-            if (!BpmnModelConstants.CF_NS.equals(child.getNamespaceURI())) {
-                throw invalidExtension("Unsupported BPMN reconcile action child namespace: " + child.getNamespaceURI());
+        for (ExtensionElement child : extensionElement.children()) {
+            if (!BpmnModelConstants.CF_NS.equals(child.namespaceURI())) {
+                throw invalidExtension("Unsupported BPMN reconcile action child namespace: " + child.namespaceURI());
             }
-            if (BpmnModelConstants.BPMN_EXT_ELEMENT_INPUT.equals(child.getName())) {
+            if (BpmnModelConstants.BPMN_EXT_ELEMENT_INPUT.equals(child.name())) {
                 action.addInput(buildReconcileInput(child));
-            } else if (BpmnModelConstants.BPMN_EXT_ATTRIBUTE_CODE.equals(child.getName())) {
+            } else if (BpmnModelConstants.BPMN_EXT_ATTRIBUTE_CODE.equals(child.name())) {
                 validateAttributes(child, Set.of());
                 requireNoChildren(child);
                 codeElements.add(child);
             } else {
-                throw invalidExtension("Unsupported cf:" + child.getName() + " child for BPMN reconcile action");
+                throw invalidExtension("Unsupported cf:" + child.name() + " child for BPMN reconcile action");
             }
         }
         if (codeElements.size() > 1) {
@@ -370,15 +384,16 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
         if (actionType != ActionType.SCRIPT && !codeElements.isEmpty()) {
             throw invalidExtension("cf:code is only supported by BPMN script reconcile actions");
         }
-        populateReconcileAction(action, extensionElement);
+        populateReconcileAction(action, extensionElement, codeElements);
         return action;
     }
 
     private ReconcileInput buildReconcileInput(ExtensionElement element) {
-        validateAttributes(element, Set.of("source", "target", "dataType"));
+        validateAttributes(element, Set.of("source", "target", "dataType", "metadata"));
         requireNoChildren(element);
         ReconcileInput input = new ReconcileInput();
         input.setSource(element.getAttributeValue("source"));
+        input.setMetadata(element.getAttributeValue("metadata"));
         input.setTarget(element.getAttributeValue("target"));
         input.setDataType(element.getAttributeValue("dataType"));
         return input;
@@ -390,24 +405,24 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
         List<ExtensionElement> codeElements = new ArrayList<>();
         List<ExtensionElement> effectPolicies = new ArrayList<>();
         List<ExtensionElement> invocationPolicies = new ArrayList<>();
-        for (ExtensionElement child : action.getChildElements()) {
-            if (!BpmnModelConstants.CF_NS.equals(child.getNamespaceURI())) {
-                throw invalidExtension("Unsupported BPMN action child namespace: " + child.getNamespaceURI());
+        for (ExtensionElement child : action.children()) {
+            if (!BpmnModelConstants.CF_NS.equals(child.namespaceURI())) {
+                throw invalidExtension("Unsupported BPMN action child namespace: " + child.namespaceURI());
             }
-            if (BpmnModelConstants.BPMN_EXT_ELEMENT_INPUT.equals(child.getName())) {
+            if (BpmnModelConstants.BPMN_EXT_ELEMENT_INPUT.equals(child.name())) {
                 inputs.add(buildInput(child));
-            } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_OUTPUT.equals(child.getName())) {
+            } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_OUTPUT.equals(child.name())) {
                 outputs.add(buildOutput(child, true));
-            } else if (BpmnModelConstants.BPMN_EXT_ATTRIBUTE_CODE.equals(child.getName())) {
+            } else if (BpmnModelConstants.BPMN_EXT_ATTRIBUTE_CODE.equals(child.name())) {
                 validateAttributes(child, Set.of());
                 requireNoChildren(child);
                 codeElements.add(child);
-            } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_EFFECT_POLICY.equals(child.getName())) {
+            } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_EFFECT_POLICY.equals(child.name())) {
                 effectPolicies.add(child);
-            } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_INVOCATION_POLICY.equals(child.getName())) {
+            } else if (BpmnModelConstants.BPMN_EXT_ELEMENT_INVOCATION_POLICY.equals(child.name())) {
                 invocationPolicies.add(child);
             } else {
-                throw invalidExtension("Unsupported cf:" + child.getName() + " child for BPMN action");
+                throw invalidExtension("Unsupported cf:" + child.name() + " child for BPMN action");
             }
         }
         if (codeElements.size() > 1) {
@@ -417,38 +432,39 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
                 List.copyOf(effectPolicies), List.copyOf(invocationPolicies));
     }
 
-    private void populateAction(Action action, ExtensionElement extension) {
+    private void populateAction(Action action, ExtensionElement extension, List<ExtensionElement> codeElements) {
         switch (action.getType()) {
-            case SPRING_BEAN -> {
+            case BEAN -> {
                 action.setBean(extension.getAttributeValue("bean"));
                 action.setClassName(extension.getAttributeValue("class"));
                 action.setMethod(extension.getAttributeValue("method"));
             }
-            case JAVA -> {
+            case CLASS -> {
                 action.setClassName(extension.getAttributeValue("class"));
                 action.setMethod(extension.getAttributeValue("method"));
             }
             case SCRIPT -> {
                 action.setLanguage(extension.getAttributeValue("language"));
-                action.setSource(requireCode(extension).getTextContent());
+                action.setSource(requireCode(codeElements).text());
             }
         }
     }
 
-    private void populateReconcileAction(ReconcileAction action, ExtensionElement extension) {
+    private void populateReconcileAction(ReconcileAction action, ExtensionElement extension,
+            List<ExtensionElement> codeElements) {
         switch (action.getType()) {
-            case SPRING_BEAN -> {
+            case BEAN -> {
                 action.setBean(extension.getAttributeValue("bean"));
                 action.setClassName(extension.getAttributeValue("class"));
                 action.setMethod(extension.getAttributeValue("method"));
             }
-            case JAVA -> {
+            case CLASS -> {
                 action.setClassName(extension.getAttributeValue("class"));
                 action.setMethod(extension.getAttributeValue("method"));
             }
             case SCRIPT -> {
                 action.setLanguage(extension.getAttributeValue("language"));
-                action.setSource(requireCode(extension).getTextContent());
+                action.setSource(requireCode(codeElements).text());
             }
         }
     }
@@ -462,12 +478,12 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
                 Set.of("recoveryPlanVariable", "recovery", "maxAttempts", "maxReconcileAttempts", "recoveryDelay",
                         "maxRecoveryDuration"));
         List<ExtensionElement> reconcileActions = element
-            .getChildElements()
+            .children()
             .stream()
-            .filter(child -> BpmnModelConstants.BPMN_EXT_ELEMENT_RECONCILE_ACTION.equals(child.getName()))
-            .filter(child -> BpmnModelConstants.CF_NS.equals(child.getNamespaceURI()))
+            .filter(child -> BpmnModelConstants.BPMN_EXT_ELEMENT_RECONCILE_ACTION.equals(child.name()))
+            .filter(child -> BpmnModelConstants.CF_NS.equals(child.namespaceURI()))
             .toList();
-        if (reconcileActions.size() > 1 || reconcileActions.size() != element.getChildElements().size()) {
+        if (reconcileActions.size() > 1 || reconcileActions.size() != element.children().size()) {
             throw invalidExtension("cf:effectPolicy may contain at most one cf:reconcileAction");
         }
         EffectPolicy policy = new EffectPolicy();
@@ -494,20 +510,19 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
     private void validateActionAttributes(ActionType actionType, ExtensionElement action, boolean allowExecution) {
         Set<String> common = allowExecution ? Set.of("type", "execution") : Set.of("type");
         switch (actionType) {
-            case SPRING_BEAN -> validateAttributes(action, with(common, "bean", "class", "method"));
-            case JAVA -> validateAttributes(action, with(common, "class", "method"));
+            case BEAN -> validateAttributes(action, with(common, "bean", "class", "method"));
+            case CLASS -> validateAttributes(action, with(common, "class", "method"));
             case SCRIPT -> validateAttributes(action, with(common, "language"));
         }
     }
 
     private Set<String> with(Set<String> common, String... additional) {
-        Set<String> names = new java.util.HashSet<>(common);
+        Set<String> names = new HashSet<>(common);
         names.addAll(List.of(additional));
         return Set.copyOf(names);
     }
 
-    private ExtensionElement requireCode(ExtensionElement action) {
-        List<ExtensionElement> codeElements = action.getChildElements(BpmnModelConstants.BPMN_EXT_ATTRIBUTE_CODE);
+    private ExtensionElement requireCode(List<ExtensionElement> codeElements) {
         if (codeElements.size() != 1) {
             throw invalidExtension("Script actions must contain exactly one cf:code element");
         }
@@ -515,18 +530,16 @@ public abstract class AbstractBpmnElementParser<E extends Element> extends Abstr
     }
 
     private void validateAttributes(ExtensionElement element, Set<String> supportedNames) {
-        for (ExtensionAttribute attribute : element.getAttributes()) {
-            if (StringUtils.isNotBlank(attribute.getNamespace())
-                    || StringUtils.isNotBlank(attribute.getNamespacePrefix())
-                    || !supportedNames.contains(attribute.getName())) {
-                throw invalidExtension("Unsupported attribute on cf:" + element.getName() + ": " + attribute.getName());
+        for (QName name : element.attributes().keySet()) {
+            if (!name.getNamespaceURI().isEmpty() || !supportedNames.contains(name.getLocalPart())) {
+                throw invalidExtension("Unsupported attribute on cf:" + element.name() + ": " + name.getLocalPart());
             }
         }
     }
 
     private void requireNoChildren(ExtensionElement element) {
-        if (!element.getChildElements().isEmpty()) {
-            throw invalidExtension("cf:" + element.getName() + " must not contain child elements");
+        if (!element.children().isEmpty()) {
+            throw invalidExtension("cf:" + element.name() + " must not contain child elements");
         }
     }
 

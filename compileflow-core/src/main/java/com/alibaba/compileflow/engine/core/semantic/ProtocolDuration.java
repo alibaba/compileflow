@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.core.semantic;
 
 import java.time.Duration;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -43,7 +44,7 @@ public final class ProtocolDuration {
             throw new IllegalArgumentException(name + " must not be negative");
         }
         if (!matchesDurationLanguage(value)) {
-            String uppercase = value.toUpperCase(java.util.Locale.ROOT);
+            String uppercase = value.toUpperCase(Locale.ROOT);
             if (!value.equals(uppercase) && matchesDurationLanguage(uppercase)) {
                 throw new IllegalArgumentException(name + " must use canonical uppercase ISO-8601 notation");
             }

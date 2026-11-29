@@ -14,7 +14,7 @@
 /**
  * Script-language execution extension contracts.
  *
- * <p>Script executors are application-supplied policy boundaries. Implementations are responsible
+ * <p>Script executors are declared extensions that define language policy. Implementations are responsible
  * for sandboxing, resource limits, and any language-specific security controls they require.
  *
  * @author yusu

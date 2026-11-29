@@ -16,14 +16,21 @@ package com.alibaba.compileflow.deploy.runtime.routing;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
-import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateKeys;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateCodec;
 import com.alibaba.compileflow.deploy.spi.projection.DeploymentProjectionStore;
 import com.alibaba.compileflow.deploy.testkit.InMemoryDeploymentProjectionStore;
+import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -31,6 +38,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 class ProjectionStoreRoutingStateSubscriberTest {
     private static final Duration OPERATION_TIMEOUT = Duration.ofSeconds(1);
@@ -55,6 +65,167 @@ class ProjectionStoreRoutingStateSubscriberTest {
                 updatedAt);
     }
 
+    private static String targetedPayload(Map<String, String> parameters) {
+        return RoutingStateCodec.aliasStateJson("default", "demo.flow", "prod", "v1", "v2", 2_000,
+                new AliasTargeting("tenant", parameters), 7L, "test", 1_700_000_000_000L);
+    }
+
+    @Test
+    void startupAcceptsEquivalentTargetingWithDifferentParameterOrder() {
+        Map<String, String> firstOrder = new LinkedHashMap<>();
+        firstOrder.put("region", "east");
+        firstOrder.put("tier", "premium");
+        Map<String, String> secondOrder = new LinkedHashMap<>();
+        secondOrder.put("tier", "premium");
+        secondOrder.put("region", "east");
+        String initial = targetedPayload(firstOrder);
+        String buffered = targetedPayload(secondOrder);
+        assertThat(buffered).isNotEqualTo(initial);
+
+        assertThat(startWithInitialAndBufferedPayload(initial, buffered))
+            .extracting(DesiredRoutingState::getTargeting, DesiredRoutingState::getRevision)
+            .containsExactly(tuple(new AliasTargeting("tenant", firstOrder), 7L),
+                    tuple(new AliasTargeting("tenant", firstOrder), 7L));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"route", "targeting", "actor", "updatedAt", "deleted"})
+    void startupStillRejectsConflictingContentAtTheSameRevision(String changedField) {
+        String initial = targetedPayload(Map.of("region", "east"));
+        String buffered = switch (changedField) {
+            case "route" -> initial.replace("\"v2\"", "\"v3\"");
+            case "targeting" -> targetedPayload(Map.of("region", "west"));
+            case "actor" -> initial.replace("\"test\"", "\"other\"");
+            case "updatedAt" -> initial.replace("1700000000000", "1700000000001");
+            case "deleted" -> RoutingStateCodec.aliasTombstoneJson("default", "demo.flow", "prod", 7L, "test",
+                    1_700_000_000_000L);
+            default -> throw new AssertionError(changedField);
+        };
+
+        assertThatThrownBy(() -> startWithInitialAndBufferedPayload(initial, buffered))
+            .isInstanceOf(IllegalStateException.class)
+            .hasRootCauseMessage("Conflicting routing payloads for the same revision: key=" + key() + " revision=7");
+    }
+
+    private static List<DesiredRoutingState> startWithInitialAndBufferedPayload(String initial, String buffered) {
+        DeploymentProjectionStore store = new DeploymentProjectionStore() {
+            private UpdateCallback callback;
+
+            @Override
+            public String read(String key, Duration timeout) {
+                callback.onUpdate(key, buffered);
+                return initial;
+            }
+
+            @Override
+            public boolean compareAndSet(String key, String expectedContent, String content, String contentType,
+                    Duration timeout) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Subscription subscribe(String key, UpdateCallback updateCallback, Duration timeout) {
+                callback = updateCallback;
+                return () -> {};
+            }
+        };
+        CopyOnWriteArrayList<DesiredRoutingState> events = new CopyOnWriteArrayList<>();
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(store, List.of(key()), OPERATION_TIMEOUT)) {
+            subscriber.start(events::add);
+        }
+        return events;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"invalid", "callback", "buffer"})
+    void logsFailureTypesWithoutPayloadOrCallbackExceptionDetails(String failurePoint) {
+        String sensitive = "Bearer secret-token customer-payload";
+        IllegalStateException callbackFailure =
+                new IllegalStateException(sensitive, new IllegalArgumentException(sensitive));
+        callbackFailure.addSuppressed(new IllegalStateException(sensitive));
+        AtomicReference<DeploymentProjectionStore.UpdateCallback> callback = new AtomicReference<>();
+        String initial = payload("v1", 100L, 1L);
+        String next = payload("v2", 200L, 2L);
+        DeploymentProjectionStore store = new DeploymentProjectionStore() {
+            @Override
+            public String read(String key, Duration timeout) {
+                if (failurePoint.equals("buffer")) {
+                    callback.get().onUpdate(key, next);
+                    callback.get().onUpdate(key, payload("v3", 300L, 2L));
+                }
+                return initial;
+            }
+
+            @Override
+            public boolean compareAndSet(String key, String expectedContent, String content, String contentType,
+                    Duration timeout) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Subscription subscribe(String key, UpdateCallback updateCallback, Duration timeout) {
+                callback.set(updateCallback);
+                return () -> {};
+            }
+        };
+        Logger logger = (Logger) LoggerFactory.getLogger(ProjectionStoreRoutingStateSubscriber.class);
+        Level priorLevel = logger.getLevel();
+        boolean priorAdditive = logger.isAdditive();
+        ListAppender<ILoggingEvent> logged = new ListAppender<>();
+        logged.start();
+        logger.addAppender(logged);
+        logger.setLevel(Level.WARN);
+        logger.setAdditive(false);
+        CopyOnWriteArrayList<DesiredRoutingState> accepted = new CopyOnWriteArrayList<>();
+        AtomicBoolean reject = new AtomicBoolean(failurePoint.equals("callback"));
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(store, List.of(key()), OPERATION_TIMEOUT)) {
+            subscriber.start(state -> {
+                if (state.getRevision() == 2L && reject.compareAndSet(true, false)) {
+                    throw callbackFailure;
+                }
+                accepted.add(state);
+            });
+            if (failurePoint.equals("invalid")) {
+                String invalid = initial.replace("aliasState", sensitive);
+                assertThatThrownBy(() -> RoutingStateCodec.parse(invalid))
+                    .isInstanceOf(DeploymentException.class)
+                    .hasMessage("Unsupported routing state kind")
+                    .hasMessageNotContaining(sensitive);
+                callback.get().onUpdate(key(), invalid);
+                callback.get().onUpdate(key(), next);
+            } else if (failurePoint.equals("callback")) {
+                callback.get().onUpdate(key(), next);
+                callback.get().onUpdate(key(), next);
+            }
+
+            assertThat(accepted)
+                .extracting(DesiredRoutingState::getStableVersion, DesiredRoutingState::getRevision)
+                .containsExactly(tuple("v1", 1L), tuple("v2", 2L));
+            assertThat(logged.list)
+                .hasSize(1)
+                .allSatisfy(event -> {
+                    assertThat(event.getThrowableProxy()).isNull();
+                    assertThat(event.getFormattedMessage())
+                        .doesNotContain(sensitive)
+                        .contains("failureType=",
+                                switch (failurePoint) {
+                                    case "callback" -> IllegalStateException.class.getName();
+                                    case "invalid" -> DeploymentException.class.getName();
+                                    default -> IllegalArgumentException.class.getName();
+                                });
+                });
+            assertThat(callbackFailure.getCause().getMessage()).isEqualTo(sensitive);
+            assertThat(callbackFailure.getSuppressed()).hasSize(1);
+        } finally {
+            logger.detachAppender(logged);
+            logged.stop();
+            logger.setLevel(priorLevel);
+            logger.setAdditive(priorAdditive);
+        }
+    }
+
     @Test
     void rejectsANullStateCallbackBeforeStartingSubscriptions() {
         ProjectionStoreRoutingStateSubscriber subscriber = new ProjectionStoreRoutingStateSubscriber(new InMemoryDeploymentProjectionStore(),
@@ -70,7 +241,7 @@ class ProjectionStoreRoutingStateSubscriberTest {
     @Test
     void rejectsUnicodeWhitespaceAroundConfiguredStateKey() {
         assertThatThrownBy(() -> new ProjectionStoreRoutingStateSubscriber(new InMemoryDeploymentProjectionStore(),
-                Collections.singletonList("\u00a0" + key()), OPERATION_TIMEOUT))
+                Collections.singletonList(("" + (char) 0x00a0) + key()), OPERATION_TIMEOUT))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("state keys must be non-blank and trimmed");
     }
@@ -100,8 +271,21 @@ class ProjectionStoreRoutingStateSubscriberTest {
         assertThatThrownBy(() -> subscriber.start(ignored -> {}))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Failed to initialize routing state subscriptions")
-            .hasRootCauseMessage("Unsupported routing state kind: unknown");
+            .hasRootCauseMessage("Unsupported routing state kind");
         subscriber.close();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " \t\r\n"})
+    void failsStartupWhenConfiguredInitialRouteIsBlank(String content) {
+        InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
+        assertThat(projectionStore.compareAndSet(key(), null, content, "json", OPERATION_TIMEOUT)).isTrue();
+        try (ProjectionStoreRoutingStateSubscriber subscriber = new ProjectionStoreRoutingStateSubscriber(projectionStore,
+                Collections.singletonList(key()), OPERATION_TIMEOUT)) {
+            assertThatThrownBy(() -> subscriber.start(ignored -> {}))
+                .isInstanceOf(IllegalStateException.class)
+                .hasRootCauseInstanceOf(DeploymentException.class);
+        }
     }
 
     @Test
@@ -159,8 +343,52 @@ class ProjectionStoreRoutingStateSubscriberTest {
         subscriber.close();
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedStartupReleasesSubscriptionsAndCanRetryAfterLinkageError(boolean failDuringRead) {
+        LinkageError failure = new LinkageError("application dependency unavailable");
+        AtomicBoolean reject = new AtomicBoolean(true);
+        AtomicInteger activeSubscriptions = new AtomicInteger();
+        DeploymentProjectionStore store = new DeploymentProjectionStore() {
+            @Override
+            public String read(String key, Duration timeout) {
+                if (failDuringRead && reject.compareAndSet(true, false)) {
+                    throw failure;
+                }
+                return payload("v1", 100L, 1L);
+            }
+
+            @Override
+            public boolean compareAndSet(String key, String expectedContent, String content, String contentType,
+                    Duration timeout) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Subscription subscribe(String key, UpdateCallback callback, Duration timeout) {
+                activeSubscriptions.incrementAndGet();
+                return activeSubscriptions::decrementAndGet;
+            }
+        };
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(store, List.of(key()), OPERATION_TIMEOUT)) {
+            assertThatThrownBy(() -> subscriber.start(ignored -> {
+                if (!failDuringRead && reject.compareAndSet(true, false)) {
+                    throw failure;
+                }
+            })).isSameAs(failure);
+            assertThat(activeSubscriptions).hasValue(0);
+
+            CopyOnWriteArrayList<DesiredRoutingState> accepted = new CopyOnWriteArrayList<>();
+            subscriber.start(accepted::add);
+            assertThat(accepted).extracting(DesiredRoutingState::getRevision).containsExactly(1L);
+            assertThat(activeSubscriptions).hasValue(1);
+        }
+        assertThat(activeSubscriptions).hasValue(0);
+    }
+
     @Test
-    void emitsHigherDesiredRevisionWithoutPublishingLocalReadyState() {
+    void emitsHigherDesiredRevisionDespiteOlderTimestamp() {
         Fixture fixture = new Fixture();
         try {
             long now = System.currentTimeMillis();
@@ -170,23 +398,24 @@ class ProjectionStoreRoutingStateSubscriberTest {
             assertThat(fixture.events)
                 .extracting(DesiredRoutingState::getStableVersion, DesiredRoutingState::getRevision)
                 .containsExactly(tuple("v1", 100L), tuple("v2", 101L));
-            assertThat(fixture.localRoutingState.getAliasRouteState().resolve("default", "demo.flow", "prod")).isEmpty();
         } finally {
             fixture.close();
         }
     }
 
     @Test
-    void lowerAndDuplicateRevisionsAreIgnored() {
+    void replaysIdenticalRevisionAndIgnoresOlderOrConflictingState() {
         Fixture fixture = new Fixture();
         try {
             long now = System.currentTimeMillis();
             fixture.write("v2", now, 100);
+            fixture.write("v2", now, 100);
             fixture.write("v3", now + 1_000, 99);
             fixture.write("v4", now + 2_000, 100);
 
-            assertThat(fixture.events).extracting(DesiredRoutingState::getRevision).containsExactly(100L);
-            assertThat(fixture.localRoutingState.getAliasRouteState().resolve("default", "demo.flow", "prod")).isEmpty();
+            assertThat(fixture.events)
+                .extracting(DesiredRoutingState::getStableVersion, DesiredRoutingState::getRevision)
+                .containsExactly(tuple("v2", 100L), tuple("v2", 100L));
         } finally {
             fixture.close();
         }
@@ -195,7 +424,6 @@ class ProjectionStoreRoutingStateSubscriberTest {
     @Test
     void oldInitialSnapshotRemainsAuthoritative() {
         InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
-        LocalRoutingState localRoutingState = new LocalRoutingState();
         String key = key();
         long oldTimestamp = System.currentTimeMillis() - Duration.ofDays(1).toMillis();
         assertThat(projectionStore.compareAndSet(key, null, payload("v1", oldTimestamp, 7), "json", OPERATION_TIMEOUT))
@@ -207,40 +435,44 @@ class ProjectionStoreRoutingStateSubscriberTest {
             subscriber.start(events::add);
 
             assertThat(events).extracting(DesiredRoutingState::getRevision).containsExactly(7L);
-            assertThat(localRoutingState.getAliasRouteState().resolve("default", "demo.flow", "prod")).isEmpty();
         } finally {
             subscriber.close();
         }
     }
 
     @Test
-    void tombstoneRemovesAliasAndBlocksDelayedResurrection() {
+    void replaysTombstoneAndBlocksConflictingOrDelayedResurrection() {
         Fixture fixture = new Fixture();
         try {
             long now = System.currentTimeMillis();
             fixture.write("v1", now, 100);
             fixture.write(null, now + 1, 101);
+            fixture.write(null, now + 1, 101);
+            fixture.write("v2", now + 1, 101);
             fixture.write("v1", now + 2, 100);
 
             assertThat(fixture.events)
                 .extracting(DesiredRoutingState::isDeleted, DesiredRoutingState::getRevision)
-                .containsExactly(tuple(false, 100L), tuple(true, 101L));
-            assertThat(fixture.localRoutingState.getAliasRouteState().resolve("default", "demo.flow", "prod")).isEmpty();
+                .containsExactly(tuple(false, 100L), tuple(true, 101L), tuple(true, 101L));
         } finally {
             fixture.close();
         }
     }
 
-    @Test
-    void ignoresCorruptLiveUpdateAndRetainsLastValidRoute() {
+    @ParameterizedTest
+    @ValueSource(strings = {"", " \t\r\n", "{\"kind\":\"unknown\"}"})
+    void ignoresCorruptLiveUpdateAndRetainsLastAcceptedRevision(String content) {
         Fixture fixture = new Fixture();
         try {
             long now = System.currentTimeMillis();
             fixture.write("v1", now, 100);
-            fixture.writeRaw("{\"kind\":\"unknown\"}");
-
+            fixture.writeRaw(content);
             assertThat(fixture.events).extracting(DesiredRoutingState::getRevision).containsExactly(100L);
-            assertThat(fixture.localRoutingState.getAliasRouteState().resolve("default", "demo.flow", "prod")).isEmpty();
+
+            fixture.write("v2", now + 1, 101);
+            assertThat(fixture.events)
+                .extracting(DesiredRoutingState::getStableVersion, DesiredRoutingState::getRevision)
+                .containsExactly(tuple("v1", 100L), tuple("v2", 101L));
         } finally {
             fixture.close();
         }
@@ -355,6 +587,46 @@ class ProjectionStoreRoutingStateSubscriberTest {
     }
 
     @Test
+    void startupRetainsHighestValidRevisionDespiteDelayedInvalidAndConflictingCallbacks() throws Exception {
+        ReadDuringStartupProjectionStore projectionStore = new ReadDuringStartupProjectionStore();
+        ProjectionStoreRoutingStateSubscriber subscriber = new ProjectionStoreRoutingStateSubscriber(projectionStore,
+                Collections.singletonList(key()), OPERATION_TIMEOUT);
+        CopyOnWriteArrayList<DesiredRoutingState> events = new CopyOnWriteArrayList<>();
+        AtomicReference<Throwable> startupFailure = new AtomicReference<>();
+        Thread starter = new Thread(() -> {
+            try {
+                subscriber.start(events::add);
+            } catch (Throwable failure) {
+                startupFailure.set(failure);
+            }
+        }, "routing-subscriber-start");
+        try {
+            starter.start();
+            assertThat(projectionStore.readEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            String first = payload("v1", System.currentTimeMillis(), 1L);
+            String second = payload("v2", System.currentTimeMillis() + 1L, 2L);
+            assertThat(projectionStore.compareAndSet(key(), null, first, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), first, second, "json", OPERATION_TIMEOUT)).isTrue();
+            String older = payload("v1", System.currentTimeMillis(), 1L);
+            assertThat(projectionStore.compareAndSet(key(), second, older, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), older, "not-json", "json", OPERATION_TIMEOUT)).isTrue();
+            String conflict = payload("v3", System.currentTimeMillis() + 2L, 2L);
+            assertThat(projectionStore.compareAndSet(key(), "not-json", conflict, "json", OPERATION_TIMEOUT)).isTrue();
+            projectionStore.allowReadReturn.countDown();
+            starter.join(TimeUnit.SECONDS.toMillis(5));
+
+            assertThat(starter.isAlive()).isFalse();
+            assertThat(startupFailure.get()).isNull();
+            assertThat(events)
+                .extracting(DesiredRoutingState::getStableVersion, DesiredRoutingState::getRevision)
+                .containsExactly(tuple("v2", 2L));
+        } finally {
+            projectionStore.allowReadReturn.countDown();
+            subscriber.close();
+        }
+    }
+
+    @Test
     void startupBufferCoalescesIntermediateValuesPerKey() throws Exception {
         ReadDuringStartupProjectionStore projectionStore = new ReadDuringStartupProjectionStore();
         ProjectionStoreRoutingStateSubscriber subscriber = new ProjectionStoreRoutingStateSubscriber(projectionStore,
@@ -440,6 +712,89 @@ class ProjectionStoreRoutingStateSubscriberTest {
             assertThat(applied).hasValue(1);
         } finally {
             allowCallbackReturn.countDown();
+            subscriber.close();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void restartWaitsForPriorCallbacksAfterIncompleteDrain(boolean interruptStop) throws Exception {
+        CapturedSubscriptionProjectionStore projectionStore = new CapturedSubscriptionProjectionStore();
+        ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(projectionStore, List.of(key()), Duration.ofMillis(25));
+        CountDownLatch callbackEntered = new CountDownLatch(1);
+        CountDownLatch allowCallbackReturn = new CountDownLatch(1);
+        AtomicReference<Throwable> callbackFailure = new AtomicReference<>();
+        CopyOnWriteArrayList<Long> revisions = new CopyOnWriteArrayList<>();
+        subscriber.start(ignored -> {
+            callbackEntered.countDown();
+            try {
+                assertThat(allowCallbackReturn.await(5, TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(failure);
+            }
+        });
+        projectionStore.content = payload("v1", 100L, 1L);
+        DeploymentProjectionStore.UpdateCallback firstCallback = projectionStore.callback.get();
+        Thread writer = new Thread(() -> {
+            try {
+                firstCallback.onUpdate(key(), projectionStore.content);
+            } catch (Throwable failure) {
+                callbackFailure.set(failure);
+            }
+        }, "routing-subscriber-prior-callback");
+        try {
+            writer.start();
+            assertThat(callbackEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            if (interruptStop) {
+                Thread.currentThread().interrupt();
+            }
+            try {
+                subscriber.stop();
+                assertThat(Thread.currentThread().isInterrupted()).isEqualTo(interruptStop);
+            } finally {
+                Thread.interrupted();
+            }
+            assertThatThrownBy(() -> subscriber.start(change -> revisions.add(change.getRevision())))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Previous routing state callbacks are still draining");
+
+            allowCallbackReturn.countDown();
+            writer.join(TimeUnit.SECONDS.toMillis(5));
+            assertThat(writer.isAlive()).isFalse();
+            assertThat(callbackFailure.get()).isNull();
+            subscriber.start(change -> revisions.add(change.getRevision()));
+            assertThat(revisions).containsExactly(1L);
+            projectionStore.callback.get().onUpdate(key(), payload("v3", 300L, 3L));
+            projectionStore.callback.get().onUpdate(key(), payload("v2", 200L, 2L));
+            assertThat(revisions).containsExactly(1L, 3L);
+        } finally {
+            allowCallbackReturn.countDown();
+            writer.join(TimeUnit.SECONDS.toMillis(5));
+            subscriber.close();
+        }
+    }
+
+    @Test
+    void callbacksFromAStoppedSubscriptionCannotEnterTheRestartedSubscriber() {
+        CapturedSubscriptionProjectionStore projectionStore = new CapturedSubscriptionProjectionStore();
+        ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(projectionStore, List.of(key()), OPERATION_TIMEOUT);
+        CopyOnWriteArrayList<Long> priorRevisions = new CopyOnWriteArrayList<>();
+        CopyOnWriteArrayList<Long> currentRevisions = new CopyOnWriteArrayList<>();
+        try {
+            subscriber.start(change -> priorRevisions.add(change.getRevision()));
+            DeploymentProjectionStore.UpdateCallback priorCallback = projectionStore.callback.get();
+            subscriber.stop();
+            subscriber.start(change -> currentRevisions.add(change.getRevision()));
+            // Delivery queued by a retired listener must not borrow the new subscription's gate.
+            priorCallback.onUpdate(key(), payload("v1", 100L, 1L));
+            projectionStore.callback.get().onUpdate(key(), payload("v2", 200L, 2L));
+
+            assertThat(priorRevisions).isEmpty();
+            assertThat(currentRevisions).containsExactly(2L);
+        } finally {
             subscriber.close();
         }
     }
@@ -557,7 +912,6 @@ class ProjectionStoreRoutingStateSubscriberTest {
 
     private static final class Fixture implements AutoCloseable {
         private final InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
-        private final LocalRoutingState localRoutingState = new LocalRoutingState();
         private final CopyOnWriteArrayList<DesiredRoutingState> events = new CopyOnWriteArrayList<>();
         private final ProjectionStoreRoutingStateSubscriber subscriber;
 
@@ -580,6 +934,28 @@ class ProjectionStoreRoutingStateSubscriberTest {
         @Override
         public void close() {
             subscriber.close();
+        }
+    }
+
+    private static final class CapturedSubscriptionProjectionStore implements DeploymentProjectionStore {
+        private final AtomicReference<UpdateCallback> callback = new AtomicReference<>();
+        private volatile String content;
+
+        @Override
+        public String read(String key, Duration timeout) {
+            return content;
+        }
+
+        @Override
+        public boolean compareAndSet(String key, String expectedContent, String content, String contentType,
+                Duration timeout) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Subscription subscribe(String key, UpdateCallback listener, Duration timeout) {
+            callback.set(listener);
+            return () -> callback.compareAndSet(listener, null);
         }
     }
 

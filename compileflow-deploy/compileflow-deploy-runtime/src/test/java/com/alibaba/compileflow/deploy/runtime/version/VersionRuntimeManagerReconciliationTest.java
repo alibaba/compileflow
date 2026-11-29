@@ -13,6 +13,9 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
+import com.alibaba.compileflow.deploy.api.runtime.ProcessVersionRuntime;
+import com.alibaba.compileflow.deploy.api.runtime.VersionRuntimeLease;
+import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -39,7 +42,6 @@ import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.runtime.artifact.ProcessArtifactResolver;
-import com.alibaba.compileflow.deploy.runtime.routing.AliasVersionDemand;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -51,6 +53,8 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -59,15 +63,20 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -115,6 +124,7 @@ class VersionRuntimeManagerReconciliationTest {
     @BeforeEach
     void setUp() throws Exception {
         localRoutingState = new LocalRoutingState();
+        Mockito.lenient().when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         executor = Executors.newFixedThreadPool(2);
         retryScheduler = Executors.newSingleThreadScheduledExecutor();
         resolver = VersionRuntimeManagerReconciliationTest::artifact;
@@ -129,10 +139,193 @@ class VersionRuntimeManagerReconciliationTest {
         retryScheduler.shutdownNow();
     }
 
+    @ParameterizedTest
+    @EnumSource(ConvergenceOutcome.class)
+    void completesEverySupersededDemandWithoutGrowingTheCallbackStack(ConvergenceOutcome outcome) throws Exception {
+        Queue<Runnable> submitted = useQueuedInstallations();
+        List<CompletableFuture<Void>> convergences = supersedingDemands(10_000);
+        assertThat(convergences.stream().distinct().count()).isEqualTo(10_000);
+        assertThat(submitted).hasSize(1);
+        IllegalStateException failure = new IllegalStateException("installation failed");
+        if (outcome != ConvergenceOutcome.CLOSE) {
+            when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(
+                    this::removeRuntime);
+        }
+        CompletableFuture<Void> latest = convergences.get(convergences.size() - 1);
+        switch (outcome) {
+            case SUCCESS:
+                submitted.remove().run();
+                break;
+            case INSTALLATION_FAILURE:
+                doAnswer(invocation -> {
+                    throw failure;
+                }).when(loader).prepare(key("v1"));
+                submitted.remove().run();
+                break;
+            case CLOSE:
+                manager.close();
+                assertThat(convergences).allSatisfy(completion -> assertThat(completion).isDone());
+                submitted.remove().run();
+                verify(loader, never()).load(any(ProcessArtifact.class));
+                break;
+            case COMPLETE_ASYNC:
+                latest
+                    .completeAsync(() -> null, executor)
+                    .get(2, TimeUnit.SECONDS);
+                assertThat(convergences.subList(0, convergences.size() - 1))
+                    .allSatisfy(completion -> assertThat(completion).isNotDone());
+                submitted.remove().run();
+                break;
+            case OBTRUDE_VALUE:
+                latest.obtrudeValue(null);
+                assertThat(convergences.subList(0, convergences.size() - 1))
+                    .allSatisfy(completion -> assertThat(completion).isNotDone());
+                submitted.remove().run();
+                break;
+            case OBTRUDE_EXCEPTION:
+                latest.obtrudeException(failure);
+                assertThat(convergences.subList(0, convergences.size() - 1))
+                    .allSatisfy(completion -> assertThat(completion).isNotDone());
+                submitted.remove().run();
+                break;
+            default:
+                throw new AssertionError(outcome);
+        }
+        assertThat(convergences).allSatisfy(completion -> assertThat(completion).isDone());
+        boolean exceptional = outcome == ConvergenceOutcome.INSTALLATION_FAILURE || outcome == ConvergenceOutcome.CLOSE;
+        long expectedFailures =
+                exceptional ? convergences.size() : outcome == ConvergenceOutcome.OBTRUDE_EXCEPTION ? 1 : 0;
+        assertThat(convergences.stream().filter(CompletableFuture::isCompletedExceptionally).count())
+            .isEqualTo(expectedFailures);
+        assertThat(manager.snapshot().getInflightCount()).isZero();
+        if (outcome == ConvergenceOutcome.INSTALLATION_FAILURE) {
+            assertThatThrownBy(convergences.get(0)::join).cause().isSameAs(failure);
+        } else if (outcome == ConvergenceOutcome.OBTRUDE_EXCEPTION) {
+            assertThatThrownBy(latest::join).cause().isSameAs(failure);
+            assertThat(convergences.get(0)).isCompletedWithValue(null);
+        }
+    }
+
+    @Test
+    void cancellingAnOlderDemandKeepsNewerDemandsAndOtherAliasesIndependent() {
+        Queue<Runnable> submitted = useQueuedInstallations();
+        List<CompletableFuture<Void>> convergences = supersedingDemands(10_000);
+        CompletableFuture<Void> otherAlias =
+                manager.ensureInstalled(AliasVersionDemand.forAlias(NAMESPACE, CODE, "staging", Set.of(key("v1"))));
+        assertThat(submitted).hasSize(1);
+        assertThatThrownBy(() -> convergences.get(convergences.size() - 1).completeExceptionally(null))
+            .isInstanceOf(NullPointerException.class);
+        assertThat(convergences).allSatisfy(completion -> assertThat(completion).isNotDone());
+
+        CompletableFuture<Void> cancelled = convergences.get(4_999);
+        assertThat(cancelled.cancel(false)).isTrue();
+        assertThat(convergences
+            .stream()
+            .filter(completion -> completion != cancelled)
+            .toList())
+            .allSatisfy(completion -> assertThat(completion).isNotDone());
+        assertThat(otherAlias).isNotDone();
+
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
+        submitted.remove().run();
+
+        assertThat(convergences
+            .stream()
+            .filter(completion -> completion != cancelled)
+            .toList())
+            .allSatisfy(completion -> assertThat(completion).isCompletedWithValue(null));
+        assertThat(cancelled.isCancelled()).isTrue();
+        assertThat(otherAlias).isCompletedWithValue(null);
+    }
+
+    @Test
+    void concurrentCallerCancellationCannotChangeOtherDemandOutcomes() throws Exception {
+        Queue<Runnable> submitted = useQueuedInstallations();
+        List<CompletableFuture<Void>> convergences = supersedingDemands(3);
+        CompletableFuture<Void> middle = convergences.get(1);
+        CountDownLatch cancellationEntered = new CountDownLatch(1);
+        CountDownLatch finishCancellation = new CountDownLatch(1);
+        middle.whenComplete((ignored, failure) -> {
+            cancellationEntered.countDown();
+            try {
+                assertThat(finishCancellation.await(5, TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new CompletionException(interrupted);
+            }
+        });
+        CompletableFuture<Boolean> cancellation = CompletableFuture.supplyAsync(() -> middle.cancel(false), executor);
+        try {
+            assertThat(cancellationEntered.await(2, TimeUnit.SECONDS)).isTrue();
+            when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(
+                    this::removeRuntime);
+            submitted.remove().run();
+
+            assertThat(middle.isCancelled()).isTrue();
+            assertThat(convergences.get(0)).isCompletedWithValue(null);
+            assertThat(convergences.get(2)).isCompletedWithValue(null);
+        } finally {
+            finishCancellation.countDown();
+        }
+        assertThat(cancellation.get(2, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void completionCallbacksCanAdmitANewGenerationOnAnotherThread() throws Exception {
+        Queue<Runnable> submitted = useQueuedInstallations();
+        List<CompletableFuture<Void>> convergences = supersedingDemands(3);
+        AtomicReference<CompletableFuture<Void>> nextGeneration = new AtomicReference<>();
+        CompletableFuture<Void> callback = convergences.get(1).thenRun(() -> {
+            try {
+                nextGeneration.set(executor
+                    .submit(() -> ensureInstalled(Set.of(key("v2"))))
+                    .get(2, TimeUnit.SECONDS));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new CompletionException(interrupted);
+            } catch (Exception failure) {
+                throw new CompletionException(failure);
+            }
+        });
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
+        submitted.remove().run();
+
+        callback.get(2, TimeUnit.SECONDS);
+        assertThat(convergences).allSatisfy(completion -> assertThat(completion).isCompletedWithValue(null));
+        assertThat(nextGeneration.get()).isNotDone();
+        assertThat(submitted).hasSize(1);
+        submitted.remove().run();
+        nextGeneration.get().get(2, TimeUnit.SECONDS);
+    }
+
+    private Queue<Runnable> useQueuedInstallations() {
+        manager.close();
+        Queue<Runnable> submitted = new ConcurrentLinkedQueue<>();
+        manager = new VersionRuntimeManager(resolver, loader, submitted::add, retryScheduler, localRoutingState,
+                Duration.ofMinutes(1), 1);
+        return submitted;
+    }
+
+    private List<CompletableFuture<Void>> supersedingDemands(int count) {
+        List<CompletableFuture<Void>> convergences = new ArrayList<>();
+        for (int generation = 0; generation < count; generation++) {
+            convergences.add(ensureInstalled(Set.of(key("v1"))));
+        }
+        return convergences;
+    }
+
+    private enum ConvergenceOutcome {
+        SUCCESS,
+        INSTALLATION_FAILURE,
+        CLOSE,
+        COMPLETE_ASYNC,
+        OBTRUDE_VALUE,
+        OBTRUDE_EXCEPTION
+    }
+
     @Test
     void concurrentDemandWaitsForGraphPreparation() throws Exception {
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         CountDownLatch preparationStarted = new CountDownLatch(1);
         CountDownLatch finishPreparation = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -156,9 +349,41 @@ class VersionRuntimeManagerReconciliationTest {
     }
 
     @Test
+    void cancellingOnePublicAcquisitionDoesNotCancelAnotherOwner() throws Exception {
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
+        CountDownLatch preparationStarted = new CountDownLatch(1);
+        CountDownLatch finishPreparation = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            preparationStarted.countDown();
+            assertThat(finishPreparation.await(5, TimeUnit.SECONDS)).isTrue();
+            return null;
+        }).when(loader).prepare(key("v1"));
+
+        ProcessVersionRuntime runtime = manager;
+        CompletableFuture<VersionRuntimeLease> cancelled = runtime.acquireInstallation(key("v1"));
+        try {
+            assertThat(preparationStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            CompletableFuture<VersionRuntimeLease> surviving = runtime.acquireInstallation(key("v1"));
+            assertThat(cancelled.cancel(false)).isTrue();
+            assertThat(surviving).isNotDone();
+            finishPreparation.countDown();
+            try (VersionRuntimeLease lease = surviving.get(2, TimeUnit.SECONDS)) {
+                assertThat(lease).isNotNull();
+                assertThat(localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, "v1")).isTrue();
+                verify(loader, never()).release(NAMESPACE, CODE, "v1");
+            }
+            awaitCondition(() -> manager.snapshot().getDemandedVersions().isEmpty()
+                    && !localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, "v1"));
+            verify(loader, times(1)).load(any(ProcessArtifact.class));
+            verify(loader, times(1)).release(NAMESPACE, CODE, "v1");
+        } finally {
+            finishPreparation.countDown();
+        }
+    }
+
+    @Test
     void keepsPreviousVersionUntilReplacementIsInstalled() throws Exception {
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         installAndAwait("v1");
         CountDownLatch replacementStarted = new CountDownLatch(1);
         CountDownLatch releaseReplacement = new CountDownLatch(1);
@@ -188,8 +413,7 @@ class VersionRuntimeManagerReconciliationTest {
 
     @Test
     void graphPreparationFailureReleasesNewRuntimeAndPreservesPreviousReadyVersion() throws Exception {
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         installAndAwait("v1");
         doAnswer(invocation -> {
             ProcessRef.Version ref = invocation.getArgument(0);
@@ -211,6 +435,80 @@ class VersionRuntimeManagerReconciliationTest {
     }
 
     @Test
+    void retainedUnpreparedDependencyMustBeVerifiedAgainBeforePublication() throws Exception {
+        manager.close();
+        ProcessRef.Version first = key("v1");
+        ProcessRef.Version second = key("v2");
+        ProcessRef.Version third = key("v3");
+        ProcessRef.Version child = ProcessRef.version(NAMESPACE, "child", "v1");
+        ProcessArtifact original = artifact(child);
+        ProcessDefinition.Inline different =
+                ProcessDefinition.inline(ProcessModelType.TBBPM, child.code(), "<different/>");
+        ProcessArtifact conflicting =
+                new ProcessArtifact(child, different, ProcessArtifactDigest.compute(different, Map.of()));
+        AtomicReference<ProcessArtifact> resolvedChild = new AtomicReference<>(original);
+        resolver = ref -> ref.equals(child) ? resolvedChild.get() : artifact(ref, List.of(child));
+        manager = new VersionRuntimeManager(resolver, loader, Runnable::run, retryScheduler, localRoutingState,
+                Duration.ofMinutes(1), 2);
+
+        IllegalStateException preparationFailure = new IllegalStateException("graph preparation failed");
+        IllegalStateException identityFailure = new IllegalStateException("immutable version conflict");
+        AtomicInteger preparations = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (child.equals(invocation.getArgument(0)) && preparations.getAndIncrement() == 0) {
+                throw preparationFailure;
+            }
+            return null;
+        }).when(loader).prepare(any(ProcessRef.Version.class));
+        doAnswer(invocation -> {
+            if (conflicting.equals(invocation.getArgument(0))) {
+                throw identityFailure;
+            }
+            return null;
+        }).when(loader).load(any(ProcessArtifact.class));
+        when(loader.release(any(String.class), any(String.class), any(String.class)))
+            .thenAnswer(invocation -> ProcessRef
+                .version(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2))
+                .equals(child)
+                    ? ProcessArtifactRuntimeLoader.ReleaseResult.FAILED
+                    : removeRuntime(invocation));
+
+        assertThatThrownBy(() -> manager.acquireInstallation(first).get(2, TimeUnit.SECONDS))
+            .isInstanceOf(ExecutionException.class)
+            .hasCause(preparationFailure);
+        assertThat(manager.snapshot().getPendingReleaseVersions()).containsExactly(child);
+        assertThat(localRoutingState
+            .getInstalledVersionState()
+            .contains(child.namespace(), child.code(), child.version()))
+            .isFalse();
+
+        resolvedChild.set(conflicting);
+        assertThatThrownBy(() -> manager.acquireInstallation(second).get(2, TimeUnit.SECONDS))
+            .isInstanceOf(ExecutionException.class)
+            .hasCause(identityFailure);
+        verify(loader).load(conflicting);
+        verify(loader).prepare(child);
+        assertThat(localRoutingState
+            .getInstalledVersionState()
+            .contains(child.namespace(), child.code(), child.version()))
+            .isFalse();
+
+        resolvedChild.set(original);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
+        try (VersionRuntimeLease lease = manager.acquireInstallation(third).get(2, TimeUnit.SECONDS)) {
+            assertThat(lease).isNotNull();
+            verify(loader, times(2)).load(original);
+            verify(loader, times(2)).prepare(child);
+            assertThat(manager.snapshot().getPendingReleaseVersions()).isEmpty();
+            assertThat(localRoutingState
+                .getInstalledVersionState()
+                .contains(child.namespace(), child.code(), child.version()))
+                .isTrue();
+        }
+        assertThat(manager.snapshot().getRetainedRuntimeCount()).isZero();
+    }
+
+    @Test
     void executionInstallationLeaseRetainsOnlyTheRequestedVersion() throws Exception {
         manager.close();
         ProcessRef.Version parent = key("v1");
@@ -218,8 +516,7 @@ class VersionRuntimeManagerReconciliationTest {
         resolver = key -> key.equals(parent) ? artifact(parent) : artifact(child);
         manager = new VersionRuntimeManager(resolver, loader, executor, retryScheduler, localRoutingState,
                 Duration.ofMinutes(1), 2);
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
 
         VersionRuntimeLease lease = manager.acquireInstallation(parent).get(2, TimeUnit.SECONDS);
 
@@ -246,8 +543,7 @@ class VersionRuntimeManagerReconciliationTest {
 
     @Test
     void executionInstallationLeaseSurvivesAnAliasRouteSwitch() throws Exception {
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         installAndAwait("v1");
         VersionRuntimeLease execution = manager.acquireInstallation(key("v1")).get(2, TimeUnit.SECONDS);
 
@@ -358,7 +654,7 @@ class VersionRuntimeManagerReconciliationTest {
             if ("v2".equals(invocation.getArgument(2))) {
                 partialOwnershipReleased.countDown();
             }
-            return ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED;
+            return removeRuntime(invocation);
         }).when(loader).release(any(String.class), any(String.class), any(String.class));
 
         CompletableFuture<Void> convergence = ensureInstalled(new LinkedHashSet<>(List.of(key("v2"), key("v3"))));
@@ -406,8 +702,7 @@ class VersionRuntimeManagerReconciliationTest {
             }
             return null;
         }).when(loader).load(any(ProcessArtifact.class));
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
 
         CompletableFuture<VersionRuntimeLease> failedInstallation = manager.acquireInstallation(first);
         assertThat(failingLoadStarted.await(2, TimeUnit.SECONDS)).isTrue();
@@ -480,8 +775,7 @@ class VersionRuntimeManagerReconciliationTest {
 
     @Test
     void prunesLateInstallationAfterDemandWasSuperseded() throws Exception {
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         installAndAwait("v1");
         CountDownLatch staleStarted = new CountDownLatch(1);
         CountDownLatch releaseStale = new CountDownLatch(1);
@@ -529,8 +823,8 @@ class VersionRuntimeManagerReconciliationTest {
             return null;
         }).when(loader).load(any(ProcessArtifact.class));
         when(loader.release(NAMESPACE, CODE, "v2"))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.FAILED,
-                    ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.FAILED)
+            .thenAnswer(this::removeRuntime);
 
         ensureInstalled(Set.of(key("v2")));
         assertThat(staleStarted.await(2, TimeUnit.SECONDS)).isTrue();
@@ -718,8 +1012,8 @@ class VersionRuntimeManagerReconciliationTest {
         manager = new VersionRuntimeManager(resolver, loader, Runnable::run, scheduler, localRoutingState,
                 Duration.ofMillis(20), 2);
         when(loader.release(NAMESPACE, CODE, "v1"))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.FAILED,
-                    ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.FAILED)
+            .thenAnswer(this::removeRuntime);
         installAndAwait("v1");
 
         ensureInstalled(Collections.emptySet()).get(2, TimeUnit.SECONDS);
@@ -731,8 +1025,7 @@ class VersionRuntimeManagerReconciliationTest {
 
     @Test
     void closeReleasesInstalledOwnership() throws Exception {
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         installAndAwait("v1");
 
         manager.close();
@@ -745,8 +1038,7 @@ class VersionRuntimeManagerReconciliationTest {
     void closeWaitsForLocalReadyPublicationBeforeReleasingOwnership() throws Exception {
         CountDownLatch publicationStarted = new CountDownLatch(1);
         CountDownLatch finishPublication = new CountDownLatch(1);
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         CompletableFuture<Void> convergence =
                 manager.ensureInstalled(AliasVersionDemand.forAlias(NAMESPACE, CODE, ALIAS, Set.of(key("v1"))), () -> {
             publicationStarted.countDown();
@@ -764,14 +1056,18 @@ class VersionRuntimeManagerReconciliationTest {
             closeStarted.countDown();
             manager.close();
         });
-        assertThat(closeStarted.await(2, TimeUnit.SECONDS)).isTrue();
-        assertThat(close).isNotDone();
-        verify(loader, never()).release(NAMESPACE, CODE, "v1");
-
-        finishPublication.countDown();
+        try {
+            assertThat(closeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> convergence.get(2, TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class)
+                .hasCauseInstanceOf(IllegalStateException.class);
+            assertThat(close).isNotDone();
+            verify(loader, never()).release(NAMESPACE, CODE, "v1");
+        } finally {
+            finishPublication.countDown();
+        }
 
         close.get(2, TimeUnit.SECONDS);
-        convergence.get(2, TimeUnit.SECONDS);
         verify(loader).release(NAMESPACE, CODE, "v1");
     }
 
@@ -784,8 +1080,7 @@ class VersionRuntimeManagerReconciliationTest {
             assertThat(finishLoad.await(2, TimeUnit.SECONDS)).isTrue();
             return null;
         }).when(loader).load(any(ProcessArtifact.class));
-        when(loader.release(any(String.class), any(String.class), any(String.class)))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
         ensureInstalled(Set.of(key("v1")));
         assertThat(loadStarted.await(2, TimeUnit.SECONDS)).isTrue();
 
@@ -803,6 +1098,84 @@ class VersionRuntimeManagerReconciliationTest {
         close.get(2, TimeUnit.SECONDS);
         verify(loader).release(NAMESPACE, CODE, "v1");
         assertThat(localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, "v1")).isFalse();
+    }
+
+    @Test
+    void interruptedCloseFailsPendingDemandAndWaitsForOwnershipReleaseExactlyOnce() throws Exception {
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
+        VersionRuntimeLease installed = manager.acquireInstallation(key("v1")).get(2, TimeUnit.SECONDS);
+        CountDownLatch loadStarted = new CountDownLatch(1);
+        CountDownLatch finishLoad = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            loadStarted.countDown();
+            assertThat(finishLoad.await(5, TimeUnit.SECONDS)).isTrue();
+            return null;
+        }).when(loader).load(argThat(artifact -> "v2".equals(artifact.getRef().version())));
+        CompletableFuture<VersionRuntimeLease> pending = manager.acquireInstallation(key("v2"));
+        CompletableFuture<Void> reentrantClose = pending.handle((ignored, failure) -> {
+            assertThatThrownBy(manager::close).isInstanceOf(IllegalStateException.class).hasMessageContaining("cleanup");
+            return null;
+        });
+        CompletableFuture<Boolean> close;
+        try {
+            assertThat(loadStarted.await(2, TimeUnit.SECONDS)).isTrue();
+            close = CompletableFuture.supplyAsync(() -> {
+                Thread.currentThread().interrupt();
+                try {
+                    manager.close();
+                    return Thread.currentThread().isInterrupted();
+                } finally {
+                    Thread.interrupted();
+                }
+            });
+            // Wait for the cleanup-thread callback before observing the source future.
+            // CompletableFuture.get may otherwise help run its pending continuations on this test thread.
+            reentrantClose.get(2, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> pending.get(2, TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class)
+                .hasCauseInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("VersionRuntimeManager is closed");
+            assertThat(close).isNotDone();
+            verify(loader, never()).release(NAMESPACE, CODE, "v1");
+            assertThat(retryScheduler.isShutdown()).isFalse();
+        } finally {
+            finishLoad.countDown();
+        }
+
+        assertThat(close.get(2, TimeUnit.SECONDS)).isTrue();
+        manager.close();
+        installed.close();
+        manager.close();
+
+        verify(loader, times(1)).release(NAMESPACE, CODE, "v1");
+        verify(loader, times(1)).release(NAMESPACE, CODE, "v2");
+        assertThat(localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, "v1")).isFalse();
+        assertThat(localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, "v2")).isFalse();
+        assertThat(manager.snapshot().getRetainedRuntimeCount()).isZero();
+        assertThat(retryScheduler.isShutdown()).isFalse();
+    }
+
+    @Test
+    void removalReceiptDoesNotClearANewerInstallation() throws Exception {
+        installAndAwait("v1");
+        when(loader.release(NAMESPACE, CODE, "v1")).thenAnswer(invocation -> {
+            removeRuntime(invocation);
+            localRoutingState.getInstalledVersionState().markInstalled(NAMESPACE, CODE, "v1");
+            return ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED;
+        });
+
+        ensureInstalled(Set.of()).get(2, TimeUnit.SECONDS);
+
+        verify(loader).release(NAMESPACE, CODE, "v1");
+        assertThat(manager.snapshot().getRetainedRuntimeCount()).isZero();
+        assertThat(localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, "v1")).isTrue();
+    }
+
+    private ProcessArtifactRuntimeLoader.ReleaseResult removeRuntime(InvocationOnMock invocation) {
+        localRoutingState
+            .getInstalledVersionState()
+            .markUninstalled(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
+        return ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED;
     }
 
     private void installAndAwait(String version) throws Exception {

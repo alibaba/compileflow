@@ -21,7 +21,6 @@ public class PromotionValidateActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Validate promotion rules and eligibility
-        // String customerType = businessContext.getCustomerType();
         String customerType = businessContext.getCustomerType();
         businessContext.put("promotionValidated", true);
         if ("VIP".equals(customerType)) {

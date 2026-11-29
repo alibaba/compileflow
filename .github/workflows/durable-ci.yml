@@ -5,22 +5,38 @@ on:
   push:
     branches: [ master ]
     paths:
+      - 'compileflow-common/**'
       - 'compileflow-api/**'
+      - 'compileflow-bom/**'
       - 'compileflow-core/**'
+      - 'compileflow-scripts/**'
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'compileflow-deploy/**'
-      - 'compileflow-spring-boot-autoconfigure/**'
-      - 'compileflow-spring-boot-starter/**'
-      - 'compileflow-spring-boot-starter-tbbpm/**'
-      - 'compileflow-spring-boot-starter-bpmn/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
       - 'compileflow-durable/**'
+      - 'compileflow-workbench/server/**'
+      - 'compileflow-workbench/**'
       - 'examples/spring-boot-durable-postgresql/**'
+      - 'examples/standalone/**'
       - 'release-baselines.json'
       - 'scripts/check_architecture_boundaries.py'
+      - 'scripts/source_paths.py'
+      - 'scripts/java_source_analysis.py'
+      - 'scripts/java/**'
+      - 'scripts/tests/test_java_source_analysis.py'
+      - 'scripts/verify_bom_consumers.py'
+      - 'scripts/tests/test_verify_bom_consumers.py'
       - 'scripts/check_durable_delivery.py'
-      - 'scripts/check_internal_links.py'
+      - 'scripts/check_repository_hygiene.py'
       - 'scripts/check_bilingual_parity.py'
+      - 'scripts/markdown_source.py'
+      - 'scripts/requirements-docs.txt'
+      - 'scripts/tests/test_check_bilingual_parity.py'
+      - 'scripts/tests/test_check_repository_hygiene.py'
       - 'scripts/tests/test_check_durable_delivery.py'
       - 'scripts/verify_javadoc_artifacts.py'
       - 'scripts/tests/test_verify_javadoc_artifacts.py'
@@ -28,19 +44,19 @@ on:
       - 'scripts/verify_durable_test_evidence.py'
       - 'scripts/verify_durable_release_evidence.py'
       - 'scripts/record_java_environment.py'
+      - 'scripts/evidence_io.py'
+      - 'scripts/junit_evidence.py'
+      - 'scripts/record_durable_source.py'
+      - 'scripts/tests/test_record_durable_source.py'
       - 'scripts/tests/test_verify_durable_test_evidence.py'
       - 'scripts/tests/test_verify_durable_release_evidence.py'
+      - 'scripts/tests/test_verify_durable_evidence_read_budget.py'
       - 'scripts/tests/test_record_java_environment.py'
-      - 'scripts/run_durable_visibility_feasibility.py'
-      - 'scripts/verify_durable_visibility_evidence.py'
-      - 'scripts/tests/test_run_durable_visibility_feasibility.py'
-      - 'scripts/tests/test_verify_durable_visibility_evidence.py'
+      - 'scripts/tests/test_java_evidence_selectors.py'
       - 'docs/en/architecture/**'
       - 'docs/zh/architecture/**'
       - 'docs/en/specifications/**'
       - 'docs/zh/specifications/**'
-      - 'docs/en/compatibility-policy.md'
-      - 'docs/zh/compatibility-policy.md'
       - 'docs/en/durable-*.md'
       - 'docs/en/glossary.md'
       - 'docs/zh/durable-*.md'
@@ -48,34 +64,49 @@ on:
       - '.github/ISSUE_TEMPLATE/durable_kernel_change.yml'
       - '.github/PULL_REQUEST_TEMPLATE.md'
       - '.github/workflows/durable-ci.yml'
-      - '.github/workflows/durable-visibility-feasibility.yml'
       - '.github/workflows/release.yml'
+      - '.github/workflows/release-build.yml'
       - 'CONTRIBUTING.md'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
-      - 'checkstyle.xml'
-      - 'checkstyle-javadoc.xml'
+      - 'config/**'
       - 'pom.xml'
   pull_request:
     branches: [ master ]
     paths:
+      - 'compileflow-common/**'
       - 'compileflow-api/**'
+      - 'compileflow-bom/**'
       - 'compileflow-core/**'
+      - 'compileflow-scripts/**'
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'compileflow-deploy/**'
-      - 'compileflow-spring-boot-autoconfigure/**'
-      - 'compileflow-spring-boot-starter/**'
-      - 'compileflow-spring-boot-starter-tbbpm/**'
-      - 'compileflow-spring-boot-starter-bpmn/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
       - 'compileflow-durable/**'
+      - 'compileflow-workbench/server/**'
+      - 'compileflow-workbench/**'
       - 'examples/spring-boot-durable-postgresql/**'
+      - 'examples/standalone/**'
       - 'release-baselines.json'
       - 'scripts/check_architecture_boundaries.py'
+      - 'scripts/source_paths.py'
+      - 'scripts/java_source_analysis.py'
+      - 'scripts/java/**'
+      - 'scripts/tests/test_java_source_analysis.py'
+      - 'scripts/verify_bom_consumers.py'
+      - 'scripts/tests/test_verify_bom_consumers.py'
       - 'scripts/check_durable_delivery.py'
-      - 'scripts/check_internal_links.py'
+      - 'scripts/check_repository_hygiene.py'
       - 'scripts/check_bilingual_parity.py'
+      - 'scripts/markdown_source.py'
+      - 'scripts/requirements-docs.txt'
+      - 'scripts/tests/test_check_bilingual_parity.py'
+      - 'scripts/tests/test_check_repository_hygiene.py'
       - 'scripts/tests/test_check_durable_delivery.py'
       - 'scripts/verify_javadoc_artifacts.py'
       - 'scripts/tests/test_verify_javadoc_artifacts.py'
@@ -83,19 +114,19 @@ on:
       - 'scripts/verify_durable_test_evidence.py'
       - 'scripts/verify_durable_release_evidence.py'
       - 'scripts/record_java_environment.py'
+      - 'scripts/evidence_io.py'
+      - 'scripts/junit_evidence.py'
+      - 'scripts/record_durable_source.py'
+      - 'scripts/tests/test_record_durable_source.py'
       - 'scripts/tests/test_verify_durable_test_evidence.py'
       - 'scripts/tests/test_verify_durable_release_evidence.py'
+      - 'scripts/tests/test_verify_durable_evidence_read_budget.py'
       - 'scripts/tests/test_record_java_environment.py'
-      - 'scripts/run_durable_visibility_feasibility.py'
-      - 'scripts/verify_durable_visibility_evidence.py'
-      - 'scripts/tests/test_run_durable_visibility_feasibility.py'
-      - 'scripts/tests/test_verify_durable_visibility_evidence.py'
+      - 'scripts/tests/test_java_evidence_selectors.py'
       - 'docs/en/architecture/**'
       - 'docs/zh/architecture/**'
       - 'docs/en/specifications/**'
       - 'docs/zh/specifications/**'
-      - 'docs/en/compatibility-policy.md'
-      - 'docs/zh/compatibility-policy.md'
       - 'docs/en/durable-*.md'
       - 'docs/en/glossary.md'
       - 'docs/zh/durable-*.md'
@@ -103,14 +134,13 @@ on:
       - '.github/ISSUE_TEMPLATE/durable_kernel_change.yml'
       - '.github/PULL_REQUEST_TEMPLATE.md'
       - '.github/workflows/durable-ci.yml'
-      - '.github/workflows/durable-visibility-feasibility.yml'
       - '.github/workflows/release.yml'
+      - '.github/workflows/release-build.yml'
       - 'CONTRIBUTING.md'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
-      - 'checkstyle.xml'
-      - 'checkstyle-javadoc.xml'
+      - 'config/**'
       - 'pom.xml'
   schedule:
     - cron: '30 2 * * *'
@@ -130,29 +160,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Java 17 owns behavior, static quality, and release packaging. Java 21
-        # and Java 25 provide focused compatibility evidence while all three
-        # still compile the same Java 17 artifact.
+        # Java 17 owns the full behavior suite. Java 21 and Java 25 provide
+        # focused compatibility evidence; all three compile Java 17 bytecode.
+        # Dedicated Java 21 jobs handle static quality and release packaging.
         java: [ '17', '21', '25' ]
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Java
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: ${{ matrix.java }}
           distribution: temurin
           cache: maven
+
+      - name: Install repository Markdown check dependencies
+        if: matrix.java == '17'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/repository-checks-venv"
+          "$RUNNER_TEMP/repository-checks-venv/bin/python" -m pip --isolated install \
+            --index-url https://pypi.org/simple --only-binary=:all: --require-hashes \
+            -r scripts/requirements-docs.txt
+          echo "$RUNNER_TEMP/repository-checks-venv/bin" >> "$GITHUB_PATH"
 
       - name: Verify architecture and delivery boundaries
         if: matrix.java == '17'
         run: |
           python3 scripts/check_architecture_boundaries.py
           python3 scripts/check_durable_delivery.py
-          python3 scripts/check_internal_links.py
+          python3 scripts/check_repository_hygiene.py
           python3 scripts/check_bilingual_parity.py
           python3 scripts/check_spec_impl_parity.py
           python3 -m unittest discover -s scripts/tests -p 'test_*.py'
@@ -161,34 +200,84 @@ jobs:
         if: matrix.java == '17'
         run: |
           ./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' \
-            com.diffplug.spotless:spotless-maven-plugin:3.9.0:check \
+            com.diffplug.spotless:spotless-maven-plugin:3.10.4:check \
             -B -V --no-transfer-progress
 
       - name: Run Durable kernel tests
         if: matrix.java == '17'
         run: |
           ./mvnw clean test \
-            -pl compileflow-durable/compileflow-durable-spring-boot-starter-postgresql,compileflow-durable/compileflow-durable-spring-boot-starter-mysql,compileflow-durable/compileflow-durable-testkit \
+            -pl :compileflow-spring-boot-autoconfigure,:compileflow-durable-spring-boot-starter-postgresql,:compileflow-durable-spring-boot-starter-mysql,:compileflow-durable-testkit \
             -am \
             -B -V --no-transfer-progress
+          mkdir -p compileflow-durable/target/kernel-core-reports
+          cp compileflow-core/target/surefire-reports/TEST-com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEligibilityCheckerTest.xml \
+            compileflow-durable/target/kernel-core-reports/
+          cp compileflow-spring-boot/compileflow-spring-boot-autoconfigure/target/surefire-reports/TEST-com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowOptionalObservabilityAutoConfigurationTest.xml \
+            compileflow-durable/target/kernel-core-reports/
+
+      - name: Run Workbench Durable HTTP contracts
+        if: matrix.java == '17'
+        run: |
+          ./mvnw test -pl :compileflow-workbench-server -am \
+            -Dtest=DurableHttpJsonContractTest,DurableActiveWorkResponseTest,DurableLongIdentityHttpContractTest,OpenApiContractTest \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            -B -V --no-transfer-progress
+          mkdir -p compileflow-durable/target/workbench-server-reports
+          cp compileflow-workbench/server/target/surefire-reports/TEST-*.xml \
+            compileflow-durable/target/workbench-server-reports/
+
+      - name: Set up pnpm for Durable browser contracts
+        if: matrix.java == '17'
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          package_json_file: compileflow-workbench/package.json
+
+      - name: Set up Node for Durable browser contracts
+        if: matrix.java == '17'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: compileflow-workbench/.node-version
+          cache: pnpm
+          cache-dependency-path: compileflow-workbench/pnpm-lock.yaml
+
+      - name: Install Durable browser contract dependencies
+        if: matrix.java == '17'
+        run: pnpm --dir compileflow-workbench install --frozen-lockfile
+
+      - name: Run Durable browser request contracts
+        if: matrix.java == '17'
+        working-directory: compileflow-workbench/web
+        run: |
+          pnpm test \
+            src/shared/api/__tests__/durable.test.ts \
+            src/shared/api/__tests__/durable.transport.test.ts \
+            src/operate/pages/__tests__/DurableRuns.test.tsx \
+            src/operate/components/__tests__/DurableRunDetails.test.tsx \
+            src/shared/components/__tests__/DurablePreviewSection.test.tsx \
+            --reporter=default --reporter=junit \
+            --outputFile.junit="${GITHUB_WORKSPACE}/compileflow-durable/target/workbench-web-reports/TEST-durable-web.xml"
 
       - name: Build Durable kernel artifacts on non-baseline runtimes
         if: matrix.java != '17'
         run: |
           ./mvnw clean install \
-            -pl compileflow-durable/compileflow-durable-spring-boot-starter-postgresql,compileflow-durable/compileflow-durable-spring-boot-starter-mysql,compileflow-durable/compileflow-durable-testkit \
+            -pl :compileflow-durable-spring-boot-starter-postgresql,:compileflow-durable-spring-boot-starter-mysql,:compileflow-durable-testkit \
             -am \
             -DskipTests \
             -B -V --no-transfer-progress
 
-      - name: Run Java 25 Durable runtime compatibility smoke
-        if: matrix.java == '25'
+      - name: Run Durable semantic and lifecycle contracts on newer runtimes
+        if: matrix.java != '17'
         run: |
           ./mvnw test \
             -pl compileflow-durable/compileflow-durable-runtime -am \
-            -Dtest=DurableCompiledInterpretedDifferentialTest \
+            -Dtest=WaitOutcomeDifferentialTest,ConcurrentWaitWriteCapacityTest,AbsoluteWaitDifferentialTest,DurableTurnWorkerTest,DurableEffectWorkerTest,DurableValueSerializerTest,DurableStateContractTest,DurableOutputContractTest,ProcessRuntimeEligibilityCheckerTest,DurableCompiledInterpretedDifferentialTest,DurableTypeNameDifferentialTest,TbbpmGeneratedCommentBoundaryTest,TbbpmProcessDurableDifferentialTest,DefaultDurableProcessEngineTest,DurableWorkerCoordinatorTest,DurableEffectCapacityTest,DurableKernelJsonCodecTest \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
+          mkdir -p compileflow-durable/target/kernel-core-reports
+          cp compileflow-core/target/surefire-reports/TEST-com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEligibilityCheckerTest.xml \
+            compileflow-durable/target/kernel-core-reports/
 
       - name: Verify tested source identity
         env:
@@ -207,117 +296,24 @@ jobs:
       - name: Verify Durable kernel test evidence
         if: matrix.java == '17'
         run: |
-          python3 scripts/verify_durable_test_evidence.py \
+          python3 scripts/verify_durable_release_evidence.py suite \
             --suite durable-kernel \
             --report-root compileflow-durable \
-            --report-pattern '**/target/surefire-reports/TEST-*.xml' \
-            --minimum-tests 250 \
-            --minimum-passed 165 \
-            --require-testcase 'com.alibaba.compileflow.durable.api.DurableApiShapeTest#keepsSupportedTypesExplicitlyAllowlisted' \
-            --require-testcase 'com.alibaba.compileflow.durable.api.DurableApiContractTest#aliasRoutingOptionsContainOnlyBoundedAdmissionInputs' \
-            --require-testcase 'com.alibaba.compileflow.durable.api.DurableApiContractTest#engineApiUsesExplicitAdmissionInputs' \
-            --require-testcase 'com.alibaba.compileflow.durable.api.DurableApiContractTest#runLifecycleAndControlAreIndependentAxes' \
-            --require-testcase 'com.alibaba.compileflow.durable.api.DurableApiContractTest#waitTokenStringRepresentationNeverExposesTheBearerCapability' \
-            --require-testcase 'com.alibaba.compileflow.durable.api.model.ProcessRunResultTest#succeededResultDeeplyOwnsAndRedactsOutput' \
-            --require-testcase 'com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProviderTest#defaultsProvideNoApplicationWaitAttributes' \
-            --require-testcase 'com.alibaba.compileflow.durable.spi.outbox.DurableOutboxSinkTest#outboundEventOwnsAnImmutableLogicalPayloadAndRedactsIt' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#roundTripsDeclaredVariablesAndDefinitionTypedScopeState' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#startPreservesOmittedFieldsAndExplicitNullAsDifferentInputs' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#startRejectsInternalAndReturnVariablesOnEncodeAndRecovery' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsAmbiguousOrHostileJson' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#effectOutputRejectsIllTypedProcessStateBeforeCommitAndOnRecovery' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#processCallDefaultsUseTheExactChildParameterType' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#waitPayloadRoundTripsOnlyTypedDeclaredPartialState' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#waitPayloadRejectsUndeclaredOrIllTypedValuesBeforeCommit' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#runtimeSnapshotsBoundEntireGraphsBeforeApplyingUpdates' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#effectRequestOwnsTheDurableInputSnapshot' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#forkAndJoinUseStableIdentitySnapshotIsolationAndDisjointWriteMerge' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#branchCannotParkAtAJoinOutsideItsDeclaredConvergence' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#joinFailsClosedWhenTwoBranchesWriteTheSameProcessVariable' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#nestedJoinRestoresItsParentFrontierAndPropagatesExactWritesToTheOuterJoin' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.machine.DurableEvolutionContractTest#semanticPlanAndResumeCoordinatesAreStableWithoutProgramIdentity' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.machine.DurableEvolutionContractTest#expressionAllowlistRejectsCallsAndMutation' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#decodesTheFrozenStartContinuation' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenWaitSnapshotAndCommittedResult' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenTimerSnapshot' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenEffectSnapshotAndCommittedResult' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenLoopSnapshotWithoutImplementationVersionRouting' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#decodesTheFrozenKernelFactWithoutTreatingFormatAsIdentity' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#parallelWaitsResolveIndependentlyAndMergeDisjointStateInArrivalOrder' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#inclusiveForksEveryMatchingBranchAndUsesDefaultOnlyWhenNoneMatch' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#concurrentWaitResultsWritingTheSameVariableFailClosedAtJoin' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#persistedFrontierQueuePreventsALongBranchFromStarvingItsSibling' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#nestedConcurrentJoinPropagatesWritesToItsOuterBranch' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#concurrentBranchesMayConvergeDirectlyAtTheProcessEnd' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmProcessDurableDifferentialTest#sequenceProducesTheSameProcessOutput' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmProcessDurableDifferentialTest#forEachUsesTheSameSnapshotBindingsAndIterationOrder' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmProcessDurableDifferentialTest#processDefaultsApplyOnlyWhenTheCallerOmittedTheVariable' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmProcessDurableDifferentialTest#parallelMergesTheSameDisjointBranchWrites' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmProcessDurableDifferentialTest#inclusiveUsesTheSameSelectedSetAndDefaultLaw' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmProcessDurableDifferentialTest#nestedParallelScopesProduceTheSameDeterministicMerge' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableEffectActionCompilerTest#businessTaskActionBecomesAnEffectBoundaryWithoutASecondTargetIdentity' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableEffectActionCompilerTest#mutableProcessValuesAreDetachedBeforeApplicationCodeRuns' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableEffectActionCompilerTest#waitDescriptionReceivesDetachedState' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableScriptTaskTest#arbitraryScriptLanguageUsesTheSameProgramPath' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableScriptTaskTest#providerIdentityIsRuntimeOnly' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.TbbpmDurableSemanticCheckpointTest#loopWaitRecoversOnlyFromProcessSemanticCoordinates' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.program.InMemoryDurableProcessRuntimeCacheTest#evictsLeastRecentlyUsedDisposableProgramAtTheBound' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableProcessRuntimeLoadWorkerTest#rebuildsAnEmptyNodeLocalCacheFromCommittedRunDemand' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#heartbeatsAllThreeKindsOfApplicationWork' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#slowRunRenewalCannotStarveEffectOrOutboxRenewal' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#retriesAfterTransientStoreFailure' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#oneFailedChunkCannotStarveLaterAuthorities' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#persistentRenewalFaultsDegradeAndSuccessfulCycleRecovers' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#stalledRenewalCycleBecomesDegradedBeforeLeaseExpiry' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#completedTurnCommitsResultAndReportsStaleCompletionAsLeaseLoss' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#waitCommitContainsOnlyDigestInAuthorityAndRawTokenInOutboxPayload' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#committedWaitFactResumesFromExactSemanticCheckpoint' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#processCallPushesAnExactChildFrameInTheSameRun' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#processCallAndChildShareOneTurnBudget' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#preservesAChildReturnWhenItExhaustsTheTurnBudget' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#cancellationCacheEvictionAndFaultUseDistinctFencedTransitions' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#anyPostInvocationFailureBecomesUnknown' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#recoveryDeadlineAndAttemptLimitFailClosedToReview' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#staleCompletionIsObservedAsLeaseLossInsteadOfSuccess' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableOutboxPublisherTest#deliveryFailureRetriesBeforeLimitAndAbandonsAtLimit' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableOutboxPublisherTest#acceptedDeliveryWithLostCompletionReplaysTheSameLogicalEvent' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableOutboxPublisherTest#staleCompletionIsObservedAsLeaseLossInsteadOfSuccess' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.AliasAdmissionTest#admitsCommittedAliasOnceToAnAuthorizedExactTarget' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#exactVersionStartBypassesAliasAdmission' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#aliasStartResolvesOnceAndPersistsOnlyTheSelectedVersion' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#laterAliasChangeCannotChangeAnExistingRunVersion' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeManagerTest#recoveryUsesStoredSemanticsWithoutConsultingTheAdmissionSource' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeManagerTest#admissionPersistsDistinctCallSitesWhilePreparingSharedMembersOnce' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeManagerTest#admissionRejectsMappingsOutsideTheExactChildContract' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeManagerTest#exactVersionCallsFreezeMixedModelRecoveryClosureAtEveryEdge' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#startRejectsReturnInnerAndUndeclaredVariablesBeforeStoreMutation' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.service.DefaultDurableOperatorServiceTest#effectResolutionRejectsMismatchedTargetBeforeMutation' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.service.DefaultDurableOperatorServiceTest#timelineContinuationRejectsStoreSnapshotDrift' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#startRejectsMismatchedStoreIdentity' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#completeWaitValidatesTypedProcessStateBeforeStoreMutation' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#getRunResultDistinguishesMissingActiveAndSucceededRuns' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.DeployDurableAdaptersTest#aliasStateIsMappedOnlyForNewRunAdmission' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.DeployDurableAdaptersTest#exactTbbpmArtifactIsVerifiedBeforeCrossingTheBoundary' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.DeployDurableAdaptersTest#modelTypeIsPreservedAndDigestMismatchFailsClosed' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.DeployDurableAdaptersTest#mismatchedSourceIdentitiesFailClosed' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurableOptionalObservabilityAutoConfigurationTest#composesDeployThroughTheTwoNarrowAdmissionAdapters' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurableOptionalObservabilityAutoConfigurationTest#startsWithoutOptionalDeployLibrary' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresSchemaInitializerTest#rejectsPendingMigrationWhenDdlIsExternallyManaged' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlSchemaInitializerTest#rejectsPendingMigrationWhenDdlIsExternallyManaged' \
-            --require-testcase 'com.alibaba.compileflow.durable.spring.boot.autoconfigure.runtime.DurableHealthIndicatorTest#persistentLeaseRenewalFaultIsDegradedWithoutLeakingFailureDetails' \
-            --require-testcase 'com.alibaba.compileflow.durable.runtime.worker.DurableWorkerCoordinatorTest#gracefulStopDrainsInFlightWorkWithoutInterruptingIt' \
-            --require-testcase 'com.alibaba.compileflow.durable.testkit.DurableTestCompilationTest#keepsDebugArtifactExportDisabledByDefault' \
+            --report-pattern '**/target/*-reports/TEST-*.xml' \
             --metadata commit="${GITHUB_SHA}" \
             --metadata java="${{ matrix.java }}" \
             --output compileflow-durable/durable-kernel-test-evidence.json
 
       - name: Upload Durable test reports
-        if: always() && matrix.java == '17'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: durable-kernel-jdk-${{ matrix.java }}
           path: |
             compileflow-durable/**/target/surefire-reports/
+            compileflow-durable/target/kernel-core-reports/
+            compileflow-durable/target/workbench-server-reports/
+            compileflow-durable/target/workbench-web-reports/
             compileflow-durable/durable-kernel-test-evidence.json
             compileflow-durable/jdk-environment.txt
           retention-days: 30
@@ -330,12 +326,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - postgres: '16.15'
-            postgres_image: postgres:16.15-alpine3.24@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
-          - postgres: '17.11'
-            postgres_image: postgres:17.11-alpine3.24@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
-          - postgres: '18.6'
-            postgres_image: postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2
+          - postgres: '16.16'
+            postgres_image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+          - postgres: '17.12'
+            postgres_image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+          - postgres: '18.7'
+            postgres_image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
     services:
       postgres:
         image: ${{ matrix.postgres_image }}
@@ -352,12 +348,12 @@ jobs:
           --health-retries 20
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Java 17
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: '17'
           distribution: temurin
@@ -370,9 +366,9 @@ jobs:
           COMPILEFLOW_DURABLE_POSTGRES_PASSWORD: durable-ci-password
         run: |
           ./mvnw clean test \
-            -pl compileflow-durable/compileflow-durable-postgresql \
+            -pl :compileflow-durable-postgresql \
             -am \
-            -Dtest='LocalPostgresDurable*Test' \
+            -Dtest='LocalPostgres*Test' \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
 
@@ -392,48 +388,10 @@ jobs:
 
       - name: Reject missing or skipped PostgreSQL evidence
         run: |
-          python3 scripts/verify_durable_test_evidence.py \
+          python3 scripts/verify_durable_release_evidence.py suite \
             --suite postgres-contract \
-            --report-root compileflow-durable/compileflow-durable-postgresql/target/surefire-reports \
-            --report-pattern 'TEST-*LocalPostgresDurable*Test.xml' \
-            --expected-reports 4 \
-            --minimum-tests 50 \
-            --minimum-passed 50 \
-            --reject-skips \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#storedProcessIsImmutableAndIdempotent' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#everyStartCreatesANewExactVersionRun' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#waitCompletionResumeAndTerminalOutboxFormOneFencedChain' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#runReferencesProtectEveryProcessInTheRecoverySet' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#purgingATerminalRunReleasesItsRecoveryProcessReferences' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#pauseAndCancelWaitForEveryPossibleEffectDispatch' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#cancelAndDueTimerRaceCompletesWithoutDeadlock' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#pauseAndEffectClaimRaceHasOneSafeOutcomeWithoutDeadlock' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#timelinePaginationFreezesOneCommittedFactSnapshot' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#pauseResumeAndCancellationRemainOrthogonalToRunLifecycle' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#timerAndEffectBoundariesResumeFromCommittedFacts' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#outboxRetryUsesStableEventIdentityAndTokenFencing' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#effectReviewAndOutboxResolutionUseOccurrenceRevisions' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#committedRunDemandIsDiscoverableAfterRestart' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#terminalRunRetentionWaitsForRequiredOutboxAndPurgesTheWholeRun' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#consumedOccurrenceRetentionIsBoundedAndPreservesTheActiveRun' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#unusedProcessRetentionIsBoundedAndRunReferencesPreventDeletion' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#leasesCanBeRenewedAcrossLongApplicationWork' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#batchRenewalReturnsOnlyAuthoritiesThatRemainCurrent' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#batchRenewalRequiresWholeMillisecondLeaseDuration' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#expiredClaimsRecoverAfterWorkerCrashAndFenceEveryLateOwner' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#waitCommittedOutboxCannotBeAbandoned' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#waitAuthorityFulfillmentOrRevocationSettlesItsOutboxAndFencesLatePublishers' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#cancelLeaseRenewalAndOutboxCompletionShareRunFirstLockOrder' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#oneTurnIssuesAndConsumesMultipleExactOccurrences' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#oneFrontierOwnsAtMostOneOutstandingOccurrenceAndAdvancesAfterExactConsumption' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#activeWorkIsSummarizedPagedAndMayCoexistWithRunnableFrontier' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableOutboxAckLossTest#sigkillAfterDurableAcceptanceReplaysTheSameCommittedEvent' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#effectResponseLossBecomesUnknownThenReconcilesToOneContinuation' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#messageCatchSurvivesRuntimeLossAndResumesExactlyOnce' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#timerCatchSurvivesRuntimeLossAndResolvesOnceWhenDue' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#callActivityChildAndParentContinuationRecoverAsOneChain' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#parallelBranchesResumeFromPartialProgressAndConvergeExactly' \
-            --require-testcase 'com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#parallelMultiInstanceRecoversPartialIterationsWithStableOrderedMerge' \
+            --report-root compileflow-durable/storage/compileflow-durable-postgresql/target/surefire-reports \
+            --report-pattern 'TEST-*LocalPostgres*Test.xml' \
             --metadata commit="${GITHUB_SHA}" \
             --metadata java=17 \
             --metadata postgres="${{ matrix.postgres }}" \
@@ -454,28 +412,28 @@ jobs:
 
       - name: Upload PostgreSQL evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: durable-postgres-${{ matrix.postgres }}
           path: |
-            compileflow-durable/compileflow-durable-postgresql/target/surefire-reports/
+            compileflow-durable/storage/compileflow-durable-postgresql/target/surefire-reports/
             compileflow-durable/jdk-environment.txt
             compileflow-durable/postgres-environment.txt
             compileflow-durable/postgres-test-evidence.json
           retention-days: 30
 
   mysql-contract:
-    name: MySQL 8.4.7
+    name: MySQL 8.4.13
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Java 17
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: '17'
           distribution: temurin
@@ -484,9 +442,9 @@ jobs:
       - name: Run non-skippable MySQL Store contract
         run: |
           ./mvnw clean test \
-            -pl compileflow-durable/compileflow-durable-mysql \
+            -pl :compileflow-durable-mysql \
             -am \
-            -Dtest=MySqlDurableStoreContractTest \
+            -Dtest='MySqlDurableStoreContractTest,MySqlDurableEffectFaultTest,MySqlDurableWaitBackendTest,MySqlDurableCreationRetryTest,MySqlDurableEmissionBudgetTest' \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
 
@@ -506,24 +464,14 @@ jobs:
 
       - name: Reject missing or skipped MySQL evidence
         run: |
-          python3 scripts/verify_durable_test_evidence.py \
+          python3 scripts/verify_durable_release_evidence.py suite \
             --suite mysql-contract \
-            --report-root compileflow-durable/compileflow-durable-mysql/target/surefire-reports \
-            --report-pattern 'TEST-*MySqlDurableStoreContractTest.xml' \
-            --expected-reports 1 \
-            --minimum-tests 45 \
-            --minimum-passed 45 \
-            --reject-skips \
-            --require-testcase 'com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#storedProcessIsImmutableAndIdempotent' \
-            --require-testcase 'com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#waitCompletionResumeAndTerminalOutboxFormOneFencedChain' \
-            --require-testcase 'com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#expiredClaimsRecoverAfterWorkerCrashAndFenceEveryLateOwner' \
-            --require-testcase 'com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#pauseAndEffectClaimRaceHasOneSafeOutcomeWithoutDeadlock' \
-            --require-testcase 'com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#cancelAndDueTimerRaceCompletesWithoutDeadlock' \
-            --require-testcase 'com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#terminalRunRetentionWaitsForRequiredOutboxAndPurgesTheWholeRun' \
+            --report-root compileflow-durable/storage/compileflow-durable-mysql/target/surefire-reports \
+            --report-pattern 'TEST-*MySqlDurable*Test.xml' \
             --metadata commit="${GITHUB_SHA}" \
             --metadata java=17 \
-            --metadata mysql=8.4.7 \
-            --metadata declared-image=mysql:8.4.7@sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903 \
+            --metadata mysql=8.4.13 \
+            --metadata declared-image=mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00 \
             --output compileflow-durable/mysql-test-evidence.json
 
       - name: Record MySQL image identity
@@ -531,20 +479,20 @@ jobs:
         run: |
           {
             echo "commit=${GITHUB_SHA}"
-            echo "declared_mysql=8.4.7"
-            echo "declared_image=mysql:8.4.7@sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903"
+            echo "declared_mysql=8.4.13"
+            echo "declared_image=mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00"
             docker image inspect \
               --format='resolved_image={{index .RepoDigests 0}}' \
-              'mysql:8.4.7@sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903'
+              'mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00'
           } > compileflow-durable/mysql-environment.txt
 
       - name: Upload MySQL evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: durable-mysql-8.4.7
+          name: durable-mysql-8.4.13
           path: |
-            compileflow-durable/compileflow-durable-mysql/target/surefire-reports/
+            compileflow-durable/storage/compileflow-durable-mysql/target/surefire-reports/
             compileflow-durable/jdk-environment.txt
             compileflow-durable/mysql-environment.txt
             compileflow-durable/mysql-test-evidence.json
@@ -556,12 +504,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Java 17
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: '17'
           distribution: temurin
@@ -592,23 +540,17 @@ jobs:
 
       - name: Verify executable example evidence
         run: |
-          python3 scripts/verify_durable_test_evidence.py \
+          python3 scripts/verify_durable_release_evidence.py suite \
             --suite durable-postgres-example \
             --report-root examples/spring-boot-durable-postgresql/target/surefire-reports \
             --report-pattern 'TEST-*DurableSampleApplicationTest.xml' \
-            --expected-reports 1 \
-            --minimum-tests 2 \
-            --minimum-passed 2 \
-            --reject-skips \
-            --require-testcase 'com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#persistsTimerEffectWaitCompletionAndRunCompletion' \
-            --require-testcase 'com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#validatesExternallyMigratedSchemaWithoutDdl' \
             --metadata commit="${GITHUB_SHA}" \
             --metadata java=17 \
             --output examples/spring-boot-durable-postgresql/target/durable-example-test-evidence.json
 
       - name: Upload example report
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: durable-postgres-example
           path: |
@@ -618,26 +560,26 @@ jobs:
           retention-days: 30
 
   durable-release-profile:
-    name: Durable release profile (JDK 17)
+    name: Durable release profile (JDK 21)
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up Java 17
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+      - name: Set up Java 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: temurin
           cache: maven
 
       - name: Build and verify Durable release artifacts
         run: |
           ./mvnw clean verify \
-            -pl compileflow-durable/compileflow-durable-spring-boot-starter-postgresql,compileflow-durable/compileflow-durable-spring-boot-starter-mysql,compileflow-durable/compileflow-durable-testkit \
+            -pl :compileflow-durable-spring-boot-starter-postgresql,:compileflow-durable-spring-boot-starter-mysql,:compileflow-durable-testkit \
             -am \
             -Prelease-artifacts \
             -DskipTests \
@@ -646,6 +588,7 @@ jobs:
       - name: Require Durable static-analysis reports
         run: |
           python3 scripts/verify_spotbugs_reports.py \
+            compileflow-common \
             compileflow-api \
             compileflow-core \
             compileflow-tbbpm \
@@ -654,19 +597,19 @@ jobs:
             compileflow-durable/compileflow-durable-spi \
             compileflow-durable/compileflow-durable-testkit \
             compileflow-durable/compileflow-durable-runtime \
-            compileflow-durable/compileflow-durable-postgresql \
-            compileflow-durable/compileflow-durable-mysql \
-            compileflow-durable/compileflow-durable-spring-boot-autoconfigure \
-            compileflow-durable/compileflow-durable-spring-boot-autoconfigure-postgresql \
-            compileflow-durable/compileflow-durable-spring-boot-autoconfigure-mysql \
+            compileflow-durable/storage/compileflow-durable-jdbc \
+            compileflow-durable/storage/compileflow-durable-postgresql \
+            compileflow-durable/storage/compileflow-durable-mysql \
+            compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure \
+            compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure-postgresql \
+            compileflow-durable/spring-boot/compileflow-durable-spring-boot-autoconfigure-mysql \
             compileflow-deploy/compileflow-deploy-api
 
       - name: Verify Durable public Javadoc surface
         run: |
           ./mvnw checkstyle:check \
             -pl compileflow-durable/compileflow-durable-api,compileflow-durable/compileflow-durable-spi,compileflow-durable/compileflow-durable-testkit \
-            -am \
-            -Dcheckstyle.config.location=checkstyle-javadoc.xml \
+            -Dcheckstyle.config.location=config/checkstyle-javadoc.xml \
             -B -V --no-transfer-progress
           python3 scripts/verify_javadoc_artifacts.py \
             compileflow-durable/compileflow-durable-api \
@@ -682,7 +625,7 @@ jobs:
 
       - name: Upload Durable release-profile evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compileflow-durable-release-profile-${{ github.sha }}
           path: |
@@ -692,21 +635,50 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  bom-consumers:
+    name: Independent BOM consumers (JDK 21)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 21
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: Verify independent BOM consumer dependency graphs
+        run: python3 scripts/verify_bom_consumers.py --output "${RUNNER_TEMP}/bom-consumers"
+
+      - name: Upload BOM consumer evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compileflow-bom-consumers-${{ github.sha }}
+          path: ${{ runner.temp }}/bom-consumers/
+          if-no-files-found: error
+          retention-days: 30
+
   durable-release-evidence:
     name: Durable release evidence
     if: ${{ !cancelled() }}
-    needs: [ durable-jvm, postgres-contract, mysql-contract, durable-example, durable-release-profile ]
+    needs: [ durable-jvm, postgres-contract, mysql-contract, durable-example, durable-release-profile, bom-consumers ]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download Durable evidence
         if: ${{ always() }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: durable-*
           path: ${{ runner.temp }}/durable-evidence-input
@@ -726,10 +698,10 @@ jobs:
             --evidence-root "${RUNNER_TEMP}/durable-evidence-input" \
             --commit "${GITHUB_SHA}" \
             --expected-java 17 \
-            --expected-postgres 16.15 \
-            --expected-postgres 17.11 \
-            --expected-postgres 18.6 \
-            --expected-mysql 8.4.7 \
+            --expected-postgres 16.16 \
+            --expected-postgres 17.12 \
+            --expected-postgres 18.7 \
+            --expected-mysql 8.4.13 \
             --output "${RUNNER_TEMP}/durable-release-output/compileflow-durable-release-evidence.json"
 
       - name: Audit all upstream job results
@@ -740,6 +712,7 @@ jobs:
           MYSQL_RESULT: ${{ needs.mysql-contract.result }}
           EXAMPLE_RESULT: ${{ needs.durable-example.result }}
           PROFILE_RESULT: ${{ needs.durable-release-profile.result }}
+          BOM_CONSUMERS_RESULT: ${{ needs.bom-consumers.result }}
         run: |
           failed=0
           for entry in \
@@ -747,7 +720,8 @@ jobs:
             "postgres-contract=$POSTGRES_RESULT" \
             "mysql-contract=$MYSQL_RESULT" \
             "durable-example=$EXAMPLE_RESULT" \
-            "durable-release-profile=$PROFILE_RESULT"; do
+            "durable-release-profile=$PROFILE_RESULT" \
+            "bom-consumers=$BOM_CONSUMERS_RESULT"; do
             if [ "${entry#*=}" != 'success' ]; then
               echo "Upstream Durable job did not succeed: $entry" >&2
               failed=1
@@ -757,7 +731,7 @@ jobs:
 
       - name: Upload aggregate Durable release evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: durable-release-evidence-${{ github.sha }}
           path: |

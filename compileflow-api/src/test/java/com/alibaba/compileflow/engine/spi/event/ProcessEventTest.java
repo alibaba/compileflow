@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.spi.event;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessExecution;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
@@ -69,10 +70,10 @@ class ProcessEventTest {
             .build();
         ProcessEvent.ExecutionAttribution foreign = new ProcessEvent.ExecutionAttribution(null, 0,
                 ProcessModelType.TBBPM, null, ProcessRef.alias("default", "other", "stable"), 1L,
-                com.alibaba.compileflow.engine.ProcessAliasTarget.STABLE);
+                ProcessAliasTarget.STABLE);
         ProcessEvent.ExecutionAttribution selected = new ProcessEvent.ExecutionAttribution(null, 0,
                 ProcessModelType.TBBPM, null, ProcessRef.alias("default", "flow", "stable"), 1L,
-                com.alibaba.compileflow.engine.ProcessAliasTarget.STABLE);
+                ProcessAliasTarget.STABLE);
 
         assertThatThrownBy(() -> new ProcessEvent.ExecutionCompleted(unversioned, foreign, 1, NOW))
             .isInstanceOf(IllegalArgumentException.class)

@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  *
  * @author yusu
  */
-public class BpmCallParser extends AbstractTbbpmElementParser<BpmCallNode> {
+class BpmCallParser extends AbstractTbbpmElementParser<BpmCallNode> {
     @Override
     protected BpmCallNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         BpmCallNode call = new BpmCallNode();

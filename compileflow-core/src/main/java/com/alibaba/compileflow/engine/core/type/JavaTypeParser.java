@@ -24,6 +24,9 @@ import java.util.Set;
  */
 final class JavaTypeParser {
     private static final int MAX_ARRAY_DIMENSIONS = 255;
+    // Type descriptors are recursively parsed and consumed. Bound their nesting independently
+    // of definition byte and XML element limits; 64 levels leave ample room for practical types.
+    private static final int MAX_GENERIC_NESTING = 64;
     private static final Set<String> PRIMITIVES =
             Set.of("boolean", "byte", "char", "double", "float", "int", "long", "short");
     private static final Set<String> RESERVED_WORDS = Set.of("abstract", "assert", "break", "case", "catch", "class",
@@ -38,7 +41,7 @@ final class JavaTypeParser {
 
     static ParsedType parse(String source) {
         Parser parser = new Parser(source);
-        ParsedType parsedType = parser.parseType(false);
+        ParsedType parsedType = parser.parseType(false, 0);
         parser.skipWhitespace();
         if (!parser.atEnd()) {
             throw parser.failure("Unexpected trailing input");
@@ -50,7 +53,7 @@ final class JavaTypeParser {
     record ParsedType(String rawName, int arrayDimensions, List<String> typeArguments,
             List<TypeReference> typeReferences) {}
 
-    record TypeReference(String rawName, int argumentCount) {}
+    record TypeReference(String rawName, int argumentCount, int start, int end) {}
 
     private static final class Parser {
         private final String source;
@@ -61,9 +64,13 @@ final class JavaTypeParser {
             this.source = source;
         }
 
-        private ParsedType parseType(boolean typeArgument) {
+        private ParsedType parseType(boolean typeArgument, int genericNesting) {
             skipWhitespace();
+            int nameStart = position;
             String rawName = parseQualifiedName();
+            int nameEnd = position;
+            int referenceIndex = typeReferences.size();
+            typeReferences.add(new TypeReference(rawName, 0, nameStart, nameEnd));
             boolean primitive = PRIMITIVES.contains(rawName);
             if (!primitive && rawName.indexOf('.') > 0
                     && PRIMITIVES.contains(rawName.substring(0, rawName.indexOf('.')))) {
@@ -76,9 +83,9 @@ final class JavaTypeParser {
                 if (primitive) {
                     throw failure("Primitive types cannot have type arguments");
                 }
-                typeArguments = parseTypeArguments();
+                typeArguments = parseTypeArguments(genericNesting + 1);
             }
-            typeReferences.add(new TypeReference(rawName, typeArguments.size()));
+            typeReferences.set(referenceIndex, new TypeReference(rawName, typeArguments.size(), nameStart, nameEnd));
 
             int dimensions = 0;
             while (consumeArraySuffix()) {
@@ -93,7 +100,10 @@ final class JavaTypeParser {
             return new ParsedType(rawName, dimensions, typeArguments, List.of());
         }
 
-        private List<String> parseTypeArguments() {
+        private List<String> parseTypeArguments(int genericNesting) {
+            if (genericNesting > MAX_GENERIC_NESTING) {
+                throw failure("Generic type nesting exceeds supported limit of " + MAX_GENERIC_NESTING);
+            }
             expect('<');
             skipWhitespace();
             if (peek('>')) {
@@ -101,35 +111,32 @@ final class JavaTypeParser {
             }
             List<String> arguments = new ArrayList<>();
             do {
-                arguments.add(parseTypeArgument());
+                arguments.add(parseTypeArgument(genericNesting));
                 skipWhitespace();
             } while (consume(','));
             expect('>');
             return List.copyOf(arguments);
         }
 
-        private String parseTypeArgument() {
+        private String parseTypeArgument(int genericNesting) {
             skipWhitespace();
-            int start = position;
             if (!consume('?')) {
-                parseType(true);
-                return compact(source.substring(start, position));
+                return render(parseType(true, genericNesting));
             }
 
             skipWhitespace();
-            if (consumeWord("extends") || consumeWord("super")) {
-                parseType(true);
+            if (consumeWord("extends")) {
+                return "? extends " + render(parseType(true, genericNesting));
             }
-            return compact(source.substring(start, position));
+            if (consumeWord("super")) {
+                return "? super " + render(parseType(true, genericNesting));
+            }
+            return "?";
         }
 
-        private static String compact(String value) {
-            StringBuilder result = new StringBuilder(value.length());
-            value
-                .codePoints()
-                .filter(codePoint -> !Character.isWhitespace(codePoint))
-                .forEach(result::appendCodePoint);
-            return result.toString();
+        private static String render(ParsedType type) {
+            String arguments = type.typeArguments().isEmpty() ? "" : "<" + String.join(",", type.typeArguments()) + ">";
+            return type.rawName() + arguments + "[]".repeat(type.arrayDimensions());
         }
 
         private String parseQualifiedName() {

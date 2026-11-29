@@ -16,6 +16,7 @@ package com.alibaba.compileflow.engine.core.runtime.ownership;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessRef;
+import com.alibaba.compileflow.engine.core.routing.InstalledVersionState;
 import java.util.Objects;
 
 /**
@@ -45,6 +46,14 @@ public interface ProcessRuntimeOwnership {
     }
 
     /**
+     * Tests whether installation and runtime admission use the same readiness authority.
+     *
+     * @param state installation state used by the deployment runtime
+     * @return whether this engine uses that state for admission and final-owner release
+     */
+    boolean usesInstalledVersionState(InstalledVersionState state);
+
+    /**
      * Loads an exact runtime and retains it for one owner without publishing deployment readiness.
      * The deployment runtime publishes readiness only after the complete static dependency graph is installed.
      *
@@ -55,16 +64,15 @@ public interface ProcessRuntimeOwnership {
     void loadOwned(String ownerId, ProcessRef.Version ref, ProcessDefinition definition);
 
     /**
-     * Retains an already-loaded exact runtime for one owner.
-     *
-     * @param ownerId process-local owner identity
-     * @param ref     exact runtime reference
-     * @return {@code true} when the exact runtime exists and is now retained
-     */
-    boolean retainOwned(String ownerId, ProcessRef.Version ref);
-
-    /**
      * Releases one owner's claim on an exact runtime.
+     *
+     * <p>The runtime authority also withdraws local readiness when the last owner removes the runtime,
+     * coordinating with concurrent installations. The outcome describes this release; callers must
+     * not use an earlier {@link ReleaseOutcome#REMOVED} outcome to withdraw readiness again.
+     *
+     * <p>Once the owning engine has completed shutdown successfully, all ownership claims have
+     * already been released and a valid release returns {@link ReleaseOutcome#NOT_OWNED}.
+     * Incomplete or failed shutdown does not permit this result to bypass lifecycle admission.
      *
      * @param ownerId process-local owner identity
      * @param ref     exact runtime reference

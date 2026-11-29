@@ -29,6 +29,7 @@ public final class RolloutEvent {
     private final String type;
     private final RolloutPhase fromPhase;
     private final RolloutPhase toPhase;
+    private final int targetWeightBps;
     private final String actor;
     private final String reason;
     private final Instant createdAt;
@@ -42,12 +43,13 @@ public final class RolloutEvent {
      * @param type      stable uppercase event type
      * @param fromPhase previous phase, absent only for the first event
      * @param toPhase   resulting phase
+     * @param targetWeightBps resulting target traffic weight in basis points; zero for abort or retirement
      * @param actor     authenticated mutation actor
      * @param reason    optional audit reason
      * @param createdAt authority timestamp
      */
     public RolloutEvent(long id, String rolloutId, long sequence, String type, RolloutPhase fromPhase,
-            RolloutPhase toPhase, String actor, String reason, Instant createdAt) {
+            RolloutPhase toPhase, int targetWeightBps, String actor, String reason, Instant createdAt) {
         if (id <= 0L) {
             throw new IllegalArgumentException("id must be positive");
         }
@@ -68,6 +70,26 @@ public final class RolloutEvent {
         } else if (fromPhase != RolloutPhase.IN_PROGRESS) {
             throw new IllegalArgumentException("subsequent rollout events must start from IN_PROGRESS");
         }
+        if ("RETIRED".equals(this.type)) {
+            if (sequence != 1L || toPhase != RolloutPhase.COMPLETED || targetWeightBps != 0) {
+                throw new IllegalArgumentException("RETIRED requires a completed first event and zero target weight");
+            }
+        } else {
+            switch (toPhase) {
+                case IN_PROGRESS -> RolloutConstraints.requireActiveWeightBps(targetWeightBps, "targetWeightBps");
+                case COMPLETED -> {
+                    if (targetWeightBps != RolloutConstraints.FULL_WEIGHT_BPS) {
+                        throw new IllegalArgumentException("Completed rollout requires full target weight");
+                    }
+                }
+                case ABORTED -> {
+                    if (targetWeightBps != 0) {
+                        throw new IllegalArgumentException("Aborted rollout requires zero target weight");
+                    }
+                }
+            }
+        }
+        this.targetWeightBps = targetWeightBps;
         this.actor = DeploymentAudit.requireActor(actor);
         this.reason = DeploymentAudit.optionalNotes(reason, "reason");
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
@@ -128,6 +150,15 @@ public final class RolloutEvent {
      */
     public RolloutPhase getToPhase() {
         return toPhase;
+    }
+
+    /**
+     * Returns the target traffic weight committed by this event, not the rollout's current weight.
+     *
+     * @return basis points, 0 through 10000
+     */
+    public int getTargetWeightBps() {
+        return targetWeightBps;
     }
 
     /**

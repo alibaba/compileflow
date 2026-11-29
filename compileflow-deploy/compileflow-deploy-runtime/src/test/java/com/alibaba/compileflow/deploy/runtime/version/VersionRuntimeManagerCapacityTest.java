@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
+import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,7 +28,6 @@ import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.runtime.artifact.ProcessArtifactResolver;
-import com.alibaba.compileflow.deploy.runtime.routing.AliasVersionDemand;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
@@ -40,7 +40,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -68,11 +70,16 @@ class VersionRuntimeManagerCapacityTest {
     @BeforeEach
     void setUp() {
         localRoutingState = new LocalRoutingState();
+        Mockito.lenient().when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         executor = Executors.newFixedThreadPool(3);
         manager = VersionRuntimeManager.withOwnedRetryScheduler(resolver, loader, executor, localRoutingState,
                 Duration.ofMinutes(1), 2);
-        when(loader.release(anyString(), anyString(), anyString()))
-            .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
+            localRoutingState
+                .getInstalledVersionState()
+                .markUninstalled(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
+            return ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED;
+        });
     }
 
     @AfterEach
@@ -118,7 +125,7 @@ class VersionRuntimeManagerCapacityTest {
 
         install("production", "v1").get(1, TimeUnit.SECONDS);
 
-        org.mockito.InOrder calls = inOrder(resolver, loader);
+        InOrder calls = inOrder(resolver, loader);
         calls.verify(resolver).resolve(key);
         calls.verify(loader).load(any(ProcessArtifact.class));
         calls.verify(loader).prepare(key);

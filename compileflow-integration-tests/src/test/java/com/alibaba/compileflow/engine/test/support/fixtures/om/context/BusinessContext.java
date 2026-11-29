@@ -30,6 +30,19 @@ public class BusinessContext {
         this.orderId = orderId;
     }
 
+    /**
+     * Copies the mutable fixture state. Activities only replace scalar fields and map entries;
+     * existing map values stay borrowed and must not be mutated.
+     */
+    public BusinessContext copy() {
+        BusinessContext copy = new BusinessContext(orderId);
+        copy.orderAmount = orderAmount;
+        copy.customerType = customerType;
+        copy.paymentType = paymentType;
+        copy.additionalData.putAll(additionalData);
+        return copy;
+    }
+
     public String getOrderId() {
         return orderId;
     }

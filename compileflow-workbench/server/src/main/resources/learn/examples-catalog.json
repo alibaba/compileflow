@@ -1,0 +1,122 @@
+[
+  {
+    "id": "learn.tbbpm.greeting",
+    "name": "TBBPM Greeting",
+    "modelType": "TBBPM",
+    "level": 0,
+    "duration": "5 minutes",
+    "difficulty": 1,
+    "description": "Build a greeting with a self-contained QLExpress script action.",
+    "category": "basics",
+    "tags": [
+      "TBBPM",
+      "QLExpress",
+      "Variables"
+    ],
+    "whatYouWillLearn": [
+      "Declare process input and return variables",
+      "Connect start, task, and end nodes",
+      "Map an action result into the process context"
+    ],
+    "keyConcepts": [
+      "TBBPM document",
+      "Script action",
+      "return variable"
+    ],
+    "code": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<bpm code=\"learn.tbbpm.greeting\" name=\"TBBPM Greeting\"\n     description=\"Build a greeting with a QLExpress script action\">\n    <var name=\"name\" dataType=\"java.lang.String\"\n         inOutType=\"param\" defaultValue=\"World\"/>\n    <var name=\"message\" dataType=\"java.lang.String\" inOutType=\"return\"/>\n\n    <start id=\"start\" name=\"Start\" g=\"40,40,32,32\">\n        <transition to=\"buildGreeting\"/>\n    </start>\n    <scriptTask id=\"buildGreeting\" name=\"Build greeting\" g=\"120,32,140,48\">\n        <action type=\"script\" language=\"qlexpress\">\n            <input target=\"name\" dataType=\"java.lang.String\" source=\"name\"/>\n            <output dataType=\"java.lang.String\" target=\"message\"/>\n            <code><![CDATA[\"Hello, \" + name]]></code>\n        </action>\n        <transition to=\"end\"/>\n    </scriptTask>\n    <end id=\"end\" name=\"End\" g=\"320,40,32,32\"/>\n</bpm>",
+    "overview": "This minimal TBBPM process contains a start node, a script task, and an end node. It has no application-specific class dependency. Workbench Server includes the optional QLExpress extension, so you can validate and run the example when preview execution is enabled.",
+    "explanation": "If `name` is omitted, the process uses the declared default `World`. The QLExpress script creates the greeting and maps its result to the process return variable `message`.",
+    "nextSteps": "Run the process with a custom `name`, then change the default value and compare the returned messages.",
+    "documentation": "See the [TBBPM specification](https://github.com/alibaba/compileflow/blob/master/docs/en/specifications/tbbpm.md) and the [node support matrix](https://github.com/alibaba/compileflow/blob/master/docs/en/node-support.md)."
+  },
+  {
+    "id": "learn.bpmn.routing",
+    "name": "BPMN Amount Routing",
+    "modelType": "BPMN",
+    "level": 1,
+    "duration": "10 minutes",
+    "difficulty": 2,
+    "description": "Route an amount through an exclusive gateway and return the selected path.",
+    "category": "business",
+    "tags": [
+      "BPMN",
+      "Exclusive Gateway",
+      "QLExpress"
+    ],
+    "whatYouWillLearn": [
+      "Declare CompileFlow variables in BPMN extension elements",
+      "Use mutually exclusive sequence-flow conditions",
+      "Use Script Tasks for definition-owned inline code"
+    ],
+    "keyConcepts": [
+      "BPMN subset",
+      "exclusiveGateway",
+      "scriptTask"
+    ],
+    "code": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\"\n             xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n             xmlns:cf=\"http://www.compileflow.org\"\n             targetNamespace=\"http://www.compileflow.org/examples\">\n  <process id=\"learn.bpmn.routing\" name=\"BPMN Amount Routing\" isExecutable=\"true\">\n    <extensionElements>\n      <cf:var name=\"amount\" dataType=\"java.lang.Integer\"\n              inOutType=\"param\" defaultValue=\"150\"/>\n      <cf:var name=\"route\" dataType=\"java.lang.String\" inOutType=\"return\"/>\n    </extensionElements>\n\n    <startEvent id=\"start\" name=\"Start\"/>\n    <sequenceFlow id=\"toDecision\" sourceRef=\"start\" targetRef=\"decision\"/>\n    <exclusiveGateway id=\"decision\" name=\"Amount decision\"/>\n    <sequenceFlow id=\"highValue\" sourceRef=\"decision\" targetRef=\"review\">\n      <conditionExpression xsi:type=\"tFormalExpression\" language=\"java\"><![CDATA[amount >= 100]]></conditionExpression>\n    </sequenceFlow>\n    <sequenceFlow id=\"standardValue\" sourceRef=\"decision\" targetRef=\"automatic\">\n      <conditionExpression xsi:type=\"tFormalExpression\" language=\"java\"><![CDATA[amount < 100]]></conditionExpression>\n    </sequenceFlow>\n    <scriptTask id=\"review\" name=\"Manual review route\" scriptFormat=\"qlexpress\">\n      <extensionElements>\n        <cf:output dataType=\"java.lang.String\" target=\"route\"/>\n      </extensionElements>\n      <script><![CDATA[\"manual-review\"]]></script>\n    </scriptTask>\n    <scriptTask id=\"automatic\" name=\"Automatic route\" scriptFormat=\"qlexpress\">\n      <extensionElements>\n        <cf:output dataType=\"java.lang.String\" target=\"route\"/>\n      </extensionElements>\n      <script><![CDATA[\"automatic\"]]></script>\n    </scriptTask>\n    <sequenceFlow id=\"reviewToEnd\" sourceRef=\"review\" targetRef=\"end\"/>\n    <sequenceFlow id=\"automaticToEnd\" sourceRef=\"automatic\" targetRef=\"end\"/>\n    <endEvent id=\"end\" name=\"End\"/>\n  </process>\n</definitions>",
+    "overview": "This example uses CompileFlow-supported BPMN elements to make a synchronous routing decision. The `manual-review` branch returns a route name; it does not create a human task or persist a waiting process.",
+    "explanation": "The default amount is 150, so an empty input selects `manual-review`. Supplying an amount below 100 selects `automatic`. Both branches converge on the same end event.",
+    "nextSteps": "Run the flow with `{\"amount\": 50}` and compare the returned `route`, then make the automatic route the explicit default of the gateway and remove its condition. Both versions should select the same routes for non-null integer amounts.",
+    "documentation": "See the [Process model](https://github.com/alibaba/compileflow/blob/master/docs/en/architecture/process-model.md) for BPMN extension placement and supported-node rules."
+  },
+  {
+    "id": "learn.tbbpm.parallel",
+    "name": "TBBPM Parallel Calculation",
+    "modelType": "TBBPM",
+    "level": 1,
+    "duration": "12 minutes",
+    "difficulty": 2,
+    "description": "Run two independent calculations on separate logical paths and join their outputs.",
+    "category": "business",
+    "tags": [
+      "TBBPM",
+      "Parallel Gateway",
+      "Concurrency"
+    ],
+    "whatYouWillLearn": [
+      "Model a parallel split and structural join",
+      "Keep branch outputs in distinct process variables",
+      "Use self-contained actions without application classes"
+    ],
+    "keyConcepts": [
+      "parallel split",
+      "parallel join",
+      "branch output"
+    ],
+    "code": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<bpm code=\"learn.tbbpm.parallel\" name=\"TBBPM Parallel Calculation\"\n     description=\"Calculate two independent values in parallel\">\n    <var name=\"leftResult\" dataType=\"java.lang.Integer\" inOutType=\"return\"/>\n    <var name=\"rightResult\" dataType=\"java.lang.Integer\" inOutType=\"return\"/>\n\n    <start id=\"start\" name=\"Start\" g=\"40,80,32,32\">\n        <transition to=\"fork\"/>\n    </start>\n    <parallel id=\"fork\" name=\"Fork\" g=\"120,72,48,48\">\n        <transition to=\"left\"/>\n        <transition to=\"right\"/>\n    </parallel>\n    <scriptTask id=\"left\" name=\"Left calculation\" g=\"220,32,140,48\">\n        <action type=\"script\" language=\"qlexpress\" execution=\"replayable\">\n            <output dataType=\"java.lang.Integer\" target=\"leftResult\"/>\n            <code>20</code>\n        </action>\n        <transition to=\"join\"/>\n    </scriptTask>\n    <scriptTask id=\"right\" name=\"Right calculation\" g=\"220,120,140,48\">\n        <action type=\"script\" language=\"qlexpress\" execution=\"replayable\">\n            <output dataType=\"java.lang.Integer\" target=\"rightResult\"/>\n            <code>22</code>\n        </action>\n        <transition to=\"join\"/>\n    </scriptTask>\n    <parallel id=\"join\" name=\"Join\" g=\"420,72,48,48\">\n        <transition to=\"end\"/>\n    </parallel>\n    <end id=\"end\" name=\"End\" g=\"520,80,32,32\"/>\n</bpm>",
+    "overview": "Parallel branches are appropriate only when their work and outputs are independent. This example writes to two separate return variables and joins before completion.",
+    "explanation": "The parallel split schedules both calculations. The join waits for both paths, then the result map exposes `leftResult=20` and `rightResult=22`.",
+    "nextSteps": "Replace one constant with a mapped input and compare the behavior with a sequential pair of tasks.",
+    "documentation": "See [Advanced Features](https://github.com/alibaba/compileflow/blob/master/docs/en/advanced-features.md) for concurrency behavior."
+  },
+  {
+    "id": "learn.bpmn.script-task",
+    "name": "BPMN Script Task",
+    "modelType": "BPMN",
+    "level": 0,
+    "duration": "8 minutes",
+    "difficulty": 1,
+    "description": "Author definition-owned inline code in a standard BPMN Script Task.",
+    "category": "basics",
+    "tags": [
+      "BPMN",
+      "Script Task",
+      "Variables"
+    ],
+    "whatYouWillLearn": [
+      "Keep BPMN control flow in standard elements",
+      "Author QLExpress directly in a Script Task",
+      "Map script output to a process variable"
+    ],
+    "keyConcepts": [
+      "scriptTask",
+      "scriptFormat",
+      "output mapping"
+    ],
+    "code": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\"\n             xmlns:cf=\"http://www.compileflow.org\"\n             targetNamespace=\"http://www.compileflow.org/examples\">\n  <process id=\"learn.bpmn.script-task\" name=\"BPMN Script Task\" isExecutable=\"true\">\n    <extensionElements>\n      <cf:var name=\"status\" dataType=\"java.lang.String\" inOutType=\"return\"/>\n    </extensionElements>\n    <startEvent id=\"start\" name=\"Start\"/>\n    <sequenceFlow id=\"toAction\" sourceRef=\"start\" targetRef=\"action\"/>\n    <scriptTask id=\"action\" name=\"Build status\" scriptFormat=\"qlexpress\">\n      <extensionElements>\n        <cf:output dataType=\"java.lang.String\" target=\"status\"/>\n      </extensionElements>\n      <script><![CDATA[\"completed\"]]></script>\n    </scriptTask>\n    <sequenceFlow id=\"toEnd\" sourceRef=\"action\" targetRef=\"end\"/>\n    <endEvent id=\"end\" name=\"End\"/>\n  </process>\n</definitions>",
+    "overview": "The BPMN Script Task owns its inline source while CompileFlow extensions describe variable mappings and optional execution policies. The example has no external component or class dependency.",
+    "explanation": "The Script Task evaluates QLExpress and writes `completed` into the process-level return variable `status`.",
+    "nextSteps": "Add a process input variable and a corresponding script input mapping. To try the built-in Java executor, set `scriptFormat=\"java\"` and replace the original script with `return \"completed\";`. Java scripts run with host JVM permissions; use only trusted source.",
+    "documentation": "See the [extension guide](https://github.com/alibaba/compileflow/blob/master/docs/en/extension-guide.md) for supported action types and custom providers."
+  }
+]

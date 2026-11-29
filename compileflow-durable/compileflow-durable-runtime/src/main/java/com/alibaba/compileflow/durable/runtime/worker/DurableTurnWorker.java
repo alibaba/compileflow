@@ -13,10 +13,19 @@
  */
 package com.alibaba.compileflow.durable.runtime.worker;
 
-import com.alibaba.compileflow.durable.api.model.RunRetryCode;
+import com.alibaba.compileflow.durable.api.wait.WaitOutcome;
+import com.alibaba.compileflow.durable.api.run.RunRetryCode;
+import com.alibaba.compileflow.durable.api.validation.DurableScheduleTime;
+import com.alibaba.compileflow.durable.api.validation.DurablePayload;
+import com.alibaba.compileflow.durable.api.error.DurableErrorCode;
+import com.alibaba.compileflow.durable.api.error.DurableProcessException;
+import com.alibaba.compileflow.durable.spi.emission.DurableTurnEmissionSource;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
+import com.alibaba.compileflow.durable.runtime.codec.DurableEncodingLimitException;
 import com.alibaba.compileflow.durable.runtime.codec.DurableKernelJsonCodec;
+import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
 import com.alibaba.compileflow.durable.runtime.codec.RunContinuationCodec;
+import com.alibaba.compileflow.durable.runtime.kernel.InvalidDurableStateException;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryCompletion;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryKind;
 import com.alibaba.compileflow.durable.runtime.kernel.ProcessCallRequest;
@@ -28,6 +37,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.FrontierStepResult;
 import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnResult;
 import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceKey;
 import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceResult;
+import com.alibaba.compileflow.durable.runtime.kernel.ResumeDescriptor;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation.ProcessInvocation;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation.ReturnAddress;
@@ -38,12 +48,12 @@ import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetri
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Outcome;
 import com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeManager;
-import com.alibaba.compileflow.durable.runtime.program.DurableProcessRuntime;
-import com.alibaba.compileflow.durable.runtime.program.DurableProcessRuntimeCache;
+import com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntime;
 import com.alibaba.compileflow.durable.runtime.program.DurableExecutionContext;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import com.alibaba.compileflow.durable.spi.store.DurableTurnStore;
+import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -55,7 +65,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 
 /**
  * Claims and token-fences one bounded same-Run Process turn.
@@ -63,9 +72,10 @@ import java.util.stream.Collectors;
  * @author yusu
  */
 public final class DurableTurnWorker {
+    private final DurableTurnFaultDiagnostics faultDiagnostics = new DurableTurnFaultDiagnostics();
     private final DurableTurnStore store;
+    private final DurableTurnEmissionSource emissionSource;
     private final DurableProcessRuntimeManager processes;
-    private final DurableProcessRuntimeCache programs;
     private final DurableActionInvoker actions;
     private final DurableWaitDescriptionProvider waits;
     private final WaitTokenIssuer tokens;
@@ -76,18 +86,24 @@ public final class DurableTurnWorker {
     private final RunContinuationCodec continuations = new RunContinuationCodec();
 
     public DurableTurnWorker(DurableTurnStore store, DurableProcessRuntimeManager processes,
-            DurableProcessRuntimeCache programs, DurableActionInvoker actions, DurableWaitDescriptionProvider waits,
-            WaitTokenIssuer tokens, DurableTurnWorkerOptions options, DurableLeaseRenewer leases) {
-        this(store, processes, programs, actions, waits, tokens, options, leases, new DurableRuntimeMetrics());
+            DurableActionInvoker actions, DurableWaitDescriptionProvider waits, WaitTokenIssuer tokens,
+            DurableTurnWorkerOptions options, DurableLeaseRenewer leases) {
+        this(store, processes, actions, waits, tokens, options, leases, new DurableRuntimeMetrics());
     }
 
     public DurableTurnWorker(DurableTurnStore store, DurableProcessRuntimeManager processes,
-            DurableProcessRuntimeCache programs, DurableActionInvoker actions, DurableWaitDescriptionProvider waits,
-            WaitTokenIssuer tokens, DurableTurnWorkerOptions options, DurableLeaseRenewer leases,
-            DurableRuntimeMetrics metrics) {
+            DurableActionInvoker actions, DurableWaitDescriptionProvider waits, WaitTokenIssuer tokens,
+            DurableTurnWorkerOptions options, DurableLeaseRenewer leases, DurableRuntimeMetrics metrics) {
+        this(store, processes, actions, waits, tokens, options, leases, metrics, null);
+    }
+
+    public DurableTurnWorker(DurableTurnStore store, DurableProcessRuntimeManager processes,
+            DurableActionInvoker actions, DurableWaitDescriptionProvider waits, WaitTokenIssuer tokens,
+            DurableTurnWorkerOptions options, DurableLeaseRenewer leases, DurableRuntimeMetrics metrics,
+            DurableTurnEmissionSource emissionSource) {
+        this.emissionSource = emissionSource;
         this.store = Objects.requireNonNull(store, "store");
         this.processes = Objects.requireNonNull(processes, "processes");
-        this.programs = Objects.requireNonNull(programs, "programs");
         this.actions = Objects.requireNonNull(actions, "actions");
         this.waits = Objects.requireNonNull(waits, "waits");
         this.tokens = Objects.requireNonNull(tokens, "tokens");
@@ -97,41 +113,54 @@ public final class DurableTurnWorker {
     }
 
     public boolean runOnce() {
-        Set<UUID> readyRootProcessIds =
-                programs
-            .snapshot()
-            .stream()
-            .map(DurableProcessRuntime::processId)
-            .collect(Collectors.toUnmodifiableSet());
-        if (readyRootProcessIds.isEmpty()) {
-            return false;
-        }
+        return runOnce(() -> {});
+    }
+
+    // Coordinator-only notification: the execution slot is reserved before this claim.
+    boolean runOnce(Runnable onClaimed) {
         Optional<DurableStore.RunClaim> claimed = store.claimRun(
-                new DurableStore.RunClaimRequest(options.workerId(), readyRootProcessIds, leases.leaseDuration()));
+                new DurableStore.RunClaimRequest(options.workerId(), leases.leaseDuration(), options.claimSelector()));
         if (claimed.isEmpty()) {
             return false;
         }
         metrics.record(Operation.TURN, Outcome.CLAIMED);
         DurableStore.RunClaim claim = claimed.orElseThrow();
-        if (claim.cancelRequested()) {
-            record(store.commitRunCancelled(claim.lease()), Outcome.SUCCESS);
-            return true;
-        }
-        if (programs.get(claim.rootProcess().processId()).isEmpty()) {
+        DurableLeaseRenewer.Handle heartbeat = leases.trackRun(claim.lease());
+        String phase = "commit-termination";
+        try {
+            onClaimed.run();
+            if (claim.terminationRequested()) {
+                if (claim.boundedTermination()) {
+                    phase = "decode-continuation";
+                    continuations.decode(claim.continuation().payload(), claim.rootProcess().processId(),
+                            this::loadValueSerializer);
+                }
+                phase = "commit-termination";
+                record(store.commitRunTermination(claim.lease()), Outcome.SUCCESS);
+                return true;
+            }
+            Map<UUID, DurableProcessRuntime> turnPrograms = new LinkedHashMap<>();
+            phase = "decode-continuation";
+            RunContinuation continuation = continuations.decode(claim.continuation().payload(), claim
+                .rootProcess()
+                .processId(), processId -> loadTurnProgram(turnPrograms, processId).valueSerializer());
+            phase = "confirm-lease";
+            if (!leases.confirmRun(claim.lease())) {
+                metrics.record(Operation.TURN, Outcome.LEASE_LOST);
+                return true;
+            }
+            phase = "execute-turn";
+            record(executeTurn(claim, continuation, turnPrograms), Outcome.SUCCESS);
+        } catch (RuntimeUnavailableException unavailable) {
             record(store.releaseRunAfterCapabilityLoss(claim.lease(), options.turnFaultBackoff()),
                     Outcome.READINESS_BACKOFF);
-            return true;
-        }
-        DurableLeaseRenewer.Handle heartbeat = leases.trackRun(claim.lease());
-        try {
-            DurableProcessRuntime rootProgram = programs
-                .get(claim.rootProcess().processId())
-                .orElseThrow(() -> new IllegalStateException(
-                        "Claimed root Process is unavailable for the current turn: " + claim.rootProcess().processId()));
-            record(executeTurn(claim, rootProgram), Outcome.SUCCESS);
+            faultDiagnostics.recordUnavailable(claim.lease().runId(), unavailable.processId, phase,
+                    unavailable.getCause());
         } catch (Exception | LinkageError fault) {
+            faultDiagnostics.record(claim.lease().runId(), claim.rootProcess().processId(), phase, fault);
             metrics.record(Operation.TURN, Outcome.FAULT);
-            if (!store.releaseRunFault(claim.lease(), options.turnFaultBackoff(), RunRetryCode.TURN_EXECUTION_FAULT)) {
+            RunRetryCode code = classifyTurnFault(phase, fault);
+            if (!store.releaseRunFault(claim.lease(), options.turnFaultBackoff(), code)) {
                 metrics.record(Operation.TURN, Outcome.LEASE_LOST);
             }
         } finally {
@@ -140,19 +169,24 @@ public final class DurableTurnWorker {
         return true;
     }
 
-    private boolean executeTurn(DurableStore.RunClaim claim, DurableProcessRuntime rootProgram) throws Exception {
-        Map<UUID, DurableProcessRuntime> turnPrograms = new LinkedHashMap<>();
-        turnPrograms.put(rootProgram.processId(), rootProgram);
-        Function<UUID, DurableProcessRuntime> programResolver = processId -> loadTurnProgram(turnPrograms, processId);
-        RunContinuation continuation = continuations.decode(claim.continuation().payload(), programResolver);
-        if (!claim.rootProcess().processId().equals(continuation.requireInvocation(0).processId())) {
-            throw new IllegalArgumentException("Run continuation root does not match the claimed Process");
+    private static RunRetryCode classifyTurnFault(String phase, Throwable fault) {
+        // Only proven structural faults and definitive Store rejections park the Run.
+        if ("decode-continuation".equals(phase) && fault instanceof InvalidDurableStateException) {
+            return RunRetryCode.CONTINUATION_INVALID;
         }
-        continuation
-            .processCallTargets()
-            .values()
-            .forEach(processId -> loadTurnProgram(turnPrograms, processId));
-        Map<Long, List<DurableStore.OccurrenceResult>> storedResults = indexResults(claim.occurrenceResults());
+        if (fault instanceof OccurrenceResultInvalid) {
+            return RunRetryCode.OCCURRENCE_RESULT_INVALID;
+        }
+        if (fault instanceof StoreTurnRejection rejected) {
+            return rejected.code;
+        }
+        return RunRetryCode.TURN_EXECUTION_FAULT;
+    }
+
+    private boolean executeTurn(DurableStore.RunClaim claim, RunContinuation continuation,
+            Map<UUID, DurableProcessRuntime> turnPrograms) throws Exception {
+        Map<Long, List<DurableStore.OccurrenceResult>> storedResults =
+                indexResults(claim.occurrenceResults(), continuation, turnPrograms);
         List<DurableStore.OccurrenceKey> consumedResults = new ArrayList<>();
         PendingReturn pendingReturn = null;
         TurnBudget budget = new TurnBudget(options.turnMaxSteps(), options.maxActiveIterations());
@@ -163,10 +197,9 @@ public final class DurableTurnWorker {
             DurableProcessRuntime program = requireTurnProgram(turnPrograms, invocation.processId());
             List<DurableStore.OccurrenceResult> invocationResults =
                     storedResults.getOrDefault(invocation.invocationId(), List.of());
-            List<OccurrenceResult> availableResults =
-                    availableResults(pendingReturn, invocationResults, invocation, program);
+            List<OccurrenceResult> availableResults = availableResults(pendingReturn, invocationResults, program);
             pendingReturn = null;
-            DurableExecutionContext context = new DurableExecutionContext(program.machinePlan(),
+            DurableExecutionContext context = new DurableExecutionContext(program.machinePlan(), program.valueMappings(),
                     actions.withScriptPrograms(program.scriptPrograms()), waits, program.valueSerializer());
             MachineTurnResult turn =
                     program.program().advance(invocation.continuation(), availableResults, budget, context);
@@ -184,13 +217,16 @@ public final class DurableTurnWorker {
                     if (continuation.invocations().size() != 1) {
                         throw new IllegalStateException("Root Process completed with active Process calls");
                     }
-                    DurableStore.Envelope output =
-                            new DurableStore.Envelope(program
-                        .valueSerializer()
-                        .encodeProcessResult(completed.output()));
-                    return store.commitTurn(claim.lease(),
+                    final byte[] result;
+                    try {
+                        result = program.valueSerializer().encodeProcessResult(completed.output());
+                    } catch (DurableEncodingLimitException limit) {
+                        return commitTurn(claim, encodingFailure(consumedResults), null);
+                    }
+                    DurableStore.Envelope output = new DurableStore.Envelope(result);
+                    return commitTurn(claim,
                             new DurableStore.TurnCommit(consumedResults, List.of(),
-                                    new DurableStore.SucceededTurn(output)));
+                                    new DurableStore.SucceededTurn(output)), completed.state());
                 }
                 ReturnAddress returnAddress =
                         Objects.requireNonNull(invocation.returnAddress(), "Non-root invocation has no return address");
@@ -206,18 +242,31 @@ public final class DurableTurnWorker {
                 continue;
             }
             if (outcome instanceof FrontierStepResult.Failed failed) {
-                return store.commitTurn(claim.lease(),
+                return commitTurn(claim,
                         new DurableStore.TurnCommit(consumedResults, List.of(),
-                                new DurableStore.FailedTurn(failed.code(), failed.message())));
+                                new DurableStore.FailedTurn(failed.code(), failed.message())), null);
             }
 
             ProcessInvocation advanced = invocation.withContinuation(Objects.requireNonNull(turn.continuation(),
                     "Non-terminal turn omitted its continuation"));
-            continuation = continuation.replace(advanced);
             if (outcome instanceof FrontierStepResult.ProcessCallRequested requested) {
+                if (continuation.invocations().size() >= RunContinuation.MAX_INVOCATIONS) {
+                    return commitTurn(claim,
+                            new DurableStore.TurnCommit(consumedResults, List.of(),
+                                    new DurableStore.FailedTurn("PROCESS_INVOCATION_LIMIT_EXCEEDED",
+                                            "Run exceeds the maximum of " + RunContinuation.MAX_INVOCATIONS + " active Process invocations")),
+                            null);
+                }
                 ProcessCallRequest call = requested.request();
                 UUID calledProcessId = continuation.requireProcessCallTarget(invocation.processId(), call.elementId());
-                DurableProcessRuntime calledProgram = requireTurnProgram(turnPrograms, calledProcessId);
+                DurableProcessRuntime calledProgram = turnPrograms.get(calledProcessId);
+                if (calledProgram == null) {
+                    calledProgram = loadTurnProgram(turnPrograms, calledProcessId);
+                    // Preparing a newly entered child can outlive the ownership confirmed at turn entry.
+                    if (!leases.confirmRun(claim.lease())) {
+                        return false;
+                    }
+                }
                 var operation = program.machinePlan().semanticPlan().requireNode(call.elementId()).operation();
                 if (!(operation instanceof ProcessCallPlan processCall)) {
                     throw new IllegalStateException("Requested boundary is not a Process call: " + call.elementId());
@@ -228,7 +277,13 @@ public final class DurableTurnWorker {
                         turn.frontierId(), call.elementId());
                 continue;
             }
+            continuation = continuation.advance(advanced);
             if (outcome instanceof FrontierStepResult.Advanced) {
+                // Parking at a join can consume the last ready result while a sibling still waits.
+                if (storedResults.values().stream().allMatch(List::isEmpty)
+                        && !continuation.hasRunnableInvocation(options.maxActiveIterations())) {
+                    return commitContinuation(claim, continuation, consumedResults, turnPrograms);
+                }
                 continue;
             }
             if (outcome instanceof FrontierStepResult.Yielded) {
@@ -237,6 +292,74 @@ public final class DurableTurnWorker {
             return commitBoundary(claim, continuation, consumedResults, invocation, program, turn, turnPrograms);
         }
         return commitContinuation(claim, continuation, consumedResults, turnPrograms);
+    }
+
+    private boolean commitTurn(DurableStore.RunClaim claim, DurableStore.TurnCommit commit,
+            Map<String, Object> completedRootState) {
+        DurableStore.TurnCommit prepared = withEmissions(claim, commit, completedRootState);
+        try {
+            return submitTurn(claim.lease(), prepared);
+        } catch (DurableScheduleTime.InvalidValueException invalid) {
+            // A relative schedule is materialized only under the Store's Run lock. Its failed
+            // transaction has rolled back; commit a deterministic failure under the same lease.
+            DurableStore.TurnCommit failed = new DurableStore.TurnCommit(commit.consumedOccurrences(), List.of(),
+                    new DurableStore.FailedTurn(DurableScheduleTime.FAILURE_CODE, invalid.getMessage()));
+            return submitTurn(claim.lease(), withEmissions(claim, failed, null));
+        }
+    }
+
+    // Only the actual Store submission is authoritative about rejection. Host callbacks
+    // can throw the same public SPI exception, but cannot classify a Store decision.
+    private boolean submitTurn(DurableStore.RunLease lease, DurableStore.TurnCommit commit) {
+        try {
+            return store.commitTurn(lease, commit);
+        } catch (DurableTurnStore.TurnRejectedException rejected) {
+            throw new StoreTurnRejection(rejected);
+        }
+    }
+
+    private DurableStore.TurnCommit withEmissions(DurableStore.RunClaim claim, DurableStore.TurnCommit commit,
+            Map<String, Object> completedRootState) {
+        if (emissionSource == null) {
+            return commit;
+        }
+        Function<UUID, DurableValueSerializer> resolver = processes::requireValueSerializer;
+        UUID rootProcessId = claim.rootProcess().processId();
+        RunContinuation previous = continuations.decode(claim.continuation().payload(), rootProcessId, resolver);
+        DurableStore.Envelope next = commit.state() instanceof DurableStore.RunnableTurn runnable
+                ? runnable.continuation()
+                : commit.state() instanceof DurableStore.WaitingTurn waiting ? waiting.continuation() : null;
+        List<Map<String, Object>> oldRoots =
+                previous
+            .requireInvocation(0)
+            .continuation()
+            .frontiers()
+            .stream()
+            .map(FrontierSnapshot::variables)
+            .toList();
+        List<Map<String, Object>> newRoots = completedRootState != null
+                ? List.of(completedRootState)
+                : next == null
+                ? oldRoots
+                : continuations
+            .decode(next.payload(), rootProcessId, resolver)
+            .requireInvocation(0)
+            .continuation()
+            .frontiers()
+            .stream()
+            .map(FrontierSnapshot::variables)
+            .toList();
+        Map<String, Object> output = commit.state() instanceof DurableStore.SucceededTurn succeeded
+                ? resolver.apply(rootProcessId).decodeProcessResult(succeeded.result().payload())
+                : Map.of();
+        List<DurableStore.Emission> emissions =
+                emissionSource.emissions(claim.lease().runId(), claim.rootProcess().processId(), oldRoots, newRoots,
+                        output);
+        boolean sealEmissions = commit.sealEmissions()
+                || emissionSource.sealEmissions(claim.lease().runId(), claim.rootProcess().processId(), oldRoots,
+                        newRoots, output);
+        return new DurableStore.TurnCommit(commit.consumedOccurrences(), commit.issuedOccurrences(), commit.state(),
+                emissions, sealEmissions);
     }
 
     private ProcessInvocation selectInvocation(RunContinuation continuation,
@@ -254,19 +377,15 @@ public final class DurableTurnWorker {
         throw new IllegalArgumentException("Run continuation has no executable Process invocation");
     }
 
-    private OccurrenceResult occurrenceResult(DurableStore.OccurrenceResult result, ProcessInvocation invocation,
-            DurableProcessRuntime program) {
-        if (!invocation.processId().equals(result.processId())
-                || invocation.invocationId() != result.processInvocationId()) {
-            throw new IllegalArgumentException("Occurrence result targets a different Process invocation");
-        }
+    private OccurrenceResult occurrenceResult(DurableStore.OccurrenceResult result, DurableProcessRuntime program) {
         OccurrenceKey occurrence = occurrenceKey(result.occurrence());
         if (result instanceof DurableStore.WaitResult wait) {
-            BoundaryCompletion completion = wait.resolution() == DurableStore.WaitResolution.EXPIRED
-                    ? new BoundaryCompletion.WaitExpired(wait.occurrenceSequence(), wait.elementId(), wait.deadline(),
+            BoundaryCompletion completion = wait.outcome() == WaitOutcome.TIMED_OUT
+                    ? new BoundaryCompletion.WaitTimedOut(wait.occurrenceSequence(), wait.elementId(), wait.deadline(),
                             wait.resolvedAt())
                     : new BoundaryCompletion.WaitCompleted(wait.occurrenceSequence(), wait.elementId(), wait.event(),
-                            program.valueSerializer().decodeWaitPayload(wait.result().payload()));
+                            program.valueSerializer().decodeWaitPayload(wait.elementId(), wait.result().payload()),
+                            wait.resolvedAt());
             return new OccurrenceResult(occurrence, new FrontierId(wait.frontierId()), completion);
         }
         if (result instanceof DurableStore.TimerResult timer) {
@@ -284,53 +403,69 @@ public final class DurableTurnWorker {
     }
 
     private List<OccurrenceResult> availableResults(PendingReturn pendingReturn,
-            List<DurableStore.OccurrenceResult> storedResults, ProcessInvocation invocation,
-            DurableProcessRuntime program) {
+            List<DurableStore.OccurrenceResult> storedResults, DurableProcessRuntime program) {
         if (pendingReturn != null) {
             return List.of(pendingReturn.result());
         }
-        return storedResults
-            .stream()
-            .map(result -> occurrenceResult(result, invocation, program))
-            .toList();
+        try {
+            return storedResults
+                .stream()
+                .map(result -> occurrenceResult(result, program))
+                .toList();
+        } catch (InvalidDurableStateException invalid) {
+            // Only structural faults while restoring committed results establish damaged persisted facts.
+            // Application callbacks and value construction failures retain ordinary fault backoff.
+            throw new OccurrenceResultInvalid(invalid);
+        }
     }
 
     private boolean commitBoundary(DurableStore.RunClaim claim, RunContinuation continuation,
             List<DurableStore.OccurrenceKey> consumedResults, ProcessInvocation invocation,
             DurableProcessRuntime program, MachineTurnResult turn, Map<UUID, DurableProcessRuntime> turnPrograms) {
-        long occurrenceSequence = claim.occurrenceSequence() + 1;
-        DurableStore.OccurrenceCommit issued = occurrenceCommit(claim, invocation, program, turn, occurrenceSequence);
         DurableStore.TurnState state = continuationTurn(continuation, turnPrograms);
-        return store.commitTurn(claim.lease(), new DurableStore.TurnCommit(consumedResults, List.of(issued), state));
+        DurableStore.TurnCommit commit = state instanceof DurableStore.FailedTurn
+                ? new DurableStore.TurnCommit(consumedResults, List.of(), state)
+                : boundaryCommit(claim, invocation, program, turn, consumedResults, state);
+        return commitTurn(claim, commit, null);
     }
 
-    private DurableStore.OccurrenceCommit occurrenceCommit(DurableStore.RunClaim claim, ProcessInvocation invocation,
-            DurableProcessRuntime program, MachineTurnResult turn, long occurrenceSequence) {
+    private DurableStore.TurnCommit boundaryCommit(DurableStore.RunClaim claim, ProcessInvocation invocation,
+            DurableProcessRuntime program, MachineTurnResult turn, List<DurableStore.OccurrenceKey> consumedResults,
+            DurableStore.TurnState state) {
+        long occurrenceSequence = claim.occurrenceSequence() + 1;
         FrontierStepResult outcome = turn.outcome();
         if (outcome instanceof FrontierStepResult.Waiting waiting) {
-            return waitCommit(claim, invocation, turn, occurrenceSequence, waiting.waitRequest());
+            return waitCommit(claim, invocation, turn, occurrenceSequence, waiting.waitRequest(), consumedResults, state);
         }
         if (outcome instanceof FrontierStepResult.TimerWaiting waiting) {
             TimerRequest timer = waiting.timerRequest();
-            return new DurableStore.TimerCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.TIMER,
+            DurableStore.TimerCommit issued = new DurableStore.TimerCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.TIMER,
                             UUID.randomUUID()), occurrenceSequence, invocation.processId(), invocation.invocationId(),
                     turn.frontierId().value(), timer.boundaryId(),
                     timer.scheduleKind() == TimerRequest.ScheduleKind.AFTER ? timer.duration() : null,
                     timer.scheduleKind() == TimerRequest.ScheduleKind.AT ? timer.wakeAt() : null);
+            return new DurableStore.TurnCommit(consumedResults, List.of(issued), state);
         }
         if (outcome instanceof FrontierStepResult.EffectWaiting waiting) {
             EffectRequest effect = waiting.effectRequest();
-            byte[] input = program.valueSerializer().encodeEffectInput(effect.elementId(), effect.input());
-            return new DurableStore.EffectCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.EFFECT,
+            final byte[] input;
+            try {
+                input = program.valueSerializer().encodeEffectInput(effect.elementId(), effect.input());
+            } catch (DurableEncodingLimitException limit) {
+                return encodingFailure(consumedResults);
+            }
+            DurableStore.EffectCommit issued = new DurableStore.EffectCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.EFFECT,
                             UUID.randomUUID()), occurrenceSequence, invocation.processId(), invocation.invocationId(),
                     turn.frontierId().value(), effect.elementId(), effect.recoveryPlan(),
                     new DurableStore.Envelope(input));
+            return new DurableStore.TurnCommit(consumedResults, List.of(issued), state);
         }
         throw new IllegalStateException("Unsupported Process boundary outcome: " + outcome.getClass().getName());
     }
 
-    private DurableStore.WaitCommit waitCommit(DurableStore.RunClaim claim, ProcessInvocation invocation,
-            MachineTurnResult turn, long occurrenceSequence, WaitRequest wait) {
+    private DurableStore.TurnCommit waitCommit(DurableStore.RunClaim claim, ProcessInvocation invocation,
+            MachineTurnResult turn, long occurrenceSequence, WaitRequest wait,
+            List<DurableStore.OccurrenceKey> consumedResults, DurableStore.TurnState state) {
         WaitTokenIssuer.IssuedWaitToken token = tokens.issue();
         UUID waitId = UUID.randomUUID();
         LinkedHashMap<String, Object> event = new LinkedHashMap<>();
@@ -341,29 +476,75 @@ public final class DurableTurnWorker {
         event.put("event", wait.event());
         event.put("waitToken", token.value());
         event.put("attributes", wait.attributes());
-        return new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT, waitId),
-                occurrenceSequence, invocation.processId(), invocation.invocationId(), turn.frontierId().value(),
-                wait.boundaryId(), wait.event(), token.digest(), wait.deadlineAfter(),
-                new DurableStore.Envelope(json.encode(event)));
+        Map<String, Object> payload = DurablePayload.immutablePayload(event, "Wait notification");
+        final byte[] notification;
+        try {
+            notification = json.encode(payload);
+        } catch (DurableEncodingLimitException limit) {
+            return encodingFailure(consumedResults);
+        }
+        DurableStore.WaitCommit issued = new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
+                        waitId), occurrenceSequence, invocation.processId(), invocation.invocationId(),
+                turn.frontierId().value(), wait.boundaryId(), wait.event(), token.digest(), wait.deadlineAfter(),
+                wait.deadlineAt(), new DurableStore.Envelope(notification));
+        return new DurableStore.TurnCommit(consumedResults, List.of(issued), state);
     }
 
     private boolean commitContinuation(DurableStore.RunClaim claim, RunContinuation continuation,
             List<DurableStore.OccurrenceKey> consumedResults, Map<UUID, DurableProcessRuntime> turnPrograms) {
-        return store.commitTurn(claim.lease(),
-                new DurableStore.TurnCommit(consumedResults, List.of(), continuationTurn(continuation, turnPrograms)));
+        return commitTurn(claim,
+                new DurableStore.TurnCommit(consumedResults, List.of(), continuationTurn(continuation, turnPrograms)),
+                null);
     }
 
     private DurableStore.TurnState continuationTurn(RunContinuation continuation,
             Map<UUID, DurableProcessRuntime> turnPrograms) {
-        Function<UUID, DurableProcessRuntime> programResolver = processId -> requireTurnProgram(turnPrograms, processId);
-        DurableStore.Envelope encoded = new DurableStore.Envelope(continuations.encode(continuation, programResolver));
+        final byte[] payload;
+        try {
+            payload = continuations.encode(continuation, processId -> requireTurnProgram(turnPrograms, processId)
+                .valueSerializer());
+        } catch (DurableEncodingLimitException limit) {
+            return encodingFailureState();
+        }
+        DurableStore.Envelope encoded = new DurableStore.Envelope(payload);
         return continuation.hasRunnableInvocation(options.maxActiveIterations())
                 ? new DurableStore.RunnableTurn(encoded)
                 : new DurableStore.WaitingTurn(encoded);
     }
 
+    private static DurableStore.TurnCommit encodingFailure(List<DurableStore.OccurrenceKey> consumedResults) {
+        return new DurableStore.TurnCommit(consumedResults, List.of(), encodingFailureState());
+    }
+
+    private static DurableStore.FailedTurn encodingFailureState() {
+        return new DurableStore.FailedTurn(DurableEncodingLimitException.FAILURE_CODE,
+                DurableEncodingLimitException.FAILURE_MESSAGE);
+    }
+
+    private DurableValueSerializer loadValueSerializer(UUID processId) {
+        try {
+            return processes.requireValueSerializer(processId);
+        } catch (RuntimeException | LinkageError unavailable) {
+            if (unavailable instanceof DurableProcessException failure
+                    && failure.getErrorCode() == DurableErrorCode.STORE_UNAVAILABLE) {
+                throw failure;
+            }
+            throw new RuntimeUnavailableException(processId, unavailable);
+        }
+    }
+
     private DurableProcessRuntime loadTurnProgram(Map<UUID, DurableProcessRuntime> turnPrograms, UUID processId) {
-        return turnPrograms.computeIfAbsent(processId, processes::requireRuntime);
+        return turnPrograms.computeIfAbsent(processId, requested -> {
+            try {
+                return processes.requireRuntime(requested);
+            } catch (RuntimeException | LinkageError unavailable) {
+                if (unavailable instanceof DurableProcessException failure
+                        && failure.getErrorCode() == DurableErrorCode.STORE_UNAVAILABLE) {
+                    throw failure;
+                }
+                throw new RuntimeUnavailableException(requested, unavailable);
+            }
+        });
     }
 
     private static DurableProcessRuntime requireTurnProgram(Map<UUID, DurableProcessRuntime> turnPrograms,
@@ -392,13 +573,59 @@ public final class DurableTurnWorker {
         return new ContinuationSnapshot(ordered);
     }
 
+    /**
+     * Correlates every offered persisted result with the exact retained execution before advancing
+     * any invocation. A result outside this continuation is not an absent or unresolved result.
+     */
     private static Map<Long, List<DurableStore.OccurrenceResult>> indexResults(
-            List<DurableStore.OccurrenceResult> results) {
+            List<DurableStore.OccurrenceResult> results, RunContinuation continuation,
+            Map<UUID, DurableProcessRuntime> turnPrograms) {
         Map<Long, List<DurableStore.OccurrenceResult>> indexed = new HashMap<>();
         for (DurableStore.OccurrenceResult result : results) {
-            indexed
-                .computeIfAbsent(result.processInvocationId(), ignored -> new ArrayList<>())
-                .add(result);
+            ProcessInvocation invocation = continuation
+                .invocations()
+                .stream()
+                .filter(candidate -> candidate.invocationId() == result.processInvocationId())
+                .findFirst()
+                .orElseThrow(() -> new OccurrenceResultInvalid("Occurrence result targets an absent Process invocation"));
+            if (!invocation.processId().equals(result.processId())) {
+                throw new OccurrenceResultInvalid("Occurrence result targets a different Process invocation");
+            }
+            FrontierSnapshot frontier = invocation
+                .continuation()
+                .frontiers()
+                .stream()
+                .filter(candidate -> candidate.frontierId().value().equals(result.frontierId()))
+                .findFirst()
+                .orElseThrow(() -> new OccurrenceResultInvalid("Occurrence result targets an absent frontier"));
+            if (!frontier.resumePoint().isAfterElement()
+                    || !result.elementId().equals(frontier.resumePoint().elementId())) {
+                throw new OccurrenceResultInvalid("Occurrence result does not match its frontier's resume point");
+            }
+            DurableProcessRuntime program = requireTurnProgram(turnPrograms, invocation.processId());
+            ResumeDescriptor resume = program.machinePlan().requireResume(frontier.resumePoint().key());
+            if (resume.boundaryKind() != occurrenceKey(result.occurrence()).kind()) {
+                throw new OccurrenceResultInvalid("Occurrence result kind does not match its resume point");
+            }
+            if (result instanceof DurableStore.WaitResult wait) {
+                AwaitPlan await =
+                        (AwaitPlan) program.machinePlan().semanticPlan().requireNode(wait.elementId()).operation();
+                if (wait.outcome() == WaitOutcome.TIMED_OUT && !await.hasDeadline()) {
+                    throw new OccurrenceResultInvalid("Wait timeout does not match an unbounded Wait");
+                }
+                if (wait.outcome() == WaitOutcome.COMPLETED && await.event() != null
+                        && !await.event().equals(wait.event())) {
+                    throw new OccurrenceResultInvalid("Wait event does not match its resume point");
+                }
+            }
+            List<DurableStore.OccurrenceResult> offered =
+                    indexed.computeIfAbsent(invocation.invocationId(), ignored -> new ArrayList<>());
+            if (offered
+                .stream()
+                .anyMatch(previous -> previous.frontierId().equals(result.frontierId()))) {
+                throw new OccurrenceResultInvalid("Multiple occurrence results target the same frontier");
+            }
+            offered.add(result);
         }
         return indexed;
     }
@@ -437,6 +664,38 @@ public final class DurableTurnWorker {
 
     private void record(boolean applied, Outcome outcome) {
         metrics.record(Operation.TURN, applied ? outcome : Outcome.LEASE_LOST);
+    }
+
+    private static final class OccurrenceResultInvalid extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private OccurrenceResultInvalid(String message) {
+            super(message);
+        }
+
+        private OccurrenceResultInvalid(InvalidDurableStateException cause) {
+            super(cause);
+        }
+    }
+
+    private static final class StoreTurnRejection extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        private final RunRetryCode code;
+
+        private StoreTurnRejection(DurableTurnStore.TurnRejectedException cause) {
+            super(cause);
+            this.code = cause.code();
+        }
+    }
+
+    private static final class RuntimeUnavailableException extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        private final UUID processId;
+
+        private RuntimeUnavailableException(UUID processId, Throwable cause) {
+            super(cause);
+            this.processId = processId;
+        }
     }
 
     private record PendingReturn(long targetInvocationId, OccurrenceResult result) {}

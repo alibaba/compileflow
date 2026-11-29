@@ -13,8 +13,11 @@
  */
 package com.alibaba.compileflow.engine;
 
+import java.util.Objects;
+
 /**
- * Names an entry from which a trigger operation starts a new process execution.
+ * Identifies an ordinary Process trigger entry. It selects the start of a trigger invocation,
+ * or describes the entry reached by a completed invocation.
  *
  * <p>This value does not identify a persisted process instance and does not carry durable
  * workflow or external message state.
@@ -36,7 +39,7 @@ public record ProcessTrigger(String nodeId, String event) {
     }
 
     /**
-     * Creates a trigger without an event selector.
+     * Creates a node-ID trigger for a TBBPM waitTask. The caller supplies the state for this new invocation.
      *
      * @param nodeId unique identifier of the trigger entry
      * @return trigger value
@@ -46,13 +49,14 @@ public record ProcessTrigger(String nodeId, String event) {
     }
 
     /**
-     * Creates a trigger with an event selector.
+     * Creates an event-qualified trigger. Supply the declared TBBPM waitTask event or the name of the
+     * BPMN message referenced by a receiveTask or message catch event.
      *
      * @param nodeId unique identifier of the trigger entry
-     * @param event  event selector
+     * @param event  required event selector
      * @return trigger value
      */
     public static ProcessTrigger on(String nodeId, String event) {
-        return new ProcessTrigger(nodeId, event);
+        return new ProcessTrigger(nodeId, Objects.requireNonNull(event, "event"));
     }
 }

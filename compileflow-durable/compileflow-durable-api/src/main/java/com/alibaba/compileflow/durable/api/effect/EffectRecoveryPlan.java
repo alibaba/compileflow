@@ -23,11 +23,17 @@ import java.util.Objects;
  * <p>The value contains only Process-owned execution semantics. It does not identify an
  * application implementation, worker, compiler, or Runtime build.</p>
  *
+ * <p>The optional recovery duration is measured from the first unresolved outcome and checked
+ * before a subsequent automatic dispatch or recovery operation. The Store checks its own clock
+ * again when granting an unbegun invocation permit, after preparation and lock waits. The limit
+ * does not revoke a consumed permit, interrupt an in-flight callback, or impose a wall-clock
+ * completion deadline.</p>
+ *
  * @param mode closed recovery mode
  * @param maxAttempts maximum dispatch attempts, including the first dispatch
  * @param maxReconcileAttempts maximum reconciliation attempts
  * @param recoveryDelay delay between automatic recovery operations
- * @param maxRecoveryDuration optional maximum uncertainty duration for automatic recovery
+ * @param maxRecoveryDuration optional uncertainty threshold for starting another automatic operation
  * @author yusu
  */
 public record EffectRecoveryPlan(Mode mode, int maxAttempts, int maxReconcileAttempts, Duration recoveryDelay,

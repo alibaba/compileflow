@@ -15,8 +15,8 @@ package com.alibaba.compileflow.durable.api.command;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
-import com.alibaba.compileflow.durable.api.model.AuditPrincipal;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
+import com.alibaba.compileflow.durable.api.audit.AuditPrincipal;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import java.util.Objects;
 
 /**
@@ -39,5 +39,10 @@ public record ResumeRunCommand(ProcessRunId runId, long expectedControlRevision,
         reason = DurableIdentifiers.requireHumanText(reason, "reason", DurableIdentifiers.MAX_REASON_CHARACTERS);
         auditContextId = DurableIdentifiers.optionalIdentity(auditContextId, "auditContextId",
                 DurableIdentifiers.MAX_AUDIT_CONTEXT_ID_CHARACTERS);
+    }
+
+    @Override
+    public String toString() {
+        return "ResumeRunCommand{runId=" + runId + ", expectedControlRevision=" + expectedControlRevision + '}';
     }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify an application CycloneDX BOM against the packaged Workbench Boot JAR."""
+"""Verify a Workbench Boot JAR against its CycloneDX BOM and dependency notices."""
 
 from __future__ import annotations
 
@@ -16,13 +16,25 @@ import zipfile
 import zlib
 
 if __package__:
-    from .verify_maven_sbom import SbomVerificationError, load_bom, require
+    from .evidence_io import read_bounded_bytes
+    from .verify_maven_sbom import SbomVerificationError, load_bom, parse_bom, require
 else:
-    from verify_maven_sbom import SbomVerificationError, load_bom, require
+    from evidence_io import read_bounded_bytes
+    from verify_maven_sbom import SbomVerificationError, load_bom, parse_bom, require
 
 
 LOADER_PREFIX = "org/springframework/boot/loader/"
 LIB_PREFIX = "BOOT-INF/lib/"
+NOTICE_PREFIX = "META-INF/third-party/"
+NOTICE_INDEX = (Path(__file__).resolve().parents[1] / "compileflow-workbench" / "server"
+                / "src/main/resources/META-INF/third-party/index.json")
+NOTICE_COMPONENTS = {
+    ("org.antlr", "antlr4-runtime"),
+    ("org.ow2.asm", "asm"),
+    ("com.sun.istack", "istack-commons-runtime"),
+    ("ch.qos.logback", "logback-classic"),
+    ("ch.qos.logback", "logback-core"),
+}
 MAX_JAR_BYTES = 1024 * 1024 * 1024
 MAX_MEMBER_BYTES = 128 * 1024 * 1024
 MAX_UNPACKED_BYTES = 2 * 1024 * 1024 * 1024
@@ -178,9 +190,12 @@ def _manifest(content: bytes) -> dict[str, str]:
     return values
 
 
-def _application(jar: Path, budget: list[int]) -> tuple[dict[str, str], dict[str, str], dict[str, str], int]:
+def _application(jar: Path, budget: list[int]) -> tuple[
+    dict[str, str], dict[str, str], dict[str, str], int, dict[str, tuple[str, int]]
+]:
     libraries: dict[str, str] = {}
     loader_files: dict[str, str] = {}
+    notice_files: dict[str, tuple[str, int]] = {}
     class_count = 0
     with zipfile.ZipFile(jar) as archive:
         entries = _members(archive, str(jar), budget)
@@ -198,6 +213,10 @@ def _application(jar: Path, budget: list[int]) -> tuple[dict[str, str], dict[str
                 continue
             digest, prefix = _member_hash(archive, entry)
             require(not _is_archive(name, prefix), f"archive outside direct BOOT-INF/lib: {name}")
+            require(not name.startswith("BOOT-INF/classes/" + NOTICE_PREFIX),
+                    f"dependency notices must be at the JAR root: {name}")
+            if name.startswith(NOTICE_PREFIX):
+                notice_files[name[len(NOTICE_PREFIX):]] = (digest, entry.file_size)
             if name.startswith(LOADER_PREFIX):
                 loader_files[name] = digest
                 if name.endswith(".class"):
@@ -207,7 +226,7 @@ def _application(jar: Path, budget: list[int]) -> tuple[dict[str, str], dict[str
                 require(not name.endswith(".class"), f"loader class outside flattened namespace: {name}")
     require(bool(libraries), "application has no BOOT-INF/lib JARs")
     require(class_count > 0, "application has no flattened loader classes")
-    return manifest, libraries, loader_files, class_count
+    return manifest, libraries, loader_files, class_count, notice_files
 
 
 def _reference_loader(jar: Path, budget: list[int]) -> dict[str, str]:
@@ -223,8 +242,73 @@ def _reference_loader(jar: Path, budget: list[int]) -> dict[str, str]:
     return files
 
 
+def _notices(packaged: list[dict[str, Any]], actual_files: dict[str, tuple[str, int]]) -> dict[str, Any]:
+    require(not NOTICE_INDEX.is_symlink() and NOTICE_INDEX.is_file(), "reviewed notice index is missing or not regular")
+    require(0 < NOTICE_INDEX.stat().st_size <= 64 * 1024, "reviewed notice index size is invalid")
+    try:
+        raw = read_bounded_bytes(NOTICE_INDEX, 64 * 1024)
+    except ValueError as error:
+        raise SbomVerificationError(f"Cannot read bounded notice index: {error}") from error
+    try:
+        index = parse_bom(raw.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise SbomVerificationError("reviewed notice index must be UTF-8") from error
+    require(type(index.get("formatVersion")) is int and index["formatVersion"] == 1, "unsupported notice index format")
+    files = index.get("files")
+    require(isinstance(files, dict) and bool(files), "notice index files must be a non-empty object")
+    expected_files = {"index.json": (hashlib.sha256(raw).hexdigest(), len(raw))}
+    for path, details in files.items():
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", path) is not None and path != "index.json",
+                f"invalid notice resource path: {path!r}")
+        require(isinstance(details, dict), f"notice file metadata must be an object: {path}")
+        digest, size = details.get("sha256"), details.get("bytes")
+        require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None,
+                f"invalid notice SHA-256: {path}")
+        require(type(size) is int and 0 < size <= MAX_MEMBER_BYTES, f"invalid notice byte size: {path}")
+        expected_files[path] = (digest, size)
+    require(actual_files.keys() == expected_files.keys(),
+            f"notice resource path set differs: missing={sorted(expected_files.keys() - actual_files.keys())}, extra={sorted(actual_files.keys() - expected_files.keys())}")
+    for path, (digest, size) in expected_files.items():
+        require(actual_files[path][1] == size, f"notice byte size differs: {path}")
+        require(actual_files[path][0] == digest, f"notice SHA-256 differs: {path}")
+    expected_components = index.get("components")
+    require(isinstance(expected_components, list) and len(expected_components) == len(NOTICE_COMPONENTS),
+            "notice index must identify all required components")
+    seen: set[tuple[str, str]] = set()
+    used_files: set[str] = set()
+    for component in expected_components:
+        require(isinstance(component, dict), "notice component must be an object")
+        group, name, version = (component.get(key) for key in ("group", "name", "version"))
+        require(all(isinstance(value, str) and value for value in (group, name, version)),
+                "notice component GAV must be non-empty strings")
+        identity = (group, name)
+        require(identity in NOTICE_COMPONENTS and identity not in seen, f"unexpected or duplicate notice component: {identity}")
+        seen.add(identity)
+        candidates = [item for item in packaged if (item.get("group"), item.get("name")) == identity]
+        require(len(candidates) == 1, f"notice component must match one packaged library: {group}:{name}")
+        require(candidates[0].get("version") == version, f"notice component version differs: {group}:{name}")
+        digest = component.get("jarSha256")
+        require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) is not None,
+                f"invalid notice binary SHA-256: {group}:{name}")
+        require(_sha256(candidates[0]) == digest, f"notice binary SHA-256 differs: {group}:{name}:{version}")
+        sources = component.get("sources")
+        source_url = f"https://repo.maven.apache.org/maven2/{group.replace('.', '/')}/{name}/{version}/{name}-{version}-sources.jar"
+        require(isinstance(sources, dict) and sources.get("url") == source_url,
+                f"notice source URL does not match component version: {group}:{name}")
+        require(isinstance(sources.get("sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", sources["sha256"]) is not None,
+                f"invalid notice source SHA-256: {group}:{name}")
+        require(type(sources.get("bytes")) is int and sources["bytes"] > 0, f"invalid notice source byte size: {group}:{name}")
+        paths = component.get("notices")
+        require(isinstance(paths, list) and bool(paths) and all(isinstance(path, str) and path in files for path in paths),
+                f"notice component references missing resources: {group}:{name}")
+        require(len(paths) == len(set(paths)), f"duplicate notice resource reference: {group}:{name}")
+        used_files.update(paths)
+    require(used_files == files.keys(), "notice index contains unreferenced resources")
+    return {"components": len(seen), "texts": len(files), "indexSha256": expected_files["index.json"][0]}
+
+
 def verify_bom(data: dict[str, Any], jar: Path, expected_version: str, loader_jar: Path) -> dict[str, Any]:
-    """Prove every packaged library and every flattened loader file by SHA-256."""
+    """Prove packaged libraries, loader files, and dependency notices by SHA-256."""
     require(isinstance(expected_version, str) and bool(expected_version), "expected version must be non-empty")
     root_ref, components, reachable = _graph(data, expected_version)
     hash_index: dict[str, list[str]] = {}
@@ -235,7 +319,7 @@ def verify_bom(data: dict[str, Any], jar: Path, expected_version: str, loader_ja
     jar_hash, loader_hash = _file_hash(jar), _file_hash(loader_jar)
     budget = [MAX_UNPACKED_BYTES, MAX_ENTRIES]
     try:
-        manifest, libraries, loader_files, class_count = _application(jar, budget)
+        manifest, libraries, loader_files, class_count, notice_files = _application(jar, budget)
         require(manifest.get("implementation-version") == expected_version, "application Implementation-Version does not match expected version")
         require(manifest.get("spring-boot-classes") == "BOOT-INF/classes/" and manifest.get("spring-boot-lib") == LIB_PREFIX,
                 "manifest must declare the standard BOOT-INF classes and library paths")
@@ -264,12 +348,13 @@ def verify_bom(data: dict[str, Any], jar: Path, expected_version: str, loader_ja
         require(len(references) == 1, f"ambiguous BOM SHA-256 match: {name}, refs={references}")
         require(references[0] in reachable, f"packaged component is not reachable from root: {name}, ref={references[0]}")
         packaged.append({"path": name, "sha256": digest, "bomRef": references[0]})
+    notices = _notices([components[item["bomRef"]] for item in packaged], notice_files)
     return {
         "status": "passed", "version": expected_version, "rootRef": root_ref,
         "jar": str(jar), "jarSha256": jar_hash, "libraries": len(packaged),
         "loaderJar": str(loader_jar), "loaderJarSha256": loader_hash, "loaderRef": loader_ref,
         "springBootVersion": boot_version, "loaderFiles": len(loader_files), "loaderClasses": class_count,
-        "loaderVerification": "class-hashes", "packagedLibraries": packaged,
+        "loaderVerification": "class-hashes", "packagedLibraries": packaged, "thirdPartyNotices": notices,
     }
 
 

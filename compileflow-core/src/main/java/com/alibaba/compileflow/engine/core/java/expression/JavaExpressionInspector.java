@@ -36,7 +36,8 @@ public final class JavaExpressionInspector {
      *
      * <p>Java Unicode escapes are translated before tokenization. Expressions
      * containing one are therefore treated as opaque and conservatively read
-     * every candidate.
+     * every candidate. A Process receiver used outside a direct field access is also opaque:
+     * the resulting expression may read any Process field.
      *
      * @param expression Java expression
      * @param candidates identifiers that represent process state
@@ -51,7 +52,7 @@ public final class JavaExpressionInspector {
             references.addAll(candidates);
             return references;
         }
-        String code = maskNonCode(expression);
+        String code = removeIdentifierIgnorables(maskNonCode(expression));
 
         int index = 0;
         while (index < code.length()) {
@@ -70,6 +71,10 @@ public final class JavaExpressionInspector {
                 end += Character.charCount(codePoint);
             }
             String identifier = code.substring(index, end);
+            if ("this".equals(identifier) && !isDirectProcessFieldReceiver(code, end, candidates)) {
+                references.addAll(candidates);
+                return references;
+            }
             if (candidates.contains(identifier) && !isNonProcessMemberReference(code, index)
                     && !isMethodInvocation(code, end)) {
                 references.add(identifier);
@@ -89,10 +94,11 @@ public final class JavaExpressionInspector {
         if (expression == null || expression.isBlank()) {
             return null;
         }
-        if (expression.contains("\\u")) {
+        String translated = translateUnicodeEscapes(expression);
+        if (translated == null) {
             return "unicode escape";
         }
-        String code = maskNonCode(expression);
+        String code = maskNonCode(translated);
 
         int index = 0;
         while (index < code.length()) {
@@ -103,6 +109,57 @@ public final class JavaExpressionInspector {
             index++;
         }
         return null;
+    }
+
+    // JLS 3.3: Unicode translation precedes lexical analysis. Eligibility depends on the
+    // translated backslash run and whether the preceding character came from an escape.
+    // Translate once; characters produced by escapes are never recursively translated.
+    private static String translateUnicodeEscapes(String expression) {
+        if (!expression.contains("\\u")) {
+            return expression;
+        }
+        StringBuilder result = new StringBuilder(expression.length());
+        int backslashes = 0;
+        boolean previousEscape = false;
+        for (int index = 0; index < expression.length(); ) {
+            char current = expression.charAt(index++);
+            boolean translated = false;
+            if (current == '\\' && (previousEscape || backslashes % 2 == 0) && index < expression.length()
+                    && expression.charAt(index) == 'u') {
+                do {
+                    index++;
+                } while (index < expression.length() && expression.charAt(index) == 'u');
+                if (expression.length() - index < 4) {
+                    return null;
+                }
+                int value = 0;
+                for (int end = index + 4; index < end; index++) {
+                    char hex = expression.charAt(index);
+                    if (hex > 127 || Character.digit(hex, 16) < 0) {
+                        return null;
+                    }
+                    value = value * 16 + Character.digit(hex, 16);
+                }
+                current = (char) value;
+                translated = true;
+            }
+            result.append(current);
+            backslashes = current == '\\' ? backslashes + 1 : 0;
+            previousEscape = translated;
+        }
+        return result.toString();
+    }
+
+    private static String removeIdentifierIgnorables(String expression) {
+        StringBuilder code = new StringBuilder(expression.length());
+        for (int offset = 0; offset < expression.length(); ) {
+            int codePoint = expression.codePointAt(offset);
+            if (!Character.isIdentifierIgnorable(codePoint)) {
+                code.appendCodePoint(codePoint);
+            }
+            offset += Character.charCount(codePoint);
+        }
+        return code.toString();
     }
 
     private static String maskNonCode(String expression) {
@@ -191,6 +248,25 @@ public final class JavaExpressionInspector {
             slashCount++;
         }
         return slashCount % 2 != 0;
+    }
+
+    private static boolean isDirectProcessFieldReceiver(String expression, int receiverEnd, Set<String> candidates) {
+        int dot = nextNonWhitespace(expression, receiverEnd);
+        while (dot < expression.length() && expression.charAt(dot) == ')') {
+            dot = nextNonWhitespace(expression, dot + 1);
+        }
+        if (dot >= expression.length() || expression.charAt(dot) != '.' || !isExplicitThisReceiver(expression, dot)) {
+            return false;
+        }
+        int start = nextNonWhitespace(expression, dot + 1);
+        if (start >= expression.length() || !Character.isJavaIdentifierStart(expression.codePointAt(start))) {
+            return false;
+        }
+        int end = start + Character.charCount(expression.codePointAt(start));
+        while (end < expression.length() && Character.isJavaIdentifierPart(expression.codePointAt(end))) {
+            end += Character.charCount(expression.codePointAt(end));
+        }
+        return candidates.contains(expression.substring(start, end)) && !isMethodInvocation(expression, end);
     }
 
     private static boolean isNonProcessMemberReference(String expression, int identifierStart) {

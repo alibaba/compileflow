@@ -12,7 +12,7 @@
  * limitations under the License.
  */
 /**
- * Executable realizations of the Durable machine and their compiler contracts.
+ * Executable Durable machine programs, compiler contracts, and execution contexts.
  *
  * @author yusu
  */

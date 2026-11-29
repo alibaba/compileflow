@@ -16,8 +16,10 @@ package com.alibaba.compileflow.engine.test.quality.boundary;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessResult;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -26,28 +28,33 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class StructuredConcurrentGatewayDifferentialTest {
     private static final long SEED = 20_260_809L;
     private static final int GRAPH_COUNT = 8;
     private static final int ROUTES_PER_GRAPH = 16;
 
-    @Test
-    void generatedMixedGatewayGraphsMatchIndependentTokenOracle() {
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(ProcessRuntimeMode.class)
+    void generatedMixedGatewayGraphsMatchIndependentTokenOracle(ProcessRuntimeMode mode) {
         Random random = new Random(SEED);
-        try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
+        try (ProcessEngine engine =
+                ProcessEngineFactory.create(ProcessEngineTestFactory.builder().runtimeMode(mode).build())) {
             for (int graphIndex = 0; graphIndex < GRAPH_COUNT; graphIndex++) {
                 ModelBuilder model = new ModelBuilder("test.gateway.concurrent-differential." + graphIndex);
                 Region root = model.region(random, 0, 4);
                 ProcessDefinition definition =
                         ProcessDefinition.inline(ProcessModelType.TBBPM, model.code, model.render(root));
 
-                String javaSource = engine.tooling().generateJavaCode(definition);
-                for (String field : root.fields()) {
-                    assertThat(occurrences(javaSource, model.marker(field)))
-                        .as("seed=%s graph=%s field=%s", SEED, graphIndex, field)
-                        .isEqualTo(1);
+                if (mode == ProcessRuntimeMode.COMPILED) {
+                    String javaSource = engine.tooling().generateJavaCode(definition);
+                    for (String field : root.fields()) {
+                        assertThat(occurrences(javaSource, model.marker(field)))
+                            .as("seed=%s graph=%s field=%s", SEED, graphIndex, field)
+                            .isEqualTo(1);
+                    }
                 }
 
                 for (int route = 0; route < ROUTES_PER_GRAPH; route++) {
@@ -257,10 +264,10 @@ class StructuredConcurrentGatewayDifferentialTest {
             xml.append("  <").append(kind.element).append(" id=\"").append(id).append("\" g=\"0,0,80,48\">\n");
             if (outputField != null) {
                 xml
-                    .append("    <action type=\"java\" ")
+                    .append("    <action type=\"class\" ")
                     .append("class=\"com.alibaba.compileflow.engine.test.support.mocks.MockJavaService\" ")
                     .append("method=\"processStep\">\n")
-                    .append("      <input target=\"input\" dataType=\"java.lang.String\" defaultValue=\"")
+                    .append("      <input target=\"input\" dataType=\"java.lang.String\" value=\"")
                     .append(model.marker(outputField))
                     .append("\"/>\n")
                     .append("      <output dataType=\"java.lang.String\" target=\"")

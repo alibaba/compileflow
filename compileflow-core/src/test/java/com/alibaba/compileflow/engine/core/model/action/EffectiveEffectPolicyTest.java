@@ -13,10 +13,30 @@
  */
 package com.alibaba.compileflow.engine.core.model.action;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class EffectiveEffectPolicyTest {
+    @Test
+    void dynamicRecoveryUsesTheSharedJava17IdentifierContract() {
+        for (String name : List.of("record", "sealed", "permits", "var", "yield", "_",
+                ("customer" + (char) 0x200c + "id"))) {
+            EffectPolicy policy = new EffectPolicy();
+            policy.setRecoveryPlanVariable(name);
+            assertThatThrownBy(() -> EffectiveEffectPolicy.from(policy))
+                .as(name)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("recoveryPlanVariable must be a variable name");
+        }
+        for (String name : List.of("recoveryPlan", "恢复计划", "𐐀plan")) {
+            EffectPolicy policy = new EffectPolicy();
+            policy.setRecoveryPlanVariable(name);
+            assertThat(EffectiveEffectPolicy.from(policy).recoveryPlanVariable()).isEqualTo(name);
+        }
+    }
+
     @Test
     void manualRecoveryRejectsADeadlineThatWouldHaveNoBehavior() {
         EffectPolicy policy = new EffectPolicy();

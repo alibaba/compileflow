@@ -1,11 +1,21 @@
 # CompileFlow API
 
-Public Java contracts for embedding and extending CompileFlow. Applications and libraries use this artifact for the
-engine API and documented extension points.
+This module contains the Java interfaces and value types used to call CompileFlow or implement its documented process SPIs.
+It depends on `compileflow-common` and has no third-party production dependencies.
 
-The artifact has no production dependencies. Application APIs and extension SPIs are separated by package.
-`compileflow-core` provides the engine implementation, while `compileflow-tbbpm` and `compileflow-bpmn` provide the
-process-format frontends.
+Application APIs and process extension interfaces (SPIs) use separate packages. The general Extension framework is in
+[`compileflow-common`](../compileflow-common/README.md), under `com.alibaba.compileflow.common.extension`.
+The engine implementation is in `compileflow-core`; `compileflow-tbbpm` and `compileflow-bpmn` add support for their respective process formats.
+This module also defines process identifiers, definition digests, and error types.
+
+## Use this module when
+
+- writing application code against `ProcessEngine`, `ProcessDefinition`, or `ProcessRef`;
+- implementing a documented process extension, such as a listener or script executor;
+- publishing a library that must not depend on a format parser or Spring Boot.
+
+This module alone is not a runnable engine. Add `compileflow-tbbpm` or `compileflow-bpmn` for standalone use, or select
+the corresponding Spring Boot starter.
 
 ## Packages
 
@@ -13,28 +23,24 @@ process-format frontends.
 | -------------------------------------------------- | ------------------------------------------------------------ |
 | `com.alibaba.compileflow.engine`                   | Engine lifecycle, execution, results, and shared value types |
 | `com.alibaba.compileflow.engine.config`            | Engine configuration and assembly                            |
-| `com.alibaba.compileflow.engine.preflight`         | Validation and dry-run compilation reports                   |
-| `com.alibaba.compileflow.engine.spi`               | Version-coupled bootstrap, plugin, and component contracts   |
+| `com.alibaba.compileflow.engine.preflight`         | Source validation and runtime-preparation reports                   |
+| `com.alibaba.compileflow.engine.spi`               | Application component lookup   |
+| `com.alibaba.compileflow.engine.bootstrap` | Version-coupled API/Core assembly; not an application extension |
 | `com.alibaba.compileflow.engine.spi.event`         | Typed lifecycle events and listeners                         |
-| `com.alibaba.compileflow.engine.spi.execution`     | Retry and terminal-failure policies                          |
-| `com.alibaba.compileflow.engine.spi.observability` | Trace identity propagation                                   |
+| `com.alibaba.compileflow.engine.spi.execution`     | Action context, context propagation, retry, and failure policies                          |
+| `com.alibaba.compileflow.engine.spi.observability` | Trace correlation identifiers                                   |
 | `com.alibaba.compileflow.engine.spi.routing`       | Alias routing and targeting                                  |
 | `com.alibaba.compileflow.engine.spi.script`        | Script-language execution contracts                          |
 
-Parser models, compilers, caches, deployment coordinators, and Spring internals do not belong in this artifact.
-
-## Use this module when
-
-- writing application code against `ProcessEngine`, `ProcessDefinition`, or `ProcessRef`;
-- implementing a documented engine plugin, listener, component resolver, or script executor;
-- publishing a library that must not depend on a format parser or Spring Boot.
-
-This module alone is not a runnable engine. Add `compileflow-tbbpm` or `compileflow-bpmn` for standalone use, or select
-the corresponding Spring Boot starter.
+For implementation code, see the [module map](../docs/en/architecture/module-map.md).
 
 See [Supported Surfaces](../docs/en/architecture/supported-surfaces.md), the
 [API Reference](../docs/en/api-reference.md), and the [Extension Guide](../docs/en/extension-guide.md).
 
+## Module development
+
+Run these checks from the repository root when changing this module:
+
 ```bash
-./mvnw test -pl compileflow-api
+./mvnw test -pl compileflow-api -am
 ```

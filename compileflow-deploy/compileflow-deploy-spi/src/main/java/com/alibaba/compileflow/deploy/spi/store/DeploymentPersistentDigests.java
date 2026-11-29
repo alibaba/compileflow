@@ -13,10 +13,10 @@
  */
 package com.alibaba.compileflow.deploy.spi.store;
 
-import java.nio.ByteBuffer;
+import com.alibaba.compileflow.common.codec.CanonicalEncoding;
+import com.alibaba.compileflow.common.codec.Sha256;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 
@@ -48,15 +48,19 @@ public final class DeploymentPersistentDigests {
     /**
      * Hashes the canonical routing-outbox delivery fields.
      *
-     * @param fields ordered non-null delivery fields
+     * @param namespace Process namespace
+     * @param code Process code
+     * @param alias routing alias
+     * @param routingKey routing state key
+     * @param payload serialized alias state
      * @return lowercase SHA-256 digest
      */
-    public static String routingOutbox(String... fields) {
-        return digest(ROUTING_OUTBOX_DOMAIN, fields);
+    public static String routingOutbox(String namespace, String code, String alias, String routingKey, String payload) {
+        return digest(ROUTING_OUTBOX_DOMAIN, namespace, code, alias, routingKey, payload);
     }
 
     private static String digest(String domain, String... fields) {
-        MessageDigest digest = sha256();
+        MessageDigest digest = Sha256.newDigest();
         update(digest, domain);
         for (String field : Objects.requireNonNull(fields, "fields")) {
             update(digest, Objects.requireNonNull(field, "digest field"));
@@ -65,16 +69,6 @@ public final class DeploymentPersistentDigests {
     }
 
     private static void update(MessageDigest digest, String value) {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
-        digest.update(bytes);
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException("SHA-256 is unavailable", unavailable);
-        }
+        CanonicalEncoding.updateLengthPrefixedBytes(digest, value.getBytes(StandardCharsets.UTF_8));
     }
 }

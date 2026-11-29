@@ -13,19 +13,22 @@
  */
 package com.alibaba.compileflow.engine.core.assembly;
 
-import com.alibaba.compileflow.engine.ProcessDataMapper;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
+import com.alibaba.compileflow.common.extension.ExtensionException;
+import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.common.extension.ExtensionManager;
+import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
 import com.alibaba.compileflow.engine.core.java.compiler.JdkJavaCompiler;
-import com.alibaba.compileflow.engine.core.source.loader.DefaultProcessDefinitionLoader;
-import com.alibaba.compileflow.engine.core.mapping.JacksonProcessDataMapper;
+import com.alibaba.compileflow.engine.core.source.DefaultProcessDefinitionLoader;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.core.routing.AliasAdmission;
 import com.alibaba.compileflow.engine.core.routing.LocalReadyAliasRouteSource;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasRouteSource;
+import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy;
+import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import java.util.Objects;
-import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
 
 /**
  * Constructs the internal collaborators for one process engine instance.
@@ -41,39 +44,26 @@ public final class EngineAssembly {
      * @param config immutable engine configuration
      * @return newly owned engine
      */
-    public static ProcessEngine create(ProcessEngineConfig config) {
+    public static DefaultProcessEngine create(ProcessEngineConfig config) {
         return create(config, assemble(config));
     }
 
     /**
      * Creates an engine from dependencies sharing the host's admission state.
+     * The engine constructor owns cleanup if construction fails.
      * @param config immutable engine configuration
      * @param dependencies assembled dependencies transferred to the engine
      * @return newly owned engine
      */
-    public static ProcessEngine create(ProcessEngineConfig config, EngineDependencies dependencies) {
-        Objects.requireNonNull(config, "config");
-        Objects.requireNonNull(dependencies, "dependencies");
-        try {
-            return new DefaultProcessEngine(config, dependencies);
-        } catch (RuntimeException | Error failure) {
-            try {
-                dependencies.scriptExecutors().close();
-            } catch (RuntimeException | Error closeFailure) {
-                failure.addSuppressed(closeFailure);
-            }
-            throw failure;
-        }
+    public static DefaultProcessEngine create(ProcessEngineConfig config, EngineDependencies dependencies) {
+        return new DefaultProcessEngine(config, dependencies);
     }
 
     /**
      * Assembles all concrete dependencies for one process engine.
-     * <p>
-     * Typed capabilities carried by the configuration snapshot (component resolver,
-     * user script executors) are consumed here; everything else uses built-in defaults.
      *
      * @param config validated process engine configuration
-     * @return immutable dependency set for the engine instance
+     * @return dependency set whose ownership must be transferred to an engine or closed
      */
     public static EngineDependencies assemble(ProcessEngineConfig config) {
         return assemble(config, new LocalRoutingState());
@@ -84,16 +74,10 @@ public final class EngineAssembly {
      *
      * @param config            validated process engine configuration
      * @param localRoutingState node-local state shared with the deployment runtime
-     * @return immutable dependency set for the engine instance
+     * @return dependency set whose ownership must be transferred to an engine or closed
      */
     public static EngineDependencies assemble(ProcessEngineConfig config, LocalRoutingState localRoutingState) {
-        ProcessEngineConfig engineConfig = Objects.requireNonNull(config, "config");
-        Objects.requireNonNull(localRoutingState, "localRoutingState");
-        ProcessAliasRouteSource aliasRouteSource = engineConfig.getAliasRouteSource();
-        AliasAdmission admission = new AliasAdmission(aliasRouteSource == null
-                ? LocalReadyAliasRouteSource.from(localRoutingState.getAliasRouteState())
-                : aliasRouteSource, engineConfig.getAliasTargetingPolicies());
-        return assemble(engineConfig, localRoutingState, admission);
+        return assemble(config, localRoutingState, null, ProcessComponentResolver.disabled());
     }
 
     /**
@@ -102,23 +86,70 @@ public final class EngineAssembly {
      * @param config            validated process engine configuration
      * @param localRoutingState node-local state shared with the deployment runtime
      * @param aliasAdmission    shared local-ready Alias admission
-     * @return immutable dependency set for the engine instance
+     * @return dependency set whose ownership must be transferred to an engine or closed
      */
     public static EngineDependencies assemble(ProcessEngineConfig config, LocalRoutingState localRoutingState,
             AliasAdmission aliasAdmission) {
+        return assemble(config, localRoutingState, Objects.requireNonNull(aliasAdmission, "aliasAdmission"),
+                ProcessComponentResolver.disabled());
+    }
+
+    /**
+     * Assembles an engine with application business-object lookup.
+     *
+     * <p>The application owns the resolved objects. The extension manager owns extensions.
+     *
+     * @param config validated process engine configuration
+     * @param localRoutingState node-local state shared with the deployment runtime
+     * @param aliasAdmission shared admission, or null to use the configured or local authority
+     * @param componentResolver application business-object lookup
+     * @return dependencies transferred to an engine or closed by the caller
+     */
+    public static EngineDependencies assemble(ProcessEngineConfig config, LocalRoutingState localRoutingState,
+            AliasAdmission aliasAdmission, ProcessComponentResolver componentResolver) {
         ProcessEngineConfig engineConfig = Objects.requireNonNull(config, "config");
         Objects.requireNonNull(localRoutingState, "localRoutingState");
-        AliasAdmission admission = Objects.requireNonNull(aliasAdmission, "aliasAdmission");
-        DefaultProcessDefinitionLoader definitionLoader =
-                new DefaultProcessDefinitionLoader(engineConfig.getDefinitionConfig());
-        JdkJavaCompiler javaCompiler = new JdkJavaCompiler();
-        ProcessDataMapper dataMapper = engineConfig.getDataMapper();
-        if (dataMapper == null) {
-            dataMapper = JacksonProcessDataMapper.createDefault();
+        Objects.requireNonNull(componentResolver, "componentResolver");
+        ExtensionManager extensions = null;
+        try {
+            extensions = new ExtensionManager(engineConfig.getClassLoader(), engineConfig.getExtensionResources());
+            var targetingPolicies = extensions.getNamedExtensions(ProcessAliasTargetingPolicy.EXT_CODE, ProcessAliasTargetingPolicy.class, policy -> {
+                return ProcessAliasTargetingPolicy.requireCanonicalName(policy.name());
+            });
+            AliasAdmission admission;
+            if (aliasAdmission == null) {
+                ProcessAliasRouteSource routeSource = engineConfig.getAliasRouteSource();
+                admission = new AliasAdmission(routeSource == null
+                        ? LocalReadyAliasRouteSource.from(localRoutingState.getAliasRouteState())
+                        : routeSource, targetingPolicies);
+            } else {
+                admission = aliasAdmission.withTargetingPolicies(targetingPolicies);
+            }
+            DefaultProcessDefinitionLoader definitionLoader =
+                    new DefaultProcessDefinitionLoader(engineConfig.getDefinitionConfig());
+            JdkJavaCompiler javaCompiler = new JdkJavaCompiler();
+            ScriptExecutorRegistry scripts = ScriptExecutorRegistry.discover(extensions);
+            return new EngineDependencies(definitionLoader, scripts, javaCompiler, localRoutingState, admission,
+                    componentResolver, extensions);
+        } catch (RuntimeException | Error failure) {
+            if (extensions != null) {
+                closeAfterFailure(extensions, failure);
+            }
+            if (failure instanceof ExtensionException) {
+                throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001, failure.getMessage(),
+                        failure);
+            }
+            throw failure;
         }
-        ScriptExecutorRegistry scriptExecutors =
-                ScriptExecutorRegistry.configured(engineConfig.getClassLoader(), engineConfig.getScriptExecutors());
-        return new EngineDependencies(definitionLoader, engineConfig.getComponentResolver(), scriptExecutors,
-                javaCompiler, dataMapper, localRoutingState, admission);
+    }
+
+    private static void closeAfterFailure(AutoCloseable resource, Throwable failure) {
+        try {
+            resource.close();
+        } catch (Exception | Error closeFailure) {
+            if (closeFailure != failure) {
+                failure.addSuppressed(closeFailure);
+            }
+        }
     }
 }

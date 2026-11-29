@@ -27,13 +27,14 @@ import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
 import com.alibaba.compileflow.engine.core.runtime.cache.DefaultProcessRuntimeCache;
+import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache.Installation;
 import com.alibaba.compileflow.engine.core.runtime.loading.ProcessRuntimeLoader;
+import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.ArrayList;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,38 +64,6 @@ class ExactArtifactExecutionTest {
     }
 
     /**
-     * Same (ns, code, ver) + cache has old content runtime + new content execute
-     * must NOT return the stale runtime. The resolver must fall through to
-     * loadSync so the caller waits for the exact artifact it requested.
-     */
-    @Test
-    void sameVersionDifferentContentMustNeverExecuteStaleRuntime() {
-        ClassLoader cl = getClass().getClassLoader();
-        String oldContent = "<flow id=\"old\"/>";
-        String newContent = "<flow id=\"new\"/>";
-        // Seed the cache with the "old" runtime at (default, order.process, v1)
-        ProcessRuntimeRequest cachedRequest = versioned("default", "order.process", "v1", oldContent);
-        cache.install(bindingKey(cachedRequest), null,
-                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(cachedRequest, cl)));
-
-        ProcessRuntimeResolver resolver = new ProcessRuntimeResolver(cache, runtimeLoader, localRoutingState);
-        // Request the same coordinate but with different content
-        ProcessRuntimeRequest requested = versioned("default", "order.process", "v1", newContent);
-        resolver.resolve(cl, requested);
-        // The returned runtime must come from a fresh loadSync, not the stale cache
-        assertThat(runtimeLoader.syncCount.get()).as("cache miss with mismatched identity must trigger loadSync").isEqualTo(
-                1);
-        assertThat(runtimeLoader.lastSyncRequest.getDefinition())
-            .as("loadSync must receive the new content")
-            .isEqualTo(ProcessDefinition.inline(ProcessModelType.TBBPM, "order.process", newContent));
-        // async path must never be used for the execute hot path
-        assertThat(runtimeLoader.asyncCount.get()).as("loadAsync must never be used to return a stale runtime").isEqualTo(
-                0);
-        // markInstalled must still fire
-        assertThat(localRoutingState.getInstalledVersionState().contains("default", "order.process", "v1")).isTrue();
-    }
-
-    /**
      * An exact version reference with a cache hit must return the loaded runtime
      * directly without triggering compilation.
      */
@@ -102,8 +71,10 @@ class ExactArtifactExecutionTest {
     void exactVersionHotPathMustReturnCachedRuntime() {
         ClassLoader cl = getClass().getClassLoader();
         ProcessRuntimeRequest cachedRequest = versioned("default", "order.process", "v1", "<flow/>");
-        cache.install(bindingKey(cachedRequest), null,
-                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(cachedRequest, cl)));
+        cache.installAndRetainBatch(List.of(
+                        new Installation(bindingKey(cachedRequest),
+                                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(cachedRequest, cl)))),
+                "test-owner");
         localRoutingState.getInstalledVersionState().markInstalled("default", "order.process", "v1");
 
         ProcessRuntimeResolver resolver = new ProcessRuntimeResolver(cache, runtimeLoader, localRoutingState);
@@ -113,8 +84,7 @@ class ExactArtifactExecutionTest {
         ProcessRuntime result = resolver.resolve(cl, requested).entry().getRuntime();
         // Must return the cached runtime, no compilation triggered
         assertThat(result).isSameAs(TEST_RUNTIME);
-        assertThat(runtimeLoader.syncCount.get()).isZero();
-        assertThat(runtimeLoader.asyncCount.get()).isZero();
+        assertThat(runtimeLoader.exactSyncCount).hasValue(0);
     }
 
     /**
@@ -125,19 +95,17 @@ class ExactArtifactExecutionTest {
     void explicitDefinitionMustCrossExactResolutionBoundary() {
         ClassLoader cl = getClass().getClassLoader();
         String content = "<flow id=\"same\"/>";
-        // Seed cache with a runtime whose identity matches what will be requested
-        ProcessRuntimeRequest cachedRequest = versioned("default", "order.process", "v1", content);
-        cache.install(bindingKey(cachedRequest), null,
-                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(cachedRequest, cl)));
+        // Seed cache with a runtime whose identity matches what will be requested.
+        ProcessRuntimeRequest cachedRequest = inline("order.process", content);
+        cache.cacheExact(new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(cachedRequest, cl)));
 
         ProcessRuntimeResolver resolver = new ProcessRuntimeResolver(cache, runtimeLoader, localRoutingState);
 
-        ProcessRuntimeRequest requested = versioned("default", "order.process", "v1", content);
+        ProcessRuntimeRequest requested = inline("order.process", content);
         ProcessRuntime result = resolver.resolve(cl, requested).entry().getRuntime();
         // The resolver does not compare unresolved external sources against local runtime keys.
         assertThat(result).isSameAs(TEST_RUNTIME);
-        assertThat(runtimeLoader.syncCount.get()).isEqualTo(1);
-        assertThat(runtimeLoader.asyncCount.get()).isZero();
+        assertThat(runtimeLoader.exactSyncCount.get()).isEqualTo(1);
     }
 
     @Test
@@ -151,16 +119,14 @@ class ExactArtifactExecutionTest {
 
         resolver.resolve(cl, locatorRequest);
 
-        assertThat(runtimeLoader.syncCount).hasValue(0);
         assertThat(runtimeLoader.exactSyncCount).hasValue(1);
-        assertThat(runtimeLoader.asyncCount).hasValue(0);
     }
 
     @Test
     void concurrentExplicitDefinitionsAllReachTheRuntimeLoader() throws Exception {
         ClassLoader cl = getClass().getClassLoader();
         String content = "<flow id=\"concurrent\"/>";
-        // Cache is empty — both callers will fall through to loadSync
+        // Every explicit definition must cross exact source resolution.
         ProcessRuntimeResolver resolver = new ProcessRuntimeResolver(cache, runtimeLoader, localRoutingState);
 
         int threads = 8;
@@ -173,7 +139,7 @@ class ExactArtifactExecutionTest {
             List<Future<?>> tasks = new ArrayList<>();
             for (int i = 0; i < threads; i++) {
                 tasks.add(pool.submit(() -> {
-                    ProcessRuntimeRequest requested = versioned("default", "order.process", "v1", content);
+                    ProcessRuntimeRequest requested = inline("order.process", content);
                     assertThat(resolver.resolve(cl, requested).entry().getRuntime()).isSameAs(TEST_RUNTIME);
                 }));
             }
@@ -182,7 +148,7 @@ class ExactArtifactExecutionTest {
             for (Future<?> task : tasks) {
                 task.get(5, TimeUnit.SECONDS);
             }
-            assertThat(runtimeLoader.syncCount).hasValue(threads);
+            assertThat(runtimeLoader.exactSyncCount).hasValue(threads);
         } finally {
             release.countDown();
             pool.shutdownNow();
@@ -191,34 +157,17 @@ class ExactArtifactExecutionTest {
     }
 
     /**
-     * ProcessRuntimeLoader stub that counts sync vs async invocations and can
-     * block sync callers to verify concurrent resolution boundaries.
+     * Counts exact loads and blocks callers to verify concurrent resolution boundaries.
      */
     private static final class CountingProcessRuntimeLoader implements ProcessRuntimeLoader {
         private static final ProcessRuntimeIdentity.PipelineIdentity PIPELINE_IDENTITY =
                 ProcessRuntimeIdentity.newPipelineIdentity();
-        final AtomicInteger syncCount = new AtomicInteger();
         final AtomicInteger exactSyncCount = new AtomicInteger();
-        final AtomicInteger asyncCount = new AtomicInteger();
-        volatile ProcessRuntimeRequest lastSyncRequest;
         private volatile CountDownLatch enteredCompileLatch;
         private volatile CountDownLatch releaseLatch;
 
         private static ProcessRuntimeEntry entry(ProcessDefinitionSnapshot definition, ClassLoader classLoader) {
             return new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(definition, PIPELINE_IDENTITY, classLoader));
-        }
-
-        @Override
-        public CompletableFuture<ProcessRuntimeEntry> loadAsync(ProcessRuntimeRequest request, ClassLoader cl,
-                ProcessRuntimeEntry expectedEntry) {
-            asyncCount.incrementAndGet();
-            return CompletableFuture.completedFuture(entry(resolve(request, cl), cl));
-        }
-
-        @Override
-        public ProcessRuntimeEntry loadSync(ProcessRuntimeRequest request, ClassLoader cl) {
-            syncCount.incrementAndGet();
-            return compile(request, cl);
         }
 
         @Override
@@ -228,7 +177,6 @@ class ExactArtifactExecutionTest {
         }
 
         private ProcessRuntimeEntry compile(ProcessRuntimeRequest request, ClassLoader cl) {
-            lastSyncRequest = request;
             CountDownLatch entered = this.enteredCompileLatch;
             if (entered != null) {
                 entered.countDown();
@@ -262,7 +210,8 @@ class ExactArtifactExecutionTest {
         }
 
         @Override
-        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader cl) {
+        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader cl,
+                ProcessSemanticCompilation preparedCompilation) {
             return entry(definition, cl);
         }
 

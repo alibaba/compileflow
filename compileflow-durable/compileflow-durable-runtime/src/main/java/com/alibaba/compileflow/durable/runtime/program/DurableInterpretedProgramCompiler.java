@@ -14,10 +14,11 @@
 package com.alibaba.compileflow.durable.runtime.program;
 
 import com.alibaba.compileflow.durable.runtime.machine.BoundExpression;
+import com.alibaba.compileflow.durable.runtime.machine.DurableJavaTypeNames;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.core.java.compiler.GeneratedClassCompiler;
-import com.alibaba.compileflow.engine.core.type.DataTypes;
+import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionSource;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,6 +121,8 @@ public final class DurableInterpretedProgramCompiler implements DurableProgramCo
             fork
                 .branches()
                 .forEach(branch -> add(result, branch.condition()));
+        } else if (step instanceof DurableMachinePlan.Step.Await await) {
+            add(result, await.deadlineExpression());
         } else if (step instanceof DurableMachinePlan.Step.Timer timer) {
             add(result, timer.scheduleExpression());
         } else if (step instanceof DurableMachinePlan.Step.BreakIteration control) {
@@ -183,7 +186,7 @@ public final class DurableInterpretedProgramCompiler implements DurableProgramCo
 
     private static void appendExpression(StringBuilder source, int index, BoundExpression expression,
             ClassLoader classLoader) {
-        source.append("    private static Object expression").append(index).append("(Object[] arguments) {\n");
+        source.append("    private static Object expression").append(index).append("(Object[] _cf$arguments) {\n");
         for (int argument = 0; argument < expression.bindings().size(); argument++) {
             BoundExpression.Binding binding = expression.bindings().get(argument);
             String declaredType = sourceType(binding.typeName(), classLoader);
@@ -195,26 +198,18 @@ public final class DurableInterpretedProgramCompiler implements DurableProgramCo
                 .append(binding.name())
                 .append(" = (")
                 .append(castType)
-                .append(") arguments[")
+                .append(") _cf$arguments[")
                 .append(argument)
                 .append("];\n");
         }
-        source.append("        return ").append(expression.source()).append(";\n").append("    }\n\n");
+        source
+            .append("        return ")
+            .append(JavaExpressionSource.parenthesized(expression.source()))
+            .append(";\n")
+            .append("    }\n\n");
     }
 
     private static String sourceType(String typeName, ClassLoader classLoader) {
-        String rawType = DataTypes.getRawTypeName(typeName);
-        if (PRIMITIVE_WRAPPERS.containsKey(rawType) || rawType.endsWith("[]")) {
-            return rawType;
-        }
-        try {
-            String canonicalName = Class.forName(rawType, false, classLoader).getCanonicalName();
-            if (canonicalName != null && canonicalName.startsWith("java.lang.")) {
-                return canonicalName.substring("java.lang.".length());
-            }
-            return canonicalName == null ? rawType : canonicalName;
-        } catch (ClassNotFoundException ignored) {
-            return rawType;
-        }
+        return DurableJavaTypeNames.sourceName(typeName, classLoader);
     }
 }

@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  * @author wuxiang
  * @author yusu
  */
-public class TbbpmDocumentParser extends AbstractTbbpmElementParser<TbbpmModel> {
+class TbbpmDocumentParser extends AbstractTbbpmElementParser<TbbpmModel> {
     @Override
     protected TbbpmModel doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         TbbpmModel document = new TbbpmModel();

@@ -2,6 +2,7 @@
 <bpm code="bpm.order-management.generalOrderFulfillmentFlow" name="通用订单履约流程"
      description="通用订单履约流程">
     <var name="BUSINESS_CONTEXT" dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" inOutType="param"/>
+    <var name="updatedContext" dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" inOutType="return"/>
     <var name="paymentType" dataType="java.lang.String" inOutType="return"/>
     <var name="pureZero" dataType="java.lang.Boolean" inOutType="return"/>
     <var name="inventoryReduceFlag" dataType="java.lang.Boolean" inOutType="return"/>
@@ -13,21 +14,22 @@
     </waitTask>
     <autoTask id="applyManualSecurityCallback" name="应用人工校验回调" g="0,570,130,48">
         <transition to="evaluateManualSecurity"/>
-        <action type="spring-bean" bean="securityManualCheckCallbackActivity"
+        <action type="bean" bean="securityManualCheckCallbackActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.SecurityManualCheckCallbackActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="evaluateInventoryReduction" name="获取库存扣减结果" g="185,820,130,48">
         <transition to="25"/>
-        <action type="spring-bean" bean="workflowRouter"
+        <action type="bean" bean="workflowRouter"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.router.WorkflowRouter"
                           method="isReduceInventorySuccess">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
                 <output dataType="java.lang.Boolean" target="inventoryReduceFlag"/>
 
         </action>
@@ -42,52 +44,56 @@
     </waitTask>
     <autoTask id="applyDeliveredCallback" name="应用履约完成回调" g="25,760,130,48">
         <transition to="2"/>
-        <action type="spring-bean" bean="deliveredCallbackActivity"
+        <action type="bean" bean="deliveredCallbackActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.DeliveredCallbackActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="15" name="创建履约单" g="140,470,88,48">
         <transition g=":-15,20" to="33"/>
-        <action type="spring-bean" bean="deliveryOrderCreateActivity"
+        <action type="bean" bean="deliveryOrderCreateActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.DeliveryOrderCreateActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="30" name="安全校验状态更新" g="365,655,88,48">
         <transition g=":-15,20" to="evaluateAutomaticSecurity"/>
-        <action type="spring-bean" bean="securityValidateStatusUpdateActivity"
+        <action type="bean" bean="securityValidateStatusUpdateActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.SecurityValidateStatusUpdateActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <end id="2" name="结束" g="60,830,40,40"/>
     <autoTask id="26" name="订单逆向" g="145,825,88,48">
         <transition g=":-15,20" to="2"/>
-        <action type="spring-bean" bean="orderReverseActivity"
+        <action type="bean" bean="orderReverseActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.OrderReverseActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="evaluateZeroPayment" name="计算是否零元支付" g="710,165,130,48">
         <transition to="19"/>
-        <action type="spring-bean" bean="workflowRouter"
+        <action type="bean" bean="workflowRouter"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.router.WorkflowRouter"
                           method="isPureZero">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
                 <output dataType="java.lang.Boolean" target="pureZero"/>
 
         </action>
@@ -98,21 +104,22 @@
     </exclusive>
     <autoTask id="24" name="库存扣减" g="890,820,88,48">
         <transition g=":-15,20" to="evaluateInventoryReduction"/>
-        <action type="spring-bean" bean="inventoryReduceActivity"
+        <action type="bean" bean="inventoryReduceActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.InventoryReduceActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="resolvePaymentType" name="获取支付方式" g="545,340,120,48">
         <transition to="14"/>
-        <action type="spring-bean" bean="workflowRouter"
+        <action type="bean" bean="workflowRouter"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.router.WorkflowRouter"
                           method="getPaymentType">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
                 <output dataType="java.lang.String" target="paymentType"/>
 
         </action>
@@ -130,41 +137,44 @@
     </waitTask>
     <autoTask id="applyPaymentSuccessCallback" name="应用支付成功回调" g="590,650,130,48">
         <transition to="36"/>
-        <action type="spring-bean" bean="waitPaymentSuccessActivity"
+        <action type="bean" bean="waitPaymentSuccessActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.WaitPaymentSuccessActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="16" name="自动续费" g="480,595,88,48">
         <transition to="38"/>
-        <action type="spring-bean" bean="autoChargeActivity"
+        <action type="bean" bean="autoChargeActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.AutoChargeActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="13" name="创建收单" g="725,235,88,48">
         <transition g=":-15,20" to="resolvePaymentType"/>
-        <action type="spring-bean" bean="paymentOrderCreateActivity"
+        <action type="bean" bean="paymentOrderCreateActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.PaymentOrderCreateActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="evaluateAmendment" name="计算是否追加订单" g="745,55,120,48">
         <transition to="1564467580907"/>
-        <action type="spring-bean" bean="workflowRouter"
+        <action type="bean" bean="workflowRouter"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.router.WorkflowRouter"
                           method="isAmendmentJudgement">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
                 <output dataType="java.lang.Boolean" target="amendmentJudgementFlag"/>
 
         </action>
@@ -175,11 +185,12 @@
     </exclusive>
     <autoTask id="12" name="创建订单" g="658,58,88,48">
         <transition to="evaluateAmendment"/>
-        <action type="spring-bean" bean="orderCreateActivity"
+        <action type="bean" bean="orderCreateActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.OrderCreateActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
@@ -188,20 +199,23 @@
             classpath="bpm/order-management/validateBeforeSavingSubFlow.bpm">
         <transition g=":-15,20" to="12"/>
         <input target="BUSINESS_CONTEXT" source="BUSINESS_CONTEXT"/>
+        <output source="updatedContext" target="updatedContext"/>
     </bpmCall>
     <bpmCall id="36" name="支付成功回调处理子流程" g="590,700,98,51"
             code="bpm.order-management.paySuccessCallbackSubFlow"
             classpath="bpm/order-management/paySuccessCallbackSubFlow.bpm">
         <transition g=":-15,20" to="24"/>
-        <input target="BUSINESS_CONTEXT" source="BUSINESS_CONTEXT"/>
+        <input target="BUSINESS_CONTEXT" source="updatedContext"/>
+        <output source="updatedContext" target="updatedContext"/>
     </bpmCall>
     <autoTask id="1564467605436" name="创建订单组" g="1040,165,88,48">
         <transition to="zeroPayEntryJoin"/>
-        <action type="spring-bean" bean="orderGroupCreateActivity"
+        <action type="bean" bean="orderGroupCreateActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.OrderGroupCreateActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
@@ -210,11 +224,11 @@
     </exclusive>
     <autoTask id="evaluateManualSecurity" name="获取人工校验结果" g="0,570,105,48">
         <transition to="securityOutcomeJoin"/>
-        <action type="spring-bean" bean="workflowRouter"
+        <action type="bean" bean="workflowRouter"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.router.WorkflowRouter"
                           method="isSecurityManualCheckPass">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
                 <output dataType="java.lang.Boolean" target="securityManualCheckFlag"/>
 
         </action>
@@ -232,20 +246,21 @@
     </exclusive>
     <autoTask id="20" name="0元支付处理" g="890,275,88,48">
         <transition g="1032,583;:-15,20" to="24"/>
-        <action type="spring-bean" bean="zeroPayActivity"
+        <action type="bean" bean="zeroPayActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.ZeroPayActivity" method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
     <autoTask id="evaluateAutomaticSecurity" name="获取安全校验结果" g="190,345,130,48">
         <transition to="31"/>
-        <action type="spring-bean" bean="workflowRouter"
+        <action type="bean" bean="workflowRouter"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.router.WorkflowRouter"
                           method="isSecurityAutoCheckPass">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
                 <output dataType="java.lang.Boolean" target="securityAutoCheckFlag"/>
 
         </action>
@@ -255,16 +270,17 @@
                     to="securityOutcomeJoin"/>
         <transition condition="Boolean.FALSE.equals(securityAutoCheckFlag)" name="校验中" g=":-15,20" to="32"/>
     </exclusive>
-    <waitTask id="29" name="֧支付pending回调处理" g="725,595,101,53">
+    <waitTask id="29" name="支付待处理回调" g="725,595,101,53">
         <transition g=":-15,20" to="applyPaymentPendingCallback"/>
     </waitTask>
     <autoTask id="applyPaymentPendingCallback" name="应用支付待处理回调" g="725,650,130,48">
         <transition to="38"/>
-        <action type="spring-bean" bean="paymentPendingCallbackActivity"
+        <action type="bean" bean="paymentPendingCallbackActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.PaymentPendingCallbackActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>

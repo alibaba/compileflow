@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="durable.sample.publication" name="Publication Approval">
+    <var name="submittedText" dataType="java.lang.String" inOutType="param"/>
+    <var name="draft" dataType="java.lang.String" inOutType="return"/>
+    <var name="approved" dataType="java.lang.Boolean" defaultValue="false" inOutType="return"/>
+    <var name="publicationId" dataType="java.lang.String" defaultValue="not-published" inOutType="return"/>
+
+    <start id="start"><transition to="prepareDraft"/></start>
+
+    <autoTask id="prepareDraft" name="Prepare draft for review">
+        <action type="bean" execution="effect" bean="publicationService"
+                class="com.alibaba.compileflow.examples.durable.PublicationService" method="draft">
+            <input target="submittedText" dataType="java.lang.String" source="submittedText"/>
+            <input target="effectId" dataType="java.lang.String" metadata="effectId"/>
+            <output dataType="java.lang.String" target="draft"/>
+            <effectPolicy recovery="retry" maxAttempts="3" recoveryDelay="PT0.02S"/>
+        </action>
+        <transition to="humanApproval"/>
+    </autoTask>
+
+    <waitTask id="humanApproval" name="Review draft" event="reviewed">
+        <output source="approved" target="approved"/>
+        <transition to="approvedDecision"/>
+    </waitTask>
+
+    <exclusive id="approvedDecision">
+        <transition to="publishDelay" condition="approved"/>
+        <transition to="end"/>
+    </exclusive>
+
+    <timerTask id="publishDelay" name="Approval grace period" duration="PT0.05S">
+        <transition to="publishDraft"/>
+    </timerTask>
+
+    <autoTask id="publishDraft" name="Publish approved draft">
+        <action type="bean" execution="effect" bean="publicationService"
+                class="com.alibaba.compileflow.examples.durable.PublicationService" method="publish">
+            <input target="draft" dataType="java.lang.String" source="draft"/>
+            <input target="effectId" dataType="java.lang.String" metadata="effectId"/>
+            <output dataType="java.lang.String" target="publicationId"/>
+            <effectPolicy recovery="retry" maxAttempts="3" recoveryDelay="PT0.02S"/>
+        </action>
+        <transition to="end"/>
+    </autoTask>
+
+    <end id="end"/>
+</bpm>

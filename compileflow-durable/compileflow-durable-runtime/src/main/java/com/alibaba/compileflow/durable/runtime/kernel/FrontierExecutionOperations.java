@@ -102,7 +102,7 @@ public final class FrontierExecutionOperations {
             }
             input.put(effectField, state.get(stateField));
         });
-        // EffectRequest owns the durable deep snapshot; this map is transient.
+        // This map is transient. The typed codec detaches application values before the EffectRequest snapshots the map.
         return input;
     }
 
@@ -151,10 +151,10 @@ public final class FrontierExecutionOperations {
     }
 
     public static Map<String, Object> readOnlyState(Map<String, Object> state) {
-        return DurableValueSnapshots.readOnlyMap(Objects.requireNonNull(state, "state"));
+        return DurableValueSnapshots.immutableMap(Objects.requireNonNull(state, "state"));
     }
 
     public static Map<String, Object> immutableLexical(Map<String, Object> lexical) {
-        return DurableValueSnapshots.readOnlyMap(Objects.requireNonNull(lexical, "lexical"));
+        return DurableValueSnapshots.immutableMap(Objects.requireNonNull(lexical, "lexical"));
     }
 }

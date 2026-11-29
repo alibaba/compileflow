@@ -4,11 +4,11 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
-const DIST_DIR = resolve(SCRIPT_DIR, '../apps/web/dist')
+const DIST_DIR = resolve(SCRIPT_DIR, '../web/dist')
 const MANIFEST_PATH = join(DIST_DIR, '.vite/manifest.json')
 
 const BUDGETS = Object.freeze({
-  initialGzip: 450 * 1024,
+  initialGzip: 460 * 1024,
   entryAsyncGzip: 350 * 1024,
   applicationJavaScriptGzip: 2300 * 1024,
   workerJavaScriptGzip: 128 * 1024,

@@ -12,7 +12,10 @@
 **/__pycache__
 **/.pytest_cache
 **/.env*
+**/*.env
 
 .m2
+logs
+out
 *.log
 *.pid

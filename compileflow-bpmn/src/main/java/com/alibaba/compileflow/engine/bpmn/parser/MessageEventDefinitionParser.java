@@ -23,12 +23,13 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public final class MessageEventDefinitionParser extends AbstractBpmnElementParser<MessageEventDefinition> {
+final class MessageEventDefinitionParser extends AbstractBpmnElementParser<MessageEventDefinition> {
     @Override
     protected MessageEventDefinition doParse(XmlSource source, ParseContext context) {
         MessageEventDefinition definition = new MessageEventDefinition();
         definition.setId(source.getString(BpmnModelConstants.BPMN_ATTRIBUTE_ID));
-        definition.setMessageRef(source.getString(BpmnModelConstants.BPMN_ATTRIBUTE_MESSAGE_REF));
+        definition.setMessageRef(BpmnLocalReferenceParser.parse(source, context,
+                source.getString(BpmnModelConstants.BPMN_ATTRIBUTE_MESSAGE_REF), "messageEventDefinition messageRef"));
         return definition;
     }
 

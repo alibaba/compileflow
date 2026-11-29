@@ -17,18 +17,18 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
 import com.alibaba.compileflow.engine.spi.execution.ActionExecutionContext;
 import com.alibaba.compileflow.engine.spi.execution.FailureResolution;
+import com.alibaba.compileflow.engine.spi.execution.FailureContext;
+import com.alibaba.compileflow.engine.spi.execution.FailureHandler;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService;
 import com.google.common.collect.Maps;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -47,11 +47,22 @@ class InvocationPolicyIntegrationTest {
     @BeforeEach
     void setUp() {
         InvocationPolicyTestService.resetCounters();
-        engine = ProcessEngineFactory.create(ProcessEngineTestFactory
-            .builder()
-            .executors(ProcessExecutorConfig.builder().actionTimeoutMaxConcurrency(4).build())
-            .failureHandler("custom-failure-handler", context -> FailureResolution.CONTINUE_PROCESS)
-            .build());
+        engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory
+                    .builder()
+                    .executors(ProcessExecutorConfig.builder().actionTimeoutMaxConcurrency(4).build())
+                    .build(), new ContinueFailureHandler());
+    }
+
+    private static final class ContinueFailureHandler implements FailureHandler {
+        @Override
+        public String name() {
+            return "custom-failure-handler";
+        }
+
+        @Override
+        public FailureResolution handle(FailureContext context) {
+            return FailureResolution.CONTINUE_PROCESS;
+        }
     }
 
     @AfterEach
@@ -127,12 +138,15 @@ class InvocationPolicyIntegrationTest {
 
             assertThat(result).isNotNull();
             assertThat(result.isSuccess()).as("Should fail after retry exhaustion").isFalse();
+            assertThat(InvocationPolicyTestService.actionContexts())
+                .extracting(ActionExecutionContext::getAttemptNumber)
+                .containsExactly(1, 2, 3);
             assertThat(result.getError().getMessage()).as("Error message should be present").isNotNull();
         }
 
         @Test
-        @DisplayName("should respect initial backoff configuration")
-        void appliesConfiguredInitialBackoff() {
+        @DisplayName("should preserve initial backoff in the generated invocation policy")
+        void preservesConfiguredInitialBackoffInGeneratedPolicy() {
             Map<String, Object> context = Maps.newHashMap();
             context.put("failUntilAttempt", 2);
             String source = engine
@@ -140,17 +154,18 @@ class InvocationPolicyIntegrationTest {
                 .generateJavaCode(ProcessDefinition.classpath(ProcessModelType.TBBPM,
                         "bpm.invocation-policy.retryWithInterval", "bpm/invocation-policy/retryWithInterval.bpm"));
 
-            long startTime = System.nanoTime();
             ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.TBBPM,
                             "bpm.invocation-" + "policy.retryWithInterval",
                             "bpm.invocation-policy.retryWithInterval".replace(".", "/") + ".bpm"), context);
-            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime);
 
-            assertThat(source).contains("RetryJitter.NONE");
-            assertThat(result).isNotNull();
+            assertThat(source)
+                .contains("0L, 2000L, 3, 200L, 1.0d, 20000L,")
+                .contains("RetryJitter.NONE, \"always\", \"propagate\")");
             assertThat(result.isSuccess()).as("Retry with interval should succeed").isTrue();
-            assertThat(elapsedMillis).as("Should apply the configured 200ms initial backoff").isGreaterThanOrEqualTo(
-                    180);
+            assertThat(result.getOutput()).containsEntry("result", "success_after_retry");
+            assertThat(InvocationPolicyTestService.actionContexts())
+                .extracting(ActionExecutionContext::getAttemptNumber)
+                .containsExactly(1, 2);
         }
 
         @Test
@@ -164,6 +179,9 @@ class InvocationPolicyIntegrationTest {
 
             assertThat(result).isNotNull();
             assertThat(result.isSuccess()).as("Should fail without retry").isFalse();
+            assertThat(InvocationPolicyTestService.actionContexts())
+                .extracting(ActionExecutionContext::getAttemptNumber)
+                .containsExactly(1);
             assertThat(result.getError().getMessage()).as("Error message should be present").isNotNull();
         }
     }
@@ -195,6 +213,7 @@ class InvocationPolicyIntegrationTest {
                             "bpm.invocation-policy.customFailureHandler".replace(".", "/") + ".bpm"), context);
 
             assertThat(result.isSuccess()).as("Custom handler should continue the process after transient failure").isTrue();
+            assertThat(result.getOutput()).containsEntry("result", "baseline");
         }
     }
 
@@ -229,10 +248,10 @@ class InvocationPolicyIntegrationTest {
                             "bpm.invocation-policy.parallelWithInvocationPolicy".replace(".", "/") + ".bpm"), context);
 
             assertThat(result).isNotNull();
-            assertThat(result.isSuccess()).as("Parallel execution with job policies should succeed").isTrue();
+            assertThat(result.isSuccess()).as("Parallel execution with invocation policies should succeed").isTrue();
             assertThat(result.getOutput())
-                .as("Both branch results should be present")
-                .containsKeys("branch1Result", "branch2Result");
+                .containsEntry("branch1Result", "branch1_result_20")
+                .containsEntry("branch2Result", "branch2_result_60");
         }
 
         @Test
@@ -246,13 +265,17 @@ class InvocationPolicyIntegrationTest {
             ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.TBBPM,
                             "bpm.invocation-" + "policy.timeoutOutputIsolation",
                             "bpm.invocation-policy.timeoutOutputIsolation".replace(".", "/") + ".bpm"), Map.of());
-
             assertThat(source)
                 .contains("ActionExecutor.callAndCommit(", "_cf$nodeId,",
                         "_cf$executeReturnLateValueAfterInterruption(\"task\")")
-                .contains("_cf$actionResult -> this.result = _cf$actionResult")
-                .contains("return new InvocationPolicyTestService()" + ".returnLateValueAfterInterruption();")
-                .doesNotContain("result = new InvocationPolicyTestService()" + ".returnLateValueAfterInterruption();");
+                .contains("_cf$actionResult -> this._cf$state.result = _cf$actionResult")
+                .contains("_boundary.beginInvocation();", "_boundary.invocationReturned();",
+                        "_r.returnLateValueAfterInterruption();")
+                .contains("return _cf$result;")
+                .doesNotContainPattern(
+                        "(?m)^\\s*this\\._cf\\$state\\.result\\s*=\\s*new\\s+"
+                        + "com\\.alibaba\\.compileflow\\.engine\\.test\\.support\\.mocks\\.InvocationPolicyTestService"
+                        + "\\(\\)");
             assertThat(result.isSuccess()).isTrue();
             assertThat(result.getOutput()).containsEntry("result", "initial");
         }

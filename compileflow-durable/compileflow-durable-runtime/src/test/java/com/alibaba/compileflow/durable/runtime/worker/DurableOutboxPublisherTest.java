@@ -15,12 +15,13 @@ package com.alibaba.compileflow.durable.runtime.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Outcome;
 import com.alibaba.compileflow.durable.spi.outbox.DurableOutboxSink;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
+import com.alibaba.compileflow.engine.ProcessRef;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -37,8 +38,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.function.Executable;
 
 class DurableOutboxPublisherTest {
-    private static final com.alibaba.compileflow.engine.ProcessRef.Version PROCESS =
-            com.alibaba.compileflow.engine.ProcessRef.version("test", "outbox", "v1");
+    private static final ProcessRef.Version PROCESS = ProcessRef.version("test", "outbox", "v1");
     private static final UUID PROCESS_ID = UUID.fromString("88d56466-3649-4cdf-a85e-5bf75c9c273c");
     private static final DurableStore.RunProcess RUN_PROCESS =
             new DurableStore.RunProcess(PROCESS_ID, PROCESS.namespace(), PROCESS.code(), PROCESS);

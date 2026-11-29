@@ -20,7 +20,7 @@ package com.alibaba.compileflow.examples.order.api;
  * @param status                FULFILLED, REVIEW_REQUIRED, or REJECTED
  * @param riskScore             deterministic risk score
  * @param discountCents         applied tier discount
- * @param payableCents          amount authorized by payment
+ * @param payableCents          amount after the tier discount
  * @param inventoryReservation inventory reservation reference
  * @param paymentAuthorization payment authorization reference
  * @param shipmentPlan          comma-separated physical shipment lines
@@ -28,7 +28,7 @@ package com.alibaba.compileflow.examples.order.api;
  * @param loyaltyEvent          optional loyalty event
  * @param customsDocument       optional customs document
  * @param giftPacking           optional gift-packing instruction
- * @param auditTrail            bounded execution summary
+ * @param auditTrail            execution summary
  * @author yusu
  */
 public record OrderResponse(String orderId, String status, int riskScore, int discountCents, int payableCents,

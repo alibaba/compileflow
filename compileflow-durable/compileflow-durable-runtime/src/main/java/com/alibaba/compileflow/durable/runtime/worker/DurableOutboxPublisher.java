@@ -51,8 +51,13 @@ public final class DurableOutboxPublisher {
     }
 
     public boolean runOnce() {
-        Optional<DurableStore.OutboxClaim> claimed =
-                store.claimOutbox(new DurableStore.OutboxClaimRequest(options.workerId(), leases.leaseDuration()));
+        return runOnce(() -> {});
+    }
+
+    // Coordinator-only notification: the execution slot is reserved before this claim.
+    boolean runOnce(Runnable onClaimed) {
+        Optional<DurableStore.OutboxClaim> claimed = store.claimOutbox(
+                new DurableStore.OutboxClaimRequest(options.workerId(), leases.leaseDuration(), options.claimSelector()));
         if (claimed.isEmpty()) {
             return false;
         }
@@ -60,6 +65,7 @@ public final class DurableOutboxPublisher {
         DurableStore.OutboxClaim claim = claimed.orElseThrow();
         DurableLeaseRenewer.Handle heartbeat = leases.trackOutbox(claim.lease());
         try {
+            onClaimed.run();
             sink.deliver(
                     new DurableOutboxSink.OutboundEvent(claim.lease().eventId(), claim.runId(),
                             claim.rootProcess().namespace(), claim.rootProcess().processCode(),

@@ -28,7 +28,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class TriggerEntryContractTest {
-    private static final ProcessEngineConfig CONFIG = ProcessEngineConfig.builder().discoverPlugins(false).build();
+    private static final ProcessEngineConfig CONFIG = ProcessEngineConfig.builder().build();
 
     private static String singleWaitFlow(String code, String nodeId) {
         return """
@@ -37,10 +37,10 @@ class TriggerEntryContractTest {
                 <start id="start" name="Start" g="0,0,32,32">
                     <transition to="%s"/>
                 </start>
-                <waitEventTask id="%s" name="Wait"
+                <waitTask id="%s" name="Wait"
                                event="approved&quot;event" g="80,0,100,40">
                     <transition to="end"/>
-                </waitEventTask>
+                </waitTask>
                 <end id="end" name="End" g="220,0,32,32"/>
             </bpm>
             """
@@ -122,7 +122,7 @@ class TriggerEntryContractTest {
 
     @Test
     void usesTriggerEntryIdsForExternalEntriesAndInternalControlFlow() {
-        String code = "test.stateful.trigger.entry";
+        String code = "test.trigger.entry";
         ProcessDefinition definition =
                 ProcessDefinition.inline(ProcessModelType.TBBPM, code, singleWaitFlow(code, "approval&quot;entry"));
         ProcessRef.Version ref = ProcessRef.version(ProcessRef.DEFAULT_NAMESPACE, code, "v1");
@@ -149,18 +149,37 @@ class TriggerEntryContractTest {
     }
 
     @Test
-    void fastPreflightRejectsRemovedTagAttribute() {
-        String code = "test.stateful.trigger.removed-tag";
-        ProcessDefinition definition = ProcessDefinition.inline(ProcessModelType.TBBPM, code,
-                singleWaitFlow(code, "wait").replace("name=\"Wait\"", "name=\"Wait\" tag=\"legacy\""));
-
+    void distinguishesNodeOnlyAndEventQualifiedWaits() {
+        String code = "test.wait.selectors";
+        String source = singleWaitFlow(code, "approval");
+        var named = ProcessDefinition.inline(ProcessModelType.TBBPM, code, source);
+        var unnamed =
+                ProcessDefinition.inline(ProcessModelType.TBBPM, code,
+                        source.replace("event=\"approved&quot;event\"", ""));
         try (ProcessEngine engine = ProcessEngineFactory.create(CONFIG)) {
-            ProcessPreflightReport report = engine.tooling().preflight(definition, ProcessPreflightOptions.fast());
-
-            assertThat(report.getOverallStatus()).isEqualTo(ProcessPreflightReport.OverallStatus.FAIL);
-            assertThat(report.getItems().size()).isEqualTo(1);
-            assertThat(report.getItems().get(0).getStatus()).isEqualTo(ProcessPreflightReport.ItemStatus.FAIL);
-            assertThat(report.getItems().get(0).getMessage().contains("tag")).isTrue();
+            assertThat(engine.tooling().preflight(named, ProcessPreflightOptions.fast()).getOverallStatus())
+                .isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+            assertThat(engine.tooling().preflight(unnamed, ProcessPreflightOptions.fast()).getOverallStatus())
+                .isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+            assertThat(engine
+                .tooling()
+                .preflight(ProcessDefinition.inline(ProcessModelType.TBBPM, code,
+                                source.replace("event=\"approved&quot;event\"", "event=\"\"")),
+                        ProcessPreflightOptions.fast())
+                .getOverallStatus())
+                .isEqualTo(ProcessPreflightReport.OverallStatus.FAIL);
+            var namedRef = ProcessRef.version(ProcessRef.DEFAULT_NAMESPACE, code, "named");
+            var unnamedRef = ProcessRef.version(ProcessRef.DEFAULT_NAMESPACE, code, "unnamed");
+            engine.runtime().load(namedRef, named);
+            engine.runtime().load(unnamedRef, unnamed);
+            assertThat(engine
+                .trigger(namedRef, ProcessTrigger.on("approval", "approved\"event"), Map.of())
+                .isSuccess()).isTrue();
+            assertThat(engine.trigger(namedRef, ProcessTrigger.at("approval"), Map.of()).isSuccess()).isFalse();
+            assertThat(engine.trigger(namedRef, ProcessTrigger.on("approval", "wrong"), Map.of()).isSuccess()).isFalse();
+            assertThat(engine.trigger(unnamedRef, ProcessTrigger.at("approval"), Map.of()).isSuccess()).isTrue();
+            // No declared event means the node ID alone is the selector.
+            assertThat(engine.trigger(unnamedRef, ProcessTrigger.on("approval", "ignored"), Map.of()).isSuccess()).isTrue();
         }
     }
 

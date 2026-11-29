@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.core.xml.parser;
 
 import com.alibaba.compileflow.engine.core.model.Element;
+import java.util.regex.Pattern;
 
 /**
  * Abstract parser for one flow element type.
@@ -21,6 +22,10 @@ import com.alibaba.compileflow.engine.core.model.Element;
  * @author yusu
  */
 public abstract class AbstractFlowElementParser<E extends Element> implements FlowElementParser<E> {
+    private static final Pattern XML_INTEGER_PATTERN = Pattern.compile("[+-]?[0-9]+");
+    private static final Pattern XML_DOUBLE_PATTERN =
+            Pattern.compile("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?");
+
     @Override
     public E parse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         Element previousParent = parseContext.getParent();
@@ -38,6 +43,42 @@ public abstract class AbstractFlowElementParser<E extends Element> implements Fl
     protected abstract E doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception;
 
     protected abstract AbstractFlowElementParserRegistry getParserRegistry();
+
+    /**
+     * Parses an XML integer using ASCII digits, without surrounding whitespace.
+     */
+    protected static int parseXmlInteger(String rawValue) {
+        requireXmlIntegerSyntax(rawValue);
+        return Integer.parseInt(rawValue);
+    }
+
+    /**
+     * Parses an XML integer with the wider long range.
+     */
+    protected static long parseXmlLong(String rawValue) {
+        requireXmlIntegerSyntax(rawValue);
+        return Long.parseLong(rawValue);
+    }
+
+    private static void requireXmlIntegerSyntax(String rawValue) {
+        if (!XML_INTEGER_PATTERN.matcher(rawValue).matches()) {
+            throw new NumberFormatException("value must use XML integer syntax");
+        }
+    }
+
+    /**
+     * Parses a finite XML double without surrounding whitespace.
+     */
+    protected static double parseFiniteDouble(String rawValue) {
+        if (!XML_DOUBLE_PATTERN.matcher(rawValue).matches()) {
+            throw new NumberFormatException("value must use XML decimal or exponent notation");
+        }
+        double value = Double.parseDouble(rawValue);
+        if (!Double.isFinite(value)) {
+            throw new NumberFormatException("value must be finite");
+        }
+        return value;
+    }
 
     protected void parseCommonAttributes(XmlSource xmlSource, E element, ParseContext parseContext) throws Exception {}
 

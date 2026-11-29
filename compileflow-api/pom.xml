@@ -15,12 +15,11 @@
     <name>CompileFlow Engine API</name>
     <description>Supported public engine API and typed SPI contracts.</description>
 
-    <properties>
-        <!-- Activate api-compat after setting the shared released baseline version. -->
-        <compileflow.api.compat.skip>true</compileflow.api.compat.skip>
-    </properties>
-
     <dependencies>
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-common</artifactId>
+        </dependency>
         <!-- Test dependencies -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
@@ -63,49 +62,7 @@
                     </execution>
                 </executions>
             </plugin>
-            <plugin>
-                <groupId>com.github.siom79.japicmp</groupId>
-                <artifactId>japicmp-maven-plugin</artifactId>
-                <configuration>
-                    <skip>${compileflow.api.compat.skip}</skip>
-                    <oldVersion>
-                        <dependency>
-                            <groupId>com.alibaba.compileflow</groupId>
-                            <artifactId>compileflow-api</artifactId>
-                            <version>${compileflow.api.baseline.version}</version>
-                        </dependency>
-                    </oldVersion>
-                    <newVersion>
-                        <file>
-                            <path>${project.build.directory}/${project.build.finalName}.${project.packaging}</path>
-                        </file>
-                    </newVersion>
-                    <parameter>
-                        <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
-                        <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
-                        <onlyModified>true</onlyModified>
-                    </parameter>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>api-compat-check</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>cmp</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
     </build>
-
-    <profiles>
-        <profile>
-            <id>api-compat</id>
-            <properties>
-                <compileflow.api.compat.skip>false</compileflow.api.compat.skip>
-            </properties>
-        </profile>
-    </profiles>
 
 </project>

@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 /**
  * Immutable persistence model for an exact published process version.
@@ -57,7 +58,7 @@ public final class ProcessVersionRecord {
             .getCallBindings()
             .values()
             .stream()
-            .collect(java.util.stream.Collectors.toMap(ProcessCallBinding::callSiteId, ProcessCallBinding::target));
+            .collect(Collectors.toMap(ProcessCallBinding::callSiteId, ProcessCallBinding::target));
         String computedDigest = ProcessArtifactDigest.compute(processDefinition, callTargets);
         if (!artifactDigest.equals(computedDigest)) {
             throw new IllegalArgumentException("artifactDigest does not match the executable process artifact");

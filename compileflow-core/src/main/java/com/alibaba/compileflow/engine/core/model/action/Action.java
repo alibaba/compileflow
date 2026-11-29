@@ -113,7 +113,7 @@ public final class Action extends AbstractElement implements MappingModel {
     /**
      * Returns the explicitly declared Process execution semantic.
      *
-     * <p>{@code null} is valid in a round-trippable source model and remains unspecified in the
+     * <p>{@code null} is valid in a parsed source model and remains unspecified in the
      * ProcessEngine runtime semantic plan. Durable eligibility requires an explicit value before the
      * model can be deployed to a Durable target.
      */

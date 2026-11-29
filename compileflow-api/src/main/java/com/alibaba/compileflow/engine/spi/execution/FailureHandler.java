@@ -13,24 +13,51 @@
  */
 package com.alibaba.compileflow.engine.spi.execution;
 
+import com.alibaba.compileflow.common.extension.Extension;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
+
 /**
- * Selects the terminal outcome after an action exhausts its configured retry attempts.
+ * Selects the terminal outcome for an action failure when no further retry will be attempted.
  * <p>
  * Implementations must be thread-safe, deterministic, bounded, and non-blocking. A handler is an
  * execution decision, not a reliable external-integration callback: use a best-effort {@code
  * ProcessEventListener} or the Durable Outbox for external delivery. A thrown exception or {@code
- * null} resolution fails the Process invocation. The application or dependency-injection
- * container owns the handler lifecycle.
+ * null} resolution fails the Process invocation. Framework-created handlers belong to their
+ * engine and are closed on shutdown when they implement AutoCloseable.
  *
  * @author yusu
  */
-@FunctionalInterface
-public interface FailureHandler {
+public interface FailureHandler extends Extension<ExtensionContext> {
+    /**
+     * Operation code used by the extension framework.
+     */
+    String EXT_CODE = "com.alibaba.compileflow.engine.spi.execution.FailureHandler.handle";
+
+    /**
+     * Returns the handler name referenced by Process definitions.
+     *
+     * @return the canonical business name referenced by Process definitions
+     */
+    String name();
+
+    /**
+     * Validates a custom handler name without allowing built-in handler names.
+     *
+     * @param name exact lowercase kebab-case handler name
+     * @return validated name unchanged
+     * @throws IllegalArgumentException if the name is invalid or reserved
+     */
+    static String requireCanonicalName(String name) {
+        return ProcessExtensionNames.failureHandler(name);
+    }
+
     /**
      * Handles one terminal action failure.
      *
      * @param context immutable failure details
      * @return non-null terminal resolution
      */
+    @ExtensionPoint(code = EXT_CODE)
     FailureResolution handle(FailureContext context);
 }

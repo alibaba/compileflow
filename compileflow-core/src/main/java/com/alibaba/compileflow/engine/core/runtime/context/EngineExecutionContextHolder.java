@@ -16,7 +16,6 @@ package com.alibaba.compileflow.engine.core.runtime.context;
 import com.alibaba.compileflow.engine.spi.execution.FailureHandler;
 import com.alibaba.compileflow.engine.spi.execution.RetryPolicy;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
-import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.time.Duration;
 import java.util.Map;
@@ -53,6 +52,10 @@ public final class EngineExecutionContextHolder {
         return requireCurrent().parallel();
     }
 
+    public static ExecutorService parallelCoordinator() {
+        return requireCurrent().parallelCoordinator();
+    }
+
     public static Duration actionTimeoutCancellationGracePeriod() {
         return requireCurrent().actionTimeoutCancellationGracePeriod();
     }
@@ -63,10 +66,6 @@ public final class EngineExecutionContextHolder {
 
     public static <T> T component(String name, Class<T> requiredType) {
         return requireCurrent().component(name, requiredType);
-    }
-
-    public static ScriptExecutor scriptExecutor(String name) {
-        return requireCurrent().scriptExecutor(name);
     }
 
     /**

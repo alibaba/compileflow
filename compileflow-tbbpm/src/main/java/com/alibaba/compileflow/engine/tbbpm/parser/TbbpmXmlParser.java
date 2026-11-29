@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.tbbpm.parser;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.core.xml.parser.AbstractFlowStreamParser;
 import com.alibaba.compileflow.engine.core.xml.parser.AbstractFlowElementParserRegistry;
 import com.alibaba.compileflow.engine.core.model.Element;
@@ -70,8 +71,8 @@ public class TbbpmXmlParser extends AbstractFlowStreamParser<TbbpmModel> {
             List<Transition> outgoingTransitions = node.getOutgoingTransitions();
             if (!outgoingTransitions.isEmpty()) {
                 for (Transition outgoingTransition : outgoingTransitions) {
-                    outgoingTransition.setSource(node.getId());
                     FlowNode toNode = resolveTarget(nodesById, node, outgoingTransition);
+                    outgoingTransition.setSource(node.getId());
                     node.addOutgoingNode(toNode);
                     toNode.addIncomingTransition(outgoingTransition);
                     toNode.addIncomingNode(node);
@@ -84,7 +85,8 @@ public class TbbpmXmlParser extends AbstractFlowStreamParser<TbbpmModel> {
     }
 
     private FlowNode resolveTarget(Map<String, FlowNode> nodesById, FlowNode source, Transition transition) {
-        FlowNode target = nodesById.get(transition.getTarget());
+        String targetId = requireNodeIdentifier(transition.getTarget(), "transition to");
+        FlowNode target = nodesById.get(targetId);
         if (target == null) {
             throw new CompileFlowException.ResourceException(ErrorCode.CF_RESOURCE_002,
                     "Transition from TBBPM node '" + source.getId() + "' references unknown target node: " + transition.getTarget(),
@@ -97,10 +99,7 @@ public class TbbpmXmlParser extends AbstractFlowStreamParser<TbbpmModel> {
         Map<String, FlowNode> nodesById = new LinkedHashMap<>();
         for (Node node : nodeContainer.getAllNodes()) {
             FlowNode flowNode = requireFlowNode(node);
-            String nodeId = flowNode.getId();
-            if (nodeId == null) {
-                continue;
-            }
+            String nodeId = requireNodeIdentifier(flowNode.getId(), "node id");
             FlowNode existing = nodesById.putIfAbsent(nodeId, flowNode);
             if (existing != null) {
                 throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
@@ -108,6 +107,14 @@ public class TbbpmXmlParser extends AbstractFlowStreamParser<TbbpmModel> {
             }
         }
         return Map.copyOf(nodesById);
+    }
+
+    private static String requireNodeIdentifier(String value, String field) {
+        String name = "TBBPM " + field;
+        if (value == null) {
+            throw new CompileFlowException(ErrorCode.CF_VALIDATION_002, name + " must be declared");
+        }
+        return ProcessIdentifiers.requireExactIdentity(value, name, ProcessIdentifiers.MAX_NODE_ID_LENGTH);
     }
 
     private FlowNode requireFlowNode(Node node) {

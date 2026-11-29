@@ -17,6 +17,7 @@ import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateUpdate;
 import com.alibaba.compileflow.deploy.api.routing.ProcessAliasState;
+import com.alibaba.compileflow.deploy.spi.store.ProcessAliasRecord;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasRoute;
 import java.util.Objects;
@@ -109,13 +110,35 @@ public final class DesiredRoutingState {
             .namespace(ref.namespace())
             .code(ref.code())
             .alias(ref.alias())
-            .stableVersion(source.getStableVersion().version())
+            .stableVersion(source.isRetired() ? null : source.getStableVersion().version())
+            .deleted(source.isRetired())
             .candidateVersion(source.getCandidateVersion() == null ? null : source.getCandidateVersion().version())
             .candidateWeightBps(weightBps == null ? 0 : weightBps.intValue())
             .targeting(source.getTargeting())
             .revision(source.getAliasRevision())
             .actor(source.getActor())
             .updatedAt(source.getUpdatedAt().toEpochMilli())
+            .build();
+    }
+
+    /**
+     * Converts one committed repository route into desired runtime state.
+     */
+    public static DesiredRoutingState from(ProcessAliasRecord record) {
+        ProcessAliasRecord source = Objects.requireNonNull(record, "record");
+        Integer weightBps = source.getCandidateWeightBps();
+        return builder()
+            .namespace(source.getNamespace())
+            .code(source.getCode())
+            .alias(source.getAlias())
+            .stableVersion(source.getStableVersion())
+            .deleted(source.isRetired())
+            .candidateVersion(source.getCandidateVersion())
+            .candidateWeightBps(weightBps == null ? 0 : weightBps.intValue())
+            .targeting(source.getTargeting())
+            .revision(source.getRevision())
+            .actor(source.getUpdatedBy())
+            .updatedAt(source.getUpdatedAt())
             .build();
     }
 

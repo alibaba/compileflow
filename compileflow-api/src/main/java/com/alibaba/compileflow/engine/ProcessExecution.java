@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Immutable facts about one completed process invocation.
@@ -34,6 +35,7 @@ public final class ProcessExecution {
     private final ProcessRef.Version processVersion;
     private final Instant startedAt;
     private final Instant completedAt;
+    private final ProcessTrigger reachedTrigger;
 
     private ProcessExecution(Builder builder) {
         this.traceId = ProcessIdentifiers.requireTraceId(builder.traceId);
@@ -43,6 +45,7 @@ public final class ProcessExecution {
         this.processVersion = validateProcessVersion(builder.processVersion, namespace, processCode);
         this.startedAt = Objects.requireNonNull(builder.startedAt, "startedAt");
         this.completedAt = Objects.requireNonNull(builder.completedAt, "completedAt");
+        this.reachedTrigger = builder.reachedTrigger;
         if (completedAt.isBefore(startedAt)) {
             throw new IllegalArgumentException("completedAt must not be before startedAt");
         }
@@ -98,6 +101,18 @@ public final class ProcessExecution {
         return completedAt;
     }
 
+    /**
+     * Returns the trigger entry at which this invocation stopped, if any. The entry is an
+     * execution fact, not a persisted continuation, a delivered event, or an authorization.
+     * A successful invocation without a reached entry ran to its normal end. A failed result
+     * may have no reached entry, or preserve one when only subsequent output mapping failed.
+     *
+     * @return the reached trigger entry, or empty if no entry was reached
+     */
+    public Optional<ProcessTrigger> getReachedTrigger() {
+        return Optional.ofNullable(reachedTrigger);
+    }
+
     @Override
     public String toString() {
         return "ProcessExecution{traceId='" + traceId + "', invocationId='" + invocationId + "', namespace='"
@@ -116,6 +131,7 @@ public final class ProcessExecution {
         private ProcessRef.Version processVersion;
         private Instant startedAt;
         private Instant completedAt;
+        private ProcessTrigger reachedTrigger;
 
         private Builder() {
         }
@@ -152,6 +168,11 @@ public final class ProcessExecution {
 
         public Builder completedAt(Instant value) {
             this.completedAt = value;
+            return this;
+        }
+
+        public Builder reachedTrigger(ProcessTrigger value) {
+            this.reachedTrigger = value;
             return this;
         }
 

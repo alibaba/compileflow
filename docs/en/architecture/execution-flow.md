@@ -1,27 +1,24 @@
 # CompileFlow execution flow
 
-One invocation passes from the public API to a typed result through request identity, exact source resolution, local
-runtime identity, routing, compilation, and execution attribution.
+Suppose an application processes order A-42 through the `production` Alias. Once the engine selects `v2` and binds its entire static call graph, the invocation keeps those runtimes until completion. An Alias change during business execution does not replace them. The engine then returns the result and invocation details.
 
-Sections 1–14 describe `ProcessEngine`. Durable start, wait completion, timer and Effect resumption, and Worker
-advancement use the separate persisted lifecycle described in section 15.
+To follow a `ProcessEngine` call, start at the [public entry](#1-public-entry). For warm-up, loading, and unloading, see [local administration](#12-local-admin-flow). For persisted Runs, go directly to the [Durable execution flow](#15-durable-execution-flow).
 
 ## 1. Public Entry
 
-The canonical Map entry points accept either an existing `ProcessRef` or an explicit
-`ProcessDefinition`, variables, and `ProcessExecutionOptions`.
+The Map-based entry points take a `ProcessRef` or a `ProcessDefinition`, process variables, and `ProcessExecutionOptions`.
 
 ```java
 ProcessResult<Map<String, Object>> result =
     engine.execute(ref, variables, options);
 ```
 
-Typed input is converted by `ProcessDataMapper` before this path. Typed output is converted after a successful Map
-execution. Input mapping failure returns `CF_EXEC_010` before process execution; output mapping failure returns
-`CF_EXEC_009` after process completion and does not imply rollback of side effects already performed by process actions.
+For DTO input, `ProcessDataMapper` converts the input to a Map before execution. After a successful execution, it converts
+the output Map to the requested type. An input conversion failure returns `CF_EXEC_010` before any process action runs.
+An output conversion failure returns `CF_EXEC_009` after the process has run; it does not undo action side effects.
 
-`ProcessExecutionOptions` contains request-only invocation and routing metadata. The routing key and routing attributes
-are never inserted into variables.
+`ProcessExecutionOptions` holds metadata for this invocation and its routing decision. Routing keys and attributes do not
+become process variables.
 
 ## 2. Request Normalization
 
@@ -32,14 +29,14 @@ are never inserted into variables.
 | `ProcessDefinition`  | default namespace/code plus explicit source      |
 | `ProcessRef.Version` | namespace/code/exact version                     |
 | `ProcessRef.Alias`   | namespace/code/Alias pending route selection     |
-| admin exact load     | exact version reference plus explicit definition |
+| local load of an exact Version | exact version reference plus explicit definition |
 
-The definition code and version-reference code must match. Direct definitions carry an explicit model type and use
-the documented default namespace. They do not acquire an implicit Version or Alias.
+When a definition is loaded for a Version reference, their process codes must match. A direct definition specifies its
+model type and uses the documented default namespace; the engine does not assign it a Version or Alias.
 
 ## 3. Execution Scope
 
-Before runtime resolution, the Engine opens an operation scope and an `EngineExecutionContext`. The context owns:
+Before looking up runtimes, the engine opens an operation scope and creates an `EngineExecutionContext` containing:
 
 - invocation ID;
 - routing key and immutable routing attributes;
@@ -47,186 +44,186 @@ Before runtime resolution, the Engine opens an operation scope and an `EngineExe
 - effective route attribution as it becomes known;
 - start and completion timestamps.
 
-`EngineExecutionContextHolder` is a scoped `ThreadLocal` bridge for internal components. The Engine always clears it in
-`finally`; it is not global business state.
+Internal components access this context through the scoped `ThreadLocal` in `EngineExecutionContextHolder`.
+The `EngineExecutionScope` closes in `finally` and restores the previous context and captured logging context (MDC). It removes the thread-local binding if there was no previous context. Nested invocations therefore do not erase their caller's context.
 
-Lifecycle events are a sealed set of typed `ProcessEvent` records. Completion and failure events carry the controlled
-`ProcessExecution` returned to the caller and a separate `ProcessEvent.ExecutionAttribution`; failure events add a typed
-`ProcessError`. Start events contain namespace, process code and invocation ID; trigger-start also carries the trigger.
-Trace ID and event time are common fields. Events cannot carry routing keys, process
-variables, source content, arbitrary metadata, or raw exceptions.
+Each lifecycle event has a fixed `ProcessEvent` type. Completion and failure events include the caller's
+`ProcessExecution` and a separate `ProcessEvent.ExecutionAttribution` for operational details; failure events also include
+a `ProcessError`. Start events contain the namespace, process code, and invocation ID. Trigger-start events add the
+trigger. All events have a trace ID and event time. They cannot contain routing keys, variables, definition content,
+free-form metadata, or raw exceptions.
 
-The public `ProcessExecution` value is a closed type containing trace and invocation IDs, namespace, process code, an
-optional exact published Version, and start/completion timestamps. Operational event attribution contains parent
-invocation and call depth, model type, source digest, and admitted Alias facts. Neither exposes a generic metadata map.
+`ProcessExecution` contains trace and invocation IDs, namespace, process code, an optional exact Version, start and
+completion times, and the optional trigger entry at which execution stopped. Event attribution adds the parent invocation,
+call depth, model type, source digest, and Alias routing details. Neither type exposes a generic metadata map.
 
 ## 4. Version Resolution
 
 `ProcessRuntimeResolver` resolves the effective version:
 
 1. `ProcessRef.Version` is already exact and bypasses Alias selection.
-2. `ProcessRef.Alias` reads one route from the configured `ProcessAliasRouteSource`, applies its optional named
-   `ProcessAliasTargetingPolicy`, then uses the protocol-defined percentage selector when targeting falls through.
+2. `ProcessRef.Alias` reads a route from the configured `ProcessAliasRouteSource`. If the route has a candidate,
+   it calls the configured `ProcessAliasTargetingPolicy`; if no policy is configured or it returns an empty result,
+   the engine applies the protocol's percentage selector. If the policy throws a `RuntimeException` or `LinkageError`,
+   or returns `null` instead of an `Optional`, selection falls back to the stable target with reason `TARGETING_ERROR`.
+   Once a node has applied an Alias retirement, that Alias has no serving route and new admissions fail.
 3. Every `ProcessDefinition` variant is unversioned.
 
-Published Alias selection has one bounded handoff protocol:
+Alias resolution and runtime acquisition must agree on the selected route:
 
-- the selected target must map to stable or candidate in the observed Alias revision;
-- if exact runtime acquisition misses during a route handoff, Core re-reads and repeats admission once;
-- the engine retains the selected exact root runtime before execution, regardless of its frontend;
-- after a successful handoff, a newer Alias revision affects only later invocations.
+- The target must be the stable or candidate version of the Alias revision that was read.
+- If acquisition of the root or its static call graph fails with `CF_EXEC_012`, Core retries selection at most once,
+  and only if the observed route has changed or disappeared. The retry may fail if the Alias has been retired.
+- Before execution, the engine binds and retains the selected root and every statically reachable child runtime.
+- Root and child acquisition share the single handoff retry budget. Once binding succeeds, later Alias revisions do not change the call graph. Exact versions and already fixed Alias selections are not eligible for handoff retry.
 
-Selecting a target outside the observed Alias authority, or naming an unavailable targeting policy, fails closed.
-Re-selection is not a previous-version or
-latest-version fallback: it evaluates one newer complete serving route through the same configured policy.
-There is no active-version lookup or random request-local fallback.
+A target outside the observed route, or an unavailable named targeting policy, makes the request fail. If the route is
+still available, the one allowed re-selection evaluates that route using its configured policy. It does not guess a latest version,
+return to a previous version, or choose a fallback at random.
 
-On a deployment node, an exact version must be present in `InstalledVersionState`. A version-only request without locally
-ready content cannot trigger an untrusted remote read on the execution path.
+On a deployment node, the exact version must already be present in `InstalledVersionState`. If its content is not ready
+locally, a Version-only execution request does not fetch the definition remotely at that point.
 
 ## 5. Binding Key And Exact Identity
 
 The cache has two related keys:
 
-- a binding key, `namespace#code` or `namespace#code#version` (often shortened to `code#version`
-  in diagnostics);
+- an immutable Version binding key, `namespace#code#version` (often shortened to `code#version` in diagnostics);
 - an exact `ProcessRuntimeIdentity`.
 
-The binding key answers "which exact runtime currently owns this process coordinate?" It is not sufficient to identify
-compiled code.
+The binding key finds the runtime associated with an exact Version. It does not contain enough information to identify a runtime for arbitrary source content. `ProcessDefinition` execution and `warmUp` use the cache keyed by `ProcessRuntimeIdentity` without creating a process-code or
+Version binding.
 
-`ProcessRuntimeIdentity` combines model type, process code, exact source digest, an opaque engine-local compilation fingerprint,
-and class-loader identity. Equality uses object identity for the compilation fingerprint and class loader. The
-diagnostic string contains only a digest prefix and identity descriptions.
+`ProcessRuntimeIdentity` adds model type, process code, source digest, an opaque engine-local compilation fingerprint, and
+class-loader identity. Fingerprints and class loaders are compared by object identity. Diagnostic strings show only a
+digest prefix and descriptions of those identities.
 
 ## 6. Exact Source Resolution
 
 If a binding cache hit is available for a reference-only request, the runtime can be returned without loading source
 again. Otherwise, the request must carry a `ProcessDefinition` with an explicit source.
 
-`DefaultProcessDefinitionLoader` performs one bounded read:
+`DefaultProcessDefinitionLoader` resolves one immutable source snapshot:
 
 - inline content is encoded as UTF-8 and checked by byte size;
-- classpath lookup rejects network-backed URLs;
-- every stream reads at most `maxBytes + 1`;
+- classpath lookup enumerates matching resources, rejects non-local protocols and remote authorities, and checks each resource's bytes;
+- multiple locations with identical content are accepted; differing bytes fail with `CF_RESOURCE_003` rather than selecting one by classpath order;
+- each input stream reads at most `maxBytes + 1` bytes;
 - malformed UTF-8 fails before parser invocation.
 
-The output is one immutable `ProcessDefinitionSnapshot` containing exact bytes, decoded content, safe source
-description, and SHA-256 digest. Parsing, Runtime identity, and compilation all reuse this same snapshot. A path or
-resource locator never substitutes for content identity.
+The loader returns an immutable `ProcessDefinitionSnapshot` with the bytes, decoded content, a logical source description (inline content or classpath resource name),
+and SHA-256 digest. The description does not contain a resolved physical URL; avoid sensitive resource names. Parsing, runtime identification, and compilation all use this snapshot. Two definitions do not become
+the same definition merely because they use the same path or resource name.
 
 ## 7. Cache And Single-Flight
 
 `DefaultProcessRuntimeLoader` first checks the exact `ProcessRuntimeIdentity` cache. A miss enters
 `InflightRuntimeLoadRegistry`:
 
-```text
-putIfAbsent(ProcessRuntimeIdentity, proposed future)
-  -> existing future: join it
-  -> proposed future: submit exactly one compilation
-```
+Registration uses `putIfAbsent` with the `ProcessRuntimeIdentity`, so only one caller submits preparation work:
 
-Every waiter sees the same success or failure. The entry is removed after completion so a later request can retry a
-failed compilation.
+- If a task already exists, the new caller waits on its Future.
+- Otherwise, the caller registers a Future and submits one runtime-preparation task.
 
-ProcessRuntimeLoader does not hold a lifecycle lock on its public call path:
+Callers share the result of one loading attempt, but each synchronous caller has its own waiting deadline and can be
+interrupted independently. Stopping one caller's wait does not cancel the task or change its result. Other callers may
+still receive the prepared runtime. When the attempt finishes, its registry entry is removed; a later request can try
+again if no matching runtime is cached.
 
-- an `AtomicBoolean` rejects calls after close starts;
-- the short `InflightRuntimeLoadRegistry` critical section strictly orders task registration and close, which cancels
-  incomplete futures;
-- a separate short critical section orders compiled-result publication against close, so output is not installed after
-  the service closes.
+`ProcessRuntimeLoader` uses short critical sections rather than holding a lifecycle lock throughout a public call:
+
+- An `AtomicBoolean` rejects new calls after shutdown begins.
+- `InflightRuntimeLoadRegistry` coordinates task registration with shutdown and cancels incomplete futures during shutdown.
+- A separate critical section orders result publication against shutdown, preventing installation after the service closes.
 
 ## 8. Compilation
 
-The runtime loader compiles source semantics before invoking the selected runtime realization:
+The runtime loader parses and validates the definition, then asks the selected factory to create its runtime:
 
-```text
-DefaultProcessDefinitionLoader.load
-  -> ProcessDefinitionSnapshot
-  -> parser and model conversion
-  -> structural and semantic validation
-  -> ProcessSemanticCompilation
-  -> ProcessRuntimeFactory (COMPILED or INTERPRETED)
-  -> ProcessRuntime
-```
+| Stage | Output |
+| --- | --- |
+| `DefaultProcessDefinitionLoader.load` reads the definition | Immutable `ProcessDefinitionSnapshot` |
+| Parsing and format-model conversion | TBBPM or BPMN model |
+| Structural and semantic validation | `ProcessSemanticCompilation` for the backend |
+| The selected `ProcessRuntimeFactory` prepares execution | A `COMPILED` or `INTERPRETED` `ProcessRuntime` |
 
-Both runtime factories consume the same semantic compilation value; neither owns a parser or a semantic compiler.
-The compiled factory generates and compiles Java process code. The interpreted factory prepares actions and
-expressions for interpretation. The loader scopes both semantic compilation and runtime realization to the requested
-ClassLoader and restores the worker's previous context ClassLoader on success or failure.
-Preflight also scopes source resolution and linting to that ClassLoader, including lint-only requests.
+Both factories receive the same semantic compilation result. Parsing and semantic compilation belong to the loader.
+The compiled factory generates and compiles Java process code; the interpreted factory prepares actions and expressions.
+The loader uses the requested ClassLoader for these steps and restores the worker's previous context ClassLoader on
+success or failure. Preflight uses that ClassLoader for source resolution and linting too, including lint-only requests.
 
-One compilation attempt is never retried internally. Parser, generator, javac, timeout, and configuration failures
-retain their typed error boundary and are shared by every waiter on that single-flight attempt. The in-flight entry is
-removed after completion, so a later request may start a new attempt after the definition or environment has been
-corrected.
+A shared preparation attempt does not retry internally. Parser, generator, javac, and configuration failures become its
+result with their original error types. After correcting the definition or environment, a later request can try again.
 
 Optional debug export runs only when explicitly configured. Exported source/classes are diagnostic artifacts and use
-stable package-relative paths under `source/`, `metadata/`, and optionally `classes/` in the configured output directory.
+package-relative paths under `source/`, `metadata/`, and optionally `classes/` in an isolated `compilation-<id>/` directory.
+A `complete` marker identifies a fully exported compilation; concurrent compilations never share artifact paths.
 They do not change Runtime identity; an export failure still fails preparation instead of silently dropping diagnostics.
 
 ## 9. Conditional Installation
 
-After runtime preparation, `runtimeCache.install` performs a conditional binding update:
+After preparation, `runtimeCache.install` updates the binding only if its conditions still hold:
 
-- immutable version binding to different exact content is a conflict;
-- an unversioned binding may change only if the expected wrapper still owns it;
-- a concurrent newer binding is not overwritten;
-- the exact runtime remains shareable by other bindings and owners.
+- Binding an immutable Version to different content is a conflict.
+- A newer binding installed concurrently is preserved.
+- Other bindings and owners can continue to share the same runtime.
 
-The cache is bounded and retain-aware. Eviction can remove only entries without ownership claims.
+Cache capacity covers cached runtimes and runtimes retained by `load` or Deploy; resident ownership prevents eviction.
+A running invocation may keep using a runtime after cache eviction until the invocation ends, so this limit does not bound
+all live runtimes or JVM memory.
 
-Every execution prepares and retains its complete static process-call graph before process code starts. Published calls
-use the exact called-process versions declared at their call sites; Direct calls bind exact Classpath or Version targets. Route convergence
-may release obsolete deployment ownership immediately; the resolved graph keeps every runtime needed by the admitted
-invocation strongly reachable until execution finishes.
-Direct `execute`, Alias admission, nested calls, and `trigger` use this same Engine boundary. Its operation gate
-holds admission across route selection and execution. Shutdown stops new admission and drains admitted calls;
-resource cleanup shares the remaining shutdown deadline instead of restarting the grace period at each step.
+Before business code starts, the engine prepares and retains the entire static process-call graph. Published calls use
+the child versions declared at their call sites; direct calls use their specified Classpath or Version targets. A route
+update may release an old deployment's ownership, but the current invocation keeps every runtime it needs until it ends.
 
-Preflight uses `runtimeCheckSync` after validation when dry-run compilation is requested. It can reuse or create an
-exact runtime but does not publish a durable version or route.
+The engine's operation gate tracks direct `execute`, Alias requests, nested calls, and `trigger` from route selection
+until execution ends, so shutdown can wait for them. Shutdown rejects new work, then waits within the configured budget for accepted calls, owned executor
+tasks, and resource cleanup. If that wait times out or is interrupted, one cleanup task keeps waiting for active work to
+exit before releasing resources. Repeated `close()` calls wait for the same cleanup, each with its own budget. See
+[Resource Management](../resource-management.md#4-capacity-and-shutdown).
 
 ## 10. Runtime Execution
 
 `DefaultProcessEngine` invokes the acquired `ProcessRuntime`. Sequential nodes execute in graph order. Parallel branches use
-the Engine execution strategy and join before downstream continuation. Timeout cancellation is cooperative; action code
+the engine's execution strategy. Their shared next step runs after the branches join. Timeout cancellation is cooperative; action code
 must honor interruption when applicable.
 
 The Engine converts known execution failures to `ProcessError` and returns
-`ProcessResult.failure(...)`. JVM fatal `Error` values are never normalized into a `ProcessResult`. Success returns the
+`ProcessResult.failure(...)`. Uncaught `Error` instances propagate instead of being converted to `ProcessResult`. Success returns the
 output variable map with the same execution details.
 
 Nested process calls preserve the outer execution scope while returning their own result. Generated code identifies the
 call site; the execution context performs one exact lookup in the resolved graph. It never derives a classpath from the
-child code or routes a child through Alias/latest. A nested `ProcessExecutionException` is translated without discarding
-its typed error.
+child code or selects a child through an Alias or a guessed latest version. A nested `ProcessExecutionException` is classified using its recognized engine error code; an unknown code becomes `CF_EXEC_001`. The public message is controlled by the engine, not copied from a nested exception.
 
 ## 11. Trigger Flow
 
 `trigger(...)` uses the same request normalization, routing, runtime resolution, execution context, error, and result
 pipeline.
 
-After obtaining the runtime, the Engine requires a `TriggerableProcess` and invokes the trigger-entry node ID plus
-optional event. Every call creates a new in-memory instance from the supplied context. It does not provide durable
+After obtaining the runtime, the engine requires a `TriggerableProcess` and executes the requested trigger-entry node,
+passing the optional event. Every call creates a new in-memory instance from the supplied context. It does not provide durable
 process-instance persistence, resume, external message correlation, or crash recovery.
 
 ## 12. Local Admin Flow
 
-`ProcessRuntimeManager` is an Engine-local capability view:
+`engine.runtime()` returns a `ProcessRuntimeManager` for the engine's local runtimes:
 
-- `warmUp(ProcessDefinition...)` prepares exact definitions without creating a public binding;
-- `load(ProcessRef.Version, ProcessDefinition)` creates one immutable local version binding;
+- `warmUp(ProcessDefinition...)` prepares runtimes for the supplied root definitions and puts them in the local cache without creating process-code or Version bindings;
+- `load(ProcessRef.Version, ProcessDefinition)` creates an immutable local Version binding and acquires runtime ownership;
 - `unload(ProcessRef.Version...)` releases local ownership of exact-version bindings.
 
-`ProcessToolingService.preflight(...)` performs non-executing validation and optional dry-run compilation. Warm-up uses
-the engine's bounded runtime-load capacity; there is no separate warm-up parallelism switch. Admin load and warm-up are not
-`ProcessDeploymentService.publish`: they neither write durable publication state nor change an Alias.
+Warm-up shares the engine's bounded runtime-load capacity; it has no separate parallelism setting. Loading or warming a local runtime neither writes a published version nor changes an Alias. Publish through `ProcessDeploymentService.publish` to save a published version.
+
+`ProcessTooling.preflight(...)` validates the root definition. With `runtimeCheckEnabled`, it calls `runtimeCheckSync` and reports a `RUNTIME_CHECK` result for the selected `COMPILED` or `INTERPRETED` backend.
+It may reuse a matching cached runtime. On a cache miss, it prepares the runtime for checking but does not cache the result, bind a Version, or retain ownership. It does not run actions, publish a version, or change a route.
 
 ## 13. Sensitive Data Boundary
 
-May be recorded:
+These limits apply to standard execution events and diagnostics. Explicit debug export, described in section 8,
+can contain generated source and classes. Caller-chosen identifiers and custom extensions are not automatically safe to disclose; use non-sensitive identifiers and do not log arbitrary extension input or diagnostic objects.
+
+Allowed diagnostic fields:
 
 - invocation ID;
 - trace ID;
@@ -235,10 +232,10 @@ May be recorded:
 - effective version/Alias;
 - Alias revision and stable/candidate target;
 - model type and source digest;
-- bounded error code and safe message;
+- a stable error code and controlled default message; the call-depth error can also include a bounded process-code chain;
 - timing.
 
-Must not be recorded:
+Excluded from standard diagnostics:
 
 - routing key;
 - source content;
@@ -253,7 +250,7 @@ Must not be recorded:
 - [`DefaultProcessEngine`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/DefaultProcessEngine.java)
 - [`ProcessRuntimeRequest`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/ProcessRuntimeRequest.java)
 - [`ProcessRuntimeResolver`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/resolution/ProcessRuntimeResolver.java)
-- [`DefaultProcessDefinitionLoader`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/source/loader/DefaultProcessDefinitionLoader.java)
+- [`DefaultProcessDefinitionLoader`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/source/DefaultProcessDefinitionLoader.java)
 - [`ProcessDefinitionSnapshot`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/source/ProcessDefinitionSnapshot.java)
 - [`ProcessRuntimeIdentity`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/ProcessRuntimeIdentity.java)
 - [`DefaultProcessRuntimeLoader`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/loading/DefaultProcessRuntimeLoader.java)
@@ -262,26 +259,23 @@ Must not be recorded:
 
 ## 15. Durable Execution Flow
 
-Durable uses a separate API and transactional state machine:
+For example, an order Run saves its position while waiting for payment, and the application restarts. After the payment result is saved, a Worker reads that Run's definition and execution state and continues with shipment processing. Durable uses a separate API and transactional state machine for this sequence:
 
-```text
-start(explicit Definition | exact Version | Alias)
-  -> load exact definition or resolve Version/Alias once
-  -> persist immutable Process semantics and exact static-call bindings
-  -> configured runtime loads disposable code and application capabilities
-  -> commit a processId-bound RUNNABLE Run
-  -> Turn Worker claims a revisioned random-token lease
-  -> execute to a Wait / Timer / Effect Action / terminal boundary
-  -> Store atomically commits Run + boundary + Journal + selected Integration Event
-  -> Wait completion / Timer / Effect result creates one resume envelope
-  -> the next Turn resumes from the portable committed checkpoint
-```
+1. Start with a Definition, Version, or Alias. Load the supplied definition or resolve the Version/Alias once, then store
+   the immutable Process definition and its exact static-call bindings.
+2. Validate the input, prepare the root and statically referenced child runtimes, and create the initial saved state. Commit a `RUNNABLE` Run bound to the Process ID.
+3. A Turn Worker claims the Run with an expiring lease and a fresh random token. It executes the next steps in saved branches and child
+   calls. The Turn ends when it issues a new Wait, Timer, or Effect request, finishes the Run, or reaches its step limit.
+4. The Store saves the Run state, Wait/Timer/Effect records, Journal, and Integration Events to be sent in one transaction.
+5. A Wait completion, fired Timer, or recorded Effect result makes the stored result available to a later Turn. The
+   Worker reads the result, continues execution, and saves both the result's processed marker and the new execution state.
 
-It does not call `ProcessEngine.trigger(...)` to resume a process and does not persist a Java stack or arbitrary object.
-Alias is accepted only at admission and resolved once to an exact Version; recovery uses stored Process IDs and never
-resolves Alias, Version, or definition locators. See
-the [Durable Architecture](durable-architecture.md) for full sequences, state machines, failure recovery, and data
-ownership.
+A new Wait, Timer, or Effect request ends the current Turn. If another path remains runnable, the Run stays runnable
+and a later Turn continues that work.
+
+Recovery uses the stored Process ID. It does not resolve Version, Alias, or definition locations again, call
+`ProcessEngine.trigger(...)`, or restore a serialized Java stack. See [Durable Architecture](durable-architecture.md)
+for the state transitions, transaction contents, and recovery rules.
 
 ## Related documents
 

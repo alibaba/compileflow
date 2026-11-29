@@ -25,39 +25,35 @@ final class TestScriptExecutors {
     private TestScriptExecutors() {
     }
 
-    static ScriptExecutor of(String name, BiFunction<String, Map<String, Object>, Object> evaluator) {
+    static ScriptExecutor of(String name, BiFunction<String, Map<String, ?>, Object> evaluator) {
         return of(name, evaluator, source -> {});
     }
 
-    static ScriptExecutor of(String name, BiFunction<String, Map<String, Object>, Object> evaluator,
+    static ScriptExecutor of(String name, BiFunction<String, Map<String, ?>, Object> evaluator,
             Consumer<String> onCompile) {
-        String language = ScriptExecutor.requireCanonicalName(name);
-        BiFunction<String, Map<String, Object>, Object> function = Objects.requireNonNull(evaluator, "evaluator");
-        Consumer<String> compilationObserver = Objects.requireNonNull(onCompile, "onCompile");
-        return new ScriptExecutor() {
-            @Override
-            public String name() {
-                return language;
-            }
+        return new TestScriptExecutor(ScriptExecutor.requireCanonicalLanguage(name),
+                Objects.requireNonNull(evaluator, "evaluator"), Objects.requireNonNull(onCompile, "onCompile"));
+    }
 
-            @Override
-            public void validate(ScriptProgramSpec spec) {
-                Objects.requireNonNull(spec, "spec");
-            }
+    private record TestScriptExecutor(String language, BiFunction<String, Map<String, ?>, Object> evaluator,
+            Consumer<String> compilationObserver) implements ScriptExecutor {
+        @Override
+        public void validate(ScriptProgramSpec spec) {
+            Objects.requireNonNull(spec, "spec");
+        }
 
-            @Override
-            public ScriptProgram compile(ScriptProgramSpec spec) {
-                String preparedSource = Objects.requireNonNull(spec, "spec").source();
-                compilationObserver.accept(preparedSource);
-                return new SourceScript(language, preparedSource);
-            }
+        @Override
+        public ScriptProgram compile(ScriptProgramSpec spec) {
+            String preparedSource = Objects.requireNonNull(spec, "spec").source();
+            compilationObserver.accept(preparedSource);
+            return new SourceScript(language, preparedSource);
+        }
 
-            @Override
-            public Object evaluate(ScriptProgram script, Map<String, Object> context) {
-                SourceScript source = (SourceScript) script;
-                return function.apply(source.source(), Objects.requireNonNull(context, "context"));
-            }
-        };
+        @Override
+        public Object evaluate(ScriptProgram script, Map<String, ?> context) {
+            SourceScript source = (SourceScript) script;
+            return evaluator.apply(source.source(), Objects.requireNonNull(context, "context"));
+        }
     }
 
     private record SourceScript(String language, String source) implements ScriptProgram {}

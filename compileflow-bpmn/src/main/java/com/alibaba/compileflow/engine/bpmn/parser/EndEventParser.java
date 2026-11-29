@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class EndEventParser extends AbstractBpmnElementParser<EndEvent> {
+class EndEventParser extends AbstractBpmnElementParser<EndEvent> {
     @Override
     protected EndEvent doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         EndEvent endEvent = new EndEvent();

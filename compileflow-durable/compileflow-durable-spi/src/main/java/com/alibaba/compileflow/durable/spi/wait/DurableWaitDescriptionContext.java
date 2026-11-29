@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.durable.spi.wait;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -30,13 +31,19 @@ import java.util.Objects;
  * @author yusu
  */
 public record DurableWaitDescriptionContext(String processCode, String semanticDigest, String nodeId,
-        Map<String, Object> state, Map<String, Object> lexicalBindings) {
+        Map<String, Object> state, Map<String, Object> lexicalBindings) implements ExtensionContext {
     public DurableWaitDescriptionContext {
         processCode = ProcessIdentifiers.requireCode(processCode);
         semanticDigest = ProcessIdentifiers.requireSha256(semanticDigest, "semanticDigest");
         nodeId = ProcessIdentifiers.requireNodeId(nodeId);
         state = immutableCopy(state, "state");
         lexicalBindings = immutableCopy(lexicalBindings, "lexicalBindings");
+    }
+
+    @Override
+    public String toString() {
+        return "DurableWaitDescriptionContext{processCode=" + processCode + ", semanticDigest=" + semanticDigest
+                + ", nodeId=" + nodeId + '}';
     }
 
     private static Map<String, Object> immutableCopy(Map<String, Object> source, String name) {

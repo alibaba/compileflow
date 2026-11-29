@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.codec;
 
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -24,11 +24,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
+import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -45,6 +48,9 @@ public final class DurableKernelJsonCodec {
     private static final BigInteger LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
     private static final int DEFAULT_MAX_BYTES = 256 * 1024;
     private static final int ABSOLUTE_MAX_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_KEY_UTF16_UNITS = 512;
+    // The UTF-8 parser counts name bytes; a valid UTF-16 unit needs at most three.
+    private static final int MAX_KEY_UTF8_BYTES = MAX_KEY_UTF16_UNITS * 3;
     private static final Set<String> TYPE_KEYS = Set.of("@class", "@type", "$type");
     private final int maxBytes;
     private final ObjectMapper mapper;
@@ -67,31 +73,44 @@ public final class DurableKernelJsonCodec {
                 .maxNestingDepth(64)
                 .maxTokenCount(200_000)
                 .maxStringLength(maxBytes)
-                .maxNameLength(512)
+                .maxNameLength(MAX_KEY_UTF8_BYTES)
                 .maxNumberLength(1_000)
                 .build())
             .build();
-        mapper = JsonMapper.builder(factory).build();
+        mapper = JsonMapper
+            .builder(factory)
+            .enable(JsonNodeFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
+            .build();
     }
 
     public byte[] encode(Map<String, ?> value) {
         Objects.requireNonNull(value, "value");
+        ObjectNode root;
         try {
-            ObjectNode root = mapper.createObjectNode();
-            List<String> names = new ArrayList<>(value.keySet());
-            if (names.stream().anyMatch(Objects::isNull)) {
-                throw new IllegalArgumentException("JSON object keys must not be null");
-            }
-            Collections.sort(names);
-            for (String name : names) {
-                requireKey(name);
-                root.set(name, encodeValue(value.get(name), new IdentityHashMap<>(), 0));
-            }
+            root = encodeValue(value, new IdentityHashMap<>(), 0).asObject();
+        } catch (TreeDepthLimitException failure) {
+            throw new DurableEncodingLimitException("Kernel JSON exceeds maximum depth", failure);
+        } catch (DurableEncodingLimitException failure) {
+            // Map/List implementations may call another codec while supplying their contents.
+            throw new IllegalArgumentException("Kernel JSON value could not be read", failure);
+        } catch (IllegalArgumentException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new IllegalArgumentException("Kernel JSON encoding failed", failure);
+        }
+        // Only engine-built nodes with standard scalar values enter this phase.
+        try {
             byte[] bytes = mapper.writeValueAsBytes(root);
-            if (bytes.length == 0 || bytes.length > maxBytes) {
-                throw new IllegalArgumentException("Kernel JSON exceeds the byte limit");
+            if (bytes.length > maxBytes) {
+                throw new DurableEncodingLimitException("Kernel JSON exceeds the byte limit");
             }
+            // Include the envelope in recovery's depth/token/lexical budget before persistence.
+            JsonNode parsed = mapper.readTree(bytes);
+            decodeObject(parsed.asObject(), 0);
             return bytes;
+        } catch (StreamConstraintsException failure) {
+            throw new DurableEncodingLimitException("Kernel JSON exceeds the JSON encoding limits", failure);
         } catch (IllegalArgumentException failure) {
             throw failure;
         } catch (Exception failure) {
@@ -119,7 +138,7 @@ public final class DurableKernelJsonCodec {
 
     private JsonNode encodeValue(Object value, IdentityHashMap<Object, Boolean> active, int depth) {
         if (depth > 64) {
-            throw new IllegalArgumentException("Kernel JSON exceeds maximum depth");
+            throw new TreeDepthLimitException();
         }
         if (value == null) {
             return mapper.nullNode();
@@ -142,10 +161,10 @@ public final class DurableKernelJsonCodec {
         if (value instanceof Long number) {
             return mapper.getNodeFactory().numberNode(number);
         }
-        if (value instanceof BigInteger number) {
+        if (value instanceof BigInteger number && value.getClass() == BigInteger.class) {
             return mapper.getNodeFactory().numberNode(number);
         }
-        if (value instanceof BigDecimal number) {
+        if (value instanceof BigDecimal number && value.getClass() == BigDecimal.class) {
             return mapper.getNodeFactory().numberNode(number);
         }
         if (value instanceof Float number && Float.isFinite(number)) {
@@ -160,18 +179,20 @@ public final class DurableKernelJsonCodec {
         if (value instanceof Map<?, ?> map) {
             enter(value, active);
             try {
-                ObjectNode object = mapper.createObjectNode();
-                List<String> names = new ArrayList<>();
-                for (Object key : map.keySet()) {
-                    if (!(key instanceof String text)) {
+                Map<String, Object> fields = new TreeMap<>();
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    if (!(entry.getKey() instanceof String text)) {
                         throw new IllegalArgumentException("Kernel JSON Map keys must be String");
                     }
                     requireKey(text);
-                    names.add(text);
+                    if (fields.containsKey(text)) {
+                        throw new IllegalArgumentException("Kernel JSON object contains duplicate text keys");
+                    }
+                    fields.put(text, entry.getValue());
                 }
-                Collections.sort(names);
-                for (String name : names) {
-                    object.set(name, encodeValue(map.get(name), active, depth + 1));
+                ObjectNode object = mapper.createObjectNode();
+                for (Map.Entry<String, Object> field : fields.entrySet()) {
+                    object.set(field.getKey(), encodeValue(field.getValue(), active, depth + 1));
                 }
                 return object;
             } finally {
@@ -194,6 +215,11 @@ public final class DurableKernelJsonCodec {
                 "Kernel JSON supports only null, scalar, Map<String,?> and ordered List values: " + value
                     .getClass()
                     .getName());
+    }
+
+    // This private signal distinguishes our traversal bound from a nested application codec call.
+    private static final class TreeDepthLimitException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
     }
 
     private Map<String, Object> decodeObject(ObjectNode object, int depth) {
@@ -245,8 +271,8 @@ public final class DurableKernelJsonCodec {
     }
 
     private static void requireKey(String key) {
-        if (key == null || key.isBlank() || !key.equals(ProcessText.strip(ProcessText.requireUnicode(key, "key")))
-                || TYPE_KEYS.contains(key)) {
+        if (key == null || key.length() > MAX_KEY_UTF16_UNITS || key.isBlank()
+                || !key.equals(UnicodeText.strip(UnicodeText.requireUnicode(key, "key"))) || TYPE_KEYS.contains(key)) {
             throw new IllegalArgumentException("Kernel JSON key is invalid or reserved");
         }
     }

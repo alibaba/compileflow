@@ -13,14 +13,14 @@
  */
 package com.alibaba.compileflow.deploy.api.artifact;
 
+import com.alibaba.compileflow.common.codec.CanonicalEncoding;
+import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessDefinitionDigest;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.ProcessRef;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -49,18 +49,26 @@ public final class ProcessArtifactDigest {
      */
     public static String compute(ProcessDefinition.Inline definition, Map<String, ProcessRef.Version> callBindings) {
         ProcessDefinition.Inline source = Objects.requireNonNull(definition, "definition");
-        MessageDigest digest = sha256();
-        update(digest, DOMAIN);
+        MessageDigest digest = Sha256.newDigest();
+        CanonicalEncoding.updateLengthPrefixedBytes(digest, DOMAIN);
         update(digest, ProcessDefinitionDigest.compute(source));
-        Map<String, ProcessRef.Version> bindings =
-                new LinkedHashMap<>(Objects.requireNonNull(callBindings, "callBindings"));
+        Map<String, ProcessRef.Version> bindings = new LinkedHashMap<>();
+        for (Map.Entry<String, ProcessRef.Version> entry : Objects
+            .requireNonNull(callBindings, "callBindings")
+            .entrySet()) {
+            String callSiteId = ProcessIdentifiers.requireNodeId(entry.getKey());
+            ProcessRef.Version target = Objects.requireNonNull(entry.getValue(), "callBindings contains null");
+            if (bindings.putIfAbsent(callSiteId, target) != null) {
+                throw new IllegalArgumentException("Call bindings must have unique callSiteId values");
+            }
+        }
         bindings
             .entrySet()
             .stream()
             .sorted(Map.Entry.comparingByKey())
             .forEach(entry -> {
-                update(digest, ProcessIdentifiers.requireNodeId(entry.getKey()));
-                ProcessRef.Version target = Objects.requireNonNull(entry.getValue(), "callBindings contains null");
+                update(digest, entry.getKey());
+                ProcessRef.Version target = entry.getValue();
                 update(digest, target.namespace());
                 update(digest, target.code());
                 update(digest, target.version());
@@ -68,20 +76,7 @@ public final class ProcessArtifactDigest {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException("SHA-256 is unavailable", unavailable);
-        }
-    }
-
     private static void update(MessageDigest digest, String value) {
-        update(digest, value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static void update(MessageDigest digest, byte[] value) {
-        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value.length).array());
-        digest.update(value);
+        CanonicalEncoding.updateLengthPrefixedBytes(digest, value.getBytes(StandardCharsets.UTF_8));
     }
 }

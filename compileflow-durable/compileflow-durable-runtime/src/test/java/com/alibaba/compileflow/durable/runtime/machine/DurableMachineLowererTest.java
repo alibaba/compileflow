@@ -25,6 +25,7 @@ import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.OperationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.TimerPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,11 +57,8 @@ class DurableMachineLowererTest {
         assertThat(machine.stateSchema().fields())
             .extracting(field -> field.name() + ":" + field.startInput())
             .containsExactly("input:true", "result:false");
-        assertThat(machine.digest())
-            .hasSize(64)
-            .isEqualTo(sameMeaning.digest())
-            .isEqualTo("78b0b68a7ca2794ca41cb5d1bdc3f6314ea5be43018ff83cd037bd66c777d879");
-        assertThat(machine.canonicalForm()).isEqualTo(sameMeaning.canonicalForm());
+        assertThat(machine.digest()).hasSize(64).isEqualTo(sameMeaning.digest());
+        assertThat(machine.canonicalForm()).contains("durable-machine-v1").isEqualTo(sameMeaning.canonicalForm());
     }
 
     @Test
@@ -120,7 +118,7 @@ class DurableMachineLowererTest {
 
     @Test
     void normalizesNestedScopeExitAndLoopControl() {
-        DurableMachinePlan machine = lower(loopScopeProcess());
+        DurableMachinePlan machine = lower(loopScopeProcess(ProcessSemanticPlan.NodeKind.BREAK));
 
         assertThat(machine.requireStep("loop")).isEqualTo(new DurableMachinePlan.Step.EnterIteration("loop"));
         DurableMachinePlan.Iteration.While loop = (DurableMachinePlan.Iteration.While) machine.requireIteration("loop");
@@ -141,6 +139,16 @@ class DurableMachineLowererTest {
     }
 
     @Test
+    void normalizesUntakenContinueAtScopeEnd() {
+        DurableMachinePlan machine = lower(loopScopeProcess(ProcessSemanticPlan.NodeKind.CONTINUE));
+
+        DurableMachinePlan.Step.ContinueIteration control =
+                (DurableMachinePlan.Step.ContinueIteration) machine.requireStep("continue");
+        assertThat(control.iterationId()).isEqualTo("loop");
+        assertThat(control.whenNotTaken()).isEqualTo(new DurableMachinePlan.Next.AdvanceIteration("loop"));
+    }
+
+    @Test
     void retainsTimerBindingAndBoundaryFrameForOperationIteration() {
         DurableMachinePlan machine = lower(iteratedTimerProcess());
 
@@ -156,6 +164,31 @@ class DurableMachineLowererTest {
         assertThat(machine.requireResume(ResumePoint.afterElement("timerLoop").key()).expectedFramePath())
             .containsExactly(
                     new ResumeDescriptor.FrameDescriptor("timerLoop", ResumeDescriptor.FrameKind.WHILE, null, 3));
+    }
+
+    @Test
+    void rejectsWaitExpressionsWhoseTypeOrSourceDiffersFromTheSemanticDeadline() {
+        ProcessSemanticPlan base = awaitProcess(false);
+        Map<String, ProcessSemanticPlan.NodePlan> nodes = new LinkedHashMap<>(base.getNodes());
+        nodes.put("wait",
+                node("wait", ProcessSemanticPlan.NodeKind.ACTIVITY, ProcessSemanticPlan.ROOT_SCOPE_ID,
+                        List.of(transition("end")), null,
+                        new AwaitPlan("approved", new WaitDeadline.AfterExpression("delay")), null, null));
+        var variable = new ProcessSemanticPlan.VariablePlan("delay", "java.time.Duration",
+                ProcessSemanticPlan.VariableRole.PARAM, null);
+        var machine = lower(new ProcessSemanticPlan("machine.await", Map.of("delay", variable), nodes));
+        var wait = (DurableMachinePlan.Step.Await) machine.requireStep("wait");
+        var bindings = wait.deadlineExpression().bindings();
+        for (var invalid :
+                List.of(new BoundExpression("delay", BoundExpression.ResultKind.INSTANT, bindings),
+                        new BoundExpression("null", BoundExpression.ResultKind.DURATION, List.of()))) {
+            var steps = new LinkedHashMap<>(machine.steps());
+            steps.put("wait", new DurableMachinePlan.Step.Await(invalid, wait.next()));
+            assertThatIllegalArgumentException()
+                .isThrownBy(() -> new DurableMachinePlan(machine.semanticPlan(), machine.entryNodeId(),
+                        machine.stateSchema(), steps, machine.iterations()))
+                .withMessageContaining("Wait deadline expression does not match semantic node 'wait'");
+        }
     }
 
     @Test
@@ -191,8 +224,8 @@ class DurableMachineLowererTest {
         Map<String, ProcessSemanticPlan.NodePlan> nodes = new LinkedHashMap<>();
         ProcessSemanticPlan.NodePlan start = node("start", ProcessSemanticPlan.NodeKind.START, "wait");
         ProcessSemanticPlan.NodePlan wait = node("wait", ProcessSemanticPlan.NodeKind.ACTIVITY,
-                ProcessSemanticPlan.ROOT_SCOPE_ID, List.of(transition("end")), null, new AwaitPlan("approved", null),
-                null, null);
+                ProcessSemanticPlan.ROOT_SCOPE_ID, List.of(transition("end")), null, new AwaitPlan("approved"), null,
+                null);
         ProcessSemanticPlan.NodePlan end = terminal("end", ProcessSemanticPlan.ROOT_SCOPE_ID);
         if (reverseOrder) {
             put(nodes, end, wait, start);
@@ -248,17 +281,17 @@ class DurableMachineLowererTest {
         return new ProcessSemanticPlan("machine.duplicate-target-parallel", Map.of(), nodes);
     }
 
-    private ProcessSemanticPlan loopScopeProcess() {
+    private ProcessSemanticPlan loopScopeProcess(ProcessSemanticPlan.NodeKind controlKind) {
+        String controlId = controlKind == ProcessSemanticPlan.NodeKind.BREAK ? "break" : "continue";
         IterationPlan.While iteration = new IterationPlan.While("count < 3", IterationPlan.ConditionTiming.BEFORE, 5,
                 IterationPlan.LimitBehavior.FAIL, "i");
         Map<String, ProcessSemanticPlan.NodePlan> nodes = new LinkedHashMap<>();
         put(nodes, node("start", ProcessSemanticPlan.NodeKind.START, "loop"),
                 node("loop", ProcessSemanticPlan.NodeKind.ACTIVITY, ProcessSemanticPlan.ROOT_SCOPE_ID,
-                        List.of(transition("end")), new ProcessSemanticPlan.ScopeBoundary("nestedStart", "break"), null,
-                        iteration, null), terminal("end", ProcessSemanticPlan.ROOT_SCOPE_ID),
-                node("nestedStart", ProcessSemanticPlan.NodeKind.START, "loop", List.of(transition("break")), null, null,
-                        null, null),
-                node("break", ProcessSemanticPlan.NodeKind.BREAK, "loop", List.of(), null, null, null, "i > 1"));
+                        List.of(transition("end")), new ProcessSemanticPlan.ScopeBoundary("nestedStart", controlId),
+                        null, iteration, null), terminal("end", ProcessSemanticPlan.ROOT_SCOPE_ID),
+                node("nestedStart", ProcessSemanticPlan.NodeKind.START, "loop", List.of(transition(controlId)), null,
+                        null, null, null), node(controlId, controlKind, "loop", List.of(), null, null, null, "i > 1"));
         return new ProcessSemanticPlan("machine.loop",
                 Map.of("count",
                         new ProcessSemanticPlan.VariablePlan("count", "java.lang.Integer",

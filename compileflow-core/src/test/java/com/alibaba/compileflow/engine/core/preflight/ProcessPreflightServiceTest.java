@@ -20,6 +20,10 @@ import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
+import com.alibaba.compileflow.engine.core.runtime.NoOpProcessRuntime;
+import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowAnalyzer;
+import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
+import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.core.runtime.loading.ProcessRuntimeLoader;
@@ -27,7 +31,6 @@ import com.alibaba.compileflow.engine.preflight.ProcessPreflightOptions;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,6 +44,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class ProcessPreflightServiceTest {
     private ExecutorService coordinator;
+
+    private static ProcessSemanticCompilation compilation() {
+        ProcessSemanticPlan plan = NoOpProcessRuntime.INSTANCE.getSemanticPlan();
+        return new ProcessSemanticCompilation(plan, new StructuredControlFlowAnalyzer().analyze(plan));
+    }
 
     @BeforeEach
     void setUp() {
@@ -61,6 +69,7 @@ class ProcessPreflightServiceTest {
                 coordinator
             .submit(() -> Thread.currentThread().getContextClassLoader())
             .get(1, TimeUnit.SECONDS);
+        ProcessSemanticCompilation prepared = compilation();
         NoOpProcessRuntimeLoader loader = new NoOpProcessRuntimeLoader() {
             @Override
             public ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader classLoader) {
@@ -70,10 +79,12 @@ class ProcessPreflightServiceTest {
             }
 
             @Override
-            public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader) {
+            public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+                    ProcessSemanticCompilation preparedCompilation) {
                 assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(requested);
                 assertThat(classLoader).isSameAs(requested);
-                return super.runtimeCheckSync(definition, classLoader);
+                assertThat(preparedCompilation).isSameAs(lintFails ? null : prepared);
+                return super.runtimeCheckSync(definition, classLoader, preparedCompilation);
             }
         };
         ProcessPreflightService service = new ProcessPreflightService(loader, source -> {
@@ -81,15 +92,16 @@ class ProcessPreflightServiceTest {
             if (lintFails) {
                 throw new IllegalArgumentException("lint failed");
             }
+            return prepared;
         }, coordinator);
         ProcessPreflightReport report = service.preflight(requested,
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
-                ProcessPreflightOptions.builder().lintEnabled(true).compileEnabled(true).build());
+                ProcessPreflightOptions.builder().lintEnabled(true).runtimeCheckEnabled(true).build());
         assertThat(report.getItems())
             .extracting(ProcessPreflightReport.Item::getStatus)
             .containsExactly(lintFails ? ProcessPreflightReport.ItemStatus.FAIL : ProcessPreflightReport.ItemStatus.PASS,
                     ProcessPreflightReport.ItemStatus.PASS);
-        assertThat(loader.compileCalled()).isTrue();
+        assertThat(loader.runtimeCheckCalled()).isTrue();
         assertThat(coordinator
             .submit(() -> Thread.currentThread().getContextClassLoader())
             .get(1, TimeUnit.SECONDS))
@@ -156,7 +168,7 @@ class ProcessPreflightServiceTest {
     }
 
     @Test
-    void timeoutInterruptsTheActiveStageAndDoesNotContinueToCompilation() throws Exception {
+    void timeoutInterruptsTheActiveStageAndDoesNotContinueToRuntimeCheck() throws Exception {
         NoOpProcessRuntimeLoader runtimeLoader = new NoOpProcessRuntimeLoader();
         CountDownLatch lintStarted = new CountDownLatch(1);
         CountDownLatch lintInterrupted = new CountDownLatch(1);
@@ -168,11 +180,12 @@ class ProcessPreflightServiceTest {
                 lintInterrupted.countDown();
                 throw new IllegalStateException("lint interrupted", interrupted);
             }
+            return compilation();
         }, coordinator);
         ProcessPreflightOptions options = ProcessPreflightOptions
             .builder()
             .lintEnabled(true)
-            .compileEnabled(true)
+            .runtimeCheckEnabled(true)
             .timeout(Duration.ofMillis(100))
             .build();
 
@@ -185,14 +198,60 @@ class ProcessPreflightServiceTest {
             .extracting(ProcessPreflightReport.Item::getStatus)
             .isEqualTo(ProcessPreflightReport.ItemStatus.TIMEOUT);
         assertThat(lintInterrupted.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(runtimeLoader.compileCalled()).isFalse();
+        assertThat(runtimeLoader.runtimeCheckCalled()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void runtimeTimeoutPreservesCompletedLintDiagnostics(boolean lintFails) throws Exception {
+        ProcessSemanticCompilation prepared = compilation();
+        CountDownLatch runtimeInterrupted = new CountDownLatch(1);
+        NoOpProcessRuntimeLoader loader = new NoOpProcessRuntimeLoader() {
+            @Override
+            public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+                    ProcessSemanticCompilation preparedCompilation) {
+                try {
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException interrupted) {
+                    runtimeInterrupted.countDown();
+                    throw new IllegalStateException("runtime check interrupted", interrupted);
+                }
+                throw new AssertionError("runtime check unexpectedly resumed");
+            }
+        };
+        ProcessPreflightService service = new ProcessPreflightService(loader, source -> {
+            if (lintFails) {
+                throw new CompileFlowException(ErrorCode.CF_VALIDATION_005, "Start node is missing");
+            }
+            return prepared;
+        }, coordinator);
+
+        ProcessPreflightReport report = service.preflight(getClass().getClassLoader(),
+                ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
+                ProcessPreflightOptions
+                    .builder()
+                    .lintEnabled(true)
+                    .runtimeCheckEnabled(true)
+                    .timeout(Duration.ofMillis(500))
+                    .build());
+
+        assertThat(report.getItems())
+            .extracting(ProcessPreflightReport.Item::getType)
+            .containsExactly(ProcessPreflightReport.ItemType.LINT, ProcessPreflightReport.ItemType.RUNTIME_CHECK);
+        assertThat(report.getItems())
+            .extracting(ProcessPreflightReport.Item::getStatus)
+            .containsExactly(lintFails ? ProcessPreflightReport.ItemStatus.FAIL : ProcessPreflightReport.ItemStatus.PASS,
+                    ProcessPreflightReport.ItemStatus.TIMEOUT);
+        assertThat(report.getItems().get(0).getMessage()).isEqualTo(lintFails ? "Start node is missing" : "lint ok");
+        assertThat(report.getItems().get(1).getDurationMs()).isBetween(0L, report.getTotalDurationMs());
+        assertThat(runtimeInterrupted.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test
     void rejectedCoordinatorWorkUsesTheStableExecutorOverloadCode() {
         coordinator.shutdown();
         ProcessPreflightService service =
-                new ProcessPreflightService(new NoOpProcessRuntimeLoader(), source -> {}, coordinator);
+                new ProcessPreflightService(new NoOpProcessRuntimeLoader(), source -> compilation(), coordinator);
 
         assertThatThrownBy(() -> service.preflight(getClass().getClassLoader(),
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
@@ -202,18 +261,7 @@ class ProcessPreflightServiceTest {
     }
 
     private static class NoOpProcessRuntimeLoader implements ProcessRuntimeLoader {
-        private final AtomicBoolean compileCalled = new AtomicBoolean();
-
-        @Override
-        public CompletableFuture<ProcessRuntimeEntry> loadAsync(ProcessRuntimeRequest request, ClassLoader classLoader,
-                ProcessRuntimeEntry expectedEntry) {
-            return CompletableFuture.completedFuture(null);
-        }
-
-        @Override
-        public ProcessRuntimeEntry loadSync(ProcessRuntimeRequest request, ClassLoader classLoader) {
-            return null;
-        }
+        private final AtomicBoolean runtimeCheckCalled = new AtomicBoolean();
 
         @Override
         public ProcessRuntimeEntry loadExactSync(ProcessRuntimeRequest request, ClassLoader classLoader) {
@@ -227,13 +275,14 @@ class ProcessPreflightServiceTest {
         }
 
         @Override
-        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader) {
-            compileCalled.set(true);
+        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+                ProcessSemanticCompilation preparedCompilation) {
+            runtimeCheckCalled.set(true);
             return null;
         }
 
-        boolean compileCalled() {
-            return compileCalled.get();
+        boolean runtimeCheckCalled() {
+            return runtimeCheckCalled.get();
         }
 
         @Override

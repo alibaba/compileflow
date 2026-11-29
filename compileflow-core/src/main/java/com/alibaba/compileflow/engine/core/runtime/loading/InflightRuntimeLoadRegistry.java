@@ -13,50 +13,69 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.loading;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Registry of in-flight runtime-load futures for deduplication.
+ * Shares one compilation until its callers finish consuming the result.
+ *
+ * <p>Successful preparation is not itself cache publication: preflight must not install a runtime
+ * and a batch must retain all bindings atomically. The slot therefore remains discoverable until
+ * compilation finishes and every registered caller releases it.</p>
  *
  * @author yusu
  */
 final class InflightRuntimeLoadRegistry implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(InflightRuntimeLoadRegistry.class);
-    private final Map<ProcessRuntimeIdentity, CompletableFuture<ProcessRuntimeEntry>> inflight =
-            new ConcurrentHashMap<>();
-    private final Object lifecycleMonitor = new Object();
+    private final Map<ProcessRuntimeIdentity, Slot> inflight = new HashMap<>();
     private boolean closed;
 
-    CompletableFuture<ProcessRuntimeEntry> putIfAbsent(ProcessRuntimeIdentity runtimeIdentity,
-            CompletableFuture<ProcessRuntimeEntry> slot) {
-        synchronized (lifecycleMonitor) {
-            if (closed) {
-                throw new IllegalStateException("Runtime loader is closed");
-            }
-            CompletableFuture<ProcessRuntimeEntry> existing = inflight.putIfAbsent(runtimeIdentity, slot);
-            return existing != null ? existing : slot;
+    synchronized Registration register(ProcessRuntimeIdentity identity) {
+        if (closed) {
+            throw new IllegalStateException("Runtime loader is closed");
+        }
+        Slot proposed = new Slot();
+        Slot existing = inflight.putIfAbsent(identity, proposed);
+        Slot slot = existing == null ? proposed : existing;
+        slot.callers++;
+        return new Registration(identity, slot, existing == null);
+    }
+
+    private synchronized void finish(Registration registration, boolean successful) {
+        Slot slot = registration.slot;
+        slot.finished = true;
+        if (!successful || slot.callers == 0) {
+            inflight.remove(registration.identity, slot);
         }
     }
 
-    void remove(ProcessRuntimeIdentity runtimeIdentity, CompletableFuture<ProcessRuntimeEntry> slot) {
-        inflight.remove(runtimeIdentity, slot);
+    private synchronized void release(Registration registration) {
+        if (registration.released) {
+            return;
+        }
+        registration.released = true;
+        Slot slot = registration.slot;
+        slot.callers--;
+        if (slot.finished && slot.callers == 0) {
+            inflight.remove(registration.identity, slot);
+        }
     }
 
-    int size() {
+    synchronized int size() {
         return inflight.size();
     }
 
     @Override
     public void close() {
-        List<CompletableFuture<ProcessRuntimeEntry>> pending;
-        synchronized (lifecycleMonitor) {
+        List<Slot> pending;
+        synchronized (this) {
             if (closed) {
                 return;
             }
@@ -67,8 +86,45 @@ final class InflightRuntimeLoadRegistry implements AutoCloseable {
 
         long cancelled = pending
             .stream()
-            .filter(future -> future.cancel(true))
+            .filter(slot -> slot.future.cancel(true))
             .count();
-        LOGGER.info("Inflight runtime-load registry closed: pending={}, cancelled={}", pending.size(), cancelled);
+        BestEffortLogging.run(() -> LOGGER.info("Inflight runtime-load registry closed: pending={}, cancelled={}",
+                pending.size(), cancelled));
+    }
+
+    static final class Slot {
+        private final CompletableFuture<ProcessRuntimeEntry> future = new CompletableFuture<>();
+        private int callers;
+        private boolean finished;
+    }
+
+    final class Registration implements AutoCloseable {
+        private final ProcessRuntimeIdentity identity;
+        private final Slot slot;
+        private final boolean owner;
+        private boolean released;
+
+        private Registration(ProcessRuntimeIdentity identity, Slot slot, boolean owner) {
+            this.identity = identity;
+            this.slot = slot;
+            this.owner = owner;
+        }
+
+        CompletableFuture<ProcessRuntimeEntry> future() {
+            return slot.future;
+        }
+
+        boolean owner() {
+            return owner;
+        }
+
+        void finish(boolean successful) {
+            InflightRuntimeLoadRegistry.this.finish(this, successful);
+        }
+
+        @Override
+        public void close() {
+            release(this);
+        }
     }
 }

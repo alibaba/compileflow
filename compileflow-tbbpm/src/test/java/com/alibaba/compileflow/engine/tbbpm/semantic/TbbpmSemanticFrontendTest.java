@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.engine.tbbpm.semantic;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import com.alibaba.compileflow.engine.core.model.ProcessVariableContainer;
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
 import com.alibaba.compileflow.engine.core.model.action.Action;
 import com.alibaba.compileflow.engine.core.model.action.ActionType;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
@@ -23,6 +23,7 @@ import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.tbbpm.model.AutoTaskNode;
 import com.alibaba.compileflow.engine.tbbpm.model.EndNode;
+import com.alibaba.compileflow.engine.tbbpm.model.FlowNode;
 import com.alibaba.compileflow.engine.tbbpm.model.StartNode;
 import com.alibaba.compileflow.engine.tbbpm.model.SubBpmNode;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
@@ -53,7 +54,7 @@ class TbbpmSemanticFrontendTest {
             .containsExactly("low", "high");
         assertThat(plan.getNodes().get("task").operation()).isInstanceOf(ActionPlan.class);
         ActionPlan action = (ActionPlan) plan.getNodes().get("task").operation();
-        assertThat(action.invocation()).isEqualTo(new ActionInvocation.Java(Worker.class.getName(), "execute"));
+        assertThat(action.invocation()).isEqualTo(new ActionInvocation.ClassMethod(Worker.class.getName(), "execute"));
         assertThat(plan.getVariables()).containsKey("value");
     }
 
@@ -81,7 +82,7 @@ class TbbpmSemanticFrontendTest {
 
     private static Action javaAction() {
         Action action = new Action();
-        action.setType(ActionType.JAVA);
+        action.setType(ActionType.CLASS);
         action.setClassName(Worker.class.getName());
         action.setMethod("execute");
         return action;
@@ -103,7 +104,7 @@ class TbbpmSemanticFrontendTest {
         return variable;
     }
 
-    private static <T extends com.alibaba.compileflow.engine.tbbpm.model.FlowNode> T node(T node, String id) {
+    private static <T extends FlowNode> T node(T node, String id) {
         node.setId(id);
         return node;
     }

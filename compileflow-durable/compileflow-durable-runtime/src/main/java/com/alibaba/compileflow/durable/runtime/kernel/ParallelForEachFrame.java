@@ -16,7 +16,7 @@ package com.alibaba.compileflow.durable.runtime.kernel;
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 
 /**
- * One active parallel collection iteration; its parent Process state or scope owns the frozen collection.
+ * One active parallel collection iteration; its parent Process state or scope owns the typed, read-only collection.
  *
  * @author yusu
  */
@@ -24,17 +24,15 @@ public record ParallelForEachFrame(String loopId, int position, Object currentVa
     public ParallelForEachFrame {
         loopId = requireText(loopId);
         if (position < 0) {
-            throw new IllegalArgumentException("parallel foreach position must be non-negative");
+            throw new InvalidDurableStateException("parallel foreach position must be non-negative");
         }
-        currentValue = DurableValueSnapshots.immutableValue(currentValue);
-    }
-
-    @Override
-    public Object currentValue() {
-        return DurableValueSnapshots.detachedValue(currentValue);
     }
 
     private static String requireText(String value) {
-        return DurableIdentifiers.requireIdentity(value, "loopId", 128);
+        try {
+            return DurableIdentifiers.requireIdentity(value, "loopId", 128);
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidDurableStateException(invalid.getMessage(), invalid);
+        }
     }
 }

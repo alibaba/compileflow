@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine;
 
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.util.Objects;
 import java.util.StringJoiner;
 
@@ -61,7 +62,7 @@ public sealed interface ProcessDefinition permits ProcessDefinition.Inline, Proc
             }
             normalized.add(segment);
         }
-        return ProcessText.requireNonBlank(normalized.toString(), "resourcePath");
+        return UnicodeText.requireNonBlank(normalized.toString(), "resourcePath");
     }
 
     /**
@@ -88,7 +89,7 @@ public sealed interface ProcessDefinition permits ProcessDefinition.Inline, Proc
         public Inline {
             modelType = Objects.requireNonNull(modelType, "modelType");
             code = ProcessIdentifiers.requireCode(code);
-            content = ProcessText.requireNonBlank(content, "content");
+            content = UnicodeText.requireNonBlank(content, "content");
         }
 
         @Override

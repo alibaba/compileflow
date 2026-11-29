@@ -13,7 +13,7 @@
 
     <artifactId>compileflow-tbbpm</artifactId>
     <name>CompileFlow TBBPM</name>
-    <description>TBBPM parser, validator, writer, and semantic frontend.</description>
+    <description>TBBPM parser, validator, and semantic frontend.</description>
 
     <dependencies>
         <!-- Internal Module Dependencies -->
@@ -30,10 +30,6 @@
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-lang3</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.commons</groupId>
-            <artifactId>commons-collections4</artifactId>
         </dependency>
         <!-- Test Dependencies -->
         <dependency>

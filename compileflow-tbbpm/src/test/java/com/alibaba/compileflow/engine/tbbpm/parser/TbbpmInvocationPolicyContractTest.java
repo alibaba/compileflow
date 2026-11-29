@@ -15,22 +15,28 @@ package com.alibaba.compileflow.engine.tbbpm.parser;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.model.action.InvocationPolicy;
 import com.alibaba.compileflow.engine.core.model.action.RetryJitter;
-import com.alibaba.compileflow.engine.tbbpm.writer.TbbpmXmlWriter;
+import com.alibaba.compileflow.engine.core.xml.parser.SchemaValidation;
 import com.alibaba.compileflow.engine.tbbpm.semantic.TbbpmSemanticFrontend;
 import com.alibaba.compileflow.engine.tbbpm.model.AutoTaskNode;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TbbpmInvocationPolicyContractTest {
     private static TbbpmModel parse(String xml) {
+        return parse(xml, SchemaValidation.STRICT);
+    }
+
+    private static TbbpmModel parse(String xml, SchemaValidation schemaValidation) {
         return TbbpmXmlParser
             .getInstance()
-            .parse(FlowSource.of("test.invocation-policy", xml.getBytes(StandardCharsets.UTF_8)));
+            .parse(FlowSource.of("test.invocation-policy", xml.getBytes(StandardCharsets.UTF_8)), schemaValidation);
     }
 
     private static String policyXml(String attributes) {
@@ -45,7 +51,7 @@ class TbbpmInvocationPolicyContractTest {
                     <transition to="task"/>
                 </start>
                 <autoTask id="task" name="Task" g="80,0,100,40">
-                    <action type="java" execution="%s" class="java.lang.String" method="valueOf">
+                    <action type="class" execution="%s" class="java.lang.String" method="valueOf">
                         <invocationPolicy %s/>
                     </action>
                     <transition to="end"/>
@@ -57,7 +63,7 @@ class TbbpmInvocationPolicyContractTest {
     }
 
     @Test
-    void strictSchemaParsesAndRoundTripsTheCanonicalPolicy() {
+    void strictSchemaParsesTheCompletePolicy() {
         TbbpmModel model = parse(
                 policyXml(
                         """
@@ -76,19 +82,31 @@ class TbbpmInvocationPolicyContractTest {
         assertThat(policy.getJitter()).isEqualTo(RetryJitter.FULL);
         assertThat(policy.getRetryOn()).isEqualTo("custom-retry");
         assertThat(policy.getOnFailure()).isEqualTo("custom-failure");
-
-        ByteArrayOutputStream output = (ByteArrayOutputStream) TbbpmXmlWriter.getInstance().write(model);
-        String written = output.toString(StandardCharsets.UTF_8);
-        assertThat(written.contains("timeout=\"PT20S\"")).isTrue();
-        assertThat(written.contains("maxAttempts=\"3\"")).isTrue();
-        assertThat(written.contains("backoffMultiplier=\"2.0\"")).isTrue();
-        assertThat(written.contains("jitter=\"full\"")).isTrue();
-        parse(written);
     }
 
-    @Test
-    void strictSchemaRejectsRemovedRetryCycleAttribute() {
-        assertThatThrownBy(() -> parse(policyXml("retry=\"R3/PT1S\""))).isInstanceOf(RuntimeException.class);
+    @ParameterizedTest
+    @ValueSource(strings = {"0x1.0p1", "2d", "2f"})
+    void rejectsNonXmlBackoffMultipliersWithOrWithoutSchemaValidation(String multiplier) {
+        for (SchemaValidation schemaValidation : SchemaValidation.values()) {
+            assertThatThrownBy(() -> parse(policyXml("backoffMultiplier=\"" + multiplier + "\""), schemaValidation))
+                .as("schema validation: %s", schemaValidation)
+                .isInstanceOf(CompileFlowException.class);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2", "2.0", "+2", ".2e1", "2.", "2E0", "2e+0", "02.00"})
+    void acceptsXmlBackoffMultipliersWithOrWithoutSchemaValidation(String multiplier) {
+        for (SchemaValidation schemaValidation : SchemaValidation.values()) {
+            TbbpmModel model = parse(policyXml("backoffMultiplier=\"" + multiplier + "\""), schemaValidation);
+
+            assertThat(((AutoTaskNode) model.getNode("task"))
+                .getAction()
+                .getInvocationPolicy()
+                .getBackoffMultiplier())
+                .as("schema validation: %s", schemaValidation)
+                .isEqualTo(2.0d);
+        }
     }
 
     @Test
@@ -118,7 +136,7 @@ class TbbpmInvocationPolicyContractTest {
     @Test
     void rejectsAttemptTimeoutLongerThanTheInvocationTimeout() {
         assertThatThrownBy(() -> parse(policyXml("timeout=\"PT5S\" attemptTimeout=\"PT20S\"")))
-            .isInstanceOf(com.alibaba.compileflow.engine.CompileFlowException.class)
+            .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("attemptTimeoutMs must be less than or equal to timeoutMs");
     }
 
@@ -131,19 +149,15 @@ class TbbpmInvocationPolicyContractTest {
         assertThatThrownBy(() -> TbbpmXmlParser
             .getInstance()
             .parse(FlowSource.of("test.invocation-policy", xml.getBytes(StandardCharsets.UTF_8)),
-                    com.alibaba.compileflow.engine.core.xml.parser.SchemaValidation.DISABLED))
+                    SchemaValidation.DISABLED))
             .isInstanceOf(RuntimeException.class);
     }
 
     @Test
-    void preservesAnExplicitEmptyPolicyWhenWriting() {
+    void parsesAnExplicitEmptyPolicy() {
         TbbpmModel model = parse(policyXml(""));
 
-        ByteArrayOutputStream output = (ByteArrayOutputStream) TbbpmXmlWriter.getInstance().write(model);
-        String written = output.toString(StandardCharsets.UTF_8);
-
-        assertThat(written.contains("<invocationPolicy")).isTrue();
-        assertThat(((AutoTaskNode) parse(written).getNode("task")).getAction().getInvocationPolicy()).isNotNull();
+        assertThat(((AutoTaskNode) model.getNode("task")).getAction().getInvocationPolicy()).isNotNull();
     }
 
     @Test

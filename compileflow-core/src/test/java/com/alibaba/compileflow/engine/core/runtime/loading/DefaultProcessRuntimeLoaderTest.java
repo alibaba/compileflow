@@ -20,6 +20,12 @@ import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.ve
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.core.preflight.ProcessPreflightService;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightOptions;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
 import com.alibaba.compileflow.engine.core.runtime.NoOpProcessRuntime;
@@ -35,24 +41,43 @@ import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.Proc
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import java.util.function.Function;
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
+import java.util.HashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DefaultProcessRuntimeLoaderTest {
     private static final ProcessRuntime TEST_RUNTIME = NoOpProcessRuntime.INSTANCE;
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(2);
+    private final ExecutorService callers = Executors.newCachedThreadPool();
+
+    @AfterEach
+    void stopCallers() throws InterruptedException {
+        callers.shutdownNow();
+        assertThat(callers.awaitTermination(5, TimeUnit.SECONDS))
+            .as("test callers must terminate after every success or failure")
+            .isTrue();
+    }
 
     private static ProcessRuntimeRequest source(String namespace) {
         return versioned(namespace, "order.checkout", "1", "<process/>");
@@ -62,6 +87,137 @@ class DefaultProcessRuntimeLoaderTest {
         ProcessSemanticPlan plan = new ProcessSemanticPlan(source.getCode(),
                 TEST_RUNTIME.getSemanticPlan().getVariables(), TEST_RUNTIME.getSemanticPlan().getNodes());
         return new ProcessSemanticCompilation(plan, new StructuredControlFlowAnalyzer().analyze(plan));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preflightPreparesRuntimeOnceWithoutInstallingIt(boolean lintEnabled) {
+        AtomicInteger frontendCalls = new AtomicInteger();
+        AtomicInteger backendCalls = new AtomicInteger();
+        AtomicReference<ProcessSemanticCompilation> prepared = new AtomicReference<>();
+        Function<ProcessDefinitionSnapshot, ProcessSemanticCompilation> frontend =
+                source -> {
+            frontendCalls.incrementAndGet();
+            prepared.set(compilation(source));
+            return prepared.get();
+        };
+        ProcessRuntimeFactory backend =
+                (compiled, classLoader) -> {
+            assertThat(compiled).isSameAs(prepared.get());
+            backendCalls.incrementAndGet();
+            return TEST_RUNTIME;
+        };
+
+        try (TestHarness harness = TestHarness.create(frontend, backend, TEST_TIMEOUT, 1)) {
+            ProcessPreflightService preflight =
+                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight());
+            ProcessPreflightReport report = preflight.preflight(getClass().getClassLoader(),
+                    ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<process/>"),
+                    ProcessPreflightOptions.builder().lintEnabled(lintEnabled).runtimeCheckEnabled(true).build());
+
+            assertThat(report.getOverallStatus()).isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+            assertThat(report.getItems()).hasSize(lintEnabled ? 2 : 1);
+            assertThat(frontendCalls).hasValue(1);
+            assertThat(backendCalls).hasValue(1);
+            assertThat(harness.cache.size()).isZero();
+        }
+    }
+
+    @Test
+    void backendFailurePreservesSuccessfulLintAndItsDiagnostic() {
+        AtomicInteger frontendCalls = new AtomicInteger();
+        AtomicInteger backendCalls = new AtomicInteger();
+        Function<ProcessDefinitionSnapshot, ProcessSemanticCompilation> frontend =
+                source -> {
+            frontendCalls.incrementAndGet();
+            return compilation(source);
+        };
+        ProcessRuntimeFactory backend =
+                (compiled, classLoader) -> {
+            backendCalls.incrementAndGet();
+            throw new CompileFlowException(ErrorCode.CF_COMPILE_001, "Backend preparation rejected");
+        };
+
+        try (TestHarness harness = TestHarness.create(frontend, backend, TEST_TIMEOUT, 1)) {
+            ProcessPreflightService preflight =
+                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight());
+            ProcessPreflightReport report = preflight.preflight(getClass().getClassLoader(),
+                    ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<process/>"),
+                    ProcessPreflightOptions.strict());
+
+            assertThat(report.getOverallStatus()).isEqualTo(ProcessPreflightReport.OverallStatus.FAIL);
+            assertThat(report.getItems())
+                .extracting(ProcessPreflightReport.Item::getStatus)
+                .containsExactly(ProcessPreflightReport.ItemStatus.PASS, ProcessPreflightReport.ItemStatus.FAIL);
+            assertThat(report.getItems().get(1).getType()).isEqualTo(ProcessPreflightReport.ItemType.RUNTIME_CHECK);
+            assertThat(report.getItems().get(1).getMessage()).isEqualTo("Backend preparation rejected");
+            assertThat(frontendCalls).hasValue(1);
+            assertThat(backendCalls).hasValue(1);
+            assertThat(harness.cache.size()).isZero();
+        }
+    }
+
+    @Test
+    void preflightAndVersionLoadShareThePreparedRuntimeInFlight() throws Exception {
+        AtomicInteger frontendCalls = new AtomicInteger();
+        AtomicInteger backendCalls = new AtomicInteger();
+        CountDownLatch runtimeStarted = new CountDownLatch(1);
+        CountDownLatch releaseRuntime = new CountDownLatch(1);
+        Function<ProcessDefinitionSnapshot, ProcessSemanticCompilation> frontend =
+                source -> {
+            frontendCalls.incrementAndGet();
+            return compilation(source);
+        };
+        ProcessRuntimeFactory backend =
+                (compiled, classLoader) -> {
+            backendCalls.incrementAndGet();
+            runtimeStarted.countDown();
+            await(releaseRuntime);
+            return TEST_RUNTIME;
+        };
+        AtomicReference<ProcessPreflightReport> report = new AtomicReference<>();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        try (TestHarness harness = TestHarness.create(frontend, backend, TEST_TIMEOUT, 2)) {
+            ClassLoader classLoader = getClass().getClassLoader();
+            CountDownLatch registrations = observeLoadRegistrations(harness.service, 2);
+            ProcessPreflightService preflight =
+                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight());
+            Thread caller = new Thread(() -> {
+                try {
+                    report.set(preflight.preflight(classLoader,
+                            ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<process/>"),
+                            ProcessPreflightOptions.strict()));
+                } catch (Throwable thrown) {
+                    failure.set(thrown);
+                }
+            });
+            caller.start();
+            try {
+                assertThat(runtimeStarted.await(2, TimeUnit.SECONDS)).isTrue();
+                ProcessRuntimeRequest request = source("tenant");
+                CompletableFuture<ProcessRuntimeEntry> follower = callAsync(() -> {
+                    harness.service.loadBatch("batch-owner", classLoader, request);
+                    return harness.cache.getIfPresent(bindingKey(request));
+                });
+                assertThat(registrations.await(1, TimeUnit.SECONDS)).isTrue();
+                releaseRuntime.countDown();
+
+                ProcessRuntimeEntry installed = follower.get(2, TimeUnit.SECONDS);
+                caller.join(2_000L);
+                assertThat(caller.isAlive()).isFalse();
+                assertThat(failure.get()).isNull();
+                assertThat(report.get().getOverallStatus()).isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+                assertThat(frontendCalls).hasValue(1);
+                assertThat(backendCalls).hasValue(1);
+                assertThat(harness.cache.getIfPresent(bindingKey(request))).isSameAs(installed);
+            } finally {
+                releaseRuntime.countDown();
+                caller.join(2_000L);
+            }
+        } finally {
+            releaseRuntime.countDown();
+        }
     }
 
     @ParameterizedTest
@@ -100,10 +256,13 @@ class DefaultProcessRuntimeLoaderTest {
                 .submit(() -> Thread.currentThread().getContextClassLoader())
                 .get(1, TimeUnit.SECONDS);
             if (stage == FailureStage.NONE) {
-                ProcessRuntimeEntry first = harness.service.loadSync(source("default"), compilationLoader);
-                assertThat(harness.service.loadSync(source("default"), compilationLoader)).isSameAs(first);
+                ProcessRuntimeEntry first =
+                        harness.service.loadExactSync(inline("order.checkout", "<process/>"), compilationLoader);
+                assertThat(harness.service.loadExactSync(inline("order.checkout", "<process/>"), compilationLoader)).isSameAs(
+                        first);
             } else {
-                assertThatThrownBy(() -> harness.service.loadSync(source("default"), compilationLoader))
+                assertThatThrownBy(() -> harness.service.loadExactSync(inline("order.checkout", "<process/>"),
+                        compilationLoader))
                     .isInstanceOf(CompileFlowException.class)
                     .hasCause(expected);
                 assertThat(harness.cache.size()).isZero();
@@ -122,6 +281,39 @@ class DefaultProcessRuntimeLoaderTest {
         NONE,
         FRONTEND,
         BACKEND
+    }
+
+    private <T> CompletableFuture<T> callAsync(Callable<T> call) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        callers.execute(() -> {
+            try {
+                result.complete(call.call());
+            } catch (Throwable failure) {
+                result.completeExceptionally(failure);
+            }
+        });
+        return result;
+    }
+
+    private static CountDownLatch observeLoadRegistrations(DefaultProcessRuntimeLoader loader, int expected)
+            throws ReflectiveOperationException {
+        Field registryField = DefaultProcessRuntimeLoader.class.getDeclaredField("inflightRuntimeLoadRegistry");
+        registryField.setAccessible(true);
+        InflightRuntimeLoadRegistry registry = (InflightRuntimeLoadRegistry) registryField.get(loader);
+        assertThat(registry.size()).as("observation must be installed before any runtime load").isZero();
+        CountDownLatch registrations = new CountDownLatch(expected);
+        Field inflightField = InflightRuntimeLoadRegistry.class.getDeclaredField("inflight");
+        inflightField.setAccessible(true);
+        inflightField.set(registry, new HashMap<ProcessRuntimeIdentity, InflightRuntimeLoadRegistry.Slot>() {
+            @Override
+            public InflightRuntimeLoadRegistry.Slot putIfAbsent(ProcessRuntimeIdentity key,
+                    InflightRuntimeLoadRegistry.Slot value) {
+                InflightRuntimeLoadRegistry.Slot existing = super.putIfAbsent(key, value);
+                registrations.countDown();
+                return existing;
+            }
+        });
+        return registrations;
     }
 
     private static void await(CountDownLatch latch) {
@@ -166,8 +358,9 @@ class DefaultProcessRuntimeLoaderTest {
         };
         try (ProcessEngineExecutors executors = ProcessEngineExecutors.create(ProcessExecutorConfig.defaults());
                 DefaultProcessRuntimeLoader loader = new DefaultProcessRuntimeLoader(cache,
-                        (request, classLoader) -> resolved(request), DefaultProcessRuntimeLoaderTest::compilation,
-                        (compiled, classLoader) -> TEST_RUNTIME, executors.runtimeLoad(), TEST_TIMEOUT)) {
+                        (definition, binding, classLoader) -> resolved(definition, binding),
+                        DefaultProcessRuntimeLoaderTest::compilation, (compiled, classLoader) -> TEST_RUNTIME,
+                        executors.runtimeLoad(), TEST_TIMEOUT)) {
             ClassLoader classLoader = getClass().getClassLoader();
             loader.loadExactSync(inline("order.checkout", "<process/>"), classLoader);
             ProcessRuntimeRequest request = source("default");
@@ -175,7 +368,7 @@ class DefaultProcessRuntimeLoaderTest {
             pauseCacheHit.set(true);
             Thread caller = new Thread(() -> {
                 try {
-                    loader.loadSync(request, classLoader);
+                    loader.loadBatch("batch-owner", classLoader, request);
                 } catch (Throwable thrown) {
                     failure.set(thrown);
                 }
@@ -188,13 +381,56 @@ class DefaultProcessRuntimeLoaderTest {
                 releaseCacheHit.countDown();
                 caller.join(2_000L);
                 assertThat(caller.isAlive()).isFalse();
-                assertThat(failure.get()).isNull();
+                assertThat(failure.get()).isInstanceOf(IllegalStateException.class).hasMessage(
+                        "Runtime loader is closed");
                 assertThat(cache.getIfPresent(bindingKey(request))).isNull();
                 assertThat(cache.size()).isZero();
             } finally {
                 releaseCacheHit.countDown();
                 caller.join(2_000L);
             }
+        }
+    }
+
+    @Test
+    void finishedCompilationRemainsSharedUntilItsFirstCallerPublishes() throws Exception {
+        AtomicInteger compilations = new AtomicInteger();
+        CountDownLatch publishing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(16) {
+            @Override
+            public ProcessRuntimeEntry cacheExact(ProcessRuntimeEntry entry) {
+                publishing.countDown();
+                awaitUninterruptibly(release);
+                return super.cacheExact(entry);
+            }
+        };
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (DefaultProcessRuntimeLoader loader = new DefaultProcessRuntimeLoader(cache,
+                (definition, binding, classLoader) -> resolved(definition, binding),
+                DefaultProcessRuntimeLoaderTest::compilation,
+                (compiled, classLoader) -> {
+                    compilations.incrementAndGet();
+                    return TEST_RUNTIME;
+                }, worker, TEST_TIMEOUT)) {
+            ProcessRuntimeRequest request = inline("order.checkout", "<process/>");
+            ClassLoader classLoader = getClass().getClassLoader();
+            CompletableFuture<ProcessRuntimeEntry> first = callAsync(() -> loader.loadExactSync(request, classLoader));
+            try {
+                assertThat(publishing.await(2, TimeUnit.SECONDS)).isTrue();
+                // Ensure the compiling worker has returned before a second caller arrives.
+                worker.submit(() -> {}).get(2, TimeUnit.SECONDS);
+                ProcessRuntimeEntry prepared = loader.runtimeCheckSync(resolved(request), classLoader, null);
+                assertThat(compilations).hasValue(1);
+                assertThat(cache.getIfPresent(prepared.getRuntimeIdentity())).isNull();
+                release.countDown();
+                assertThat(first.get(2, TimeUnit.SECONDS)).isSameAs(prepared);
+            } finally {
+                release.countDown();
+            }
+        } finally {
+            worker.shutdownNow();
+            assertThat(worker.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -211,14 +447,19 @@ class DefaultProcessRuntimeLoaderTest {
         try (TestHarness harness = TestHarness.create(factory, TEST_TIMEOUT, 1)) {
             ProcessRuntimeRequest request = source("tenant");
             ClassLoader classLoader = getClass().getClassLoader();
-            ProcessRuntimeEntry prepared = harness.service.runtimeCheckSync(resolved(request), classLoader);
+            CountDownLatch registrations = observeLoadRegistrations(harness.service, 2);
+            ProcessRuntimeEntry prepared = harness.service.runtimeCheckSync(resolved(request), classLoader, null);
             harness.executors.runtimeLoad().submit(() -> {
                 workerBlocked.countDown();
                 await(releaseWorker);
             });
             try {
                 assertThat(workerBlocked.await(2, TimeUnit.SECONDS)).isTrue();
-                CompletableFuture<ProcessRuntimeEntry> queued = harness.service.loadAsync(request, classLoader, null);
+                CompletableFuture<ProcessRuntimeEntry> queued = callAsync(() -> {
+                    harness.service.loadBatch("batch-owner", classLoader, request);
+                    return harness.cache.getIfPresent(bindingKey(request));
+                });
+                assertThat(registrations.await(1, TimeUnit.SECONDS)).isTrue();
                 harness.cache.cacheExact(prepared);
                 releaseWorker.countDown();
 
@@ -248,16 +489,22 @@ class DefaultProcessRuntimeLoaderTest {
             ProcessRuntimeRequest alpha = source("tenant-alpha");
             ProcessRuntimeRequest beta = source("tenant-beta");
             ClassLoader classLoader = getClass().getClassLoader();
+            CountDownLatch registrations = observeLoadRegistrations(harness.service, 2);
 
-            CompletableFuture<ProcessRuntimeEntry> alphaFuture = harness.service.loadAsync(alpha, classLoader, null);
+            CompletableFuture<Void> batch = callAsync(() -> {
+                harness.service.loadBatch("batch-owner", classLoader, alpha, beta);
+                return null;
+            });
             assertThat(compilationStarted.await(1, TimeUnit.SECONDS)).isTrue();
-            CompletableFuture<ProcessRuntimeEntry> betaFuture = harness.service.loadAsync(beta, classLoader, null);
+            assertThat(registrations.await(1, TimeUnit.SECONDS)).isTrue();
             releaseCompilation.countDown();
+            batch.get(1, TimeUnit.SECONDS);
 
-            ProcessRuntimeEntry alphaEntry = alphaFuture.get(1, TimeUnit.SECONDS);
-            ProcessRuntimeEntry betaEntry = betaFuture.get(1, TimeUnit.SECONDS);
+            ProcessRuntimeEntry alphaEntry = harness.cache.getIfPresent(bindingKey(alpha));
+            ProcessRuntimeEntry betaEntry = harness.cache.getIfPresent(bindingKey(beta));
 
             assertThat(compilations).hasValue(1);
+            assertThat(alphaEntry).isNotNull();
             assertThat(betaEntry).isSameAs(alphaEntry);
             assertThat(harness.cache.getIfPresent(bindingKey(alpha))).isSameAs(alphaEntry);
             assertThat(harness.cache.getIfPresent(bindingKey(beta))).isSameAs(betaEntry);
@@ -284,10 +531,11 @@ class DefaultProcessRuntimeLoaderTest {
             ClassLoader first = new EqualClassLoader(parent);
             ClassLoader second = new EqualClassLoader(parent);
 
+            ProcessRuntimeRequest request = inline("order.checkout", "<process/>");
             CompletableFuture<ProcessRuntimeEntry> firstFuture =
-                    harness.service.loadAsync(source("tenant-alpha"), first, null);
+                    callAsync(() -> harness.service.loadExactSync(request, first));
             CompletableFuture<ProcessRuntimeEntry> secondFuture =
-                    harness.service.loadAsync(source("tenant-beta"), second, null);
+                    callAsync(() -> harness.service.loadExactSync(request, second));
 
             assertThat(compilationsStarted.await(1, TimeUnit.SECONDS)).isTrue();
             releaseCompilations.countDown();
@@ -312,12 +560,12 @@ class DefaultProcessRuntimeLoaderTest {
         };
 
         try (TestHarness harness = TestHarness.create(factory, Duration.ofMillis(50), 1)) {
-            ProcessRuntimeRequest request = source("default");
+            ProcessRuntimeRequest request = inline("order.checkout", "<process/>");
             ClassLoader classLoader = getClass().getClassLoader();
-            assertThatThrownBy(() -> harness.service.loadSync(request, classLoader))
+            CountDownLatch registrations = observeLoadRegistrations(harness.service, 2);
+            assertThatThrownBy(() -> harness.service.loadExactSync(request, classLoader))
                 .isInstanceOfSatisfying(CompileFlowException.class, failure -> {
-                    assertThat(failure.getErrorCode()).isEqualTo(
-                            com.alibaba.compileflow.engine.ErrorCode.CF_RUNTIME_001);
+                    assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.CF_RUNTIME_001);
                     assertThat(failure.getContext())
                         .containsEntry("operation", "LOAD")
                         .containsEntry("cause", "TIMEOUT")
@@ -325,12 +573,15 @@ class DefaultProcessRuntimeLoaderTest {
                         .containsEntry("timeoutMs", 50L);
                 });
 
-            CompletableFuture<ProcessRuntimeEntry> follower = harness.service.loadAsync(request, classLoader, null);
+            CompletableFuture<ProcessRuntimeEntry> follower =
+                    callAsync(() -> harness.service.loadExactSync(request, classLoader));
+            assertThat(registrations.await(1, TimeUnit.SECONDS)).isTrue();
             releaseCompilation.countDown();
 
             ProcessRuntimeEntry compiled = follower.get(1, TimeUnit.SECONDS);
             assertThat(compilations).hasValue(1);
-            assertThat(harness.cache.getIfPresent(bindingKey(request))).isSameAs(compiled);
+            assertThat(harness.cache.getIfPresent(compiled.getRuntimeIdentity())).isSameAs(compiled);
+            assertThat(harness.cache.getIfPresent(bindingKey(request))).isNull();
         } finally {
             releaseCompilation.countDown();
         }
@@ -352,6 +603,7 @@ class DefaultProcessRuntimeLoaderTest {
         AtomicReference<Throwable> batchFailure = new AtomicReference<>();
 
         try (TestHarness harness = TestHarness.create(factory, Duration.ofMillis(50), 1)) {
+            CountDownLatch registrations = observeLoadRegistrations(harness.service, 2);
             Thread batchCaller = new Thread(() -> {
                 try {
                     harness.service.loadBatch("batch-owner", getClass().getClassLoader(), request);
@@ -363,13 +615,16 @@ class DefaultProcessRuntimeLoaderTest {
             assertThat(compilationStarted.await(1, TimeUnit.SECONDS)).isTrue();
             batchCaller.join(1_000L);
 
-            CompletableFuture<ProcessRuntimeEntry> follower =
-                    harness.service.loadAsync(request, getClass().getClassLoader(), null);
+            CompletableFuture<ProcessRuntimeEntry> follower = callAsync(() -> {
+                harness.service.loadBatch("follower-owner", getClass().getClassLoader(), request);
+                return harness.cache.getIfPresent(bindingKey(request));
+            });
+            assertThat(registrations.await(1, TimeUnit.SECONDS)).isTrue();
             releaseCompilation.countDown();
 
             assertThat(batchCaller.isAlive()).isFalse();
             assertThat(batchFailure.get()).isInstanceOfSatisfying(CompileFlowException.class, failure -> {
-                assertThat(failure.getErrorCode()).isEqualTo(com.alibaba.compileflow.engine.ErrorCode.CF_RUNTIME_001);
+                assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.CF_RUNTIME_001);
                 assertThat(failure.getContext())
                     .containsEntry("operation", "LOAD")
                     .containsEntry("cause", "TIMEOUT")
@@ -397,16 +652,20 @@ class DefaultProcessRuntimeLoaderTest {
         };
 
         try (TestHarness harness = TestHarness.create(factory, TEST_TIMEOUT, 1)) {
+            ProcessRuntimeRequest request = inline("order.checkout", "<process/>");
             CompletableFuture<ProcessRuntimeEntry> future =
-                    harness.service.loadAsync(source("default"), getClass().getClassLoader(), null);
+                    callAsync(() -> harness.service.loadExactSync(request, getClass().getClassLoader()));
             assertThat(compilationStarted.await(1, TimeUnit.SECONDS)).isTrue();
 
             harness.service.close();
             harness.service.close();
 
+            assertThatThrownBy(() -> future.get(1, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(CompileFlowException.class)
+                .hasRootCauseInstanceOf(CancellationException.class);
             assertThat(future).isCompletedExceptionally();
-            assertThatThrownBy(future::join).hasCauseInstanceOf(CancellationException.class);
-            assertThatThrownBy(() -> harness.service.loadSync(source("default"), getClass().getClassLoader()))
+            assertThat(harness.cache.size()).isZero();
+            assertThatThrownBy(() -> harness.service.loadExactSync(request, getClass().getClassLoader()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Runtime loader is closed");
         } finally {
@@ -422,8 +681,9 @@ class DefaultProcessRuntimeLoaderTest {
         };
 
         try (TestHarness harness = TestHarness.create(factory, TEST_TIMEOUT, 1)) {
-            assertThatThrownBy(() -> harness.service.loadSync(source("default"), getClass().getClassLoader())).isSameAs(
-                    fatal);
+            assertThatThrownBy(() -> harness.service.loadExactSync(inline("order.checkout", "<process/>"),
+                    getClass().getClassLoader()))
+                .isSameAs(fatal);
         }
     }
 
@@ -439,15 +699,15 @@ class DefaultProcessRuntimeLoaderTest {
         };
 
         try (TestHarness harness = TestHarness.create(factory, TEST_TIMEOUT, 1)) {
-            ProcessRuntimeRequest request = source("default");
+            ProcessRuntimeRequest request = inline("order.checkout", "<process/>");
             ClassLoader classLoader = getClass().getClassLoader();
 
-            assertThatThrownBy(() -> harness.service.loadSync(request, classLoader))
+            assertThatThrownBy(() -> harness.service.loadExactSync(request, classLoader))
                 .isInstanceOf(CompileFlowException.class)
                 .hasCauseInstanceOf(IllegalStateException.class);
             assertThat(compilations).hasValue(1);
 
-            assertThat(harness.service.loadSync(request, classLoader)).isNotNull();
+            assertThat(harness.service.loadExactSync(request, classLoader)).isNotNull();
             assertThat(compilations).hasValue(2);
         }
     }
@@ -465,9 +725,76 @@ class DefaultProcessRuntimeLoaderTest {
         };
 
         try (TestHarness harness = TestHarness.create(factory, TEST_TIMEOUT, 1)) {
-            assertThatThrownBy(() -> harness.service.loadSync(source("default"), getClass().getClassLoader()))
+            assertThatThrownBy(() -> harness.service.loadExactSync(inline("order.checkout", "<process/>"),
+                    getClass().getClassLoader()))
                 .isInstanceOf(CompileFlowException.class)
                 .hasCause(failure);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedWorkerCreationReleasesSingleFlightBeforeWaitersRetry(boolean failWithError) throws Exception {
+        Throwable submissionFailure = failWithError
+                ? new AssertionError("worker creation failed")
+                : new IllegalStateException("worker creation failed");
+        CountDownLatch firstSubmissionEntered = new CountDownLatch(1);
+        CountDownLatch failFirstSubmission = new CountDownLatch(1);
+        AtomicInteger threadCreations = new AtomicInteger();
+        AtomicInteger compilations = new AtomicInteger();
+        ExecutorService executor =
+                new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), task -> {
+            if (threadCreations.incrementAndGet() == 1) {
+                firstSubmissionEntered.countDown();
+                await(failFirstSubmission);
+                if (submissionFailure instanceof Error fatal) {
+                    throw fatal;
+                }
+                throw (RuntimeException) submissionFailure;
+            }
+            return Executors.defaultThreadFactory().newThread(task);
+        });
+        DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(16);
+        DefaultProcessRuntimeLoader loader = new DefaultProcessRuntimeLoader(cache,
+                (definition, binding, classLoader) -> resolved(definition, binding),
+                DefaultProcessRuntimeLoaderTest::compilation,
+                (source, classLoader) -> {
+                    compilations.incrementAndGet();
+                    return TEST_RUNTIME;
+                }, executor, TEST_TIMEOUT);
+        ProcessRuntimeRequest request = inline("order.checkout", "<process/>");
+        ClassLoader classLoader = getClass().getClassLoader();
+        CountDownLatch registrations = observeLoadRegistrations(loader, 2);
+
+        try {
+            CompletableFuture<ProcessRuntimeEntry> owner = callAsync(() -> loader.loadExactSync(request, classLoader));
+            assertThat(firstSubmissionEntered.await(1, TimeUnit.SECONDS)).isTrue();
+            CompletableFuture<ProcessRuntimeEntry> waiter = callAsync(() -> loader.loadExactSync(request, classLoader));
+            CompletableFuture<ProcessRuntimeEntry> retry =
+                    waiter.handle((entry, failure) -> loader.loadExactSync(request, classLoader));
+            assertThat(registrations.await(1, TimeUnit.SECONDS)).isTrue();
+            failFirstSubmission.countDown();
+
+            for (CompletableFuture<ProcessRuntimeEntry> failed : List.of(owner, waiter)) {
+                assertThatThrownBy(failed::join).isInstanceOfSatisfying(CompletionException.class, failure -> {
+                    if (failWithError) {
+                        assertThat(failure.getCause()).isSameAs(submissionFailure);
+                    } else {
+                        assertThat(failure.getCause()).isInstanceOf(CompileFlowException.class).hasCause(
+                                submissionFailure);
+                    }
+                });
+            }
+            ProcessRuntimeEntry installed = retry.get(2, TimeUnit.SECONDS);
+            assertThat(installed).isNotNull();
+            assertThat(cache.getIfPresent(installed.getRuntimeIdentity())).isSameAs(installed);
+            assertThat(threadCreations).hasValue(2);
+            assertThat(compilations).hasValue(1);
+        } finally {
+            failFirstSubmission.countDown();
+            loader.close();
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -476,32 +803,29 @@ class DefaultProcessRuntimeLoaderTest {
         BlockingRejectOnceExecutor executor = new BlockingRejectOnceExecutor();
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         DefaultProcessRuntimeLoader loader = new DefaultProcessRuntimeLoader(cache,
-                (source, classLoader) -> resolved(source), DefaultProcessRuntimeLoaderTest::compilation,
-                (source, classLoader) -> TEST_RUNTIME, executor, TEST_TIMEOUT);
-        ProcessRuntimeRequest request = source("default");
+                (definition, binding, classLoader) -> resolved(definition, binding),
+                DefaultProcessRuntimeLoaderTest::compilation, (source, classLoader) -> TEST_RUNTIME, executor,
+                TEST_TIMEOUT);
+        ProcessRuntimeRequest request = inline("order.checkout", "<process/>");
         ClassLoader classLoader = getClass().getClassLoader();
-        AtomicReference<CompletableFuture<ProcessRuntimeEntry>> owner = new AtomicReference<>();
-        AtomicReference<CompletableFuture<ProcessRuntimeEntry>> retry = new AtomicReference<>();
-        Thread ownerThread = new Thread(() -> owner.set(loader.loadAsync(request, classLoader, null)));
+        CountDownLatch registrations = observeLoadRegistrations(loader, 2);
 
         try {
-            ownerThread.start();
+            CompletableFuture<ProcessRuntimeEntry> owner = callAsync(() -> loader.loadExactSync(request, classLoader));
             assertThat(executor.firstSubmissionEntered.await(1, TimeUnit.SECONDS)).isTrue();
 
-            CompletableFuture<ProcessRuntimeEntry> waiter = loader.loadAsync(request, classLoader, null);
-            waiter.whenComplete((entry, failure) -> retry.set(loader.loadAsync(request, classLoader, null)));
+            CompletableFuture<ProcessRuntimeEntry> waiter = callAsync(() -> loader.loadExactSync(request, classLoader));
+            CompletableFuture<ProcessRuntimeEntry> retry =
+                    waiter.handle((entry, failure) -> loader.loadExactSync(request, classLoader));
+            assertThat(registrations.await(1, TimeUnit.SECONDS)).isTrue();
             executor.rejectFirstSubmission.countDown();
-            ownerThread.join(1_000L);
 
-            assertThat(ownerThread.isAlive()).isFalse();
-            assertThatThrownBy(owner.get()::join).hasCauseInstanceOf(RejectedExecutionException.class);
-            assertThatThrownBy(waiter::join).hasCauseInstanceOf(RejectedExecutionException.class);
-            assertThat(retry.get()).isNotNull();
-            assertThat(retry.get().get(1, TimeUnit.SECONDS)).isNotNull();
+            assertThatThrownBy(owner::join).hasRootCauseInstanceOf(RejectedExecutionException.class);
+            assertThatThrownBy(waiter::join).hasRootCauseInstanceOf(RejectedExecutionException.class);
+            assertThat(retry.get(1, TimeUnit.SECONDS)).isNotNull();
             assertThat(executor.submissions).hasValue(2);
         } finally {
             executor.rejectFirstSubmission.countDown();
-            ownerThread.join(1_000L);
             loader.close();
             executor.shutdownNow();
         }
@@ -519,14 +843,16 @@ class DefaultProcessRuntimeLoaderTest {
         ProcessRuntimeRequest second = versioned("default", "order.checkout", "7", "<process id='second'/>");
 
         try (TestHarness harness = TestHarness.create(factory, TEST_TIMEOUT, 1)) {
-            ProcessRuntimeEntry installed = harness.service.loadSync(first, getClass().getClassLoader());
+            harness.service.loadBatch("batch-owner", getClass().getClassLoader(), first);
+            ProcessRuntimeEntry installed = harness.cache.getIfPresent(bindingKey(first));
 
-            assertThatThrownBy(() -> harness.service.loadSync(second, getClass().getClassLoader()))
+            assertThatThrownBy(() -> harness.service.loadBatch("batch-owner", getClass().getClassLoader(), second))
                 .isInstanceOf(CompileFlowException.ValidationException.class)
-                .hasMessageContaining("already bound to different content")
+                .hasMessageContaining("already bound to a different runtime identity")
                 .hasMessageContaining("version=7");
             assertThat(harness.cache.getIfPresent(bindingKey(first))).isSameAs(installed);
-            assertThat(harness.service.loadSync(first, getClass().getClassLoader())).isSameAs(installed);
+            harness.service.loadBatch("batch-owner", getClass().getClassLoader(), first);
+            assertThat(harness.cache.getIfPresent(bindingKey(first))).isSameAs(installed);
         }
 
         assertThat(compilations).hasValue(1);
@@ -544,9 +870,11 @@ class DefaultProcessRuntimeLoaderTest {
         ProcessRuntimeRequest versionTwo = versioned("default", "order.checkout", "2", "<process/>");
 
         try (TestHarness harness = TestHarness.create(factory, TEST_TIMEOUT, 1)) {
-            ProcessRuntimeEntry first = harness.service.loadSync(versionOne, getClass().getClassLoader());
-            ProcessRuntimeEntry second = harness.service.loadSync(versionTwo, getClass().getClassLoader());
+            harness.service.loadBatch("batch-owner", getClass().getClassLoader(), versionOne, versionTwo);
+            ProcessRuntimeEntry first = harness.cache.getIfPresent(bindingKey(versionOne));
+            ProcessRuntimeEntry second = harness.cache.getIfPresent(bindingKey(versionTwo));
 
+            assertThat(first).isNotNull();
             assertThat(second).isSameAs(first);
             assertThat(harness.cache.getIfPresent(bindingKey(versionOne))).isSameAs(first);
             assertThat(harness.cache.getIfPresent(bindingKey(versionTwo))).isSameAs(first);
@@ -556,7 +884,7 @@ class DefaultProcessRuntimeLoaderTest {
     }
 
     @Test
-    void reusesHistoricalExactRuntimeWhenUnversionedContentReturns() {
+    void reusesExactRuntimeWhenDirectContentReturns() {
         AtomicInteger compilations = new AtomicInteger();
         ProcessRuntimeFactory factory =
                 (source, classLoader) -> {
@@ -632,6 +960,60 @@ class DefaultProcessRuntimeLoaderTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void batchCommitsAgainstTheCurrentBindingAfterAnotherOwnerReleasesIt(boolean conflictingBinding) throws Exception {
+        ProcessRuntimeRequest first = versioned("default", "order.checkout", "1", "<process/>");
+        ProcessRuntimeRequest second = versioned("default", "invoice.create", "1", "<process/>");
+        CountDownLatch compiling = new CountDownLatch(1);
+        CountDownLatch finishCompilation = new CountDownLatch(1);
+        ProcessRuntimeFactory factory =
+                (source, classLoader) -> {
+            if ("invoice.create".equals(source.semanticPlan().getProcessCode())) {
+                compiling.countDown();
+                await(finishCompilation);
+            }
+            return TEST_RUNTIME;
+        };
+
+        try (TestHarness harness = TestHarness.create(factory, Duration.ofSeconds(10), 2)) {
+            ClassLoader classLoader = getClass().getClassLoader();
+            harness.service.loadBatch("original-owner", classLoader, first);
+            ProcessRuntimeEntry original = harness.cache.getIfPresent(bindingKey(first));
+            ProcessRuntimeRequest competing = versioned("default", "order.checkout", "1", "<process id='different'/>");
+
+            var batch = callers.submit(() -> harness.service.loadBatch("batch-owner", classLoader, first, second));
+            try {
+                assertThat(compiling.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(harness.cache.release(bindingKey(first), "original-owner")).isEqualTo(
+                        ReleaseResult.INVALIDATED);
+                assertThat(harness.cache.getIfPresent(bindingKey(first))).isNull();
+                if (conflictingBinding) {
+                    harness.service.loadBatch("competing-owner", classLoader, competing);
+                }
+            } finally {
+                finishCompilation.countDown();
+            }
+            if (conflictingBinding) {
+                assertThatThrownBy(() -> batch.get(5, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(CompileFlowException.ValidationException.class);
+                assertThat(harness.cache.getIfPresent(bindingKey(first))).isNotSameAs(original).isNotNull();
+                assertThat(harness.cache.getIfPresent(bindingKey(second))).isNull();
+                assertThat(harness.cache.release(bindingKey(first), "batch-owner")).isEqualTo(
+                        ReleaseResult.NOT_RETAINED);
+                assertThat(harness.cache.release(bindingKey(first), "competing-owner")).isEqualTo(
+                        ReleaseResult.INVALIDATED);
+                return;
+            }
+            batch.get(5, TimeUnit.SECONDS);
+
+            assertThat(harness.cache.getIfPresent(bindingKey(first))).isSameAs(original);
+            assertThat(harness.cache.getIfPresent(bindingKey(second))).isNotNull();
+            assertThat(harness.cache.release(bindingKey(first), "batch-owner")).isEqualTo(ReleaseResult.INVALIDATED);
+            assertThat(harness.cache.release(bindingKey(second), "batch-owner")).isEqualTo(ReleaseResult.INVALIDATED);
+        }
+    }
+
     @Test
     void duplicateBatchBindingIsRejectedBeforeCompilationStarts() {
         AtomicInteger compilations = new AtomicInteger();
@@ -678,8 +1060,8 @@ class DefaultProcessRuntimeLoaderTest {
                         .actionTimeoutMaxConcurrency(1)
                         .build());
             DefaultProcessRuntimeLoader service = new DefaultProcessRuntimeLoader(cache,
-                    (source, classLoader) -> resolved(source), frontend, runtimeFactory, executors.runtimeLoad(),
-                    timeout);
+                    (definition, binding, classLoader) -> resolved(definition, binding), frontend, runtimeFactory,
+                    executors.runtimeLoad(), timeout);
             return new TestHarness(cache, executors, service);
         }
 

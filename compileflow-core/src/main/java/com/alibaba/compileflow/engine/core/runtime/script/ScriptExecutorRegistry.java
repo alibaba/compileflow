@@ -13,57 +13,45 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.script;
 
+import com.alibaba.compileflow.common.extension.ExtensionManager;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
 import com.alibaba.compileflow.engine.spi.script.ScriptException;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.function.Function;
 
 /**
  * Immutable engine-scoped lookup table for script execution.
  *
  * @author yusu
  */
-public final class ScriptExecutorRegistry implements AutoCloseable {
+public final class ScriptExecutorRegistry {
     private final Map<String, ScriptExecutor> scriptExecutorMap;
-    private final List<QlExpressScriptExecutor> ownedExecutors;
 
-    private ScriptExecutorRegistry(Map<String, ScriptExecutor> scriptExecutors,
-            List<QlExpressScriptExecutor> ownedExecutors) {
+    private ScriptExecutorRegistry(Map<String, ScriptExecutor> scriptExecutors) {
         this.scriptExecutorMap = Collections.unmodifiableMap(new LinkedHashMap<>(scriptExecutors));
-        this.ownedExecutors = List.copyOf(ownedExecutors);
     }
 
     /**
-     * Creates an engine-scoped registry containing the built-in script executors.
-     *
-     * @param classLoader application class loader
-     * @return registry with the configured core-provided executor
+     * Discovers and selects engine-owned executors once by their canonical language.
+     * The selected language bindings are retained without querying provider names again.
      */
-    public static ScriptExecutorRegistry builtIns(ClassLoader classLoader) {
-        return assemble(classLoader, Map.of());
-    }
-
-    /**
-     * Creates a registry containing built-ins and configured language providers.
-     * Semantic language names must be unique, and built-in providers cannot be replaced.
-     *
-     * @param classLoader application class loader
-     * @param executors user-provided executors from the engine configuration
-     * @return script executor registry
-     */
-    public static ScriptExecutorRegistry configured(ClassLoader classLoader,
-            Collection<? extends ScriptExecutor> executors) {
-        return assemble(classLoader, index(executors));
+    public static ScriptExecutorRegistry discover(ExtensionManager extensions) {
+        Objects.requireNonNull(extensions, "extensions");
+        Function<ScriptExecutor, String> canonicalLanguage =
+                executor -> ScriptExecutor.requireCanonicalLanguage(executor.language());
+        Map<String, ScriptExecutor> selected =
+                extensions.getNamedExtensions(ScriptExecutor.EXT_CODE, ScriptExecutor.class, canonicalLanguage);
+        return new ScriptExecutorRegistry(selected);
     }
 
     /**
@@ -73,38 +61,20 @@ public final class ScriptExecutorRegistry implements AutoCloseable {
      * @return script executor registry
      */
     public static ScriptExecutorRegistry from(Collection<? extends ScriptExecutor> executors) {
-        return new ScriptExecutorRegistry(index(executors), List.of());
+        return new ScriptExecutorRegistry(index(executors));
     }
 
     private static Map<String, ScriptExecutor> index(Collection<? extends ScriptExecutor> executors) {
         Map<String, ScriptExecutor> resolved = new LinkedHashMap<>();
         for (ScriptExecutor executor : Objects.requireNonNull(executors, "script executors must not be null")) {
             Objects.requireNonNull(executor, "script executor must not be null");
-            String language = ScriptExecutor.requireCanonicalName(executor.name());
+            String language = ScriptExecutor.requireCanonicalLanguage(executor.language());
             ScriptExecutor existing = resolved.putIfAbsent(language, executor);
             if (existing != null) {
                 throw duplicateExecutor(language, existing, executor);
             }
         }
         return resolved;
-    }
-
-    private static ScriptExecutorRegistry assemble(ClassLoader classLoader, Map<String, ScriptExecutor> configured) {
-        Objects.requireNonNull(classLoader, "classLoader");
-        Map<String, ScriptExecutor> resolved = new LinkedHashMap<>();
-        List<QlExpressScriptExecutor> owned = new ArrayList<>();
-        QlExpressScriptExecutor qlExecutor = new QlExpressScriptExecutor(classLoader);
-        resolved.put("qlexpress", qlExecutor);
-        resolved.put("java", new JavaSourceScriptExecutor());
-        owned.add(qlExecutor);
-        configured.forEach((language, executor) -> {
-            ScriptExecutor existing = resolved.putIfAbsent(language, executor);
-            if (existing != null) {
-                owned.forEach(QlExpressScriptExecutor::close);
-                throw duplicateExecutor(language, existing, executor);
-            }
-        });
-        return new ScriptExecutorRegistry(resolved, owned);
     }
 
     private static CompileFlowException.ConfigurationException duplicateExecutor(String language,
@@ -117,11 +87,11 @@ public final class ScriptExecutorRegistry implements AutoCloseable {
     /**
      * Looks up a registered script executor by language name.
      *
-     * @param name script executor name
+     * @param name canonical script language key
      * @return registered executor
      */
     public ScriptExecutor getScriptExecutor(String name) {
-        String language = ScriptExecutor.requireCanonicalName(name);
+        String language = ScriptExecutor.requireCanonicalLanguage(name);
         ScriptExecutor executor = scriptExecutorMap.get(language);
         if (executor == null) {
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_003,
@@ -175,13 +145,16 @@ public final class ScriptExecutorRegistry implements AutoCloseable {
     /**
      * Evaluates one program owned by the active runtime.
      */
-    public Object evaluate(ScriptProgram program, Map<String, Object> context) {
+    public Object evaluate(ScriptProgram program, Map<String, ?> context) {
         ScriptProgram artifact = Objects.requireNonNull(program, "program");
         try {
             return getScriptExecutor(artifact.language())
                 .evaluate(artifact, Objects.requireNonNull(context, "context"));
         } catch (ScriptException classified) {
             throw classified;
+        } catch (CancellationException cancelled) {
+            throw new ScriptException(ScriptException.Kind.CANCELLED,
+                    "Script evaluation was cancelled for language '" + artifact.language() + "'", cancelled);
         } catch (RuntimeException providerFailure) {
             throw new ScriptException(ScriptException.Kind.EVALUATION_FAILED,
                     "Script evaluation failed for language '" + artifact.language() + "'", providerFailure);
@@ -191,7 +164,7 @@ public final class ScriptExecutorRegistry implements AutoCloseable {
     private ScriptProgram compile(ScriptProgramSpec spec, ScriptExecutor executor) {
         try {
             ScriptProgram program = Objects.requireNonNull(executor.compile(spec), "scriptProgram");
-            String programLanguage = ScriptExecutor.requireCanonicalName(program.language());
+            String programLanguage = ScriptExecutor.requireCanonicalLanguage(program.language());
             if (!spec.language().equals(programLanguage)) {
                 throw new ScriptException(ScriptException.Kind.COMPILATION_FAILED,
                         "ScriptExecutor for language '" + spec.language() + "' returned a program for language '" + programLanguage + "'");
@@ -203,13 +176,5 @@ public final class ScriptExecutorRegistry implements AutoCloseable {
             throw new ScriptException(ScriptException.Kind.COMPILATION_FAILED,
                     "Script compilation failed for language '" + spec.language() + "'", providerFailure);
         }
-    }
-
-    /**
-     * Releases resources owned by core-provided executors without closing supplied executors.
-     */
-    @Override
-    public void close() {
-        ownedExecutors.forEach(QlExpressScriptExecutor::close);
     }
 }

@@ -1,25 +1,32 @@
 # ProcessEngine Resource Management
 
-`ProcessEngine` is a long-lived, thread-safe runtime. It owns bounded executors, runtime and compilation caches, and
-generated-class loaders. Construct engines at the application composition root, reuse them across requests, and close
-them during application shutdown.
+Create a `ProcessEngine` when the application starts, share it across requests, and close it during shutdown.
+The engine is thread-safe and manages its own executors, runtime and compilation caches, and class loaders
+for generated code. Most executor pools have explicit capacity limits; parallel branch execution uses a different policy.
 
 ## 1. Choose the right scope
 
-Use one engine for each distinct **resource and immutable configuration boundary**. One engine supports all installed
-semantic frontends; TBBPM and BPMN definitions share its bounded cache, executors, and generated-class lifecycle.
+Requests that use the same class loader, extensions, and resource limits can share one engine.
+It supports all installed flow formats, so TBBPM and BPMN definitions share its caches, executors, and generated-class
+lifecycle.
 
-Do not construct an engine per request, flow, tenant, or version. Process identity and version routing are request data
-and do not by themselves require a separate engine. Create another engine only when the application needs a different
-class-loader scope, extension configuration, or resource limit.
+You do not need a separate engine for each flow, tenant, or version. Do not create an engine for each request.
+Create a separate engine when you need a different class-loader scope, extension configuration, or resource limit.
 
-Extension capabilities supplied through the builder or dependency-injection container are application-owned and may be
-shared when they are thread-safe. `ProcessEngine.close()` closes only engine-owned resources.
+Each engine's extension manager creates and owns the implementations declared through standard service files.
+It closes instantiated `AutoCloseable` extensions after accepted work and executor tasks actually exit.
+The application owns any supplied `ProcessComponentResolver` and the business objects it returns, including Spring beans.
+It also owns its `ClassLoader` and any `ProcessAliasRouteSource` supplied through configuration.
+Keep these borrowed dependencies available until engine cleanup finishes.
 
 ## 2. Spring Boot lifecycle
 
-The starter creates an application-scoped `ProcessEngine` bean and closes it with the application context. Inject and
-reuse that bean:
+By default, the starter creates an application-scoped `ProcessEngine` bean and closes it with the application context.
+If the application supplies its own `ProcessEngine` bean, the starter backs off: the application must arrange its shutdown
+and keep borrowed dependencies available until cleanup finishes. Setting `compileflow.engine.enabled=false` also disables
+automatic engine creation. The example below shows injection and reuse; the application supplies `OrderRequest`,
+`OrderResponse`, and the flow resource.
+For a complete runnable project, see [Quick Start](quick-start.md):
 
 ```java
 import com.alibaba.compileflow.engine.ProcessEngine;
@@ -48,12 +55,13 @@ public final class OrderService {
 }
 ```
 
-CompileFlow Workbench Server reuses the same single-engine composition for both supported model types.
+In `PROCESS` execution mode, Workbench Server reuses the same `ProcessEngine` for both supported model types.
 
 ## 3. Plain Java lifecycle
 
-Create the engine with other application infrastructure and give one owner responsibility for closing it. A top-level
-`try` block is sufficient for command-line and batch applications:
+Create the engine alongside the application's other infrastructure and make one component responsible for closing it.
+Command-line and batch applications can use a top-level `try-with-resources` block. This example assumes the TBBPM
+module is installed and the named flow resource is present on the classpath:
 
 ```java
 import com.alibaba.compileflow.engine.ProcessEngine;
@@ -76,29 +84,58 @@ public final class Application {
 }
 ```
 
-For a long-running non-Spring service, store the engine in the service's composition root and call
-`close()` from the host lifecycle callback. A JVM-global mutable registry or per-request static factory is unnecessary.
+For a long-running service without Spring, keep the engine in the application component that creates it and call
+`close()` from the host's shutdown callback. Do not call the engine factory for each request.
 
-Temporary engines are appropriate in isolated tests and short-lived tools. Use
-`try-with-resources` so exceptional paths also close them.
+Isolated tests and short-lived tools can create temporary engines.
+Use `try-with-resources` to close them even when an exception occurs.
 
 ## 4. Capacity and shutdown
 
-Executor and runtime residency defaults are bounded. Tune `ProcessExecutorConfig`,
-`ProcessEngineConfig.maxResidentRuntimes`, and
-`ProcessEngineConfig.runtimeLoadTimeout` from measured load; do not derive thread counts from the number of flows or tenants. Queue
-saturation fails visibly instead of allocating unbounded work.
+Most executor pools and the runtime cache have finite default capacities. Tune `ProcessExecutorConfig`,
+`ProcessEngineConfig.maxResidentRuntimes`, and `ProcessEngineConfig.runtimeLoadTimeout` using measured load.
+The number of flows or tenants does not determine the number of threads required.
+The bounded queues for runtime loading, preflight, timed actions, parallel coordination, and event delivery reject
+excess submissions. On Java 17, the parallel branch executor has no pending queue and caps its own platform threads
+at four times the available processors (at least 8 and at most 64). When all are busy, the submitting thread runs the
+branch. On Java 21 and later it uses one virtual thread per task, not a fixed-size thread pool. Neither policy caps
+the total number of concurrent downstream calls; apply application-level concurrency limits where needed.
 
-`close()` immediately rejects new public operations and lets admitted work drain. Operation draining and orderly
-shutdown of engine-owned executors share `compileflow.engine.shutdown.timeout` (15 seconds by default), rather than
-restarting the budget at every layer. Programmatic configuration uses `ProcessEngineConfig.Builder.shutdownTimeout(...)`.
-An internal portion of the same budget is reserved for forced termination; it is not a separate configuration setting.
-Forced cleanup clears engine-owned caches and interrupts remaining executor work. Async callbacks that re-enter after
-forced cleanup begins fail as closed. If a worker still ignores interruption after that budget, cleanup continues and `close()` reports an
-`IllegalStateException` rather than claiming success. Java cannot safely kill a caller thread or code that ignores
-interruption. Stop admission and drain in-flight calls at the host boundary before closing the engine.
+The runtime limit counts entries owned by the engine cache, including those retained by `load` or Deploy.
+An in-flight invocation may still hold an evicted runtime until it finishes, so this setting does not cap all live
+runtimes or JVM memory.
 
-## 5. Observe ownership
+As soon as `close()` starts, the engine rejects new public API calls, including calls through objects previously returned
+by `runtime()` and `tooling()`. Accepted operations and the follow-up calls they make within the engine may finish.
+The caller waits for those operations to complete, executors to exit, and resources to be released.
+One timeout covers all three phases: `compileflow.engine.shutdown.timeout`, which defaults to 15 seconds.
+For programmatic configuration, use `ProcessEngineConfig.Builder.shutdownTimeout(...)`.
+
+The result of `close()` tells the application when it can finish closing other components:
+
+| Result | Engine state and next step |
+| --- | --- |
+| Returns normally | Accepted work and executor tasks have exited, and resource cleanup is complete |
+| Throws `IllegalStateException` because of timeout or caller interruption | New work remains rejected; resources still in use stay available while a background cleanup task keeps waiting |
+| Called again after timeout or interruption | Waits for the same cleanup task with a fresh caller timeout; a normal return confirms completion |
+| An extension's `close()` fails | Attempts to close the remaining extensions, then reports failure; closing the engine again observes the same cleanup result and does not call those extensions' `close()` again |
+
+The cleanup task releases engine-owned loaders and runtime caches, including their prepared script programs, only
+after accepted operations and engine-owned executor tasks actually exit. Each resource is released once.
+
+Java cannot safely force arbitrary application code to terminate. Applications and extension implementations must limit
+the duration of their own blocking calls. Stop incoming requests before closing the engine, and keep borrowed application
+resources available until cleanup finishes. The supplied Spring lifecycle owner waits for the same physical cleanup before
+its lifecycle phase or dependency destruction continues. That ownership wait is not bounded by the public `close()` caller
+timeout. Cleanup failures are logged, after which Spring can continue destroying the remaining beans.
+The supplied QL executor holds only heap state and has no close operation. Custom extensions release their internal
+resources through `AutoCloseable`; the engine invokes that close as part of its cleanup.
+
+The application's lifecycle owner calls the engine's `close()`. Do not close that engine from a process action, listener,
+or an extension's `close()` callback. Such calls immediately throw `IllegalStateException` to avoid waiting for the
+current callback itself to finish.
+
+## 5. Monitor resource use
 
 Monitor:
 
@@ -108,6 +145,6 @@ Monitor:
 - shutdown duration and failed close operations;
 - heap or class-loader growth after versions are released.
 
-The Spring integration exposes bounded engine gauges through Micrometer when a `MeterRegistry` is available. See
+The Spring integration exposes executor capacity metrics through Micrometer when a `MeterRegistry` is available. See
 the [Monitoring Guide](monitoring.md) and [Configuration Guide](configuration.md) for the supported metrics and capacity
 settings.

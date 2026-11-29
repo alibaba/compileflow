@@ -42,6 +42,23 @@ class LoopSemanticsTest {
     }
 
     @Test
+    void primitiveItemsRejectNullWhileWrapperItemsPreserveIt() {
+        List<Integer> items = new ArrayList<>(List.of(3, 1));
+        items.add(null);
+
+        assertThat(LoopSemantics.snapshot(items, "loop", Integer.class)).containsExactly(3, 1, null);
+        assertThat(LoopSemantics.snapshot(new int[] {3, 1}, "loop", int.class)).containsExactly(3, 1);
+        assertThatThrownBy(() -> LoopSemantics.snapshot(items, "loop", int.class))
+            .isInstanceOfSatisfying(CompileFlowException.class, failure -> {
+                assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.CF_EXEC_008);
+                assertThat(failure.getContext())
+                    .containsEntry("loopId", "loop")
+                    .containsEntry("itemIndex", 2)
+                    .containsEntry("expectedItemType", "int");
+            });
+    }
+
+    @Test
     void rejectsNullAndNonIterableInputsWithLoopContext() {
         assertThatThrownBy(() -> LoopSemantics.snapshot(null, "orders", Object.class))
             .isInstanceOfSatisfying(CompileFlowException.class, failure -> {

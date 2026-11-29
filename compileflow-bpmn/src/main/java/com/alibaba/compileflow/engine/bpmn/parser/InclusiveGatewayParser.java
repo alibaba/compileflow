@@ -23,12 +23,13 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class InclusiveGatewayParser extends AbstractBpmnElementParser<InclusiveGateway> {
+class InclusiveGatewayParser extends AbstractBpmnElementParser<InclusiveGateway> {
     @Override
     protected InclusiveGateway doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         InclusiveGateway inclusiveGateway = new InclusiveGateway();
         inclusiveGateway.setId(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_ID));
-        inclusiveGateway.setDefaultFlowId(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_DEFAULT));
+        inclusiveGateway.setDefaultFlowId(BpmnLocalReferenceParser.optionalLocalIdRef(xmlSource.getString(
+                        BpmnModelConstants.BPMN_ATTRIBUTE_DEFAULT), "inclusiveGateway default"));
         inclusiveGateway.setGatewayDirection(BpmnAttributeValues.parseGatewayDirection(xmlSource.getString(
                 BpmnModelConstants.BPMN_ATTRIBUTE_GATEWAY_DIRECTION)));
         return inclusiveGateway;

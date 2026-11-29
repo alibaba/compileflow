@@ -87,7 +87,6 @@ public final class BpmnModelConstants {
     public static final String BPMN_ATTRIBUTE_IS_SEQUENTIAL = "isSequential";
     // ========== CompileFlow Namespace ==========
     public static final String CF_NS = "http://www.compileflow.org";
-    public static final String CF_PREFIX = "cf";
     public static final String CF_ATTRIBUTE_CLASSPATH = "classpath";
     public static final String CF_ATTRIBUTE_VERSION = "version";
     public static final String CF_ATTRIBUTE_EXECUTION = "execution";
@@ -103,15 +102,6 @@ public final class BpmnModelConstants {
     public static final String BPMN_EXT_ATTRIBUTE_TARGET = "target";
     public static final String BPMN_EXT_ATTRIBUTE_SOURCE = "source";
     public static final String BPMN_EXT_ELEMENT_INVOCATION_POLICY = "invocationPolicy";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_TIMEOUT = "timeout";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_ATTEMPT_TIMEOUT = "attemptTimeout";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_MAX_ATTEMPTS = "maxAttempts";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_INITIAL_BACKOFF = "initialBackoff";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_BACKOFF_MULTIPLIER = "backoffMultiplier";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_MAX_BACKOFF = "maxBackoff";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_JITTER = "jitter";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_RETRY_ON = "retryOn";
-    public static final String BPMN_EXT_ATTRIBUTE_INVOCATION_POLICY_ON_FAILURE = "onFailure";
     public static final String BPMN_EXT_ATTRIBUTE_ACTION = "action";
     public static final String BPMN_EXT_ELEMENT_EFFECT_POLICY = "effectPolicy";
     public static final String BPMN_EXT_ELEMENT_RECONCILE_ACTION = "reconcileAction";

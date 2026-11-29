@@ -18,11 +18,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
-import com.alibaba.compileflow.engine.bpmn.writer.BpmnXmlWriter;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
 import com.alibaba.compileflow.engine.bpmn.model.Message;
+import com.alibaba.compileflow.engine.bpmn.model.SequenceFlow;
 import com.alibaba.compileflow.engine.bpmn.model.ServiceTask;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.xml.parser.SchemaValidation;
 import com.alibaba.compileflow.engine.core.model.action.Action;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
@@ -30,7 +30,6 @@ import com.alibaba.compileflow.engine.core.model.action.InvocationPolicy;
 import com.alibaba.compileflow.engine.core.model.action.EffectRecovery;
 import com.alibaba.compileflow.engine.core.model.action.RetryJitter;
 import com.alibaba.compileflow.engine.core.model.action.ActionType;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +46,7 @@ class BpmnModelReaderTest {
             <serviceTask id="task" name="Task">
               <incoming>flow_start_task</incoming>
               <extensionElements>
-                <cf:action type="spring-bean" bean="orderService" class="java.lang.Runnable" method="run">
+                <cf:action type="bean" bean="orderService" class="java.lang.Runnable" method="run">
                   <cf:input target="request" dataType="String" source="request"/>
                   <cf:invocationPolicy timeout="PT20S" attemptTimeout="PT5S"
                                        maxAttempts="2" initialBackoff="PT1S"
@@ -81,7 +80,7 @@ class BpmnModelReaderTest {
             <startEvent id="start" name="Start"/>
             <serviceTask id="task" name="Task">
               <extensionElements>
-                <cf:action type="spring-bean" bean="orderService" class="java.lang.Runnable" method="run">
+                <cf:action type="bean" bean="orderService" class="java.lang.Runnable" method="run">
                   <cf:input target="request" dataType="String" source="request"/>
                   <cf:invocationPolicy timeout="PT20S" attemptTimeout="PT5S"
                                        maxAttempts="2" initialBackoff="PT1S"
@@ -108,16 +107,23 @@ class BpmnModelReaderTest {
 
     @Test
     void shouldAcceptEditorGeometryWithoutChangingExecutableNodes() {
-        String xml = BPMN_WITH_COMPILEFLOW_EXTENSIONS.replace(
-            "<sequenceFlow id=\"flow_start_task\" sourceRef=\"start\" targetRef=\"task\"/>",
-            "<sequenceFlow id=\"flow_start_task\" sourceRef=\"start\" targetRef=\"task\">"
-                + "<?workbench-edge {\"sourcePort\":\"right\",\"targetPort\":\"left\"}?>"
-                + "</sequenceFlow>"
-        );
+        String xml = BPMN_WITH_COMPILEFLOW_EXTENSIONS.replace("<sequenceFlow id=\"flow_start_task\" "
+                + "sourceRef=\"start\" targetRef=\"task\"/>",
+                "<sequenceFlow id=\"flow_start_task\" sourceRef=\"start\" targetRef=\"task\">"
+                + "<?workbench-edge {\"sourcePort\":\"right\",\"targetPort\":\"left\"}?>" + "</sequenceFlow>");
         BpmnModel model = parse(xml);
-        assertThat(model.getNode("start")).isNotNull();
-        assertThat(model.getNode("task")).isNotNull();
-        assertThat(model.getNode("end")).isNotNull();
+        SequenceFlow first = model.getFlowElement("flow_start_task", SequenceFlow.class);
+        SequenceFlow second = model.getFlowElement("flow_task_end", SequenceFlow.class);
+        assertThat(first.getSource()).isEqualTo("start");
+        assertThat(first.getTarget()).isEqualTo("task");
+        assertThat(first.getCondition()).isNull();
+        assertThat(second.getSource()).isEqualTo("task");
+        assertThat(second.getTarget()).isEqualTo("end");
+        assertThat(second.getCondition()).isNull();
+        assertThat(model.getNode("start").getOutgoingTransitions()).containsExactly(first);
+        assertThat(model.getNode("task").getOutgoingTransitions()).containsExactly(second);
+        assertThat(model.getNode("end").getOutgoingTransitions()).isEmpty();
+        assertCompileFlowExtensions(model.getFlowElement("task", ServiceTask.class));
     }
 
     private static FlowSource source(String code, String xml) {
@@ -137,7 +143,7 @@ class BpmnModelReaderTest {
 
         Action action = task.getAction();
         assertThat(action).isNotNull();
-        assertThat(action.getType()).isEqualTo(ActionType.SPRING_BEAN);
+        assertThat(action.getType()).isEqualTo(ActionType.BEAN);
         assertThat(action.getBean()).isEqualTo("orderService");
         assertThat(action.getClassName()).isEqualTo("java.lang.Runnable");
         assertThat(action.getMethod()).isEqualTo("run");
@@ -145,31 +151,18 @@ class BpmnModelReaderTest {
     }
 
     @Test
-    void shouldRoundTripCompileFlowExtensionsAfterIncomingAndOutgoingElements() {
+    void shouldParseCompileFlowExtensionsAfterIncomingAndOutgoingElements() {
         BpmnModel model = parse(BPMN_WITH_COMPILEFLOW_EXTENSIONS);
 
         ServiceTask task = model.getFlowElement("task", ServiceTask.class);
         assertCompileFlowExtensions(task);
 
-        ByteArrayOutputStream out = (ByteArrayOutputStream) BpmnXmlWriter.getInstance().write(model);
-        String xml = new String(out.toByteArray(), StandardCharsets.UTF_8);
-
-        assertThat(xml)
-            .contains("xmlns:cf=\"http://www.compileflow.org\"")
-            .contains("timeout=\"PT20S\"")
-            .contains("attemptTimeout=\"PT5S\"")
-            .contains("<incoming>flow_start_task</incoming>")
-            .contains("<outgoing>flow_task_end</outgoing>");
-
-        BpmnModel reparsed = parse(xml);
-        assertCompileFlowExtensions(reparsed.getFlowElement("task", ServiceTask.class));
-
-        assertThatThrownBy(() -> reparsed.getFlowElement("task", Message.class))
+        assertThatThrownBy(() -> model.getFlowElement("task", Message.class))
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("expected")
             .hasMessageContaining(Message.class.getName());
 
-        assertThatThrownBy(() -> reparsed.getProcess().getNode("flow_start_task"))
+        assertThatThrownBy(() -> model.getProcess().getNode("flow_start_task"))
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("Undefined node")
             .hasMessageContaining("flow_start_task");
@@ -199,12 +192,12 @@ class BpmnModelReaderTest {
         assertThatThrownBy(() -> parse(BPMN_WITH_EXTERNAL_ENTITY))
             .isInstanceOfSatisfying(CompileFlowException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(ErrorCode.CF_VALIDATION_002))
-            .hasMessageContaining("Flow XML is malformed")
+            .hasMessageContaining("DOCTYPE declarations are not allowed")
             .hasMessageNotContaining("root:");
     }
 
     @Test
-    void shouldRejectDuplicateJobPolicies() {
+    void shouldRejectDuplicateInvocationPolicies() {
         String duplicate = BPMN_WITH_COMPILEFLOW_EXTENSIONS.replace("<cf:invocationPolicy timeout=",
                 "<cf:invocationPolicy maxAttempts=\"1\"/>\n          <cf:invocationPolicy timeout=");
 
@@ -223,15 +216,14 @@ class BpmnModelReaderTest {
     }
 
     @Test
-    void shouldRoundTripCompleteEffectRecoveryPolicy() {
+    void shouldParseCompleteEffectRecoveryPolicy() {
         String xml = BPMN_WITH_COMPILEFLOW_EXTENSIONS
-            .replace("<cf:action type=\"spring-bean\" bean=",
-                    "<cf:action type=\"spring-bean\" execution=\"effect\" bean=")
+            .replace("<cf:action type=\"bean\" bean=", "<cf:action type=\"bean\" execution=\"effect\" bean=")
             .replace("        </cf:action>",
                     "          <cf:effectPolicy recovery=\"reconcile\" maxAttempts=\"3\"\n"
                     + "                           maxReconcileAttempts=\"10\" recoveryDelay=\"PT1S\"\n"
                     + "                           maxRecoveryDuration=\"PT30M\">\n"
-                    + "            <cf:reconcileAction type=\"spring-bean\" bean=\"orderReconciler\"\n"
+                    + "            <cf:reconcileAction type=\"bean\" bean=\"orderReconciler\"\n"
                     + "                                class=\"java.lang.Runnable\" method=\"run\"/>\n"
                     + "          </cf:effectPolicy>\n" + "        </cf:action>");
 
@@ -241,29 +233,19 @@ class BpmnModelReaderTest {
         assertThat(action.getEffectPolicy().getMaxAttempts()).isEqualTo(3);
         assertThat(action.getEffectPolicy().getMaxReconcileAttempts()).isEqualTo(10);
 
-        ByteArrayOutputStream out = (ByteArrayOutputStream) BpmnXmlWriter.getInstance().write(parse(xml));
-        Action reparsed =
-                parse(out.toString(StandardCharsets.UTF_8)).getFlowElement("task", ServiceTask.class).getAction();
-        assertThat(reparsed.getEffectPolicy().getRecovery()).isEqualTo(EffectRecovery.RECONCILE);
-        assertThat(reparsed.getEffectPolicy().getReconcileAction().getType()).isEqualTo(ActionType.SPRING_BEAN);
+        assertThat(action.getEffectPolicy().getReconcileAction().getType()).isEqualTo(ActionType.BEAN);
     }
 
     @Test
-    void shouldRoundTripDynamicEffectRecoverySource() {
+    void shouldParseDynamicEffectRecoverySource() {
         String xml = BPMN_WITH_COMPILEFLOW_EXTENSIONS
-            .replace("<cf:action type=\"spring-bean\" bean=",
-                    "<cf:action type=\"spring-bean\" execution=\"effect\" bean=")
+            .replace("<cf:action type=\"bean\" bean=", "<cf:action type=\"bean\" execution=\"effect\" bean=")
             .replace("        </cf:action>",
                     "          <cf:effectPolicy recoveryPlanVariable=\"recoveryPlan\"/>\n" + "        </cf:action>");
 
         Action action = parse(xml).getFlowElement("task", ServiceTask.class).getAction();
         assertThat(action.getEffectPolicy().getRecoveryPlanVariable()).isEqualTo("recoveryPlan");
         assertThat(action.getEffectPolicy().getRecovery()).isNull();
-
-        ByteArrayOutputStream out = (ByteArrayOutputStream) BpmnXmlWriter.getInstance().write(parse(xml));
-        Action reparsed =
-                parse(out.toString(StandardCharsets.UTF_8)).getFlowElement("task", ServiceTask.class).getAction();
-        assertThat(reparsed.getEffectPolicy().getRecoveryPlanVariable()).isEqualTo("recoveryPlan");
     }
 
     @Test

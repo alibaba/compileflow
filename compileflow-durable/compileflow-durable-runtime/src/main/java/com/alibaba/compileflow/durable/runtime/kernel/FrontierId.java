@@ -13,10 +13,11 @@
  */
 package com.alibaba.compileflow.durable.runtime.kernel;
 
+import com.alibaba.compileflow.common.codec.CanonicalEncoding;
+import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 
@@ -41,25 +42,16 @@ public record FrontierId(String value) implements Comparable<FrontierId> {
     }
 
     private static String digest(String domain, String... parts) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            update(digest, domain);
-            for (String part : parts) {
-                update(digest, requireText(part, "identity part"));
-            }
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is required by every Java runtime", impossible);
+        MessageDigest digest = Sha256.newDigest();
+        update(digest, domain);
+        for (String part : parts) {
+            update(digest, requireText(part, "identity part"));
         }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     private static void update(MessageDigest digest, String value) {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        digest.update((byte) (bytes.length >>> 24));
-        digest.update((byte) (bytes.length >>> 16));
-        digest.update((byte) (bytes.length >>> 8));
-        digest.update((byte) bytes.length);
-        digest.update(bytes);
+        CanonicalEncoding.updateLengthPrefixedBytes(digest, value.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String requireText(String value, String name) {

@@ -63,21 +63,21 @@ public class BpmnRobustnessTest {
         @DisplayName("should handle nested structures when inputs are provided")
         void shouldHandleNestedStructuresWhenInputsAreProvided() {
             ProcessDefinition definition = ProcessDefinition.classpath(ProcessModelType.BPMN,
-                    "bpmn20.compat.nested_subprocess", "bpmn20/compat/nested_subprocess.bpmn");
+                    "bpmn20.features.nested_subprocess", "bpmn20/features/nested_subprocess.bpmn");
             String source = engine.tooling().generateJavaCode(definition);
             Map<String, Object> context = new HashMap<>();
             context.put("a", 100);
             context.put("b", 200);
 
             ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                            "bpmn20.compat." + "nested_subprocess",
-                            "bpmn20.compat.nested_subprocess".replace(".", "/") + ".bpmn"), context);
+                            "bpmn20.features." + "nested_subprocess",
+                            "bpmn20.features.nested_subprocess".replace(".", "/") + ".bpmn"), context);
 
             assertThat(result.isSuccess()).isTrue();
             assertThat(result.getOutput()).isNotNull();
             assertThat(result.getOutput().get("deepServiceResult")).isEqualTo(300);
             assertThat(source)
-                .contains("private int _cf$runSubprocess1()", "private int _cf$runSubprocess2()")
+                .contains("private int _cf$scopeSubprocess1()", "private int _cf$scopeSubprocess2()")
                 .doesNotContain("_cf$activitySubprocess");
         }
     }
@@ -99,6 +99,9 @@ public class BpmnRobustnessTest {
                                 "bpmn20.gateway.parallel_gateway".replace(".", "/") + ".bpmn"), context);
 
                 assertThat(result.isSuccess()).as("Parallel gateway execution %d", i).isTrue();
+                assertThat(result.getOutput())
+                    .containsEntry("serviceTask1Result", i * 3)
+                    .containsEntry("serviceTask2Result", i * i * 2);
             }
         }
 
@@ -110,10 +113,13 @@ public class BpmnRobustnessTest {
             context.put("subList", Arrays.asList(1, 2, 3, 4, 5));
 
             ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                            "bpmn20.compat." + "nested_multi_instance",
-                            "bpmn20.compat.nested_multi_instance".replace(".", "/") + ".bpmn"), context);
+                            "bpmn20.features." + "nested_multi_instance",
+                            "bpmn20.features.nested_multi_instance".replace(".", "/") + ".bpmn"), context);
 
             assertThat(result.isSuccess()).isTrue();
+            assertThat(result.getOutput())
+                .containsEntry("processedMessage", "processed_C")
+                .containsEntry("visited", "A1->A2->A3->A4->A5->B1->B2->B3->B4->B5->C1->C2->C3->C4->C5");
         }
     }
 }

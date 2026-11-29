@@ -5,10 +5,12 @@
 node_modules
 **/node_modules
 **/dist
+**/target
 **/.vite
 **/coverage
 **/test-results
 **/playwright-report
 **/.env*
+**/*.env
 *.log
 *.pid

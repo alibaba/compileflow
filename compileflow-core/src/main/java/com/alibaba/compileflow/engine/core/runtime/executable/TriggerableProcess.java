@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.executable;
 
+import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import java.util.Map;
 
 /**
@@ -31,10 +32,10 @@ public interface TriggerableProcess extends ExecutableProcess {
      *
      * @param nodeId  unique identifier of the trigger entry
      * @param context complete variables for this invocation
-     * @return declared process outputs
+     * @return declared outputs and optional reached trigger entry
      * @throws Exception when generated process execution fails
      */
-    Map<String, Object> trigger(String nodeId, Map<String, Object> context) throws Exception;
+    ProcessRuntime.Outcome trigger(String nodeId, Map<String, ?> context) throws Exception;
 
     /**
      * Starts an execution at a trigger entry and validates its event selector.
@@ -42,8 +43,8 @@ public interface TriggerableProcess extends ExecutableProcess {
      * @param nodeId  unique identifier of the trigger entry
      * @param event   event selector, or {@code null} for an entry without one
      * @param context complete variables for this invocation
-     * @return declared process outputs
+     * @return declared outputs and optional reached trigger entry
      * @throws Exception when generated process execution fails
      */
-    Map<String, Object> trigger(String nodeId, String event, Map<String, Object> context) throws Exception;
+    ProcessRuntime.Outcome trigger(String nodeId, String event, Map<String, ?> context) throws Exception;
 }

@@ -64,11 +64,6 @@ public final class XmlStreamReaderSource implements XmlSource {
     }
 
     @Override
-    public String getPrefix() {
-        return xmlStreamReader.getPrefix();
-    }
-
-    @Override
     public String getElementText() {
         String elementName = xmlStreamReader.getLocalName();
         try {
@@ -92,11 +87,6 @@ public final class XmlStreamReaderSource implements XmlSource {
     @Override
     public String getAttributeNamespace(int index) {
         return xmlStreamReader.getAttributeNamespace(index);
-    }
-
-    @Override
-    public String getAttributePrefix(int index) {
-        return xmlStreamReader.getAttributePrefix(index);
     }
 
     @Override

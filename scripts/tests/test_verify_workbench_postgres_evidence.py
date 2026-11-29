@@ -85,6 +85,39 @@ class VerifyWorkbenchPostgresEvidenceTest(unittest.TestCase):
                 any("EmbeddedDeploymentExecutionIntegrationTest, found 0" in error for error in errors)
             )
 
+    def test_requires_async_read_projection_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for test_class, methods in REQUIRED_METHODS.items():
+                if test_class != "AsyncInvocationReadProjectionTest":
+                    write_report(root, test_class, methods, module=test_class)
+
+            errors = verify_reports(root)
+
+            self.assertTrue(
+                any("AsyncInvocationReadProjectionTest, found 0" in error for error in errors)
+            )
+
+    def test_requires_each_unlogged_table_rejection_invocation(self) -> None:
+        test_class = "PostgresWorkbenchPersistenceAdmissionTest"
+        rejection_method = "rejectsUnloggedTablesEvenWhenMigrationHistoryStillValidates(String)"
+        invocations = {f"{rejection_method}[{index}]" for index in range(1, 5)}
+        methods = {"admitsMigratedPermanentTablesThroughTheRuntimeSearchPath"} | invocations
+        for omitted in sorted(invocations):
+            with self.subTest(omitted=omitted), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_complete_reports(root)
+                write_report(root, test_class, methods - {omitted}, module=test_class)
+
+                errors = verify_reports(root)
+
+                self.assertTrue(
+                    any(
+                        f"missing required testcase: {test_class} :: {omitted}" in error
+                        for error in errors
+                    )
+                )
+
     def test_rejects_duplicate_report(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

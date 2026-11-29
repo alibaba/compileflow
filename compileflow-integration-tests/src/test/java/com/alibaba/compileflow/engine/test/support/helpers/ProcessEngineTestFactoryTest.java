@@ -88,21 +88,26 @@ class ProcessEngineTestFactoryTest {
             assertThat(engine.execute(definition, Map.of()).isSuccess()).isTrue();
         }
 
+        Path compilationDirectory;
+        try (var directories = Files.list(temporaryDirectory)) {
+            compilationDirectory = directories.filter(Files::isDirectory).findFirst().orElseThrow();
+        }
         List<String> artifacts;
-        try (var paths = Files.walk(temporaryDirectory)) {
+        try (var paths = Files.walk(compilationDirectory)) {
             artifacts = paths
                 .filter(Files::isRegularFile)
-                .map(temporaryDirectory::relativize)
+                .map(compilationDirectory::relativize)
                 .map(path -> path.toString().replace('\\', '/'))
                 .toList();
         }
         assertThat(artifacts)
-            .containsExactlyInAnyOrder("source/com/alibaba/compileflow/generated/process/test/compilation/DebugArtifa"
-                    + "ctsFlow.java",
+            .containsExactlyInAnyOrder("complete",
+                    "source/com/alibaba/compileflow/generated/process/test/compilation/DebugArtifa" + "ctsFlow.java",
                     "classes/com/alibaba/compileflow/generated/process/test/compilation/DebugArtifactsFlow.class",
+                    "classes/com/alibaba/compileflow/generated/process/test/compilation/DebugArtifactsFlow$_cf$State.class",
                     "metadata/com/alibaba/compileflow/generated/process/test/compilation/DebugArtifactsFlow.properties");
 
-        String metadata = Files.readString(temporaryDirectory.resolve(
+        String metadata = Files.readString(compilationDirectory.resolve(
                 "metadata/com/alibaba/compileflow/generated/process/test/compilation/DebugArtifactsFlow.properties"));
         assertThat(metadata)
             .contains("primary-class=com.alibaba.compileflow.generated.process.test.compilation.DebugArtifactsFlow")

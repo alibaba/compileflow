@@ -16,7 +16,7 @@ package com.alibaba.compileflow.engine.tbbpm.model;
 /**
  * Executes workflow-owned code through a registered script language.
  *
- * <p>Class and Spring bean actions belong on {@link AutoTaskNode}; this node is reserved for
+ * <p>Java and component actions belong on {@link AutoTaskNode}; this node is reserved for
  * Script actions with explicit input/output mappings.
  *
  * @author wuxiang

@@ -86,7 +86,7 @@ class ProcessResultTest {
         assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", " "))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("message must not be blank");
-        assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", "\u00a0"))
+        assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", ("" + (char) 0x00a0)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("message must not be blank");
         assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", "x".repeat(4_097)))
@@ -100,11 +100,11 @@ class ProcessResultTest {
 
     @Test
     void processErrorBoundsUnicodeCharactersAndRejectsUnencodableText() {
-        assertThat(new ProcessError("TEST_FAILURE", "\ud83d\ude00".repeat(4_096)).getMessage()).hasSize(8_192);
-        assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", "\ud83d\ude00".repeat(4_097)))
+        assertThat(new ProcessError("TEST_FAILURE", "😀".repeat(4_096)).getMessage()).hasSize(8_192);
+        assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", "😀".repeat(4_097)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("4096 characters");
-        assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", "failure\ud800"))
+        assertThatThrownBy(() -> new ProcessError("TEST_FAILURE", "failure\uD800"))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("valid Unicode");
     }

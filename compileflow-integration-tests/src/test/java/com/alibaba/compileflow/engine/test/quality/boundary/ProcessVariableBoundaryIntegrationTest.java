@@ -23,6 +23,7 @@ import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.ProcessTrigger;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -36,7 +37,7 @@ class ProcessVariableBoundaryIntegrationTest {
             assertRejected(engine.execute(ref, Map.of("inputA", 15, "inputB", 25, "result", 999)));
             assertRejected(engine.execute(ref, Map.of("inputA", 15, "inputB", 25, "unknown", true)));
             assertRejected(engine.execute(ProcessDefinition.classpath(ProcessModelType.TBBPM,
-                            "bpm.stateful.waitTaskProcess", "bpm.stateful.waitTaskProcess".replace(".", "/") + ".bpm"),
+                            "bpm.trigger.waitTaskProcess", "bpm.trigger.waitTaskProcess".replace(".", "/") + ".bpm"),
                     Map.of("taskData", "task-a", "processedData", "forged-inner-state")));
 
             ProcessResult<Map<String, Object>> accepted = engine.execute(ref, Map.of("inputA", 15, "inputB", 25));
@@ -48,8 +49,8 @@ class ProcessVariableBoundaryIntegrationTest {
     @Test
     void bpmnExecutionUsesTheSameClosedParameterContract() {
         try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
-            ProcessDefinition ref = ProcessDefinition.classpath(ProcessModelType.BPMN, "bpmn20.compat.simple_service",
-                    "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn");
+            ProcessDefinition ref = ProcessDefinition.classpath(ProcessModelType.BPMN, "bpmn20.features.simple_service",
+                    "bpmn20.features.simple_service".replace(".", "/") + ".bpmn");
 
             assertRejected(engine.execute(ref, Map.of("a", 15, "b", 25, "serviceTask1Result", 999)));
             assertRejected(engine.execute(ref, Map.of("a", 15, "b", 25, "unknown", true)));
@@ -73,9 +74,9 @@ class ProcessVariableBoundaryIntegrationTest {
 
     @Test
     void nativeTriggerAcceptsDeclaredStateButRejectsUndeclaredState() {
-        ProcessRef.Version ref = ProcessRef.version("default", "bpm.stateful.waitTaskProcess", "v1");
+        ProcessRef.Version ref = ProcessRef.version("default", "bpm.trigger.waitTaskProcess", "v1");
         ProcessDefinition definition =
-                ProcessDefinition.classpath(ProcessModelType.TBBPM, ref.code(), "bpm/stateful/waitTaskProcess.bpm");
+                ProcessDefinition.classpath(ProcessModelType.TBBPM, ref.code(), "bpm/trigger/waitTaskProcess.bpm");
         try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
             engine.runtime().load(ref, definition);
 
@@ -86,6 +87,33 @@ class ProcessVariableBoundaryIntegrationTest {
 
             assertRejected(engine.trigger(ref, ProcessTrigger.at("waitTask1"),
                     Map.of("taskData", "task-a", "unknown", true)));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void executeAndTriggerRejectNonStringKeysWithoutRenderingThem() {
+        Map<Object, Object> rawVariables = new LinkedHashMap<>();
+        rawVariables.put("taskData", "task-a");
+        rawVariables.put(null, "null-key");
+        rawVariables.put(new Object() {
+            @Override
+            public String toString() {
+                throw new AssertionError("Caller-controlled key must not be rendered");
+            }
+        }, "object-key");
+        Map<String, Object> variables = (Map<String, Object>) (Map<?, ?>) rawVariables;
+        ProcessDefinition definition = ProcessDefinition.classpath(ProcessModelType.TBBPM, "bpm.trigger.waitTaskProcess",
+                "bpm/trigger/waitTaskProcess.bpm");
+
+        try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
+            ProcessResult<?> execution = engine.execute(definition, variables);
+            assertRejected(execution);
+            assertThat(execution.getError().getMessage()).isEqualTo("Parameter validation failed");
+
+            ProcessResult<?> trigger = engine.trigger(definition, ProcessTrigger.at("waitTask1"), variables);
+            assertRejected(trigger);
+            assertThat(trigger.getError().getMessage()).isEqualTo("Parameter validation failed");
         }
     }
 

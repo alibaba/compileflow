@@ -12,11 +12,11 @@
  * limitations under the License.
  */
 /**
- * Application extension contracts and the version-coupled engine bootstrap contract.
+ * Application extension contracts and host business component lookup.
  *
- * <p>The engine bootstrap implementation is discovered with {@link java.util.ServiceLoader}; application plugins are
- * assembled into immutable engine configuration snapshots. Implementations must document their
- * thread-safety and lifecycle expectations.
+ * <p>Application capabilities use the declared {@link com.alibaba.compileflow.common.extension.Extension} protocol.
+ * Business component lookup is a fixed host dependency. Each contract documents its concurrency
+ * and lifecycle requirements.
  *
  * @author yusu
  */

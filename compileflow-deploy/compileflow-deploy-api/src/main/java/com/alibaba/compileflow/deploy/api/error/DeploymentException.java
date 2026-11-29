@@ -36,6 +36,7 @@ public final class DeploymentException extends RuntimeException {
      * @serial stable bounded failure category
      */
     private final DeploymentErrorCode errorCode;
+    private final CommitOutcome commitOutcome;
     /**
      * Optional process namespace context.
      *
@@ -63,12 +64,67 @@ public final class DeploymentException extends RuntimeException {
 
     private DeploymentException(DeploymentErrorCode errorCode, String message, Throwable cause, String namespace,
             String code, String version, String alias) {
+        this(errorCode, message, cause, namespace, code, version, alias, CommitOutcome.UNKNOWN);
+    }
+
+    private DeploymentException(DeploymentErrorCode errorCode, String message, Throwable cause, String namespace,
+            String code, String version, String alias, CommitOutcome commitOutcome) {
         super(message, cause);
+        this.commitOutcome = Objects.requireNonNull(commitOutcome, "commitOutcome");
         this.errorCode = Objects.requireNonNull(errorCode, "errorCode");
         this.namespace = trimToNull(namespace);
         this.code = trimToNull(code);
         this.version = trimToNull(version);
         this.alias = trimToNull(alias);
+    }
+
+    /**
+     * Knowledge of the authoritative mutation attempted by the current service call.
+     * This does not describe runtime convergence or prove that an earlier attempt did not commit.
+     */
+    public enum CommitOutcome {
+        /**
+         * This call did not commit an authoritative mutation.
+         */
+        NOT_COMMITTED,
+        /**
+         * The requested authoritative state was observed as committed.
+         */
+        COMMITTED,
+        /**
+         * Commit cannot be established, or no mutation was requested.
+         */
+        UNKNOWN
+    }
+
+    /**
+     * Returns the authoritative commit knowledge, independent of the failure category.
+     *
+     * @return commit outcome; never infer rollback from UNKNOWN
+     */
+    public CommitOutcome getCommitOutcome() {
+        return commitOutcome;
+    }
+
+    /**
+     * Returns a failure with commit knowledge established at the current operation boundary.
+     * Preserves the original diagnostic, cause, and stack trace.
+     *
+     * @param outcome authoritative commit knowledge
+     * @return failure carrying the specified outcome
+     */
+    public DeploymentException withCommitOutcome(CommitOutcome outcome) {
+        Objects.requireNonNull(outcome, "outcome");
+        if (commitOutcome == outcome) {
+            return this;
+        }
+        DeploymentException failure =
+                new DeploymentException(errorCode, getMessage(), getCause(), namespace, code, version, alias, outcome);
+        failure.setStackTrace(getStackTrace());
+        for (Throwable suppressed : getSuppressed()) {
+            failure.addSuppressed(suppressed);
+        }
+        return failure;
     }
 
     private static String trimToNull(String value) {
@@ -210,6 +266,7 @@ public final class DeploymentException extends RuntimeException {
     public Map<String, String> toLogFields() {
         Map<String, String> fields = new LinkedHashMap<>(8);
         fields.put("errorCode", String.valueOf(errorCode));
+        fields.put("commitOutcome", commitOutcome.name());
         if (namespace != null) {
             fields.put("namespace", namespace);
         }

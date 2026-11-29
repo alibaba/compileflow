@@ -10,9 +10,9 @@ from scripts.check_dco import check_range, signed_off_by_author
 
 class CheckDcoTest(unittest.TestCase):
     def test_signoff_must_match_author_email(self) -> None:
-        message = "Change\n\nSigned-off-by: Reviewer <reviewer@example.com>\n"
-        self.assertFalse(signed_off_by_author(message, "author@example.com"))
-        self.assertTrue(signed_off_by_author(message, "REVIEWER@example.com"))
+        trailers = "Signed-off-by: Reviewer <reviewer@example.com>\n"
+        self.assertFalse(signed_off_by_author(trailers, "author@example.com"))
+        self.assertTrue(signed_off_by_author(trailers, "REVIEWER@example.com"))
 
     def test_range_rejects_unsigned_commit_and_accepts_signed_commit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -36,6 +36,37 @@ class CheckDcoTest(unittest.TestCase):
             self.run_git(repo, "commit", "--amend", "-q", "--signoff", "--no-edit")
             signed = self.run_git(repo, "rev-parse", "HEAD").strip()
             self.assertEqual([], check_range(repo, base, signed))
+
+    def test_range_requires_a_real_author_matching_trailer(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            self.run_git(repo, "init", "-q")
+            self.run_git(repo, "config", "user.name", "DCO Author")
+            self.run_git(repo, "config", "user.email", "author@example.com")
+            self.run_git(repo, "commit", "--allow-empty", "-q", "-m", "Base")
+            initial_base = self.run_git(repo, "rev-parse", "HEAD").strip()
+            cases = (
+                (
+                    "Document sign-off syntax\n\n"
+                    "Signed-off-by: DCO Author <author@example.com>\n\n"
+                    "This is explanatory body text after the example.",
+                    False,
+                ),
+                ("Real sign-off\n\nSigned-off-by: DCO Author <AUTHOR@example.com>", True),
+                ("Wrong author\n\nSigned-off-by: Reviewer <reviewer@example.com>", False),
+            )
+            for message, accepted in cases:
+                with self.subTest(message=message):
+                    base = self.run_git(repo, "rev-parse", "HEAD").strip()
+                    self.run_git(repo, "commit", "--allow-empty", "-q", "-m", message)
+                    head = self.run_git(repo, "rev-parse", "HEAD").strip()
+                    errors = check_range(repo, base, head)
+                    self.assertEqual(not accepted, bool(errors), errors)
+            self.assertEqual([], check_range(repo, head, head))
+            errors = check_range(repo, initial_base, head)
+            self.assertEqual(2, len(errors), errors)
+            self.assertIn("Document sign-off syntax", errors[0])
+            self.assertIn("Wrong author", errors[1])
 
     @staticmethod
     def run_git(repo: Path, *args: str) -> str:

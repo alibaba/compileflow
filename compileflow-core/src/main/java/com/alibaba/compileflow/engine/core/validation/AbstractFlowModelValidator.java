@@ -27,11 +27,13 @@ import com.alibaba.compileflow.engine.core.model.StartElement;
 import com.alibaba.compileflow.engine.core.model.Transition;
 import com.alibaba.compileflow.engine.core.model.TransitionNode;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.SemanticText;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -65,7 +67,7 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
 
         List<String> nodeIds =
                 allNodes.stream().map(Element::getId).filter(StringUtils::isNotBlank).collect(Collectors.toList());
-        Set<String> duplicateNodeIdSet = findDuplicateNodeId(nodeIds);
+        Set<String> duplicateNodeIdSet = findDuplicates(nodeIds);
         if (CollectionUtils.isNotEmpty(duplicateNodeIdSet)) {
             validateMessages.add(ValidationFailure.of(
                     "flow model has duplicate node id across the complete model, code=" + flowModel.getCode()
@@ -177,19 +179,17 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
         gatewayNodes.forEach(gatewayNode -> {
             int incomingCount = effectiveIncomingCount((GatewayNode<?>) gatewayNode, containerEntries);
             int outgoingCount = ((GatewayNode<?>) gatewayNode).getOutgoingTransitions().size();
-            if (gatewayNode instanceof ExclusiveGatewayElement<?> exclusiveGateway && incomingCount == 1 && outgoingCount > 1) {
+            if (gatewayNode instanceof ExclusiveGatewayElement<?> exclusiveGateway && incomingCount >= 1 && outgoingCount > 1) {
                 validateExclusiveSplitGateway(exclusiveGateway, validateMessages);
-            } else if (gatewayNode instanceof ParallelGatewayElement<?> parallelGateway && incomingCount > 1 && outgoingCount == 1) {
-                validateParallelJoinGateway(parallelGateway, validateMessages);
             }
         });
     }
 
     private void validateDuplicateVarNames(FlowModel<?> flowModel, List<ValidationFailure> validateMessages) {
         List<String> names = new ArrayList<>();
-        addVariableiableNames(flowModel.getParameterVariables(), names);
-        addVariableiableNames(flowModel.getInternalVariables(), names);
-        addVariableiableNames(flowModel.getReturnVariables(), names);
+        addVariableNames(flowModel.getParameterVariables(), names);
+        addVariableNames(flowModel.getInternalVariables(), names);
+        addVariableNames(flowModel.getReturnVariables(), names);
         if (CollectionUtils.isEmpty(names)) {
             return;
         }
@@ -201,7 +201,7 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
         }
     }
 
-    private void addVariableiableNames(List<Variable> variables, List<String> destination) {
+    private void addVariableNames(List<Variable> variables, List<String> destination) {
         if (CollectionUtils.isEmpty(variables)) {
             return;
         }
@@ -244,11 +244,12 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
     private void validateGatewayConnectivity(GatewayNode<?> gateway, int incomingCount,
             List<ValidationFailure> messages) {
         int outgoingCount = gateway.getOutgoingTransitions().size();
-        boolean split = incomingCount == 1 && outgoingCount > 1;
+        boolean split = incomingCount >= 1 && outgoingCount > 1
+                && (incomingCount == 1 || gateway instanceof ExclusiveGatewayElement<?>);
         boolean join = incomingCount > 1 && outgoingCount == 1;
         if (!split && !join) {
             messages.add(ValidationFailure.of(
-                    "Gateway must be a split (one incoming and multiple outgoing) or a join (multiple incoming and one outgoing), found "
+                    "Gateway must be a split (one incoming and multiple outgoing), a join (multiple incoming and one outgoing), or an exclusive mixed gateway, found "
                     + incomingCount + " incoming and " + outgoingCount + " outgoing transitions, id=" + gateway.getId()));
         }
     }
@@ -270,10 +271,6 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
                 }
             }
             if (node instanceof EndElement) {
-                if (transitionNode.getIncomingTransitions().isEmpty()) {
-                    messages.add(ValidationFailure.of(
-                            "End node must have at least one incoming transition, id=" + node.getId()));
-                }
                 if (!transitionNode.getOutgoingTransitions().isEmpty()) {
                     messages.add(ValidationFailure.of("End node must not have outgoing transitions, id=" + node.getId()));
                 }
@@ -283,17 +280,26 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
 
     private void validateExplicitRouting(List<? extends Node> nodes, List<ValidationFailure> messages) {
         for (Node node : nodes) {
-            if (!(node instanceof TransitionNode<?> transitionNode) || node instanceof GatewayElement) {
+            if (!(node instanceof TransitionNode<?> transitionNode)) {
                 continue;
             }
-            if (transitionNode.getOutgoingTransitions().size() > 1) {
+            List<? extends Transition> transitions = transitionNode.getOutgoingTransitions();
+            for (Transition transition : transitions) {
+                if (transition.getCondition() != null) {
+                    validateConditionExpression("Condition on transition " + node.getId() + " -> "
+                            + transition.getTarget(), transition.getCondition(), messages);
+                }
+            }
+            if (node instanceof GatewayElement) {
+                continue;
+            }
+            if (transitions.size() > 1) {
                 messages.add(ValidationFailure.of(
                         "Non-gateway node must not branch; use an explicit gateway, id=" + node.getId()));
             }
-            if (transitionNode
-                .getOutgoingTransitions()
+            if (transitions
                 .stream()
-                .anyMatch(transition -> StringUtils.isNotBlank(transition.getCondition()))) {
+                .anyMatch(transition -> transition.getCondition() != null)) {
                 messages.add(ValidationFailure.of(
                         "Conditional outgoing transitions are supported only on explicit split gateways, id=" + node.getId()));
             }
@@ -307,22 +313,17 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
 
     private void validateGatewayTransitions(GatewayNode<?> gateway, List<ValidationFailure> messages) {
         List<? extends Transition> transitions = gateway.getOutgoingTransitions();
-        transitions
-            .stream()
-            .filter(transition -> StringUtils.isNotBlank(transition.getCondition()))
-            .forEach(transition -> validateConditionExpression("Gateway condition on transition " + gateway.getId()
-                    + " -> " + transition.getTarget(), transition.getCondition(), messages));
-
         if (gateway.getIncomingTransitions().size() > 1 && transitions.size() == 1
-                && StringUtils.isNotBlank(transitions.get(0).getCondition())) {
+                && transitions.get(0).getCondition() != null) {
             messages.add(ValidationFailure.of(
                     "Join gateway must not have a conditional outgoing transition, id=" + gateway.getId()));
         }
-
+        // A condition belongs to its source gateway. An incoming flow may be selected by an
+        // exclusive split inside this gateway's structured branch region.
         if (gateway instanceof ParallelGatewayElement) {
             if (transitions
                 .stream()
-                .anyMatch(t -> StringUtils.isNotBlank(t.getCondition()))) {
+                .anyMatch(t -> t.getCondition() != null)) {
                 messages.add(ValidationFailure.of(
                         "Parallel gateway should not have conditional outgoing transitions, id=" + gateway.getId()));
             }
@@ -331,17 +332,23 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
 
         long defaultCount = transitions
             .stream()
-            .filter(t -> StringUtils.isBlank(t.getCondition()))
+            .filter(t -> t.getCondition() == null)
             .count();
         if (defaultCount > 1) {
             messages.add(ValidationFailure.of(
-                    "Exclusive or Inclusive Gateway node has multiple default transitions (empty expression), id=" + gateway.getId()));
+                    "Exclusive or Inclusive Gateway node has multiple default transitions (condition omitted), id=" + gateway.getId()));
         }
     }
 
     protected final void validateConditionExpression(String location, String expression,
             List<ValidationFailure> messages) {
-        String value = expression.trim();
+        String value;
+        try {
+            value = SemanticText.requireExpression(expression, "condition").trim();
+        } catch (IllegalArgumentException invalid) {
+            messages.add(ValidationFailure.of(location + ": " + invalid.getMessage()));
+            return;
+        }
         if (value.startsWith("${") || value.startsWith("#{")) {
             messages.add(ValidationFailure.of(
                     location
@@ -355,13 +362,9 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
         }
     }
 
-    private Set<String> findDuplicateNodeId(List<String> nodeIds) {
-        return findDuplicates(nodeIds);
-    }
-
     private Set<String> findDuplicates(List<String> values) {
         final Set<String> nodeIdSet = new HashSet<>();
-        final Set<String> duplicateNodeIdSet = new HashSet<>();
+        final Set<String> duplicateNodeIdSet = new LinkedHashSet<>();
 
         for (String value : values) {
             if (!nodeIdSet.add(value)) {
@@ -385,20 +388,6 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
             if (uniqueConditions.size() < conditions.size()) {
                 messages.add(ValidationFailure.of("Exclusive gateway has duplicate conditions, id=" + gateway.getId()));
             }
-        }
-    }
-
-    protected void validateParallelJoinGateway(ParallelGatewayElement<?> gatewayNode, List<ValidationFailure> messages) {
-        List<? extends Transition> incomingTransitions = gatewayNode.getIncomingTransitions();
-        long conditionalTransitions =
-                incomingTransitions
-            .stream()
-            .filter(transition -> StringUtils.isNotBlank(transition.getCondition()))
-            .count();
-
-        if (conditionalTransitions > 0) {
-            messages.add(ValidationFailure.of(
-                    "Parallel join gateway should not have conditional incoming transitions, id=" + gatewayNode.getId()));
         }
     }
 }

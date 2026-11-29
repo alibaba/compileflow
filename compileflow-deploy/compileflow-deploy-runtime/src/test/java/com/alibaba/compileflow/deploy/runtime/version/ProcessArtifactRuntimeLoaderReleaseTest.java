@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
+import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import static org.mockito.Mockito.mock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -21,12 +23,15 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,15 +46,15 @@ class ProcessArtifactRuntimeLoaderReleaseTest {
 
     @BeforeEach
     void setUp() {
-        loader = new ProcessArtifactRuntimeLoader(ownership, ignored -> java.util.List.of(), ignored -> null,
-                new com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics());
+        loader = new ProcessArtifactRuntimeLoader(ownership, ignored -> List.of(),
+                mock(ProcessExecutionGraphPreparer.class), new DeploymentRuntimeMetrics());
     }
 
     @Test
     void releasedOwnerCannotPrepareARuntimeRetainedByAnotherOwner() {
         ProcessRef.Version ref = ProcessRef.version("default", "test.release", "v1");
         ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, ref.code(), "<flow/>");
-        loader.load(new ProcessArtifact(ref, definition, ProcessArtifactDigest.compute(definition, java.util.Map.of())));
+        loader.load(new ProcessArtifact(ref, definition, ProcessArtifactDigest.compute(definition, Map.of())));
         when(ownership.releaseOwned(any(String.class), any(ProcessRef.Version.class)))
             .thenReturn(ProcessRuntimeOwnership.ReleaseOutcome.RETAINED);
 

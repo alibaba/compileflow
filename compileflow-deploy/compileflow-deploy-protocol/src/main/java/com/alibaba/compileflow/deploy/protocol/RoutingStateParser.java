@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.protocol;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
@@ -42,16 +42,19 @@ final class RoutingStateParser {
      * Parses one alias-routing payload.
      *
      * <p>The parser rejects unknown fields, unsupported schema versions, malformed identities,
-     * inconsistent candidate state, and invalid revisions. Blank input represents no published
-     * value and returns {@code null}.
+     * inconsistent candidate state, and invalid revisions. Only {@code null} input represents
+     * no published value; empty or whitespace-only content is invalid.
      *
-     * @param json routing-state JSON, or blank when no value exists
-     * @return validated routing update, or {@code null} for blank input
+     * @param json routing-state JSON, or {@code null} when no value exists
+     * @return validated routing update, or {@code null} for absent input
      * @throws DeploymentException with {@link DeploymentErrorCode#INVALID_ARGUMENT} for invalid input
      */
     static RoutingStateUpdate parse(String json) {
-        if (json == null || json.isBlank()) {
+        if (json == null) {
             return null;
+        }
+        if (json.length() > RoutingStateCodec.MAX_JSON_CHARACTERS) {
+            throw invalid("Routing state payload exceeds the protocol resource limit");
         }
         String trimmed = json.trim();
         if (!trimmed.startsWith("{")) {
@@ -73,7 +76,7 @@ final class RoutingStateParser {
             }
             String kind = readRequiredText(payload, "kind");
             if (!AliasStatePayload.KIND.equals(kind)) {
-                throw invalid("Unsupported routing state kind: " + kind);
+                throw invalid("Unsupported routing state kind");
             }
             ProcessRef.Alias ref = ProcessRef.alias(readRequiredText(payload, "namespace"),
                     readRequiredText(payload, "code"), readRequiredText(payload, "alias"));
@@ -153,7 +156,7 @@ final class RoutingStateParser {
         if (!(raw instanceof String text)) {
             throw invalid(field + " must be a string");
         }
-        String value = ProcessText.strip(ProcessText.requireUnicode(text, field));
+        String value = UnicodeText.strip(UnicodeText.requireUnicode(text, field));
         if (value.isEmpty() || !value.equals(text)) {
             throw invalid(field + " must be non-blank and trimmed");
         }
@@ -200,11 +203,10 @@ final class RoutingStateParser {
             rejectPresent(payload, "targetingParameters");
             return null;
         }
-        Object rawParameters = payload.get("targetingParameters");
-        if (rawParameters == null) {
+        if (!payload.containsKey("targetingParameters")) {
             return new AliasTargeting(policy);
         }
-        if (!(rawParameters instanceof Map<?, ?> values)) {
+        if (!(payload.get("targetingParameters") instanceof Map<?, ?> values)) {
             throw invalid("targetingParameters must be an object");
         }
         Map<String, String> parameters = new LinkedHashMap<>();

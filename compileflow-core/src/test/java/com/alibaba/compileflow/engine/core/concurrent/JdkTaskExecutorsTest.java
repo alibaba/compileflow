@@ -40,6 +40,27 @@ class JdkTaskExecutorsTest {
     }
 
     @Test
+    void ownedWorkersDoNotInheritSubmittingThreadContext() throws Exception {
+        InheritableThreadLocal<String> ambient = new InheritableThreadLocal<>();
+        ambient.set("first-request");
+        ExecutorService executor =
+                JdkTaskExecutors.newOrchestrationExecutor("runtime-isolation-", 4, (thread, failure) -> {});
+        try {
+            assertThat(executor
+                .submit(() -> ambient.get())
+                .get(5, TimeUnit.SECONDS)).isNull();
+            ambient.set("second-request");
+            assertThat(executor
+                .submit(() -> ambient.get())
+                .get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(ambient.get()).isEqualTo("second-request");
+        } finally {
+            executor.shutdownNow();
+            ambient.remove();
+        }
+    }
+
+    @Test
     void rejectsWorkAfterShutdown() throws Exception {
         ExecutorService executor =
                 JdkTaskExecutors.newOrchestrationExecutor("runtime-shutdown-", 4, (thread, failure) -> {});

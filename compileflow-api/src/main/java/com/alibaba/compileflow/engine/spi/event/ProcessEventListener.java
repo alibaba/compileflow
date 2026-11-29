@@ -13,6 +13,9 @@
  */
 package com.alibaba.compileflow.engine.spi.event;
 
+import com.alibaba.compileflow.common.extension.Extension;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
+
 /**
  * Observes best-effort process engine lifecycle telemetry.
  * <p>
@@ -23,27 +26,36 @@ package com.alibaba.compileflow.engine.spi.event;
  * transaction/outbox, or the Durable Journal/Outbox where applicable, for those
  * responsibilities.
  * <p>
- * Listener failures are isolated by the engine publisher: one failing listener does not
- * abort process execution or prevent other listeners from receiving the same event.
+ * Listener {@link RuntimeException RuntimeExceptions} are isolated by the engine publisher: one
+ * such failure does not abort process execution or prevent other listeners from receiving the same
+ * event. {@link Error} instances are not isolated.
  * Implementations must be thread-safe because different events may be dispatched concurrently.
  * Work must remain bounded; synchronous event mode directly delays the Process invocation.
- * The application or dependency-injection container owns the listener lifecycle.
+ * Framework-created listeners belong to their
+ * engine and are closed on shutdown when they implement AutoCloseable.
  *
  * @author yusu
  */
 @FunctionalInterface
-public interface ProcessEventListener {
+public interface ProcessEventListener extends Extension<ProcessEvent> {
+    /**
+     * Operation code used by the extension framework.
+     */
+    String EXT_CODE = "com.alibaba.compileflow.engine.spi.event.ProcessEventListener.onEvent";
+
     /**
      * Returns whether this listener accepts the event.
      * <p>
      * Implementations may override this method to avoid receiving unrelated event types or
      * process codes. The publisher evaluates the predicate immediately before delivery and
-     * isolates predicate failures in the same way as {@link #onEvent(ProcessEvent)} failures.
+     * isolates predicate {@link RuntimeException RuntimeExceptions} in the same way as
+     * {@link #onEvent(ProcessEvent)} failures.
      *
      * @param event immutable lifecycle event
      * @return {@code true} when {@link #onEvent(ProcessEvent)} should be invoked
      */
-    default boolean supports(ProcessEvent event) {
+    @Override
+    default boolean support(ProcessEvent event) {
         return true;
     }
 
@@ -52,5 +64,6 @@ public interface ProcessEventListener {
      *
      * @param event immutable lifecycle event
      */
+    @ExtensionPoint(code = EXT_CODE)
     void onEvent(ProcessEvent event);
 }

@@ -1,0 +1,47 @@
+{
+  "@ant-design/icons-svg@4.6.0": [
+    {
+      "file": "ant-design-icons-svg-4.6.0.LICENSE.txt",
+      "originalFile": "LICENSE",
+      "source": "https://raw.githubusercontent.com/ant-design/ant-design-icons/7f2516ac91226d2b41f93b35cb5197c8d94f7189/LICENSE",
+      "sha256": "5d367fb0a07340571542eb4ee8eb1add62d37b71bad6786a57c2e9a86bf76c70"
+    }
+  ],
+  "is-mobile@5.0.0": [
+    {
+      "file": "is-mobile-5.0.0.LICENSE.txt",
+      "originalFile": "README.md",
+      "source": "https://raw.githubusercontent.com/juliangruber/is-mobile/2708dd8f07d91f354a46b8dff3053abb6b840067/README.md",
+      "sha256": "a1bd5deadb6a06dd74efa852c1b8b23f63b67f2214fbe9c8bd591da51da69268",
+      "excerpt": {
+        "start": 1379,
+        "end": 2475,
+        "sourceSha256": "1f1f35b6a103d7b010f51a6d7d61e3e47dbc71db2c69cbb7c0ffd40c641b04e2"
+      }
+    }
+  ],
+  "victory-vendor@37.3.6": [
+    {
+      "file": "victory-vendor-37.3.6.LICENSE.txt",
+      "originalFile": "LICENSE.txt",
+      "source": "https://raw.githubusercontent.com/FormidableLabs/victory/d9d9ca2d5038d6ef9de91f2cef39e6fb2733baa6/LICENSE.txt",
+      "sha256": "34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4"
+    }
+  ],
+  "monaco-editor@0.57.0": [
+    {
+      "file": "codicons-0.0.46-40.LICENSE.txt",
+      "originalFile": "LICENSE",
+      "source": "https://registry.npmjs.org/@vscode/codicons/-/codicons-0.0.46-40.tgz#package/LICENSE",
+      "sha256": "af5e030844efddbc7ab00dcfea8b019703753d4d9f5172d727c533a492aec665",
+      "asset": {
+        "name": "Codicons",
+        "attribution": "Microsoft Corporation and contributors",
+        "license": "https://creativecommons.org/licenses/by/4.0/",
+        "file": "esm/vs/base/browser/ui/codicons/codicon/codicon.ttf",
+        "source": "https://registry.npmjs.org/@vscode/codicons/-/codicons-0.0.46-40.tgz#package/dist/codicon.ttf",
+        "sha256": "77f902557231f95c4c71ae517d09a1a842753656f5f665086b3e5ad8095538da"
+      }
+    }
+  ]
+}

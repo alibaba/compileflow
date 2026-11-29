@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.util.HashSet;
 import java.util.List;
@@ -45,7 +45,7 @@ public record ReconcilePlan(ActionInvocation invocation, List<Input> inputs) {
                 inputs
                     .stream()
                     .map(input -> new ScriptProgramSpec.Input(input.target(), input.declaredType()))
-                    .toList(), null);
+                    .toList(), "com.alibaba.compileflow.durable.api.effect.EffectReconcileOutcome");
     }
 
     /**

@@ -6,8 +6,8 @@
     <end id="11" name="End" g="101,549,30,30"/>
     <autoTask id="12" name="Payment" g="72,469,88,48">
         <transition g=":-15,20" to="11"/>
-        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.KtvService" method="payMoney">
-                <input target="p1" dataType="java.lang.Integer" source="price"/>
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.KtvService" method="payMoney">
+                <input target="price" dataType="java.lang.Integer" source="price"/>
 
         </action>
     </autoTask>
@@ -26,9 +26,9 @@
         <transition g=":-15,20" to="calculateFee"/>
         <start id="13-start"><transition to="13-1"/></start>
         <autoTask id="13-1" name="Everyone Sings a Song" g="70,95,88,48">
-            <action type="spring-bean" bean="ktvService" class="com.alibaba.compileflow.engine.test.support.mocks.KtvService"
+            <action type="bean" bean="ktvService" class="com.alibaba.compileflow.engine.test.support.mocks.KtvService"
                               method="sing">
-                    <input target="p1" dataType="java.lang.String" source="p"/>
+                    <input target="name" dataType="java.lang.String" source="p"/>
 
             </action>
             <transition to="13-end"/>
@@ -37,9 +37,9 @@
     </foreach>
     <autoTask id="calculateFee" name="Calculate Fee" g="72,280,88,48">
         <transition to="8"/>
-        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                           method="calculatePrice">
-                <input target="p1" dataType="java.lang.Integer" source="pList.size()"/>
+                <input target="num" dataType="java.lang.Integer" source="pList.size()"/>
                 <output dataType="java.lang.Integer" target="totalPrice"/>
 
         </action>

@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.durable.runtime.worker;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
+import com.alibaba.compileflow.common.diagnostics.SafeFailureDiagnostics;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import java.time.Instant;
 import java.util.EnumMap;
@@ -33,8 +35,14 @@ final class DurableWorkerHealth {
     private static final int DEGRADED_AFTER_CONSECUTIVE_FAULTS = 3;
     private static final long REPEATED_FAULT_LOG_INTERVAL_MILLIS = 60_000L;
     private final Map<Operation, OperationState> states;
+    private final Logger logger;
 
     DurableWorkerHealth(List<Operation> operations) {
+        this(operations, LOGGER);
+    }
+
+    DurableWorkerHealth(List<Operation> operations, Logger logger) {
+        this.logger = Objects.requireNonNull(logger, "logger");
         EnumMap<Operation, OperationState> initialized = new EnumMap<>(Operation.class);
         for (Operation operation : Objects.requireNonNull(operations, "operations")) {
             initialized.put(Objects.requireNonNull(operation, "operation"), new OperationState());
@@ -46,8 +54,8 @@ final class DurableWorkerHealth {
         OperationState state = requireState(operation);
         Recovery recovery = state.successfulCycle(System.currentTimeMillis(), progressed);
         if (recovery.recovered()) {
-            LOGGER.info("CompileFlow Durable {} worker recovered after {} consecutive unexpected faults",
-                    operation.tagValue(), recovery.previousConsecutiveFaults());
+            BestEffortLogging.run(() -> logger.info("CompileFlow Durable {} worker recovered after {} consecutive "
+                    + "unexpected faults", operation.tagValue(), recovery.previousConsecutiveFaults()));
         }
     }
 
@@ -55,9 +63,10 @@ final class DurableWorkerHealth {
         Throwable unexpected = Objects.requireNonNull(failure, "failure");
         Fault report = requireState(operation).fault(System.currentTimeMillis(), unexpected);
         if (report.log()) {
-            LOGGER.warn("CompileFlow Durable {} worker cycle failed unexpectedly"
-                    + " (consecutiveFaults={}, failureType={}, origin={}); repeated faults are rate-limited",
-                    operation.tagValue(), report.consecutiveFaults(), report.failureType(), report.origin());
+            BestEffortLogging.run(() -> logger.warn("CompileFlow Durable {} worker cycle failed unexpectedly"
+                    + " (consecutiveFaults={}, failureType={}, diagnostic={}); repeated faults are rate-limited",
+                    operation.tagValue(), report.consecutiveFaults(), report.failureType(),
+                    SafeFailureDiagnostics.summarize(unexpected)));
         }
     }
 
@@ -88,7 +97,6 @@ final class DurableWorkerHealth {
         private long lastFaultMillis;
         private long lastFaultLogMillis;
         private String lastFailureType;
-        private String lastFailureOrigin;
 
         synchronized Recovery successfulCycle(long now, boolean progressed) {
             int previousFaults = consecutiveFaults;
@@ -104,28 +112,22 @@ final class DurableWorkerHealth {
             consecutiveFaults++;
             lastFaultMillis = now;
             lastFailureType = failure.getClass().getName();
-            lastFailureOrigin = origin(failure);
             boolean log = consecutiveFaults == 1 || now - lastFaultLogMillis >= REPEATED_FAULT_LOG_INTERVAL_MILLIS;
             if (log) {
                 lastFaultLogMillis = now;
             }
-            return new Fault(log, consecutiveFaults, lastFailureType, lastFailureOrigin);
+            return new Fault(log, consecutiveFaults, lastFailureType);
         }
 
         synchronized OperationSnapshot snapshot() {
             return new OperationSnapshot(consecutiveFaults, lastSuccessfulCycleMillis, lastProgressMillis,
                     lastFaultMillis, lastFailureType);
         }
-
-        private static String origin(Throwable failure) {
-            StackTraceElement[] trace = failure.getStackTrace();
-            return trace.length == 0 ? "unavailable" : trace[0].toString();
-        }
     }
 
     private record Recovery(boolean recovered, int previousConsecutiveFaults) {}
 
-    private record Fault(boolean log, int consecutiveFaults, String failureType, String origin) {}
+    private record Fault(boolean log, int consecutiveFaults, String failureType) {}
 
     private record OperationSnapshot(int consecutiveFaults, long lastSuccessfulCycleMillis, long lastProgressMillis,
             long lastFaultMillis, String lastFailureType) {

@@ -30,7 +30,9 @@ import com.alibaba.compileflow.engine.spi.script.ScriptException;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
@@ -68,9 +70,9 @@ class ScriptExecutorExtensionIntegrationTest {
                 </action>
                 <transition to="wait"/>
             </scriptTask>
-            <waitEventTask id="wait" event="done" g="80,0,100,40">
+            <waitTask id="wait" event="done" g="80,0,100,40">
                 <transition to="afterWait"/>
-            </waitEventTask>
+            </waitTask>
             <scriptTask id="afterWait" g="180,0,100,40">
                 <action type="script" language="custom-script"><code>boundary-out</code>
                 </action>
@@ -139,7 +141,7 @@ class ScriptExecutorExtensionIntegrationTest {
     private static ScriptExecutor rejectingExecutor() {
         return new ScriptExecutor() {
             @Override
-            public String name() {
+            public String language() {
                 return "custom-script";
             }
 
@@ -154,22 +156,19 @@ class ScriptExecutorExtensionIntegrationTest {
             }
 
             @Override
-            public Object evaluate(ScriptProgram script, Map<String, Object> context) {
+            public Object evaluate(ScriptProgram script, Map<String, ?> context) {
                 throw new AssertionError("Invalid source must not be evaluated");
             }
         };
     }
 
     @Test
-    void registeredLanguageWorksThroughParseCompileAndExecution() {
+    void declaredLanguageWorksThroughParseCompileAndExecution() {
         AtomicInteger preparationCount = new AtomicInteger();
-        ProcessEngineConfig config = ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .scriptExecutor(customExecutor(preparationCount))
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
 
-        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(config,
+                ProcessEngineTestFactory.scriptExecutor(customExecutor(preparationCount)))) {
             ProcessDefinition definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.custom-script", FLOW);
             engine.tooling().generateJavaCode(definition);
             ProcessResult<Map<String, Object>> first = engine.execute(definition, Map.of());
@@ -186,13 +185,15 @@ class ScriptExecutorExtensionIntegrationTest {
     @Test
     void explicitActionsAroundTriggerEntriesUseTheSameScriptExecutorRegistry() {
         AtomicInteger preparationCount = new AtomicInteger();
-        ProcessEngineConfig config = ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .scriptExecutor(TestScriptExecutors.of("custom-script", (source, context) -> "custom-ok", source -> preparationCount.incrementAndGet()))
-            .build();
+        List<String> evaluations = new CopyOnWriteArrayList<>();
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
 
-        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(config,
+                TestScriptExecutors.of("custom-script",
+                        (source, context) -> {
+                            evaluations.add(source);
+                            return "custom-ok";
+                        }, source -> preparationCount.incrementAndGet()))) {
             ProcessDefinition definition =
                     ProcessDefinition.inline(ProcessModelType.TBBPM, "test.boundary-script", BOUNDARY_FLOW);
             ProcessRef.Version ref = ProcessRef.version("default", definition.code(), "v1");
@@ -202,11 +203,13 @@ class ScriptExecutorExtensionIntegrationTest {
 
             engine.runtime().load(ref, definition);
             assertThat(preparationCount.get()).isEqualTo(2);
+            assertThat(evaluations).as("Loading must compile without evaluating actions").isEmpty();
 
             ProcessResult<Map<String, Object>> first =
                     engine.trigger(ref, ProcessTrigger.on("wait", "done"), Map.of(), ProcessExecutionOptions.defaults());
             assertThat(first.isSuccess()).isTrue();
             assertThat(preparationCount.get()).isEqualTo(2);
+            assertThat(evaluations).containsExactly("boundary-out");
 
             engine.runtime().unload(ref);
             engine.runtime().load(ref, definition);
@@ -216,15 +219,16 @@ class ScriptExecutorExtensionIntegrationTest {
                     engine.trigger(ref, ProcessTrigger.on("wait", "done"), Map.of(), ProcessExecutionOptions.defaults());
             assertThat(second.isSuccess()).isTrue();
             assertThat(preparationCount.get()).isEqualTo(4);
+            assertThat(evaluations).containsExactly("boundary-out", "boundary-out");
         }
     }
 
     @Test
-    void registeredLanguageWorksForBpmnScriptFormat() {
-        ProcessEngineConfig config =
-                ProcessEngineTestFactory.builder().discoverPlugins(false).scriptExecutor(customExecutor()).build();
+    void declaredLanguageWorksForBpmnScriptFormat() {
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
 
-        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+        try (ProcessEngine engine =
+                ProcessEngineTestFactory.create(config, ProcessEngineTestFactory.scriptExecutor(customExecutor()))) {
             ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.inline(ProcessModelType.BPMN,
                             "test.custom-script-bpmn", BPMN_FLOW), Map.of());
 
@@ -235,13 +239,10 @@ class ScriptExecutorExtensionIntegrationTest {
 
     @Test
     void scriptResultsUseTheCanonicalDataTypeConversion() {
-        ProcessEngineConfig config = ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .scriptExecutor(TestScriptExecutors.of("custom-number", (source, context) -> Integer.valueOf(7)))
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
 
-        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(config,
+                TestScriptExecutors.of("custom-number", (source, context) -> Integer.valueOf(7)))) {
             ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.inline(ProcessModelType.TBBPM,
                             "test.custom-number-script", NUMERIC_FLOW), Map.of());
 
@@ -252,7 +253,7 @@ class ScriptExecutorExtensionIntegrationTest {
 
     @Test
     void missingLanguageFailsDuringCodeGeneration() {
-        ProcessEngineConfig config = ProcessEngineTestFactory.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().build();
 
         try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
             assertThatThrownBy(() -> engine
@@ -265,14 +266,10 @@ class ScriptExecutorExtensionIntegrationTest {
 
     @Test
     void providerValidationFailsDuringCodeGeneration() {
-        ProcessEngineConfig config =
-                ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .scriptExecutor(rejectingExecutor())
-            .build();
+        ProcessEngineConfig config = ProcessEngineTestFactory.config();
 
-        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+        try (ProcessEngine engine =
+                ProcessEngineTestFactory.create(config, ProcessEngineTestFactory.scriptExecutor(rejectingExecutor()))) {
             assertThatThrownBy(() -> engine
                 .tooling()
                 .generateJavaCode(ProcessDefinition.inline(ProcessModelType.TBBPM, "test.custom-script", FLOW)))

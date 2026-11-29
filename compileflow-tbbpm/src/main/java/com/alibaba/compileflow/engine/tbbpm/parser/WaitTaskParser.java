@@ -24,12 +24,18 @@ import com.alibaba.compileflow.engine.tbbpm.model.WaitTaskNode;
  * @author wuxiang
  * @author yusu
  */
-public class WaitTaskParser extends AbstractTbbpmElementParser<WaitTaskNode> {
+class WaitTaskParser extends AbstractTbbpmElementParser<WaitTaskNode> {
     @Override
     protected WaitTaskNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         WaitTaskNode waitTaskNode = new WaitTaskNode();
         parseCommonNodeAttributes(xmlSource, waitTaskNode);
+        waitTaskNode.setEvent(xmlSource.getString(TbbpmModelConstants.ATTRIBUTE_EVENT));
         waitTaskNode.setTimeout(xmlSource.getString(TbbpmModelConstants.ATTRIBUTE_TIMEOUT));
+        waitTaskNode.setTimeoutExpression(xmlSource.getString(TbbpmModelConstants.ATTRIBUTE_TIMEOUT_EXPRESSION));
+        waitTaskNode.setOutcomeVariable(xmlSource.getString("outcomeVariable"));
+        waitTaskNode.setResolvedAtVariable(xmlSource.getString("resolvedAtVariable"));
+        waitTaskNode.setDeadlineAt(xmlSource.getString("deadlineAt"));
+        waitTaskNode.setDeadlineAtExpression(xmlSource.getString("deadlineAtExpression"));
         return waitTaskNode;
     }
 

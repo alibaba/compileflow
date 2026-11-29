@@ -13,13 +13,14 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import static com.alibaba.compileflow.engine.core.semantic.CanonicalEncoding.append;
-import static com.alibaba.compileflow.engine.core.semantic.CanonicalEncoding.sha256;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalExpression;
+import static com.alibaba.compileflow.common.codec.CanonicalEncoding.append;
+import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalReadOnlyExpression;
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -47,7 +48,7 @@ public final class ProcessSemanticPlan {
      * Reserved identity of the outermost Process scope.
      */
     public static final String ROOT_SCOPE_ID = "$root";
-    private static final String CANONICAL_FORMAT = "semantic-v3";
+    private static final String CANONICAL_FORMAT = "semantic-v1";
     private final String processCode;
     private final Map<String, VariablePlan> variables;
     private final Map<String, NodePlan> nodes;
@@ -70,7 +71,7 @@ public final class ProcessSemanticPlan {
         this.incomingCounts = deriveIncomingCounts(this.nodes);
         this.parentScopes = deriveParentScopes(this.nodes, this.nodesByScope);
         validateReferences();
-        this.digest = sha256(canonicalForm());
+        this.digest = Sha256.hexDigest(UnicodeText.encodeUtf8(canonicalForm(), "Canonical source"));
     }
 
     /**
@@ -331,24 +332,11 @@ public final class ProcessSemanticPlan {
                     "Foreach node '" + nodeId + "' collection variable must be an Iterable or array, found '" + collectionType + "'");
         }
 
-        List<String> arguments = DataTypes.getTypeArguments(collectionType);
-        if (arguments.size() == 1 && !genericInputCompatible(arguments.get(0), declaredItemClass, itemType)) {
+        if (!DataTypes.canReadIterableElementAs(collectionType, itemType)) {
             throw new IllegalArgumentException(
                     "Foreach node '" + nodeId + "' declares item type '" + itemType
                     + "' incompatible with collection type '" + collectionType + "'");
         }
-    }
-
-    private static boolean genericInputCompatible(String argument, Class<?> itemClass, String itemType) {
-        if (argument.equals("?") || argument.startsWith("?super")) {
-            return itemClass == Object.class;
-        }
-        String candidate = argument.startsWith("?extends") ? argument.substring("?extends".length()) : argument;
-        Class<?> candidateClass = boxedClass(DataTypes.getJavaClass(candidate));
-        if (!itemClass.isAssignableFrom(candidateClass)) {
-            return false;
-        }
-        return DataTypes.getTypeArguments(itemType).isEmpty() || sameDeclaredType(itemType, candidate);
     }
 
     private static void validateForEachOutputTypes(String nodeId, VariablePlan source, VariablePlan target) {
@@ -366,31 +354,13 @@ public final class ProcessSemanticPlan {
                     "Foreach node '" + nodeId + "' output source variable '" + source.name() + "' must be an inner process variable");
         }
         List<String> arguments = DataTypes.getTypeArguments(target.dataType());
-        if (arguments.size() == 1 && !sameDeclaredType(arguments.get(0), source.dataType())) {
+        if (arguments.size() == 1
+                && (arguments.get(0).startsWith("?")
+                || !DataTypes.sameDeclaredType(arguments.get(0), DataTypes.normalizeToObjectTypeName(source.dataType())))) {
             throw new IllegalArgumentException(
                     "Foreach node '" + nodeId + "' output target type '" + target.dataType()
                     + "' must contain output source type '" + source.dataType() + "'");
         }
-    }
-
-    private static boolean sameDeclaredType(String left, String right) {
-        if (left.startsWith("?") || right.startsWith("?")) {
-            return false;
-        }
-        if (!DataTypes.getJavaClass(left).equals(DataTypes.getJavaClass(right))) {
-            return false;
-        }
-        List<String> leftArguments = DataTypes.getTypeArguments(left);
-        List<String> rightArguments = DataTypes.getTypeArguments(right);
-        if (leftArguments.size() != rightArguments.size()) {
-            return false;
-        }
-        for (int index = 0; index < leftArguments.size(); index++) {
-            if (!sameDeclaredType(leftArguments.get(index), rightArguments.get(index))) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static Class<?> boxedClass(Class<?> type) {
@@ -544,7 +514,26 @@ public final class ProcessSemanticPlan {
         } else if (operation instanceof AwaitPlan await) {
             append(canonical, "operation.kind", "await");
             append(canonical, "await.event", await.event());
-            append(canonical, "await.timeout", duration(await.timeout()));
+            WaitDeadline deadline = await.deadline();
+            append(canonical, "await.timeout", deadline instanceof WaitDeadline.After after ? duration(after.value()) : null);
+            if (deadline instanceof WaitDeadline.AfterExpression after) {
+                append(canonical, "await.timeoutExpression", after.expression());
+            }
+            append(canonical, "await.outcomeVariable", await.outcomeVariable());
+            append(canonical, "await.resolvedAtVariable", await.resolvedAtVariable());
+            append(canonical, "await.outputs.size", Integer.toString(await.outputs().size()));
+            for (StateOutputBinding output : await.outputs()) {
+                append(canonical, "await.output.source", output.source());
+                append(canonical, "await.output.target", output.target());
+                append(canonical, "await.output.type", output.targetType());
+            }
+            if (deadline instanceof WaitDeadline.At at) {
+                append(canonical, "await.deadline.kind", "WAKE_AT_LITERAL");
+                append(canonical, "await.deadline.value", at.text());
+            } else if (deadline instanceof WaitDeadline.AtExpression at) {
+                append(canonical, "await.deadline.kind", "WAKE_AT_EXPRESSION");
+                append(canonical, "await.deadline.value", at.expression());
+            }
         } else if (operation instanceof TimerPlan timer) {
             append(canonical, "operation.kind", "timer");
             append(canonical, "timer.kind", timer.kind().name());
@@ -563,7 +552,7 @@ public final class ProcessSemanticPlan {
             call.inputs().forEach(input -> {
                 append(canonical, "process-call.input.source", input.sourceExpression());
                 append(canonical, "process-call.input.target", input.target());
-                append(canonical, "process-call.input.default", input.defaultValue());
+                append(canonical, "process-call.input.value", input.value());
             });
             call.outputs().forEach(output -> {
                 append(canonical, "process-call.output.source", output.source());
@@ -595,15 +584,15 @@ public final class ProcessSemanticPlan {
     }
 
     private static void appendInvocation(StringBuilder canonical, ActionInvocation invocation) {
-        if (invocation instanceof ActionInvocation.Java java) {
-            append(canonical, "action.invocation.kind", "java");
-            append(canonical, "action.java.class", java.className());
-            append(canonical, "action.java.method", java.method());
-        } else if (invocation instanceof ActionInvocation.SpringBean spring) {
-            append(canonical, "action.invocation.kind", "spring-bean");
-            append(canonical, "action.spring.bean", spring.beanName());
-            append(canonical, "action.spring.class", spring.declaredClass());
-            append(canonical, "action.spring.method", spring.method());
+        if (invocation instanceof ActionInvocation.ClassMethod classMethod) {
+            append(canonical, "action.invocation.kind", "class");
+            append(canonical, "action.class.name", classMethod.className());
+            append(canonical, "action.class.method", classMethod.method());
+        } else if (invocation instanceof ActionInvocation.Bean bean) {
+            append(canonical, "action.invocation.kind", "bean");
+            append(canonical, "action.bean.name", bean.name());
+            append(canonical, "action.bean.class", bean.declaredClass());
+            append(canonical, "action.bean.method", bean.method());
         } else if (invocation instanceof ActionInvocation.Script script) {
             append(canonical, "action.invocation.kind", "script");
             append(canonical, "action.script.language", script.language());
@@ -759,10 +748,23 @@ public final class ProcessSemanticPlan {
             kind = Objects.requireNonNull(kind, "kind");
             scopeId = ProcessIdentifiers.requireNodeId(scopeId);
             outgoingTransitions = List.copyOf(Objects.requireNonNull(outgoingTransitions, "outgoingTransitions"));
-            controlCondition = optionalExpression(controlCondition, "controlCondition");
-            long defaultFlowCount = outgoingTransitions.stream().filter(TransitionPlan::defaultFlow).count();
-            if (defaultFlowCount > 1) {
-                throw new IllegalArgumentException("Node '" + id + "' declares more than one default flow");
+            controlCondition = optionalReadOnlyExpression(controlCondition, "controlCondition");
+            boolean conditionalGateway = kind == NodeKind.EXCLUSIVE_GATEWAY || kind == NodeKind.INCLUSIVE_GATEWAY;
+            if (conditionalGateway) {
+                long defaultFlowCount =
+                        outgoingTransitions
+                    .stream()
+                    .filter(transition -> transition.condition() == null)
+                    .count();
+                if (defaultFlowCount > 1) {
+                    throw new IllegalArgumentException("Node '" + id + "' declares more than one default flow");
+                }
+            } else if (outgoingTransitions.stream().anyMatch(TransitionPlan::defaultFlow)) {
+                throw new IllegalArgumentException("Only an exclusive or inclusive gateway can declare a default flow");
+            }
+            if (kind == NodeKind.PARALLEL_GATEWAY
+                    && outgoingTransitions.stream().anyMatch(transition -> transition.condition() != null)) {
+                throw new IllegalArgumentException("Parallel gateway '" + id + "' cannot declare conditional flows");
             }
             if (kind == NodeKind.BREAK || kind == NodeKind.CONTINUE) {
                 if (operation != null || iteration != null) {
@@ -799,7 +801,7 @@ public final class ProcessSemanticPlan {
     public record TransitionPlan(String targetId, String condition, boolean defaultFlow) {
         public TransitionPlan {
             targetId = ProcessIdentifiers.requireNodeId(targetId);
-            condition = optionalExpression(condition, "condition");
+            condition = optionalReadOnlyExpression(condition, "condition");
             if (defaultFlow && condition != null) {
                 throw new IllegalArgumentException("a default flow cannot also declare a condition");
             }

@@ -14,9 +14,11 @@
 package com.alibaba.compileflow.deploy.api.rollout;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
+import com.alibaba.compileflow.common.text.UnicodeText;
 
 /**
  * Filters and keyset traversal for rollout history.
+ * Continuation cursors are bound to the filters, not the page size. This is a live keyset query, not a snapshot.
  *
  * @author yusu
  */
@@ -40,7 +42,7 @@ public final class RolloutQuery {
      * @param cursor    optional opaque continuation cursor
      * @param limit     requested result limit in {@code 1..100}
      */
-    public RolloutQuery(String namespace, String code, String keyword, String alias, RolloutPhase phase,
+    private RolloutQuery(String namespace, String code, String keyword, String alias, RolloutPhase phase,
             RolloutCursor cursor, int limit) {
         if (namespace != null && namespace.isBlank()) {
             throw new IllegalArgumentException("namespace must be absent or non-blank");
@@ -51,6 +53,9 @@ public final class RolloutQuery {
         if (code != null || alias != null) {
             if (code == null) {
                 throw new IllegalArgumentException("code is required when alias is provided");
+            }
+            if (namespace == null) {
+                throw new IllegalArgumentException("namespace is required when code is provided");
             }
             normalizedNamespace = ProcessIdentifiers.requireNamespace(namespace);
             normalizedCode = ProcessIdentifiers.requireCode(code);
@@ -63,7 +68,7 @@ public final class RolloutQuery {
         }
         this.namespace = normalizedNamespace;
         this.code = normalizedCode;
-        this.keyword = keyword == null ? null : keyword.trim();
+        this.keyword = keyword == null ? null : UnicodeText.requireUnicode(keyword, "keyword").trim();
         if (this.keyword != null && this.keyword.isEmpty()) {
             throw new IllegalArgumentException("keyword must be absent or non-blank");
         }
@@ -74,6 +79,67 @@ public final class RolloutQuery {
         this.phase = phase;
         this.cursor = cursor;
         this.limit = limit;
+    }
+
+    /**
+     * Starts a rollout-history query with an explicit page size.
+     *
+     * @param limit requested result limit in {@code 1..100}
+     * @return query builder
+     */
+    public static Builder builder(int limit) {
+        return new Builder(limit);
+    }
+
+    /**
+     * Builder for optional rollout-history filters.
+     */
+    public static final class Builder {
+        private final int limit;
+        private String namespace;
+        private String code;
+        private String keyword;
+        private String alias;
+        private RolloutPhase phase;
+        private RolloutCursor cursor;
+
+        private Builder(int limit) {
+            this.limit = limit;
+        }
+
+        public Builder namespace(String namespace) {
+            this.namespace = namespace;
+            return this;
+        }
+
+        public Builder code(String code) {
+            this.code = code;
+            return this;
+        }
+
+        public Builder alias(String alias) {
+            this.alias = alias;
+            return this;
+        }
+
+        public Builder keyword(String keyword) {
+            this.keyword = keyword;
+            return this;
+        }
+
+        public Builder phase(RolloutPhase phase) {
+            this.phase = phase;
+            return this;
+        }
+
+        public Builder cursor(RolloutCursor cursor) {
+            this.cursor = cursor;
+            return this;
+        }
+
+        public RolloutQuery build() {
+            return new RolloutQuery(namespace, code, keyword, alias, phase, cursor, limit);
+        }
     }
 
     /**

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.4.xsd">
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships a JDBC storage adapter and its SQL schema for PostgreSQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-deploy-postgresql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:postgresql:postgresql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships a JDBC storage adapter and its SQL schema for MySQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-deploy-mysql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:mysql:mysql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships Spring Boot auto-configuration for MySQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-deploy-spring-boot-autoconfigure-mysql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:mysql:mysql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships Spring Boot auto-configuration for PostgreSQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-deploy-spring-boot-autoconfigure-postgresql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:postgresql:postgresql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships a JDBC storage adapter and its SQL schema for MySQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-durable-mysql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:mysql:mysql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships a JDBC storage adapter and its SQL schema for PostgreSQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-durable-postgresql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:postgresql:postgresql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships Spring Boot auto-configuration for MySQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-durable-spring-boot-autoconfigure-mysql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:mysql:mysql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        This artifact ships Spring Boot auto-configuration for PostgreSQL.
+        The server CPE identifies the database executable, which is distributed separately.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/com\.alibaba\.compileflow/compileflow-durable-spring-boot-autoconfigure-postgresql@[^?]+$</packageUrl>
+        <cpe>cpe:/a:postgresql:postgresql</cpe>
+    </suppress>
+    <suppress>
+        <notes><![CDATA[
+        Spring Boot Jarmode Tools runs commands inside executable JARs. The two CPEs
+        identify IDE extensions, as described in https://spring.io/security/cve-2022-31691/.
+        ]]></notes>
+        <packageUrl regex="true" caseSensitive="true">^pkg:maven/org\.springframework\.boot/spring-boot-jarmode-tools@[^?]+$</packageUrl>
+        <cpe>cpe:/a:vmware:spring_tools</cpe>
+        <cpe>cpe:/a:vmware:spring_boot_tools</cpe>
+    </suppress>
+</suppressions>

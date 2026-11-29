@@ -16,18 +16,21 @@ package com.alibaba.compileflow.engine;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
-import com.alibaba.compileflow.engine.spi.ProcessEngineProvider;
+import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
+import com.alibaba.compileflow.engine.bootstrap.ProcessEngineProvider;
 import java.io.IOException;
+import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.ServiceConfigurationError;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class ProcessEngineFactoryTest {
     private static ProcessEngineProvider provider() {
-        return config -> {
+        return (config, components) -> {
             throw new UnsupportedOperationException("selection test only");
         };
     }
@@ -51,30 +54,55 @@ class ProcessEngineFactoryTest {
 
     @Test
     void rejectsMalformedProviderContractsAtTheFactoryBoundary() {
-        ProcessEngineConfig config = ProcessEngineConfig.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineConfig.builder().build();
 
-        ProcessEngineProvider nullEngineProvider = ignored -> null;
-        assertThatThrownBy(() -> ProcessEngineFactory.createEngine(config, nullEngineProvider))
+        ProcessEngineProvider nullEngineProvider = (ignored, components) -> null;
+        assertThatThrownBy(() -> ProcessEngineFactory.createEngine(config, ProcessComponentResolver.disabled(),
+                nullEngineProvider))
             .isInstanceOf(CompileFlowException.ConfigurationException.class)
             .hasMessageContaining("returned null");
     }
 
     @Test
+    void preservesTheOriginalHostLookupAcrossTheVersionCoupledBootstrap() {
+        ProcessEngineConfig config = ProcessEngineConfig.defaults();
+        ProcessComponentResolver components = ProcessComponentResolver.disabled();
+        RuntimeException failure = new IllegalStateException("provider failure");
+        ProcessEngineProvider provider =
+                (actualConfig, actualComponents) -> {
+            assertThat(actualConfig).isSameAs(config);
+            assertThat(actualComponents).isSameAs(components);
+            throw failure;
+        };
+
+        assertThatThrownBy(() -> ProcessEngineFactory.createEngine(config, components, provider)).isSameAs(failure);
+    }
+
+    @Test
+    void rejectsMissingPublicArgumentsBeforeDiscoveringAnImplementation() {
+        assertThatThrownBy(() -> ProcessEngineFactory.create(null, ProcessComponentResolver.disabled()))
+            .isInstanceOf(NullPointerException.class)
+            .hasMessage("config");
+        assertThatThrownBy(() -> ProcessEngineFactory.create(ProcessEngineConfig.defaults(), null))
+            .isInstanceOf(NullPointerException.class)
+            .hasMessage("componentResolver");
+    }
+
+    @Test
     void translatesMalformedServiceMetadataIntoAConfigurationFailure(@TempDir Path tempDir) throws IOException {
-        String serviceResource = "META-INF/services/com.alibaba.compileflow.engine.spi.ProcessEngineProvider";
+        String serviceResource = "META-INF/services/com.alibaba.compileflow.engine.bootstrap.ProcessEngineProvider";
         Path descriptor = tempDir.resolve(serviceResource);
         Files.createDirectories(descriptor.getParent());
         Files.writeString(descriptor, "com.example.DoesNotExist\n");
 
         try (URLClassLoader classLoader =
-                new URLClassLoader(new java.net.URL[] {tempDir.toUri().toURL()}, getClass().getClassLoader())) {
-            ProcessEngineConfig config =
-                    ProcessEngineConfig.builder().classLoader(classLoader).discoverPlugins(false).build();
+                new URLClassLoader(new URL[] {tempDir.toUri().toURL()}, getClass().getClassLoader())) {
+            ProcessEngineConfig config = ProcessEngineConfig.builder().classLoader(classLoader).build();
 
             assertThatThrownBy(() -> ProcessEngineFactory.create(config))
                 .isInstanceOf(CompileFlowException.ConfigurationException.class)
                 .hasMessageContaining("Failed to discover ProcessEngineProvider implementations")
-                .hasCauseInstanceOf(java.util.ServiceConfigurationError.class);
+                .hasCauseInstanceOf(ServiceConfigurationError.class);
         }
     }
 }

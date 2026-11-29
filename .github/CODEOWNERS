@@ -1,26 +1,29 @@
 # Default ownership for CompileFlow.
-* @yusu1210
+* @ohyusu
 
 # Repository operations and community health.
-/.github/ @yusu1210
-/CONTRIBUTING.md @yusu1210
-/MAINTAINERS.md @yusu1210
-/SECURITY.md @yusu1210
-/SUPPORT.md @yusu1210
+/.github/ @ohyusu
+/CONTRIBUTING.md @ohyusu
+/MAINTAINERS.md @ohyusu
+/SECURITY.md @ohyusu
+/SUPPORT.md @ohyusu
 
 # Java modules.
-/compileflow-api/ @yusu1210
-/compileflow-core/ @yusu1210
-/compileflow-tbbpm/ @yusu1210
-/compileflow-bpmn/ @yusu1210
-/compileflow-deploy/ @yusu1210
-/compileflow-spring-boot-autoconfigure/ @yusu1210
-/compileflow-spring-boot-starter/ @yusu1210
-/compileflow-spring-boot-starter-tbbpm/ @yusu1210
-/compileflow-spring-boot-starter-bpmn/ @yusu1210
-/compileflow-integration-tests/ @yusu1210
-/compileflow-workbench-server/ @yusu1210
+/compileflow-common/ @ohyusu
+/compileflow-api/ @ohyusu
+/compileflow-core/ @ohyusu
+/compileflow-scripts/ @ohyusu
+/compileflow-tbbpm/ @ohyusu
+/compileflow-bpmn/ @ohyusu
+/compileflow-deploy/ @ohyusu
+/compileflow-durable/ @ohyusu
+/compileflow-spring-boot/compileflow-spring-boot-autoconfigure/ @ohyusu
+/compileflow-spring-boot/compileflow-spring-boot-starter/ @ohyusu
+/compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/ @ohyusu
+/compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/ @ohyusu
+/compileflow-integration-tests/ @ohyusu
+/compileflow-workbench/server/ @ohyusu
 
 # Workbench and documentation.
-/compileflow-workbench/ @yusu1210
-/docs/ @yusu1210
+/compileflow-workbench/ @ohyusu
+/docs/ @ohyusu

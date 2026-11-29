@@ -47,8 +47,7 @@ public abstract class AbstractFlowElementParserRegistry {
     public final FlowElementParser<?> getParser(String name) {
         FlowElementParser<?> parser = parsersByName.get(name);
         if (parser == null) {
-            throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_003,
-                    "No parser found, name is " + name);
+            throw new CompileFlowException(ErrorCode.CF_VALIDATION_006, "Unsupported flow element: " + name);
         }
         return parser;
     }

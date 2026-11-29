@@ -27,14 +27,16 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public class SequenceFlowParser extends AbstractBpmnElementParser<SequenceFlow> {
+class SequenceFlowParser extends AbstractBpmnElementParser<SequenceFlow> {
     @Override
     protected SequenceFlow doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         SequenceFlow sequenceFlow = new SequenceFlow();
         sequenceFlow.setId(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_ID));
         sequenceFlow.setName(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_NAME));
-        sequenceFlow.setSource(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_SOURCE_REF));
-        sequenceFlow.setTarget(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_TARGET_REF));
+        sequenceFlow.setSource(BpmnLocalReferenceParser.requireLocalIdRef(xmlSource.getString(
+                        BpmnModelConstants.BPMN_ATTRIBUTE_SOURCE_REF), "sequenceFlow sourceRef"));
+        sequenceFlow.setTarget(BpmnLocalReferenceParser.requireLocalIdRef(xmlSource.getString(
+                        BpmnModelConstants.BPMN_ATTRIBUTE_TARGET_REF), "sequenceFlow targetRef"));
         String isImmediate = xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_IS_IMMEDIATE);
         if (isImmediate != null
                 && !BpmnAttributeValues.parseBoolean(BpmnModelConstants.BPMN_ATTRIBUTE_IS_IMMEDIATE, isImmediate)) {

@@ -14,10 +14,14 @@
 package com.alibaba.compileflow.durable.runtime.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
 
 class DurableWorkerHealthTest {
     @Test
@@ -37,6 +41,49 @@ class DurableWorkerHealthTest {
             .containsEntry("lastFailureType", IllegalStateException.class.getName())
             .containsKey("lastFault")
             .doesNotContainValue("secret-process-state");
+    }
+
+    @Test
+    void diagnosticBackendFailureDoesNotChangeHealthTransitions() {
+        Logger logger = mock(Logger.class, invocation -> {
+            if ("warn".equals(invocation.getMethod().getName()) || "info".equals(invocation.getMethod().getName())) {
+                throw new IllegalStateException("diagnostic backend unavailable");
+            }
+            return org.mockito.Mockito.RETURNS_DEFAULTS.answer(invocation);
+        });
+        DurableWorkerHealth health = new DurableWorkerHealth(List.of(Operation.TURN), logger);
+        for (int attempt = 0; attempt < 3; attempt++) {
+            health.fault(Operation.TURN, new IllegalStateException());
+        }
+        assertThat(health.snapshot().degraded()).isTrue();
+
+        health.successfulCycle(Operation.TURN, true);
+
+        assertThat(health.snapshot().degraded()).isFalse();
+        assertThat(health.snapshot().operations().get("turn"))
+            .containsEntry("consecutiveFaults", 0)
+            .containsKey("lastProgress");
+        assertThat(mockingDetails(logger).getInvocations())
+            .extracting(invocation -> invocation.getMethod().getName())
+            .containsExactly("warn", "info");
+    }
+
+    @Test
+    void unavailableFailureStackDoesNotPreventHealthUpdate() {
+        Logger logger = mock(Logger.class);
+        RuntimeException failure = mock(RuntimeException.class);
+        when(failure.getStackTrace()).thenThrow(new IllegalStateException("stack unavailable"));
+        DurableWorkerHealth health = new DurableWorkerHealth(List.of(Operation.TURN), logger);
+
+        health.fault(Operation.TURN, failure);
+
+        assertThat(health.snapshot().operations().get("turn"))
+            .containsEntry("consecutiveFaults", 1)
+            .containsKey("lastFailureType");
+        Object[] arguments = mockingDetails(logger).getInvocations().iterator().next().getArguments();
+        assertThat((String) arguments[arguments.length - 1])
+            .contains("diagnostic unavailable")
+            .doesNotContain("stack unavailable");
     }
 
     @Test

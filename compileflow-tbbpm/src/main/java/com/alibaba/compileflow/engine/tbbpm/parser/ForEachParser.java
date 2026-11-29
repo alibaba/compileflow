@@ -26,7 +26,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
 /**
  * XML parser for {@code foreach}.
  */
-public final class ForEachParser extends AbstractTbbpmElementParser<ForEachNode> {
+final class ForEachParser extends AbstractTbbpmElementParser<ForEachNode> {
     @Override
     protected ForEachNode doParse(XmlSource source, ParseContext context) {
         ForEachNode node = new ForEachNode();

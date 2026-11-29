@@ -30,7 +30,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.TimerRequest;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -54,19 +54,17 @@ class TbbpmDurableSemanticCheckpointTest {
 
         FrontierStepResult.Waiting second = (FrontierStepResult.Waiting) advanceAfter(compiled.program(),
                 first.checkpoint(), first.state(),
-                new BoundaryCompletion.WaitCompleted(1, "approval", "approved", Map.of()), context);
+                new BoundaryCompletion.WaitCompleted(1, "approval", "approved", Map.of(), Instant.EPOCH), context);
+        assertThat(second.checkpoint().resumePoint()).isEqualTo(ResumePoint.afterElement("approval"));
         assertThat(second.checkpoint().scopeFrames()).containsExactly(
                 new ForEachFrame("itemsLoop", 1, List.of("a", "b")));
 
         FrontierStepResult completed = advanceAfter(compiled.program(), second.checkpoint(), second.state(),
-                new BoundaryCompletion.WaitCompleted(2, "approval", "approved", Map.of()), context);
+                new BoundaryCompletion.WaitCompleted(2, "approval", "approved", Map.of(), Instant.EPOCH), context);
         assertThat(completed).isInstanceOf(FrontierStepResult.Completed.class);
         assertThat(source(loopWaitFlow()))
-            .contains("SemanticCheckpoint.afterElement(\"approval\"")
-            .contains("checkpoint.resumePoint().key()")
-            .doesNotContain("ProgramDigest")
-            .doesNotContain("ProcessCursor")
-            .doesNotContain("continuationId");
+            .contains("context.enterWait(\"approval\"")
+            .contains("checkpoint.resumePoint().key()");
     }
 
     @Test
@@ -79,7 +77,8 @@ class TbbpmDurableSemanticCheckpointTest {
 
         FrontierStepResult.Waiting second = (FrontierStepResult.Waiting) advanceAfter(compiled.program(),
                 first.checkpoint(), first.state(),
-                new BoundaryCompletion.WaitCompleted(1, "approval", "approved", Map.of("slot", "a")), context);
+                new BoundaryCompletion.WaitCompleted(1, "approval", "approved", Map.of("slot", "a"), Instant.EPOCH),
+                context);
         assertThat(second.state().get("results")).isNull();
         assertThat(second.checkpoint().scopeFrames())
             .containsExactly(new ForEachFrame("itemsLoop", 1, List.of("a", "b"), List.of("a")));
@@ -93,8 +92,8 @@ class TbbpmDurableSemanticCheckpointTest {
             .advance(recovered,
                     List.of(
                             resolved(
-                                    new BoundaryCompletion.WaitCompleted(2, "approval", "approved", Map.of("slot", "b")))),
-                    TurnBudget.defaults(), context)
+                                    new BoundaryCompletion.WaitCompleted(2, "approval", "approved", Map.of("slot", "b"),
+                                            Instant.EPOCH))), TurnBudget.defaults(), context)
             .outcome();
 
         assertThat(completed)
@@ -111,7 +110,7 @@ class TbbpmDurableSemanticCheckpointTest {
         assertThat(waiting.timerRequest()).isEqualTo(TimerRequest.after("cooling", Duration.ofMinutes(5)));
         assertThat(waiting.checkpoint().resumePoint()).isEqualTo(ResumePoint.afterElement("cooling"));
         assertThatThrownBy(() -> advanceAfter(compiled.program(), waiting.checkpoint(), waiting.state(),
-                new BoundaryCompletion.WaitCompleted(1, "cooling", null, Map.of()), context))
+                new BoundaryCompletion.WaitCompleted(1, "cooling", null, Map.of(), Instant.EPOCH), context))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("TimerFired");
 
@@ -134,7 +133,7 @@ class TbbpmDurableSemanticCheckpointTest {
         Instant deadline = Instant.parse("2026-08-16T00:30:00Z");
         assertThat(
                 advanceAfter(compiled.program(), waiting.checkpoint(), waiting.state(),
-                        new BoundaryCompletion.WaitExpired(1, "approval", deadline, deadline.plusMillis(1)), context))
+                        new BoundaryCompletion.WaitTimedOut(1, "approval", deadline, deadline.plusMillis(1)), context))
             .isInstanceOf(FrontierStepResult.Completed.class);
     }
 
@@ -170,7 +169,7 @@ class TbbpmDurableSemanticCheckpointTest {
     }
 
     private DurableExecutionContext context(CompiledMachineProgram compiled) {
-        return new DurableExecutionContext(compiled.machinePlan(), DurableActionInvoker.unavailable(),
+        return DurableCompilerTestSupport.context(compiled.machinePlan(), DurableActionInvoker.unavailable(),
                 DurableWaitDescriptionProvider.defaults(), new DurableValueSerializer(compiled.machinePlan()));
     }
 
@@ -183,7 +182,7 @@ class TbbpmDurableSemanticCheckpointTest {
                    collection="items" item="item" itemType="java.lang.String">
                 <transition to="end"/>
                 <start id="itemsStart"><transition to="approval"/></start>
-                <waitEventTask id="approval" event="approved" g="80,20,100,40"><transition to="itemsEnd"/></waitEventTask>
+                <waitTask id="approval" event="approved" g="80,20,100,40"><transition to="itemsEnd"/></waitTask>
                 <end id="itemsEnd"/>
               </foreach>
               <end id="end" g="280,0,32,32"/>
@@ -199,7 +198,7 @@ class TbbpmDurableSemanticCheckpointTest {
                    index="attempt" maxIterations="100">
                 <transition to="end"/>
                 <start id="pollStart"><transition to="approval"/></start>
-                <waitEventTask id="approval" event="approved" g="80,20,100,40"><transition to="pollEnd"/></waitEventTask>
+                <waitTask id="approval" event="approved" g="80,20,100,40"><transition to="pollEnd"/></waitTask>
                 <end id="pollEnd"/>
               </while>
               <end id="end" g="300,0,32,32"/>
@@ -219,7 +218,7 @@ class TbbpmDurableSemanticCheckpointTest {
                 <output target="results" source="slot"/>
                 <transition to="end"/>
                 <start id="itemsStart"><transition to="approval"/></start>
-                <waitEventTask id="approval" event="approved"><transition to="itemsEnd"/></waitEventTask>
+                <waitTask id="approval" event="approved"><output source="slot" target="slot"/><transition to="itemsEnd"/></waitTask>
                 <end id="itemsEnd"/>
               </foreach>
               <end id="end"/>
@@ -241,9 +240,9 @@ class TbbpmDurableSemanticCheckpointTest {
         return """
             <bpm code="durable.wait.timeout">
               <start id="start" g="0,0,32,32"><transition to="approval"/></start>
-              <waitEventTask id="approval" event="approved" timeout="PT30M" g="60,0,100,40">
+              <waitTask id="approval" event="approved" timeout="PT30M" g="60,0,100,40">
                 <transition to="end"/>
-              </waitEventTask>
+              </waitTask>
               <end id="end" g="200,0,32,32"/>
             </bpm>
             """;

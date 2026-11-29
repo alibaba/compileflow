@@ -13,51 +13,50 @@
  */
 package com.alibaba.compileflow.engine.core.assembly;
 
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.engine.CompileFlowException;
-import com.alibaba.compileflow.engine.ProcessEngine;
+import static org.assertj.core.api.Assertions.assertThat;
+import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
-import com.alibaba.compileflow.engine.spi.script.ScriptException;
-import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
-import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
+import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
+import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class EngineAssemblyConstructionTest {
-    private static final ScriptProgramSpec PROGRAM = new ScriptProgramSpec("qlexpress", "1 + 1", List.of(), null);
-
     @Test
-    void closesOwnedDependenciesWhenFrontendDiscoveryFails(@TempDir Path root) throws Exception {
-        Path descriptor = root.resolve(
-                "META-INF/services/com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompilerProvider");
-        Files.createDirectories(descriptor.getParent());
-        Files.writeString(descriptor, "does.not.Exist\n");
-        try (URLClassLoader loader = new URLClassLoader(new URL[] {root.toUri().toURL()}, getClass().getClassLoader())) {
-            ProcessEngineConfig config =
-                    ProcessEngineConfig.builder().classLoader(loader).discoverPlugins(false).build();
-            EngineDependencies dependencies = EngineAssembly.assemble(config);
-            ScriptExecutor executor = dependencies.scriptExecutors().getScriptExecutor("qlexpress");
-            assertThatThrownBy(() -> EngineAssembly.create(config, dependencies))
-                .isInstanceOf(CompileFlowException.ConfigurationException.class);
-            assertThatThrownBy(() -> executor.compile(PROGRAM))
-                .isInstanceOf(ScriptException.class)
-                .hasMessage("QL script executor is closed");
+    void engineAssemblyLoadsClasspathFlowsFromTheConfiguredClassLoader(@TempDir Path root) throws Exception {
+        Path configuredRoot = Files.createDirectories(root.resolve("configured"));
+        Path contextRoot = Files.createDirectories(root.resolve("context"));
+        Files.createDirectories(configuredRoot.resolve("flows"));
+        Files.createDirectories(contextRoot.resolve("flows"));
+        Files.writeString(configuredRoot.resolve("flows/test.bpm"), "configured-definition", StandardCharsets.UTF_8);
+        Files.writeString(contextRoot.resolve("flows/test.bpm"), "wrong-definition", StandardCharsets.UTF_8);
+
+        try (URLClassLoader configuredLoader =
+                new URLClassLoader(new URL[] {configuredRoot.toUri().toURL()}, getClass().getClassLoader());
+                URLClassLoader contextLoader = new URLClassLoader(new URL[] {contextRoot.toUri().toURL()}, null)) {
+            Thread thread = Thread.currentThread();
+            ClassLoader original = thread.getContextClassLoader();
+            thread.setContextClassLoader(contextLoader);
+            try {
+                ProcessEngineConfig config = ProcessEngineConfig.builder().classLoader(configuredLoader).build();
+                try (EngineDependencies dependencies = EngineAssembly.assemble(config)) {
+                    ScriptExecutorRegistry scripts = dependencies.scriptExecutors();
+                    assertThat(scripts.getLanguageNames()).containsExactly("java");
+                    ProcessDefinitionSnapshot source = dependencies
+                        .definitionLoader()
+                        .load(ProcessDefinition.classpath(ProcessModelType.TBBPM, "test.flow", "flows/test.bpm"),
+                                config.getClassLoader());
+                    assertThat(source.getContent()).isEqualTo("configured-definition");
+                }
+            } finally {
+                thread.setContextClassLoader(original);
+            }
         }
-    }
-
-    @Test
-    void createdEngineOwnsTheAssembledResources() {
-        ProcessEngineConfig config = ProcessEngineConfig.builder().discoverPlugins(false).build();
-        EngineDependencies dependencies = EngineAssembly.assemble(config);
-        ScriptExecutor executor = dependencies.scriptExecutors().getScriptExecutor("qlexpress");
-        ProcessEngine engine = EngineAssembly.create(config, dependencies);
-        engine.close();
-        engine.close();
-        assertThatThrownBy(() -> executor.compile(PROGRAM)).isInstanceOf(ScriptException.class);
     }
 }

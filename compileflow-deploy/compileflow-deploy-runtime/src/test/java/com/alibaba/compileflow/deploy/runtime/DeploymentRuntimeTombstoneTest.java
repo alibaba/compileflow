@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.deploy.runtime;
 
+import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,6 +41,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -50,6 +55,7 @@ class DeploymentRuntimeTombstoneTest {
         InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessRuntimeOwnership ownership = mock(ProcessRuntimeOwnership.class);
+        when(ownership.usesInstalledVersionState(localRoutingState.getInstalledVersionState())).thenReturn(true);
         ProcessArtifactSource source = mock(ProcessArtifactSource.class);
         String namespace = "default";
         String code = "order.offline";
@@ -60,8 +66,15 @@ class DeploymentRuntimeTombstoneTest {
         ProcessArtifact artifact =
                 new ProcessArtifact(versionRef, definition, ProcessArtifactDigest.compute(definition, Map.of()));
         when(source.find(versionRef)).thenReturn(Optional.of(artifact));
-        when(ownership.releaseOwned(any(String.class), any(ProcessRef.Version.class)))
-            .thenReturn(ProcessRuntimeOwnership.ReleaseOutcome.REMOVED);
+        CountDownLatch releaseCompleted = new CountDownLatch(1);
+        when(ownership.releaseOwned(any(String.class), any(ProcessRef.Version.class))).thenAnswer(invocation -> {
+            ProcessRef.Version released = invocation.getArgument(1);
+            localRoutingState
+                .getInstalledVersionState()
+                .markUninstalled(released.namespace(), released.code(), released.version());
+            releaseCompleted.countDown();
+            return ProcessRuntimeOwnership.ReleaseOutcome.REMOVED;
+        });
 
         DeploymentRuntime runtime =
                 sourceRuntime(projectionStore, Collections.singletonList(stateKey), ownership, source, localRoutingState);
@@ -92,6 +105,7 @@ class DeploymentRuntimeTombstoneTest {
                 .isTrue();
 
             verify(ownership, timeout(2000)).releaseOwned(any(String.class), unloadCaptor.capture());
+            assertThat(releaseCompleted.await(2, TimeUnit.SECONDS)).isTrue();
             assertThat(unloadCaptor.getValue().code()).isEqualTo(code);
             assertThat(unloadCaptor.getValue()).isEqualTo(ProcessRef.version(namespace, code, version));
             assertThat(runtime.snapshot().getVersionRuntime().getDemandedVersions()).isEmpty();
@@ -106,12 +120,13 @@ class DeploymentRuntimeTombstoneTest {
     private DeploymentRuntime sourceRuntime(InMemoryDeploymentProjectionStore projectionStore,
             List<String> routingStateKeys, ProcessRuntimeOwnership ownership, ProcessArtifactSource source,
             LocalRoutingState localRoutingState) {
+        ProcessExecutionGraphPreparer preparer = mock(ProcessExecutionGraphPreparer.class);
+        when(preparer.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         return new DeploymentRuntime(new ProjectionStoreRoutingStateSubscriber(projectionStore, routingStateKeys,
                         OPERATION_TIMEOUT),
                 VersionRuntimeManager.withOwnedRetryScheduler(new ArtifactSourceResolver(source),
-                        new ProcessArtifactRuntimeLoader(ownership, ignored -> java.util.List.of(), ignored -> null,
-                                new com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics()),
-                        Runnable::run, localRoutingState, Duration.ofMinutes(5), 1_000), localRoutingState,
-                java.util.Set.of());
+                        new ProcessArtifactRuntimeLoader(ownership, ignored -> List.of(), preparer,
+                                new DeploymentRuntimeMetrics()), Runnable::run, localRoutingState, Duration.ofMinutes(5),
+                        1_000), localRoutingState, Set.of());
     }
 }

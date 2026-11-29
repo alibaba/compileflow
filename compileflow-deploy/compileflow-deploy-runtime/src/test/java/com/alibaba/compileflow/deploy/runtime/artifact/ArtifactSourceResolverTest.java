@@ -25,6 +25,7 @@ import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.api.spi.ProcessArtifactSource;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,7 @@ class ArtifactSourceResolverTest {
         ProcessDefinition.Inline definition =
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "demo.flow", "<definitions/>");
         ProcessRef.Version ref = ProcessRef.version("default", "demo.flow", "v1");
-        String digest = ProcessArtifactDigest.compute(definition, java.util.Map.of());
+        String digest = ProcessArtifactDigest.compute(definition, Map.of());
         ProcessArtifact stored = new ProcessArtifact(ref, definition, digest);
         when(source.find(ref)).thenReturn(Optional.of(stored));
 
@@ -55,7 +56,7 @@ class ArtifactSourceResolverTest {
         ProcessRef.Version requested = ProcessRef.version("default", "demo.flow", "v1");
         ProcessRef.Version storedRef = ProcessRef.version("default", "demo.flow", "v2");
         ProcessArtifact stored =
-                new ProcessArtifact(storedRef, definition, ProcessArtifactDigest.compute(definition, java.util.Map.of()));
+                new ProcessArtifact(storedRef, definition, ProcessArtifactDigest.compute(definition, Map.of()));
         when(source.find(requested)).thenReturn(Optional.of(stored));
 
         ArtifactSourceResolver resolver = new ArtifactSourceResolver(source);
@@ -63,6 +64,25 @@ class ArtifactSourceResolverTest {
         assertThatThrownBy(() -> resolver.resolve(ProcessRef.version("default", "demo.flow", "v1")))
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DeploymentErrorCode.ARTIFACT_IDENTITY_MISMATCH));
+    }
+
+    @Test
+    void distinguishesMissingArtifactFromInvalidRepositoryResponse() {
+        var source = mock(ProcessArtifactSource.class);
+        var ref = ProcessRef.version("default", "demo.flow", "v1");
+        var resolver = new ArtifactSourceResolver(source);
+        when(source.find(ref)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> resolver.resolve(ref))
+            .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DeploymentErrorCode.VERSION_NOT_FOUND));
+
+        when(source.find(ref)).thenReturn(null);
+        assertThatThrownBy(() -> resolver.resolve(ref)).isInstanceOfSatisfying(DeploymentException.class, failure -> {
+            assertThat(failure.getErrorCode()).isEqualTo(DeploymentErrorCode.STORAGE_ERROR);
+            assertThat(failure.getNamespace()).isEqualTo(ref.namespace());
+            assertThat(failure.getCode()).isEqualTo(ref.code());
+            assertThat(failure.getVersion()).isEqualTo(ref.version());
+        });
     }
 
     @Test

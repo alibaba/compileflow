@@ -12,6 +12,13 @@ import re
 import sys
 from pathlib import Path
 
+if __package__:
+    from .markdown_source import markdown_prose_lines
+    from .source_paths import inventory
+else:
+    from markdown_source import markdown_prose_lines
+    from source_paths import inventory
+
 ROOT = Path(__file__).resolve().parent.parent
 EN_DIR = ROOT / "docs" / "en"
 ZH_DIR = ROOT / "docs" / "zh"
@@ -22,12 +29,16 @@ AVOIDABLE_CHINESE_SPACE_RE = re.compile(
     r"|(?<=[A-Za-z0-9`]) +(?=[，。；：、！？）】])"
     r"|(?<=[，。；：、！？）】]) +(?=[\u3400-\u9fffA-Za-z0-9`])"
 )
-FENCED_CODE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
 
 
 def markdown_files(directory: Path) -> dict[Path, Path]:
     """Return Markdown files keyed by their locale-relative path."""
-    return {path.relative_to(directory): path for path in directory.rglob("*.md")}
+    sources = (ROOT / name for name in inventory(ROOT))
+    return {
+        path.relative_to(directory): path
+        for path in sources
+        if path.suffix == ".md" and path.is_relative_to(directory)
+    }
 
 
 def count_section_headers(path: Path) -> int:
@@ -37,29 +48,11 @@ def count_section_headers(path: Path) -> int:
 
 def avoidable_chinese_spacing_lines(text: str) -> list[int]:
     """Return prose lines containing mechanical spaces around Chinese text."""
-    findings: list[int] = []
-    fence_character: str | None = None
-    fence_length = 0
-
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        fence = FENCED_CODE_RE.match(line)
-        if fence_character is None:
-            if fence:
-                marker = fence.group(1)
-                fence_character = marker[0]
-                fence_length = len(marker)
-            elif AVOIDABLE_CHINESE_SPACE_RE.search(line):
-                findings.append(line_number)
-            continue
-
-        if fence and fence.group(1)[0] == fence_character:
-            marker = fence.group(1)
-            remainder = line[fence.end():]
-            if len(marker) >= fence_length and not remainder.strip():
-                fence_character = None
-                fence_length = 0
-
-    return findings
+    return sorted({
+        line_number
+        for line_number, line in markdown_prose_lines(text)
+        if AVOIDABLE_CHINESE_SPACE_RE.search(line)
+    })
 
 
 def check_file_parity() -> list[str]:

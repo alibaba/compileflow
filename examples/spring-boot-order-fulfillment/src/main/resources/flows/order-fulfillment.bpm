@@ -28,7 +28,7 @@
         <transition to="validateOrder"/>
     </start>
     <autoTask id="validateOrder" name="Validate order" g="90,90,112,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations" method="validate">
             <input target="order" dataType="com.alibaba.compileflow.examples.order.api.OrderRequest" source="order"/>
         </action>
@@ -43,7 +43,7 @@
         <transition to="scoreRisk"/>
     </bpmCall>
     <autoTask id="scoreRisk" name="Score risk" g="390,90,112,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations" method="scoreRisk">
             <input target="order" dataType="com.alibaba.compileflow.examples.order.api.OrderRequest" source="order"/>
             <output dataType="java.lang.Integer" target="riskScore"/>
@@ -74,7 +74,7 @@
         <transition to="reviewAudit"/>
     </scriptTask>
     <autoTask id="rejectionAudit" name="Record rejection" g="850,10,120,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations" method="decisionAudit">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
             <input target="status" dataType="java.lang.String" source="status"/>
@@ -84,7 +84,7 @@
         <transition to="end"/>
     </autoTask>
     <autoTask id="reviewAudit" name="Record review" g="1000,70,120,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations" method="decisionAudit">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
             <input target="status" dataType="java.lang.String" source="status"/>
@@ -99,7 +99,7 @@
         <transition to="authorizePayment"/>
     </parallel>
     <autoTask id="reserveInventory" name="Reserve inventory" g="800,150,128,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations"
                 method="reserveInventory">
             <input target="order" dataType="com.alibaba.compileflow.examples.order.api.OrderRequest" source="order"/>
@@ -108,7 +108,7 @@
         <transition to="fulfillmentJoin"/>
     </autoTask>
     <autoTask id="authorizePayment" name="Authorize payment" g="800,230,128,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations"
                 method="authorizePayment">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
@@ -135,7 +135,7 @@
             <transition to="appendShipment"/>
         </continue>
         <autoTask id="appendShipment" name="Append shipment line" g="1160,250,136,48">
-            <action type="spring-bean" bean="orderOperations"
+            <action type="bean" bean="orderOperations"
                     class="com.alibaba.compileflow.examples.order.workflow.OrderOperations"
                     method="appendShipmentLine">
                 <input target="current" dataType="java.lang.String" source="shipmentPlan"/>
@@ -155,7 +155,7 @@
         <transition name="Gift packing" to="requestGiftPacking" condition="giftOrder"/>
     </inclusive>
     <autoTask id="notifyCustomer" name="Notify customer" g="1590,90,120,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations"
                 method="notifyCustomer">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
@@ -164,7 +164,7 @@
         <transition to="notificationJoin"/>
     </autoTask>
     <autoTask id="publishLoyalty" name="Publish loyalty" g="1590,160,120,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations"
                 method="publishLoyaltyEvent">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
@@ -174,7 +174,7 @@
         <transition to="notificationJoin"/>
     </autoTask>
     <autoTask id="createCustoms" name="Create customs docs" g="1590,230,136,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations"
                 method="createCustomsDocument">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
@@ -184,7 +184,7 @@
         <transition to="notificationJoin"/>
     </autoTask>
     <autoTask id="requestGiftPacking" name="Request gift packing" g="1590,300,144,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations"
                 method="requestGiftPacking">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
@@ -203,7 +203,7 @@
         <transition to="fulfillmentAudit"/>
     </scriptTask>
     <autoTask id="fulfillmentAudit" name="Record fulfillment" g="2040,190,136,48">
-        <action type="spring-bean" bean="orderOperations"
+        <action type="bean" bean="orderOperations"
                 class="com.alibaba.compileflow.examples.order.workflow.OrderOperations" method="fulfillmentAudit">
             <input target="orderId" dataType="java.lang.String" source="orderId"/>
             <input target="status" dataType="java.lang.String" source="status"/>

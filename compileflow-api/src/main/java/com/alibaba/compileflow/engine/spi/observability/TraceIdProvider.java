@@ -13,6 +13,9 @@
  */
 package com.alibaba.compileflow.engine.spi.observability;
 
+import com.alibaba.compileflow.common.extension.Extension;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.util.UUID;
 
@@ -24,15 +27,20 @@ import java.util.UUID;
  * their tracing system's current context and may adapt its trace identifier here.
  * CompileFlow Core does not propagate provider state into application-created tasks.
  * <p>
- * Implementations must be thread-safe, bounded, and non-blocking. A thrown exception is treated as
- * an unavailable value and falls through to MDC/random correlation; observability input never
- * changes the Process result. The application or dependency-injection container owns the provider
- * lifecycle.
+ * Implementations must be thread-safe, bounded, and non-blocking. A thrown {@link RuntimeException}
+ * is treated as an unavailable value and falls through to MDC/random correlation. These fallbacks
+ * do not change the Process result; {@link Error} instances are not isolated. Framework-created providers belong to their
+ * engine and are closed on shutdown when they implement AutoCloseable.
  *
  * @author yusu
  */
 @FunctionalInterface
-public interface TraceIdProvider {
+public interface TraceIdProvider extends Extension<ExtensionContext> {
+    /**
+     * Operation code used by the extension framework.
+     */
+    String EXT_CODE = "com.alibaba.compileflow.engine.spi.observability.TraceIdProvider.nextTraceId";
+
     /**
      * Returns a provider that generates a random 32-character hex identifier.
      *
@@ -52,5 +60,6 @@ public interface TraceIdProvider {
      *
      * @return trace identifier, or blank/null when unavailable
      */
+    @ExtensionPoint(code = EXT_CODE)
     String nextTraceId();
 }

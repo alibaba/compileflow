@@ -26,7 +26,7 @@ import org.openjdk.jmh.annotations.Warmup;
 
 /**
  * Hand-written Java baseline for the {@code value + 2} flow used by
- * {@link CompileFlowExecuteBenchmark}.
+ * {@link TbbpmExecuteBenchmark}.
  *
  * <p>This arithmetic baseline omits process admission, attribution, and output mapping.
  * Quoting a single ratio (e.g. {@code 1.3x baseline}) is not

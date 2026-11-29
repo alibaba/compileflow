@@ -21,8 +21,13 @@ import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
  * @author yusu
  */
 public record ProcessStateField(String name, String declaredType, boolean nullable, boolean startInput) {
+    /**
+     * Maximum Unicode code points in a persisted Process state field name.
+     */
+    public static final int MAX_NAME_CHARACTERS = 256;
+
     public ProcessStateField {
-        name = DurableIdentifiers.requireIdentity(name, "name", 256);
+        name = DurableIdentifiers.requireIdentity(name, "name", MAX_NAME_CHARACTERS);
         declaredType = DurableIdentifiers.requireIdentity(declaredType, "declaredType", 2_048);
     }
 }

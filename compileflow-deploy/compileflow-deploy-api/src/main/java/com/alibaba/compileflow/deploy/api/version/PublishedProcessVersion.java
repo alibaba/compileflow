@@ -42,7 +42,7 @@ public final class PublishedProcessVersion {
      * @param artifactDigest lowercase SHA-256 digest of the executable artifact
      * @param metadata     immutable publication metadata
      * @param actor        authenticated publication actor
-     * @param createdAt    authority timestamp in epoch milliseconds
+     * @param createdAt    authority timestamp
      */
     public PublishedProcessVersion(ProcessRef.Version ref, ProcessModelType modelType, String artifactDigest,
             Map<String, String> metadata, String actor, Instant createdAt) {
@@ -113,7 +113,7 @@ public final class PublishedProcessVersion {
     /**
      * Returns the authority timestamp.
      *
-     * @return epoch milliseconds
+     * @return authority timestamp
      */
     public Instant getCreatedAt() {
         return createdAt;

@@ -26,14 +26,14 @@ class DeploymentPersistentDigestsTest {
 
     @Test
     void freezesRoutingOutboxDeliveryKey() {
-        assertThat(DeploymentPersistentDigests.routingOutbox("ALIAS_STATE_CHANGED", "commerce", "order", "stable",
-                "commerce/order/stable", "{\"revision\":42}"))
-            .isEqualTo("7df1d67670e2ba4ba406b3d7d3e57f2031bfd5556b80cc74dea8bf3140c18ef8");
+        assertThat(DeploymentPersistentDigests.routingOutbox("commerce", "order", "stable", "commerce/order/stable",
+                "{\"revision\":42}"))
+            .isEqualTo("94c3c44897236b602989121df592f2b1c3e5562e8d35a49e76cef73003488cc1");
     }
 
     @Test
     void domainSeparatesEqualFieldSequences() {
-        assertThat(DeploymentPersistentDigests.rolloutRequest("same"))
-            .isNotEqualTo(DeploymentPersistentDigests.routingOutbox("same"));
+        assertThat(DeploymentPersistentDigests.rolloutRequest("ns", "code", "alias", "key", "payload"))
+            .isNotEqualTo(DeploymentPersistentDigests.routingOutbox("ns", "code", "alias", "key", "payload"));
     }
 }

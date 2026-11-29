@@ -41,12 +41,12 @@ public enum NoOpProcessRuntime implements ProcessRuntime {
     }
 
     @Override
-    public Map<String, Object> execute(Map<String, Object> variables) {
-        return Map.copyOf(variables);
+    public Outcome execute(Map<String, ?> variables) {
+        return new Outcome(Map.copyOf(variables), null);
     }
 
     @Override
-    public Map<String, Object> trigger(ProcessTrigger trigger, Map<String, Object> variables) {
+    public Outcome trigger(ProcessTrigger trigger, Map<String, ?> variables) {
         return execute(variables);
     }
 }

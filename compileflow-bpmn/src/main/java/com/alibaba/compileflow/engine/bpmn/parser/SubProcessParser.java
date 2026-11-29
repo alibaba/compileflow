@@ -25,7 +25,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class SubProcessParser extends AbstractBpmnElementParser<SubProcess> {
+class SubProcessParser extends AbstractBpmnElementParser<SubProcess> {
     @Override
     protected SubProcess doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         SubProcess subProcess = new SubProcess();

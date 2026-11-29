@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.api.release;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 
 /**
  * Validation rules for human-authored deployment audit facts.
@@ -49,8 +49,8 @@ public final class DeploymentAudit {
         if (value == null) {
             return null;
         }
-        ProcessText.requireUnicode(value, name);
-        String normalized = ProcessText.strip(value);
+        UnicodeText.requireUnicode(value, name);
+        String normalized = UnicodeText.strip(value);
         if (normalized.isEmpty()) {
             return null;
         }

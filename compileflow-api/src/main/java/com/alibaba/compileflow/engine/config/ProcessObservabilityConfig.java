@@ -95,11 +95,11 @@ public final class ProcessObservabilityConfig {
                 + ", mdcPropagationEnabled=" + mdcPropagationEnabled + '}';
     }
 
-    private ValidationResult validate() {
-        return ProcessConfigValidator.combine(ProcessConfigValidator.validatePositive(eventDeliveryMaxConcurrency,
-                        "observability.eventDeliveryMaxConcurrency"),
-                ProcessConfigValidator.validateNonNegative(eventDeliveryMaxPending,
-                        "observability.eventDeliveryMaxPending"));
+    private void validate() {
+        ProcessConfigValidator validation = new ProcessConfigValidator();
+        validation.validatePositive(eventDeliveryMaxConcurrency, "observability.eventDeliveryMaxConcurrency");
+        validation.validateNonNegative(eventDeliveryMaxPending, "observability.eventDeliveryMaxPending");
+        validation.throwIfInvalid();
     }
 
     /**
@@ -166,7 +166,7 @@ public final class ProcessObservabilityConfig {
          */
         public ProcessObservabilityConfig build() {
             ProcessObservabilityConfig config = new ProcessObservabilityConfig(this);
-            config.validate().throwIfInvalid();
+            config.validate();
             return config;
         }
     }

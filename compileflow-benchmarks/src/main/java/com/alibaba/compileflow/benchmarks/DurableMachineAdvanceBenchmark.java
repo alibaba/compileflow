@@ -23,9 +23,10 @@ import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.runtime.program.DurableExecutionContext;
 import com.alibaba.compileflow.durable.runtime.program.DurableJavaProgramCompiler;
 import com.alibaba.compileflow.durable.runtime.program.DurableProgram;
+import com.alibaba.compileflow.durable.runtime.mapping.DurableValueMappings;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
@@ -120,7 +121,9 @@ public class DurableMachineAdvanceBenchmark {
         var machinePlan = new DurableProcessCompiler().lower(new TbbpmSemanticFrontend().compile(model));
         DurableProgram compiled = new DurableJavaProgramCompiler(JavaDiagnosticsConfig.defaults())
             .compile(machinePlan, getClass().getClassLoader());
-        DurableExecutionContext executionContext = new DurableExecutionContext(machinePlan,
+        DurableValueMappings mappings =
+                DurableValueMappings.compile(machinePlan, getClass().getClassLoader(), JavaDiagnosticsConfig.defaults());
+        DurableExecutionContext executionContext = new DurableExecutionContext(machinePlan, mappings,
                 new DurableActionInvoker(ProcessComponentResolver.disabled(), ScriptExecutorRegistry.from(List.of()),
                         getClass().getClassLoader()), DurableWaitDescriptionProvider.defaults(),
                 new DurableValueSerializer(machinePlan));
@@ -236,7 +239,7 @@ public class DurableMachineAdvanceBenchmark {
             .append("\" g=\"120,0,100,40\">\n")
             .append(indent)
             .append(
-                    "  <action type=\"java\" execution=\"replayable\" " + "class=\"java.lang.String\" method=\"isEmpty\"/>\n");
+                    "  <action type=\"class\" execution=\"replayable\" " + "class=\"java.lang.String\" method=\"isEmpty\"/>\n");
         if (target != null) {
             xml.append(indent).append("  <transition to=\"").append(target).append("\"/>\n");
         }

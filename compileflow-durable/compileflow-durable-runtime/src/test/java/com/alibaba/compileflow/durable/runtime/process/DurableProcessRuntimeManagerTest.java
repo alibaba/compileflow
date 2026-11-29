@@ -20,21 +20,23 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import com.alibaba.compileflow.durable.api.error.DurableErrorCode;
 import com.alibaba.compileflow.durable.api.error.DurableProcessException;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.runtime.codec.RunContinuationCodec;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation;
-import com.alibaba.compileflow.durable.runtime.program.DurableProcessRuntimeCache;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
+import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.program.DurableInterpretedProgramCompiler;
-import com.alibaba.compileflow.durable.runtime.program.InMemoryDurableProcessRuntimeCache;
-import com.alibaba.compileflow.durable.runtime.program.DurableProcessRuntime;
 import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
 import com.alibaba.compileflow.durable.spi.store.DurableCatalogStore;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
+import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessDefinitionDigest;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.config.ProcessDefinitionConfig;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -48,11 +50,115 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mockito;
 
 class DurableProcessRuntimeManagerTest {
     private static final Instant NOW = Instant.parse("2026-08-16T00:00:00Z");
     private static final ProcessRef.Version PROCESS = ProcessRef.version("test", "prepare.once", "v1");
     private static final ProcessDefinition.Inline DEFINITION = definition(PROCESS.code());
+
+    @Test
+    void readOnlyPreparationNeverAccessesStoreOrRecoveryCache() {
+        DurableCatalogStore store = mock(DurableCatalogStore.class);
+        DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
+        DurableProcessRuntimeManager manager = manager(store, cache, versionSource(PROCESS, DEFINITION));
+
+        var direct = manager.prepare(DEFINITION);
+        var published = manager.prepare(PROCESS);
+
+        assertThat(direct).isEqualTo(published);
+        assertThat(direct.definitionCount()).isEqualTo(1);
+        assertThat(direct.code()).isEqualTo(PROCESS.code());
+        Mockito.verifyNoInteractions(store, cache);
+    }
+
+    @Test
+    void bpmnParallelJoinRejectsAlternativeIncomingEdgesBeforeStoreAccess() {
+        DurableCatalogStore store = mock(DurableCatalogStore.class);
+        DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
+        DurableProcessRuntimeManager manager = manager(store, cache);
+        ProcessDefinition.Inline definition = bpmnChoiceBeforeParallelJoin(false);
+
+        for (Runnable operation : List.<Runnable>of(() -> manager.prepare(definition), () -> manager.register(
+                definition))) {
+            assertThatThrownBy(operation::run).isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+                assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS);
+                assertThat(failure.getCause()).hasMessageContaining("one incoming sequenceFlow per parallel branch");
+            });
+        }
+        Mockito.verifyNoInteractions(store, cache);
+    }
+
+    @Test
+    void bpmnExclusiveMergeBeforeParallelJoinPreparesWithoutStoreAccess() {
+        DurableCatalogStore store = mock(DurableCatalogStore.class);
+        DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
+        DurableProcessRuntimeManager manager = manager(store, cache);
+
+        assertThat(manager.prepare(bpmnChoiceBeforeParallelJoin(true)).definitionCount()).isOne();
+        Mockito.verifyNoInteractions(store, cache);
+    }
+
+    private static ProcessDefinition.Inline bpmnChoiceBeforeParallelJoin(boolean mergeAlternatives) {
+        String branchJoin = mergeAlternatives ? "merge" : "join";
+        String merge = mergeAlternatives
+                ? """
+                    <bpmn:exclusiveGateway id="merge"/>
+                    <bpmn:sequenceFlow id="merge_join" sourceRef="merge" targetRef="join"/>
+                    """
+                : "";
+        String source = """
+                <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+                                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                                  targetNamespace="urn:compileflow:test">
+                  <bpmn:message id="continue_message" name="continue"/>
+                  <bpmn:process id="bpmn.parallel.incoming" isExecutable="true">
+                    <bpmn:startEvent id="start"/>
+                    <bpmn:parallelGateway id="fork"/>
+                    <bpmn:exclusiveGateway id="choice" default="to_left"/>
+                    <bpmn:receiveTask id="left" messageRef="continue_message"/>
+                    <bpmn:receiveTask id="right" messageRef="continue_message"/>
+                    <bpmn:parallelGateway id="join"/>
+                    <bpmn:endEvent id="end"/>
+                    <bpmn:sequenceFlow id="start_fork" sourceRef="start" targetRef="fork"/>
+                    <bpmn:sequenceFlow id="fork_choice" sourceRef="fork" targetRef="choice"/>
+                    <bpmn:sequenceFlow id="fork_right" sourceRef="fork" targetRef="right"/>
+                    <bpmn:sequenceFlow id="skip_left" sourceRef="choice" targetRef="%1$s">
+                      <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression"
+                                                language="java">true</bpmn:conditionExpression>
+                    </bpmn:sequenceFlow>
+                    <bpmn:sequenceFlow id="to_left" sourceRef="choice" targetRef="left"/>
+                    <bpmn:sequenceFlow id="left_join" sourceRef="left" targetRef="%1$s"/>
+                    <bpmn:sequenceFlow id="right_join" sourceRef="right" targetRef="join"/>
+                    <bpmn:sequenceFlow id="join_end" sourceRef="join" targetRef="end"/>
+                    %2$s
+                  </bpmn:process>
+                </bpmn:definitions>
+                """
+            .formatted(branchJoin, merge);
+        return ProcessDefinition.inline(ProcessModelType.BPMN, "bpmn.parallel.incoming", source);
+    }
+
+    @Test
+    void preparationChecksEveryDependencyWithoutRegistration() {
+        ProcessRef.Version child = ProcessRef.version("test", "prepare.child", "v1");
+        ProcessDefinition.Inline parent = ProcessDefinition.inline(ProcessModelType.TBBPM, PROCESS.code(),
+                callDefinitionXml(PROCESS.code(), child.code(), "version=\"v1\""));
+        Map<ProcessRef.Version, DurableVersionDefinitionSource.VersionDefinition> definitions = Map.of(PROCESS,
+                new DurableVersionDefinitionSource.VersionDefinition(parent, Map.of("call", child)), child,
+                new DurableVersionDefinitionSource.VersionDefinition(definition(child.code()), Map.of()));
+        DurableCatalogStore store = mock(DurableCatalogStore.class);
+        DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
+        DurableProcessRuntimeManager manager = manager(store, cache, ref -> Optional.ofNullable(definitions.get(ref)));
+
+        assertThat(manager.prepare(PROCESS).definitionCount()).isEqualTo(2);
+        Mockito.verifyNoInteractions(store, cache);
+        DurableProcessRuntimeManager missingChild = manager(store, cache, versionSource(PROCESS, parent));
+        assertThatThrownBy(() -> missingChild.prepare(PROCESS)).isInstanceOf(DurableProcessException.class);
+        Mockito.verifyNoInteractions(store, cache);
+    }
 
     @Test
     void versionAdmissionRegistersAndLoadsOneStoredProcess() {
@@ -98,6 +204,145 @@ class DurableProcessRuntimeManagerTest {
 
         assertThat(manager.requireRuntime(process.processId())).isSameAs(manager.requireRuntime(process.processId()));
         assertThat(store.processReads).hasValue(1);
+    }
+
+    @Test
+    void rejectsForeignCachedRuntimeBeforeUsingItsExecutableOrValueSchema() {
+        MemoryCatalogStore store = new MemoryCatalogStore();
+        var validManager = manager(store, new InMemoryDurableProcessRuntimeCache(2));
+        DurableStore.RunProcess process = validManager.register(DEFINITION);
+        DurableStore.RunProcess other = validManager.register(definition("other.process"));
+        DurableProcessRuntime foreign = validManager.requireRuntime(other.processId());
+        DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
+        Mockito.when(cache.get(process.processId())).thenReturn(Optional.of(foreign));
+        var manager = manager(store, cache);
+
+        assertThatThrownBy(() -> manager.requireRuntime(process.processId()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Runtime cache returned a different Process identity");
+        assertThatThrownBy(() -> manager.requireValueSerializer(process.processId()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Runtime cache returned a different Process identity");
+        assertThat(store.processReads).hasValue(1);
+    }
+
+    @Test
+    void rejectsForeignCachePublicationAndAllowsRetry() {
+        MemoryCatalogStore store = new MemoryCatalogStore();
+        var validManager = manager(store, new InMemoryDurableProcessRuntimeCache(2));
+        DurableStore.RunProcess process = validManager.register(DEFINITION);
+        DurableStore.RunProcess other = validManager.register(definition("other.process"));
+        DurableProcessRuntime foreign = validManager.requireRuntime(other.processId());
+        DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
+        Mockito.when(cache.get(process.processId())).thenReturn(Optional.empty());
+        Mockito.when(cache.put(Mockito.any())).thenReturn(foreign);
+        var manager = manager(store, cache);
+
+        assertThatThrownBy(() -> manager.requireRuntime(process.processId()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Runtime cache returned a different Process identity");
+
+        Mockito
+            .when(cache.put(Mockito.any()))
+            .thenAnswer(invocation -> invocation.getArgument(0));
+        assertThat(manager.requireRuntime(process.processId()).processId()).isEqualTo(process.processId());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"runtime,false", "values,false", "input,false", "input-snapshot,false", "result,false",
+            "result-snapshot,false",
+            "input-snapshot,true", "result-snapshot,true"})
+    void storedDefinitionReadersRejectIdentityMismatch(String reader, boolean cached) {
+        MemoryCatalogStore store = new MemoryCatalogStore();
+        InMemoryDurableProcessRuntimeCache cache = new InMemoryDurableProcessRuntimeCache(2);
+        DurableProcessRuntimeManager manager = manager(store, cache);
+        DurableStore.RunProcess process = manager.register(DEFINITION);
+        DurableStore.StoredProcess original = store.byId.get(process.processId());
+        if (cached) {
+            assertThat(readStoredDefinition(reader, manager, original)).isNotNull();
+        }
+
+        byte[] replacement = DEFINITION
+            .content()
+            .replace("<start", "<var name='replacement' dataType='java.lang.String' inOutType='param'/><start")
+            .getBytes(StandardCharsets.UTF_8);
+        DurableStore.StoredProcess mismatched = new DurableStore.StoredProcess(original.processId(),
+                original.processCode(), original.modelType(), replacement,
+                ProcessDefinitionDigest.compute(original.modelType(), original.processCode(), replacement), NOW);
+        store.byId.put(original.processId(), mismatched);
+
+        assertThatThrownBy(() -> readStoredDefinition(reader, manager, mismatched))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DurableErrorCode.ARTIFACT_DIGEST_MISMATCH));
+        assertThat(cache.size()).isZero();
+
+        store.byId.put(original.processId(), original);
+        assertThat(readStoredDefinition(reader, manager, original)).isNotNull();
+    }
+
+    private static Object readStoredDefinition(String reader, DurableProcessRuntimeManager manager,
+            DurableStore.StoredProcess snapshot) {
+        return switch (reader) {
+            case "runtime" -> manager.requireRuntime(snapshot.processId());
+            case "values" -> manager.requireValueSerializer(snapshot.processId());
+            case "input" -> manager.requireProcessInputCodec(snapshot.processId());
+            case "input-snapshot" -> manager.requireProcessInputCodec(snapshot);
+            case "result" -> manager.requireProcessResultReader(snapshot.processId());
+            case "result-snapshot" -> manager.requireProcessResultReader(snapshot);
+            default -> throw new IllegalArgumentException("Unknown reader: " + reader);
+        };
+    }
+
+    @Test
+    void valueSchemasUseABoundedCacheWithoutCompilingExecutablePrograms() {
+        MemoryCatalogStore store = new MemoryCatalogStore();
+        InMemoryDurableProcessRuntimeCache cache = new InMemoryDurableProcessRuntimeCache(1);
+        DurableProcessRuntimeManager manager = new DurableProcessRuntimeManager(store, cache,
+                new DurableProcessCompiler(),
+                (plan, loader) -> {
+                    throw new AssertionError("Reading values must not compile executable code");
+                }, ProcessDefinitionConfig.defaults(), getClass().getClassLoader(), 32,
+                DurableVersionDefinitionSource.empty(), new DurableRuntimeMetrics(), JavaDiagnosticsConfig.defaults(), 1);
+        var first = manager.register(definition("values.first"));
+        var second = manager.register(definition("values.second"));
+
+        var firstSerializer = manager.requireValueSerializer(first.processId());
+        assertThat(manager.requireValueSerializer(first.processId())).isSameAs(firstSerializer);
+        assertThat(store.processReads).hasValue(1);
+        manager.requireValueSerializer(second.processId());
+        assertThat(manager.requireValueSerializer(first.processId())).isNotSameAs(firstSerializer);
+        assertThat(store.processReads).hasValue(3);
+        assertThat(cache.size()).isZero();
+
+        manager.clearCaches();
+        manager.requireValueSerializer(first.processId());
+        assertThat(store.processReads).hasValue(4);
+    }
+
+    @Test
+    void resultReadersHaveAnIndependentBoundAndAreClearedWithFullSchemas() {
+        MemoryCatalogStore store = new MemoryCatalogStore();
+        InMemoryDurableProcessRuntimeCache cache = new InMemoryDurableProcessRuntimeCache(1);
+        DurableProcessRuntimeManager manager = new DurableProcessRuntimeManager(store, cache,
+                new DurableProcessCompiler(),
+                (plan, loader) -> {
+                    throw new AssertionError("Reading values must not compile executable code");
+                }, ProcessDefinitionConfig.defaults(), getClass().getClassLoader(), 32,
+                DurableVersionDefinitionSource.empty(), new DurableRuntimeMetrics(), JavaDiagnosticsConfig.defaults(), 1);
+        var first = manager.register(definition("results.first"));
+        var second = manager.register(definition("results.second"));
+        var reader = manager.requireProcessResultReader(first.processId());
+        assertThat(manager.requireProcessResultReader(first.processId())).isSameAs(reader);
+        manager.requireProcessResultReader(second.processId());
+        assertThat(manager.requireProcessResultReader(first.processId())).isNotSameAs(reader);
+        assertThat(store.processReads).hasValue(3);
+        manager.requireValueSerializer(first.processId());
+        assertThat(store.processReads).hasValue(4);
+        manager.clearCaches();
+        manager.requireProcessResultReader(first.processId());
+        manager.requireValueSerializer(first.processId());
+        assertThat(store.processReads).hasValue(6);
+        assertThat(cache.size()).isZero();
     }
 
     @Test
@@ -186,7 +431,7 @@ class DurableProcessRuntimeManagerTest {
     }
 
     @Test
-    void historicalVersionRecoversFromItsOwnStoredDefinition() {
+    void exactVersionRecoversFromItsOwnStoredDefinition() {
         MemoryCatalogStore store = new MemoryCatalogStore();
         DurableVersionDefinitionSource source =
                 version -> {
@@ -196,17 +441,17 @@ class DurableProcessRuntimeManagerTest {
             return Optional.of(new DurableVersionDefinitionSource.VersionDefinition(definition));
         };
         DurableProcessRuntimeManager manager = manager(store, new InMemoryDurableProcessRuntimeCache(1), source);
-        ProcessRef.Version v1 = ProcessRef.version("test", "history", "v1");
-        ProcessRef.Version v2 = ProcessRef.version("test", "history", "v2");
-        DurableStore.RunProcess historical = manager.register(v1);
+        ProcessRef.Version v1 = ProcessRef.version("test", "exact", "v1");
+        ProcessRef.Version v2 = ProcessRef.version("test", "exact", "v2");
+        DurableStore.RunProcess exact = manager.register(v1);
         DurableStore.RunProcess current = manager.register(v2);
 
         DurableProcessRuntimeManager restarted = manager(store, new InMemoryDurableProcessRuntimeCache(1), source);
-        DurableProcessRuntime recovered = restarted.requireRuntime(historical.processId());
+        DurableProcessRuntime recovered = restarted.requireRuntime(exact.processId());
 
-        assertThat(historical.processVersion()).isEqualTo(v1);
-        assertThat(current.processId()).isNotEqualTo(historical.processId());
-        assertThat(recovered.processId()).isEqualTo(historical.processId());
+        assertThat(exact.processVersion()).isEqualTo(v1);
+        assertThat(current.processId()).isNotEqualTo(exact.processId());
+        assertThat(recovered.processId()).isEqualTo(exact.processId());
     }
 
     @Test
@@ -284,8 +529,8 @@ class DurableProcessRuntimeManagerTest {
         DurableStore.RunProcess storedRoot = manager.register(rootDefinition);
 
         DurableStore.NewRun command = manager.createNewRun(ProcessRunId.random(), storedRoot, Map.of(), null);
-        RunContinuation continuation =
-                new RunContinuationCodec().decode(command.continuation().payload(), manager::requireRuntime);
+        RunContinuation continuation = new RunContinuationCodec()
+            .decode(command.continuation().payload(), storedRoot.processId(), manager::requireValueSerializer);
         LinkedHashSet<UUID> recoveryProcessIds = new LinkedHashSet<>(continuation.processCallTargets().values());
         recoveryProcessIds.add(storedRoot.processId());
 
@@ -480,6 +725,70 @@ class DurableProcessRuntimeManagerTest {
             .get()
             .extracting(DurableStore.StoredProcess::modelType)
             .isEqualTo(ProcessModelType.BPMN);
+    }
+
+    @Test
+    void overDepthGraphsStopLoadingBeforeTheNextDefinitionForPreparationAndAdmission() {
+        AtomicInteger reads = new AtomicInteger();
+        DurableVersionDefinitionSource source =
+                requested -> {
+            reads.incrementAndGet();
+            int index = Integer.parseInt(requested.code().substring(1));
+            ProcessRef.Version child = ProcessRef.version("test", "p" + (index + 1), "v1");
+            return Optional.of(
+                    versionDefinition(requested, callDefinitionXml(requested.code(), child.code(), "version=\"v1\""),
+                            Map.of("call", child)));
+        };
+        var store = new MemoryCatalogStore();
+        var manager =
+                manager(store, new InMemoryDurableProcessRuntimeCache(4), ProcessDefinitionConfig.defaults(), 2, source);
+        var root = ProcessRef.version("test", "p0", "v1");
+
+        assertThatThrownBy(() -> manager.prepare(root))
+            .isInstanceOf(DurableProcessException.class)
+            .hasMessageContaining("depth");
+        assertThat(reads).hasValue(2);
+        assertThat(store.byId).isEmpty();
+
+        reads.set(0);
+        var registered = manager.register(root);
+        assertThatThrownBy(() -> manager.createNewRun(ProcessRunId.random(), registered, Map.of(), null))
+            .isInstanceOf(DurableProcessException.class)
+            .hasMessageContaining("depth");
+        assertThat(reads).hasValue(2);
+        assertThat(store.byId).hasSize(2);
+    }
+
+    @Test
+    void mappingCompilationFailuresUseTheDurableErrorContract() {
+        var definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "mapping",
+                """
+                <bpm code="mapping">
+                  <var name="result" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="return"/>
+                  <start id="start"><transition to="effect"/></start>
+                  <autoTask id="effect">
+                    <action type="class" execution="effect" class="java.util.Collections" method="emptyList">
+                      <output target="result" dataType="java.util.List&lt;java.lang.Integer&gt;"/>
+                    </action>
+                    <transition to="end"/>
+                  </autoTask>
+                  <end id="end"/>
+                </bpm>
+                """);
+        var store = new MemoryCatalogStore();
+        var manager = manager(store, new InMemoryDurableProcessRuntimeCache(2), DurableVersionDefinitionSource.empty());
+        assertThatThrownBy(() -> manager.prepare(definition))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+                assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS);
+                assertThat(failure.getContext()).containsEntry("processCode", "mapping").containsEntry("causeCode",
+                        "CF_COMPILE_002");
+                assertThat(failure.getCause()).isInstanceOf(CompileFlowException.class);
+            });
+        assertThat(store.byId).isEmpty();
+        var registered = manager.register(definition);
+        assertThatThrownBy(() -> manager.createNewRun(ProcessRunId.random(), registered, Map.of(), null))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getContext())
+                .containsEntry("causeCode", "CF_COMPILE_002"));
     }
 
     @Test
@@ -716,9 +1025,8 @@ class DurableProcessRuntimeManagerTest {
         }
 
         @Override
-        public DurableStore.ProcessRuntimeDemandPage listProcessRuntimeDemand(
-                DurableStore.ProcessRuntimeDemandQuery query) {
-            return new DurableStore.ProcessRuntimeDemandPage(java.util.List.of(), null);
+        public void checkAvailability() {
+            // In-memory catalog is always available.
         }
     }
 
@@ -748,9 +1056,8 @@ class DurableProcessRuntimeManagerTest {
         }
 
         @Override
-        public DurableStore.ProcessRuntimeDemandPage listProcessRuntimeDemand(
-                DurableStore.ProcessRuntimeDemandQuery query) {
-            return new DurableStore.ProcessRuntimeDemandPage(java.util.List.of(), null);
+        public void checkAvailability() {
+            // In-memory catalog is always available.
         }
     }
 }

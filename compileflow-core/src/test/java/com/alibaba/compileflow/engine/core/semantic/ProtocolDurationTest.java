@@ -60,7 +60,7 @@ class ProtocolDurationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {" PT1S", "PT1S ", "\u00a0PT1S"})
+    @ValueSource(strings = {" PT1S", "PT1S ", ("" + (char) 0x00a0 + "PT1S")})
     void rejectsSurroundingUnicodeWhitespace(String value) {
         assertThatThrownBy(() -> ProtocolDuration.parseNonNegativeMillis(value, "duration"))
             .isInstanceOf(IllegalArgumentException.class)

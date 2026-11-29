@@ -15,29 +15,28 @@ package com.alibaba.compileflow.engine.spi;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import java.util.Objects;
 
 /**
- * Resolves application components referenced by generated process code.
- * <p>
- * Typical implementations look up explicitly exposed Spring beans, CDI beans, or other
- * application services by name and required type. The resolver is the component-resolution
- * authority: unavailable or incompatible components must fail with a configuration exception;
- * the engine does not instantiate an arbitrary declared type as a fallback.
- * Implementations must be thread-safe. Resolved components may be invoked concurrently by
- * independent Process invocations and concurrent logical paths. A shared component must support
- * concurrent invocation, or its resolver/container must provide an isolating lifecycle or scope.
- * The application or dependency-injection container owns both contracts; Process Definitions do
- * not declare component thread safety. Resolution runs on the execution path and must remain
- * bounded; implementations that cross an external boundary must enforce their own deadline and
- * preserve interruption. Resolution failures fail the affected operation without fallback. The
- * engine never closes the resolver or resolved components.
+ * Resolves an application-owned business object by name and required type.
+ *
+ * <p>A plain Java host supplies this lookup to
+ * {@link ProcessEngineFactory#create(com.alibaba.compileflow.engine.config.ProcessEngineConfig, ProcessComponentResolver)}.
+ * Spring supplies its own lookup of the original container objects. The host owns the resolver and
+ * returned objects and keeps them usable until engine execution has stopped; the engine never
+ * closes them. Engines without a supplied lookup use {@link #disabled()}.
+ * This interface does not participate in extension discovery.
+ *
+ * <p>Implementations must support concurrent lookup and return the application-owned object
+ * without type conversion.
  *
  * @author yusu
  */
+@FunctionalInterface
 public interface ProcessComponentResolver {
     /**
-     * Returns a resolver that exposes no application components.
+     * Returns a resolver for engines without an application container.
      *
      * @return disabled component resolver
      */

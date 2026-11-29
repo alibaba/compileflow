@@ -24,6 +24,13 @@ import java.util.Set;
  */
 public record MachineTurnResult(FrontierStepResult outcome, FrontierId frontierId, ContinuationSnapshot continuation,
         List<OccurrenceKey> consumedOccurrences) {
+    /**
+     * Creates a terminal or checkpoint result for a Process with a single root frontier.
+     *
+     * <p>Outcomes do not carry frontier identity, branch ancestry, sibling frontiers, or
+     * controller state. Concurrent execution and internal topology outcomes must use the
+     * explicit constructor, with the complete continuation for nonterminal outcomes.
+     */
     public MachineTurnResult(FrontierStepResult outcome, List<OccurrenceKey> consumedOccurrences) {
         this(outcome, FrontierId.ROOT, continuationOf(outcome), consumedOccurrences);
     }
@@ -46,25 +53,10 @@ public record MachineTurnResult(FrontierStepResult outcome, FrontierId frontierI
         if (outcome instanceof FrontierStepResult.Completed || outcome instanceof FrontierStepResult.Failed) {
             return null;
         }
-        if (outcome instanceof FrontierStepResult.Yielded yielded) {
-            return new ContinuationSnapshot(yielded.checkpoint().resumePoint(), yielded.state(),
-                    yielded.checkpoint().scopeFrames());
-        }
-        if (outcome instanceof FrontierStepResult.Waiting waiting) {
-            return new ContinuationSnapshot(waiting.checkpoint().resumePoint(), waiting.state(),
-                    waiting.checkpoint().scopeFrames());
-        }
-        if (outcome instanceof FrontierStepResult.TimerWaiting waiting) {
-            return new ContinuationSnapshot(waiting.checkpoint().resumePoint(), waiting.state(),
-                    waiting.checkpoint().scopeFrames());
-        }
-        if (outcome instanceof FrontierStepResult.EffectWaiting waiting) {
-            return new ContinuationSnapshot(waiting.checkpoint().resumePoint(), waiting.state(),
-                    waiting.checkpoint().scopeFrames());
-        }
-        if (outcome instanceof FrontierStepResult.ProcessCallRequested requested) {
-            return new ContinuationSnapshot(requested.checkpoint().resumePoint(), requested.state(),
-                    requested.checkpoint().scopeFrames());
+        if (outcome instanceof FrontierStepResult.CheckpointOutcome checkpointOutcome) {
+            SemanticCheckpoint checkpoint = checkpointOutcome.checkpoint();
+            return new ContinuationSnapshot(checkpoint.resumePoint(), checkpointOutcome.state(),
+                    checkpoint.scopeFrames());
         }
         throw new IllegalArgumentException("Internal topology outcomes require an explicit complete continuation");
     }

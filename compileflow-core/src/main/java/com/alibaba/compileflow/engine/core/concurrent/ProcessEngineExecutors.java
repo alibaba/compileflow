@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.concurrent;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
+import com.alibaba.compileflow.common.diagnostics.SafeFailureDiagnostics;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
 import com.alibaba.compileflow.engine.config.ProcessObservabilityConfig;
 import java.time.Duration;
@@ -59,9 +61,11 @@ public final class ProcessEngineExecutors implements AutoCloseable {
     private final ExecutorService preflightExecutor;
     private final ExecutorService actionExecutor;
     private final ExecutorService parallelExecutor;
+    private final ExecutorService parallelCoordinatorExecutor;
     private final ExecutorService eventExecutor;
     private final ProcessExecutorMetrics runtimeLoadMetrics;
     private final ProcessExecutorMetrics actionMetrics;
+    private final ProcessExecutorMetrics parallelCoordinatorMetrics;
     private final ProcessExecutorMetrics eventMetrics;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final ThreadLocal<Boolean> parallelExecution = new ThreadLocal<>();
@@ -73,11 +77,12 @@ public final class ProcessEngineExecutors implements AutoCloseable {
         this.parallelCancellationGracePeriod = config.getParallelCancellationGracePeriod();
         this.shutdownTimeout = Objects.requireNonNull(shutdownTimeout, "shutdownTimeout");
 
-        List<ExecutorService> created = new ArrayList<>(5);
+        List<ExecutorService> created = new ArrayList<>(6);
         ExecutorService createdRuntimeLoad;
         ExecutorService createdPreflight;
         ExecutorService createdAction;
         ExecutorService createdParallel;
+        ExecutorService createdParallelCoordinator;
         ExecutorService createdEvent;
         try {
             createdRuntimeLoad = createRuntimeLoadExecutor(config);
@@ -88,6 +93,9 @@ public final class ProcessEngineExecutors implements AutoCloseable {
             created.add(createdAction);
             createdParallel = createParallelExecutor();
             created.add(createdParallel);
+            createdParallelCoordinator = new CoordinatorThreadPoolExecutor(config.getParallelCoordinatorMaxConcurrency(),
+                    config.getParallelCoordinatorMaxPending(), platformThreadFactory("parallel-coordinator"));
+            created.add(createdParallelCoordinator);
             createdEvent = createEventExecutor(observability);
             created.add(createdEvent);
         } catch (RuntimeException | Error startupFailure) {
@@ -98,21 +106,27 @@ public final class ProcessEngineExecutors implements AutoCloseable {
         this.preflightExecutor = createdPreflight;
         this.actionExecutor = createdAction;
         this.parallelExecutor = createdParallel;
+        this.parallelCoordinatorExecutor = createdParallelCoordinator;
         this.eventExecutor = createdEvent;
         this.runtimeLoadMetrics = new ProcessExecutorMetrics((ThreadPoolExecutor) createdRuntimeLoad);
         this.actionMetrics = new ProcessExecutorMetrics((ThreadPoolExecutor) createdAction);
+        CoordinatorThreadPoolExecutor coordinator = (CoordinatorThreadPoolExecutor) createdParallelCoordinator;
+        this.parallelCoordinatorMetrics = new ProcessExecutorMetrics(coordinator, coordinator::activeAdmissions,
+                coordinator::pendingAdmissions);
         this.eventMetrics = new ProcessExecutorMetrics((ThreadPoolExecutor) createdEvent);
 
-        LOGGER.info("Engine executors initialized: engineId={}, runtime-load[maxConcurrency={}, maxPending={}], "
+        BestEffortLogging.run(() -> LOGGER.info("Engine executors initialized: engineId={}, runtime-load[maxConcurrency={}, maxPending={}], "
                 + "preflight[maxConcurrency={}, maxPending={}], "
                 + "action-timeout[maxConcurrency={}, maxPending={}, cancellationGrace={}], "
                 + "parallel[perTask={}, cancellationGrace={}], "
+                + "parallel-coordinator[maxConcurrency={}, maxPending={}], "
                 + "event-delivery[maxConcurrency={}, maxPending={}], shutdown[timeout={}]", engineId,
                 config.getRuntimeLoadMaxConcurrency(), config.getRuntimeLoadMaxPending(), PREFLIGHT_MAX_CONCURRENCY,
                 PREFLIGHT_MAX_PENDING, config.getActionTimeoutMaxConcurrency(), config.getActionTimeoutMaxPending(),
                 actionTimeoutCancellationGracePeriod, JdkTaskExecutors.usesVirtualThreads() ? "virtual" : "platform",
-                parallelCancellationGracePeriod, observability.getEventDeliveryMaxConcurrency(),
-                observability.getEventDeliveryMaxPending(), shutdownTimeout);
+                parallelCancellationGracePeriod, config.getParallelCoordinatorMaxConcurrency(),
+                config.getParallelCoordinatorMaxPending(), observability.getEventDeliveryMaxConcurrency(),
+                observability.getEventDeliveryMaxPending(), shutdownTimeout));
     }
 
     public static ProcessEngineExecutors create(ProcessExecutorConfig config) {
@@ -252,6 +266,20 @@ public final class ProcessEngineExecutors implements AutoCloseable {
         return parallelExecutor;
     }
 
+    /**
+     * Returns this engine's bounded executor for outer parallel coordination.
+     */
+    public ExecutorService parallelCoordinator() {
+        return parallelCoordinatorExecutor;
+    }
+
+    /**
+     * Returns admission and activity observations for parallel coordination.
+     */
+    public ProcessExecutorMetrics parallelCoordinatorMetrics() {
+        return parallelCoordinatorMetrics;
+    }
+
     public Duration parallelCancellationGracePeriod() {
         return parallelCancellationGracePeriod;
     }
@@ -292,6 +320,37 @@ public final class ProcessEngineExecutors implements AutoCloseable {
     }
 
     /**
+     * Stops admission to every executor and waits until all tasks really exit.
+     * The engine calls this from its dedicated cleanup thread after public operations drain;
+     * caller shutdown deadlines do not authorize releasing resources still used by a worker.
+     * Interruption is restored after termination and never shortcuts the wait.
+     */
+    public void closeAndAwaitTermination() {
+        if (ownsCurrentThread()) {
+            throw new IllegalStateException("Engine executors cannot be closed from one of their worker threads");
+        }
+        closed.set(true);
+        List<NamedExecutor> executors = allExecutors();
+        executors.forEach(named -> named.executor().shutdown());
+        boolean interrupted = Thread.interrupted();
+        try {
+            for (NamedExecutor named : executors) {
+                while (!named.executor().isTerminated()) {
+                    try {
+                        named.executor().awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+                    } catch (InterruptedException ignored) {
+                        interrupted = true;
+                    }
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
      * Closes every executor within the total budget remaining to the lifecycle owner.
      *
      * @param shutdownBudget non-negative remaining shutdown budget
@@ -309,20 +368,20 @@ public final class ProcessEngineExecutors implements AutoCloseable {
         }
 
         List<NamedExecutor> executors = allExecutors();
-        LOGGER.info("Shutting down engine executors: engineId={}", engineId);
+        BestEffortLogging.run(() -> LOGGER.info("Shutting down engine executors: engineId={}", engineId));
         executors.forEach(named -> named.executor().shutdown());
         Duration forceBudget = forceShutdownReserve(totalBudget);
         Duration gracefulBudget = totalBudget.minus(forceBudget);
 
         try {
             if (!awaitAll(executors, gracefulBudget)) {
-                LOGGER.warn("Engine executors exceeded graceful shutdown budget: engineId={}, budget={}", engineId,
-                        gracefulBudget);
+                BestEffortLogging.run(() -> LOGGER.warn("Engine executors exceeded graceful shutdown budget: "
+                        + "engineId={}, budget={}", engineId, gracefulBudget));
                 forceShutdown(executors);
                 if (!awaitAll(executors, forceBudget)) {
                     List<String> active = activeExecutorNames(executors);
-                    LOGGER.error("Engine executors exceeded forced shutdown budget: engineId={}, budget={}, active={}",
-                            engineId, forceBudget, active);
+                    BestEffortLogging.run(() -> LOGGER.error("Engine executors exceeded forced shutdown budget: "
+                            + "engineId={}, budget={}, active={}", engineId, forceBudget, active));
                     throw new IllegalStateException(
                             "Engine executors did not terminate within the shutdown budget: " + active);
                 }
@@ -335,8 +394,8 @@ public final class ProcessEngineExecutors implements AutoCloseable {
                 interrupted.addSuppressed(repeatedInterruption);
             }
             Thread.currentThread().interrupt();
-            LOGGER.warn("Interrupted while shutting down engine executors; forced shutdown requested: engineId={}",
-                    engineId);
+            BestEffortLogging.run(() -> LOGGER.warn("Interrupted while shutting down engine executors; forced "
+                    + "shutdown requested: engineId={}", engineId));
             throw new IllegalStateException("Interrupted while shutting down engine executors", interrupted);
         }
     }
@@ -365,8 +424,12 @@ public final class ProcessEngineExecutors implements AutoCloseable {
 
     private ExecutorService createParallelExecutor() {
         return JdkTaskExecutors.newOrchestrationExecutor("compileflow-" + engineId + "-parallel-",
-                (thread, failure) -> LOGGER.error("Uncaught exception in thread [{}]", thread.getName(), failure),
-                this::markParallelExecution);
+                ProcessEngineExecutors::logUncaughtFailure, this::markParallelExecution);
+    }
+
+    private static void logUncaughtFailure(Thread thread, Throwable failure) {
+        BestEffortLogging.run(() -> LOGGER.error("Uncaught engine worker failure: thread={}, diagnostic={}",
+                thread.getName(), SafeFailureDiagnostics.summarize(failure)));
     }
 
     private ExecutorService createEventExecutor(ProcessObservabilityConfig observability) {
@@ -398,6 +461,7 @@ public final class ProcessEngineExecutors implements AutoCloseable {
     private List<NamedExecutor> allExecutors() {
         return List.of(new NamedExecutor("runtime-load", runtimeLoadExecutor),
                 new NamedExecutor("preflight", preflightExecutor), new NamedExecutor("action-timeout", actionExecutor),
+                new NamedExecutor("parallel-coordinator", parallelCoordinatorExecutor),
                 new NamedExecutor("parallel", parallelExecutor), new NamedExecutor("event-delivery", eventExecutor));
     }
 
@@ -422,8 +486,7 @@ public final class ProcessEngineExecutors implements AutoCloseable {
                             threadCounter.getAndIncrement());
             Thread thread = new EngineThread(owner, task, threadName);
             thread.setDaemon(true);
-            thread.setUncaughtExceptionHandler((failedThread, failure) -> LOGGER.error("Uncaught exception in thread "
-                    + "[{}]", failedThread.getName(), failure));
+            thread.setUncaughtExceptionHandler(ProcessEngineExecutors::logUncaughtFailure);
             return thread;
         }
     }
@@ -432,12 +495,12 @@ public final class ProcessEngineExecutors implements AutoCloseable {
         private final ProcessEngineExecutors owner;
 
         private EngineThread(ProcessEngineExecutors owner, Runnable task, String threadName) {
-            super(task, threadName);
+            super(null, task, threadName, 0L, false);
             this.owner = owner;
         }
     }
 
-    private static final class BoundedThreadPoolExecutor extends ThreadPoolExecutor {
+    private static class BoundedThreadPoolExecutor extends ThreadPoolExecutor {
         BoundedThreadPoolExecutor(int maxConcurrency, int maxPending, ThreadFactory threadFactory) {
             super(maxConcurrency, maxConcurrency, 0L, TimeUnit.MILLISECONDS, pendingQueue(maxPending), threadFactory,
                     new AbortPolicy());

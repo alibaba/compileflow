@@ -17,7 +17,7 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
 import com.alibaba.compileflow.engine.core.source.AbstractFlowModelReader;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 
 /**
  * Reads BPMN 2.0 XML streams into {@link BpmnModel} object graphs.

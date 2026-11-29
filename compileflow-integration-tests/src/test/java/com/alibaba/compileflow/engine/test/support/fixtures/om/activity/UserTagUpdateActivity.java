@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.test.support.fixtures.om.activity;
 
 import com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext;
+import java.util.Locale;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -21,11 +22,10 @@ public class UserTagUpdateActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Update user tags based on order behavior
-        // String customerType = businessContext.getCustomerType();
         String customerType = businessContext.getCustomerType();
         if (customerType != null) {
             businessContext.put("userTagUpdated", true);
-            businessContext.put("tag", customerType.toLowerCase());
+            businessContext.put("tag", customerType.toLowerCase(Locale.ROOT));
         }
     }
 }

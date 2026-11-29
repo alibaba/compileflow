@@ -44,6 +44,27 @@ class RunContinuationTest {
     }
 
     @Test
+    void advancingAnInvocationPreservesFairOrderAndExactReturnAddresses() {
+        RunContinuation.ProcessInvocation parent =
+                caller(ContinuationSnapshot.afterElement("call", Map.of(), List.of()));
+        RunContinuation called = new RunContinuation(1, List.of(parent), Map.of(CALL_SITE, CHILD_PROCESS))
+            .call(parent, CHILD_PROCESS, ContinuationSnapshot.start(Map.of()), FrontierId.ROOT, "call");
+
+        RunContinuation rotated = called.advance(parent);
+
+        assertThat(rotated.invocations()).extracting(RunContinuation.ProcessInvocation::invocationId).containsExactly(1L,
+                0L);
+        assertThat(rotated.requireInvocation(0)).isEqualTo(parent);
+        assertThat(rotated.requireInvocation(1).returnAddress())
+            .isEqualTo(new RunContinuation.ReturnAddress(0, FrontierId.ROOT, "call"));
+        assertThat(rotated.replace(parent).invocations()).isEqualTo(rotated.invocations());
+        RunContinuation next = rotated.advance(rotated.requireInvocation(1));
+        assertThat(next.invocations()).extracting(RunContinuation.ProcessInvocation::invocationId).containsExactly(0L,
+                1L);
+        assertThat(next.nextInvocationId()).isEqualTo(called.nextInvocationId());
+    }
+
+    @Test
     void callRejectsACallerWithDifferentProcessIdentity() {
         RunContinuation.ProcessInvocation caller =
                 caller(ContinuationSnapshot.afterElement("call", Map.of(), List.of()));

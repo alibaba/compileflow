@@ -15,14 +15,12 @@ package com.alibaba.compileflow.engine.tbbpm.parser;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.xml.parser.SchemaValidation;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
-import com.alibaba.compileflow.engine.tbbpm.writer.TbbpmXmlWriter;
 import com.alibaba.compileflow.engine.tbbpm.validation.TbbpmModelValidator;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
 import com.alibaba.compileflow.engine.tbbpm.model.TimerTaskNode;
-import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -65,17 +63,13 @@ class TimerTaskContractTest {
     }
 
     @Test
-    void timerTaskRoundTripsThroughCanonicalXml() {
+    void parserPreservesTimerScheduleAndTransition() {
         TbbpmModel first = parse(flow("duration=\"PT5M\""));
         TimerTaskNode timer = (TimerTaskNode) first.getNode("coolingOff");
 
         assertThat(timer.getDuration()).isEqualTo("PT5M");
         assertThat(timer.getDurationExpression()).isNull();
         assertThat(first.getNode("coolingOff").getOutgoingTransitions().get(0).getTarget()).isEqualTo("end");
-
-        ByteArrayOutputStream output = (ByteArrayOutputStream) TbbpmXmlWriter.getInstance().write(first);
-        TbbpmModel second = parse(output.toString(StandardCharsets.UTF_8));
-        assertThat(((TimerTaskNode) second.getNode("coolingOff")).getDuration()).isEqualTo("PT5M");
     }
 
     @Test

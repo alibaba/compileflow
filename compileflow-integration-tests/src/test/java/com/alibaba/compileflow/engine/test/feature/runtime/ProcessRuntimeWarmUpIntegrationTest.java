@@ -19,10 +19,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.ProcessRuntimeManager;
-import com.alibaba.compileflow.engine.ProcessToolingService;
+import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
@@ -58,15 +57,13 @@ public class ProcessRuntimeWarmUpIntegrationTest {
     @DisplayName("A. BPMN20 exact-definition warm-up")
     class Bpmn20WarmUpTests {
         private ProcessEngine engine;
-        private ProcessToolingService tooling;
+        private ProcessTooling tooling;
         private ProcessRuntimeManager admin;
 
         @BeforeEach
         void setUp() {
-            engine = ProcessEngineFactory.create(ProcessEngineTestFactory
-                .builder()
-                .componentResolver(componentResolver("ktvService", ktvService))
-                .build());
+            engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(),
+                    ProcessEngineTestFactory.componentResolver(componentResolver("ktvService", ktvService)));
             tooling = engine.tooling();
             admin = engine.runtime();
         }
@@ -90,7 +87,7 @@ public class ProcessRuntimeWarmUpIntegrationTest {
                             code, code.replace(".", "/") + ".bpmn"), ctx);
             assertThat(v1.isSuccess()).as("V1 execution should succeed: %s", v1.getError()).isTrue();
             assertThat(v1.getOutput()).as("V1 data should not be null").isNotNull();
-            assertThat(v1.getOutput().get("price")).as("V1 price should be 2 * 27 * 0.9 = 54").isEqualTo(54);
+            assertThat(v1.getOutput().get("price")).as("V1 price should be 2 * 30 = 60").isEqualTo(60);
             // 2) Read original BPMN20 and construct V2 (replace calculatePrice with
             // calculatePriceForHotDeploy)
             String resourcePath = code.replace('.', '/') + ".bpmn";
@@ -123,10 +120,8 @@ public class ProcessRuntimeWarmUpIntegrationTest {
 
         @BeforeEach
         void setUp() {
-            engine = ProcessEngineFactory.create(ProcessEngineTestFactory
-                .builder()
-                .componentResolver(componentResolver("ktvService", ktvService))
-                .build());
+            engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(),
+                    ProcessEngineTestFactory.componentResolver(componentResolver("ktvService", ktvService)));
         }
 
         @AfterEach
@@ -155,15 +150,14 @@ public class ProcessRuntimeWarmUpIntegrationTest {
                             code, code.replace(".", "/") + ".bpm"), ctx);
             // Semantic assertions:
             // 1) Both executions must succeed
-            // 2) Both should produce price (proves flow is executable and return var mechanism
-            // works)
+            // 2) Repeated warm-up must preserve the exact business output.
             assertThat(result1.isSuccess()).as("First execution should succeed: %s", result1.getError()).isTrue();
             assertThat(result1.getOutput()).as("First execute data should not be null").isNotNull();
-            assertThat(result1.getOutput()).containsKey("price");
+            assertThat(result1.getOutput()).containsEntry("price", 60);
 
             assertThat(result2.isSuccess()).as("Second execution should succeed: %s", result2.getError()).isTrue();
             assertThat(result2.getOutput()).as("Second execute data should not be null").isNotNull();
-            assertThat(result2.getOutput()).containsKey("price");
+            assertThat(result2.getOutput()).containsEntry("price", 60);
         }
 
         @Test
@@ -173,7 +167,7 @@ public class ProcessRuntimeWarmUpIntegrationTest {
 
             String v1 = readResource("/bpm/ktv/ktvExample.bpm");
             assertThat(v1).as("Resource file should be found").isNotNull();
-            // Replace action method so the output changes after hot reload
+            // Change the inline definition's action method to produce a distinct output.
             String v2 = v1.replace("method=\"calculatePrice\"", "method=\"calculatePriceForHotDeploy\"");
 
             Map<String, Object> ctx = new HashMap<>();
@@ -194,14 +188,14 @@ public class ProcessRuntimeWarmUpIntegrationTest {
             assertThat(r1.isSuccess()).as("V1 execute failed: %s", r1.getError()).isTrue();
             assertThat(r2.isSuccess()).as("V2 execute failed: %s", r2.getError()).isTrue();
             assertThat(codeAfterWarmUp.isSuccess())
-                .as("Code execute after V2 warm-up failed: %s", codeAfterWarmUp.getError())
+                .as("Classpath execution after V2 warm-up failed: %s", codeAfterWarmUp.getError())
                 .isTrue();
             // V1 should calculate price as 60 (MockJavaService.calculatePrice: 30*num)
             assertThat(r1.getOutput()).containsEntry("price", 60);
             // V2 should calculate price as 1800 (MockJavaService.calculatePriceForHotDeploy:
             // 1000*num * 0.9)
             assertThat(r2.getOutput()).containsEntry("price", 1800);
-            // Warm-up must not rebind the public Code identity to the explicit V2 definition.
+            // Warming the inline definition leaves the original classpath definition unchanged.
             assertThat(codeAfterWarmUp.getOutput()).containsEntry("price", 60);
 
             assertThat(r1.getExecution().getTraceId()).isNotBlank();

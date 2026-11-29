@@ -14,7 +14,8 @@
 package com.alibaba.compileflow.engine;
 
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
-import com.alibaba.compileflow.engine.spi.ProcessEngineProvider;
+import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
+import com.alibaba.compileflow.engine.bootstrap.ProcessEngineProvider;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -23,7 +24,7 @@ import java.util.ServiceLoader;
 import java.util.stream.Collectors;
 
 /**
- * Factory for creating {@link ProcessEngine} instances via SPI.
+ * Factory for creating {@link ProcessEngine} instances through the installed engine implementation.
  * Engine creation allocates resources; reuse an engine within its application resource scope.
  *
  * @author yusu
@@ -42,8 +43,24 @@ public final class ProcessEngineFactory {
      * @return process engine created by the installed implementation
      */
     public static ProcessEngine create(ProcessEngineConfig config) {
+        return create(config, ProcessComponentResolver.disabled());
+    }
+
+    /**
+     * Creates an engine with its host's fixed business-object lookup.
+     *
+     * <p>The binding is fixed for this engine. The resolver and returned business objects are borrowed
+     * and never closed by it. The host must keep them usable until engine execution has stopped. They do not
+     * participate in extension discovery; the framework still creates and owns declared extensions.
+     *
+     * @param config engine resources and execution settings
+     * @param componentResolver concurrent lookup of existing application-owned business objects
+     * @return process engine created by the installed implementation
+     */
+    public static ProcessEngine create(ProcessEngineConfig config, ProcessComponentResolver componentResolver) {
         Objects.requireNonNull(config, "config");
-        return createEngine(config, findProvider(config));
+        Objects.requireNonNull(componentResolver, "componentResolver");
+        return createEngine(config, componentResolver, findProvider(config));
     }
 
     /**
@@ -55,8 +72,9 @@ public final class ProcessEngineFactory {
         return create(ProcessEngineConfig.defaults());
     }
 
-    static ProcessEngine createEngine(ProcessEngineConfig config, ProcessEngineProvider provider) {
-        ProcessEngine engine = Objects.requireNonNull(provider, "provider").createEngine(config);
+    static ProcessEngine createEngine(ProcessEngineConfig config, ProcessComponentResolver componentResolver,
+            ProcessEngineProvider provider) {
+        ProcessEngine engine = Objects.requireNonNull(provider, "provider").createEngine(config, componentResolver);
         if (engine == null) {
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_005,
                     "ProcessEngineProvider returned null: " + provider.getClass().getName());

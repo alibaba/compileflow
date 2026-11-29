@@ -19,8 +19,8 @@ package com.alibaba.compileflow.engine.core.model.action;
  * @author yusu
  */
 public enum ActionType {
-    JAVA("java"),
-    SPRING_BEAN("spring-bean"),
+    CLASS("class"),
+    BEAN("bean"),
     SCRIPT("script");
     private final String value;
 
@@ -34,7 +34,7 @@ public enum ActionType {
                 return type;
             }
         }
-        throw new IllegalArgumentException("Unsupported Action type '" + value + "'");
+        throw new IllegalArgumentException("Unsupported Action type '" + value + "'; expected class, bean, or script");
     }
 
     public String getValue() {

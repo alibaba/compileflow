@@ -19,26 +19,24 @@ import java.net.ConnectException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.stereotype.Service;
 
 /**
- * Host-owned business capabilities invoked by the process through Spring bean actions.
+ * Host-owned business capabilities resolved from the Spring application context and invoked through
+ * component actions.
  *
  * @author yusu
  */
 @Service
 public class OrderOperations {
     private static final Set<String> CUSTOMER_TIERS = Set.of("BASIC", "GOLD", "PLATINUM");
-    private final ConcurrentMap<String, AtomicInteger> paymentAttempts = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, Integer> completedPaymentAttempts = new ConcurrentHashMap<>();
-    private final ConcurrentMap<String, PaymentAuthorization> paymentAuthorizations = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, PaymentState> payments = new ConcurrentHashMap<>();
 
     public void validate(OrderRequest order) {
         if (order == null || order.orderId() == null || order.orderId().isBlank()) {
             throw new IllegalArgumentException("orderId is required");
         }
-        if (!CUSTOMER_TIERS.contains(order.customerTier())) {
+        if (order.customerTier() == null || !CUSTOMER_TIERS.contains(order.customerTier())) {
             throw new IllegalArgumentException("customerTier must be BASIC, GOLD, or PLATINUM");
         }
         if (order.destinationCountry() == null || !order.destinationCountry().matches("[A-Z]{2}")) {
@@ -74,22 +72,20 @@ public class OrderOperations {
 
     public String authorizePayment(String orderId, Integer payableCents, Integer failUntilAttempt)
             throws ConnectException {
-        PaymentAuthorization existing = paymentAuthorizations.get(orderId);
-        if (existing != null) {
-            return existing.requireSameAmount(payableCents);
-        }
-        AtomicInteger counter = paymentAttempts.computeIfAbsent(orderId, ignored -> new AtomicInteger());
-        int attempt = counter.incrementAndGet();
-        if (attempt < failUntilAttempt) {
+        PaymentState state = payments.compute(orderId, (key, previous) -> {
+            if (previous != null && previous.authorization() != null) {
+                return previous;
+            }
+            int attempt = previous == null ? 1 : Math.incrementExact(previous.attempts());
+            PaymentAuthorization authorization = attempt < failUntilAttempt
+                    ? null
+                    : new PaymentAuthorization(payableCents, "PAY-" + key + "-" + payableCents);
+            return new PaymentState(attempt, authorization);
+        });
+        if (state.authorization() == null) {
             throw new ConnectException("payment provider is temporarily unavailable");
         }
-        PaymentAuthorization candidate = new PaymentAuthorization(payableCents, "PAY-" + orderId + "-" + payableCents);
-        PaymentAuthorization committed = paymentAuthorizations.putIfAbsent(orderId, candidate);
-        PaymentAuthorization result = committed == null ? candidate : committed;
-        String reference = result.requireSameAmount(payableCents);
-        completedPaymentAttempts.putIfAbsent(orderId, attempt);
-        paymentAttempts.remove(orderId, counter);
-        return reference;
+        return state.authorization().requireSameAmount(payableCents);
     }
 
     public String appendShipmentLine(String current, OrderItem item) {
@@ -124,17 +120,15 @@ public class OrderOperations {
     }
 
     public int paymentAttemptsFor(String orderId) {
-        Integer completed = completedPaymentAttempts.get(orderId);
-        if (completed != null) {
-            return completed;
-        }
-        AtomicInteger active = paymentAttempts.get(orderId);
-        return active == null ? 0 : active.get();
+        PaymentState state = payments.get(orderId);
+        return state == null ? 0 : state.attempts();
     }
 
     private boolean invalidItem(OrderItem item) {
         return item == null || item.sku() == null || item.sku().isBlank() || item.quantity() <= 0;
     }
+
+    private record PaymentState(int attempts, PaymentAuthorization authorization) {}
 
     /**
      * Simulates the payment provider's idempotency ledger. Reusing one business key with a

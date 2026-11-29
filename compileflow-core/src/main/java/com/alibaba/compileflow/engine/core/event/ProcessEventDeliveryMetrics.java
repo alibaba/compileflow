@@ -16,7 +16,7 @@ package com.alibaba.compileflow.engine.core.event;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * JVM-process-wide operational counter for rejected best-effort event deliveries.
+ * JVM-process-wide operational counter for asynchronous event delivery failures.
  *
  * @author yusu
  */
@@ -39,7 +39,8 @@ public final class ProcessEventDeliveryMetrics {
     }
 
     /**
-     * Returns the cumulative number of rejected asynchronous event deliveries.
+     * Returns the cumulative number of asynchronous event deliveries rejected by executors or
+     * affected by application-context propagation failures.
      */
     public long droppedCount() {
         return dropped.sum();

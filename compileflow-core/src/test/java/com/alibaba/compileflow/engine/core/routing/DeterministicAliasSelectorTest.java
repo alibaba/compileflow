@@ -50,7 +50,7 @@ class DeterministicAliasSelectorTest {
                         "bc79013a72b8179b819699fc7dced3e0567976a420994e2c5ca7ac401729c8c8", 9579),
                 vector("default", "order.process", "production", "v2", "é",
                         "522eb9004fa1dd5a274a9666c8273f37f56f05a0f3c7ceeb779b1c2735c3c41a", 7514),
-                vector("default", "order.process", "production", "v2", "e\u0301",
+                vector("default", "order.process", "production", "v2", "e" + (char) 0x0301,
                         "505d8b39e3485d48ac94a9454a4e3152676ce12c3e7fcd8a48d71e0d666ed218", 3128),
                 vector("default", "a", "prod", "1", "0",
                         "0bcf8ac1e6f054c173e1488ec98e5ef80a74f2c1f28f804b0d4a4626b80d93f4", 4321),

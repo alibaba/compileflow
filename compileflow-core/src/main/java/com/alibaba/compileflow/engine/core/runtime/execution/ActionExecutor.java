@@ -19,10 +19,9 @@ import com.alibaba.compileflow.engine.ProcessExecutionException;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import com.alibaba.compileflow.engine.core.model.action.RetryJitter;
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContext;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder;
-import com.alibaba.compileflow.engine.core.runtime.execution.failure.FailureHandlerResolver;
-import com.alibaba.compileflow.engine.core.runtime.execution.retry.RetryPolicyResolver;
 import com.alibaba.compileflow.engine.spi.execution.ActionExecutionContext;
 import com.alibaba.compileflow.engine.spi.execution.FailureContext;
 import com.alibaba.compileflow.engine.spi.execution.FailureHandler;
@@ -61,16 +60,17 @@ public final class ActionExecutor {
 
     public static <T> T call(String nodeId, ThrowingSupplier<T> supplier, EffectiveInvocationPolicy policy)
             throws Exception {
-        return executeInternal(nodeId, supplier, policy).value();
+        return executeInternal(nodeId, invocation(supplier), policy).value();
     }
 
     /**
      * Executes a value-producing action and publishes its result only after a
      * successful attempt.
      *
-     * <p>Timed-out, failed, retried, cancelled, and continue-on-failure
-     * attempts never invoke the commit callback. This keeps generated process
-     * fields isolated from late worker completion.
+     * <p>Failed, retried, cancelled, and timed-out attempts never invoke the
+     * commit callback. Continuing after a terminal failure skips the assignment,
+     * preserving the value already in Process state. A successful null result,
+     * in contrast, is committed. This also isolates state from late worker completion.
      *
      * @param nodeId   model node identifier
      * @param supplier isolated action invocation
@@ -81,6 +81,11 @@ public final class ActionExecutor {
      */
     public static <T> void callAndCommit(String nodeId, ThrowingSupplier<T> supplier, EffectiveInvocationPolicy policy,
             Consumer<? super T> commit) throws Exception {
+        callAndCommit(nodeId, invocation(supplier), policy, commit);
+    }
+
+    public static <T> void callAndCommit(String nodeId, AttemptSupplier<T> supplier, EffectiveInvocationPolicy policy,
+            Consumer<? super T> commit) throws Exception {
         Objects.requireNonNull(commit, "commit");
         ActionOutcome<T> outcome = executeInternal(nodeId, supplier, policy);
         if (outcome.shouldCommit()) {
@@ -89,10 +94,28 @@ public final class ActionExecutor {
     }
 
     public static void run(String nodeId, ThrowingRunnable runnable, EffectiveInvocationPolicy policy) throws Exception {
-        executeInternal(nodeId, () -> {
+        run(nodeId, attempt -> {
+            attempt.beginInvocation();
             runnable.run();
+            attempt.invocationReturned();
+        }, policy);
+    }
+
+    public static void run(String nodeId, AttemptRunnable runnable, EffectiveInvocationPolicy policy) throws Exception {
+        executeInternal(nodeId, attempt -> {
+            runnable.run(attempt);
             return null;
         }, policy);
+    }
+
+    private static <T> AttemptSupplier<T> invocation(ThrowingSupplier<T> supplier) {
+        Objects.requireNonNull(supplier, "supplier");
+        return attempt -> {
+            attempt.beginInvocation();
+            T result = supplier.get();
+            attempt.invocationReturned();
+            return result;
+        };
     }
 
     /**
@@ -110,7 +133,7 @@ public final class ActionExecutor {
         return new ActionScope(createInvocationContext(nodeId));
     }
 
-    private static <T> ActionOutcome<T> executeInternal(String nodeId, ThrowingSupplier<T> supplier,
+    private static <T> ActionOutcome<T> executeInternal(String nodeId, AttemptSupplier<T> supplier,
             EffectiveInvocationPolicy policy) throws Exception {
         Objects.requireNonNull(supplier, "supplier");
         Objects.requireNonNull(policy, "policy");
@@ -126,18 +149,18 @@ public final class ActionExecutor {
         long maxBackoffMs = policy.getMaxBackoffMs();
         RetryJitter jitter = policy.getJitter();
 
-        RetryPolicy retryPolicy = maxAttempts > 1 ? RetryPolicyResolver.resolve(policy.getRetryOn()) : null;
+        RetryPolicy retryPolicy = policy.isRetryEnabled() ? RetryPolicyResolver.resolve(policy.getRetryOn()) : null;
         FailureHandler failureHandler = FailureHandlerResolver.resolve(policy.getOnFailure());
         int attempt = 0;
         while (true) {
+            checkCancellation();
             attempt++;
             ActionExecutionContext actionContext = attempt == 1 ? invocation : actionAttempt(invocation, attempt);
             Throwable failure = null;
+            Attempt progress = new Attempt();
 
             long remainingNanos = remainingNanos(invocationBudgetNanos, invocationStartedAt);
             long attemptBudgetNanos = effectiveAttemptBudgetNanos(attemptTimeoutMs, remainingNanos);
-            boolean overallDeadline = invocationBudgetNanos > 0L
-                    && (attemptTimeoutMs <= 0L || remainingNanos <= millisecondsToNanosSaturated(attemptTimeoutMs));
             if (invocationBudgetNanos > 0L && remainingNanos <= 0L) {
                 if (attempt > 1) {
                     attempt--;
@@ -148,7 +171,7 @@ public final class ActionExecutor {
 
             if (failure == null && attemptBudgetNanos <= 0L) {
                 try {
-                    return ActionOutcome.commit(invokeAttempt(actionContext, supplier));
+                    return ActionOutcome.commit(invokeAttempt(actionContext, supplier, progress));
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     throw interrupted;
@@ -159,45 +182,71 @@ public final class ActionExecutor {
                 ExecutorService executor = EngineExecutionContextHolder.action();
                 ExecutionContextPropagator.ContextSnapshot capturedContext = ExecutionContextPropagator.capture();
                 ActionExecutionContext attemptContext = actionContext;
-                Callable<T> task =
-                        ExecutionContextPropagator.wrap(() -> invokeAttempt(attemptContext, supplier), capturedContext);
+                Callable<T> task = ExecutionContextPropagator.wrap(() -> {
+                    checkCancellation();
+                    if (invocationBudgetNanos > 0L && remainingNanos(invocationBudgetNanos, invocationStartedAt) <= 0L) {
+                        throw invocationTimeout(timeoutMs, null);
+                    }
+                    return invokeAttempt(attemptContext, supplier, progress);
+                }, capturedContext);
                 ActionExecution execution = new ActionExecution();
                 FutureTask<T> future = new TrackedFutureTask<>(task, execution);
                 boolean submitted = false;
                 try {
-                    executor.execute(future);
-                    submitted = true;
+                    checkCancellation();
+                    if (invocationBudgetNanos > 0L && remainingNanos(invocationBudgetNanos, invocationStartedAt) <= 0L) {
+                        failure = invocationTimeout(timeoutMs, null);
+                    } else {
+                        executor.execute(future);
+                        submitted = true;
+                    }
                 } catch (RejectedExecutionException rejected) {
                     failure = rejected;
-                    LOGGER.debug("action submit rejected: node={}, invocationKey={}, attempt={}", exactNodeId,
-                            actionContext.getInvocationKey(), attempt);
+                    BestEffortLogging.run(() -> LOGGER.debug("action submit rejected: node={}, invocationKey={}, "
+                            + "attempt={}", exactNodeId, attemptContext.getInvocationKey(),
+                            attemptContext.getAttemptNumber()));
                 }
                 if (submitted) {
+                    remainingNanos = remainingNanos(invocationBudgetNanos, invocationStartedAt);
+                    long waitBudgetNanos =
+                            invocationBudgetNanos > 0L
+                            ? Math.min(attemptBudgetNanos, remainingNanos)
+                            : attemptBudgetNanos;
+                    boolean overallDeadline = invocationBudgetNanos > 0L && remainingNanos <= attemptBudgetNanos;
                     try {
-                        return ActionOutcome.commit(future.get(attemptBudgetNanos, TimeUnit.NANOSECONDS));
+                        if (waitBudgetNanos <= 0L) {
+                            throw new TimeoutException("Action invocation deadline expired before awaiting its result");
+                        }
+                        return ActionOutcome.commit(future.get(waitBudgetNanos, TimeUnit.NANOSECONDS));
                     } catch (TimeoutException timeout) {
+                        progress.cancel();
                         cancel(future, executor);
                         awaitCancelledAction(actionContext, execution, timeout);
                         failure = overallDeadline ? invocationTimeout(timeoutMs, timeout) : timeout;
-                        LOGGER.warn("action timeout: node={}, invocationKey={}, timeoutMs={}, attemptTimeoutMs={}, "
-                                + "attempt={}", exactNodeId, actionContext.getInvocationKey(), timeoutMs,
-                                attemptTimeoutMs, attempt);
+                        BestEffortLogging.run(() -> LOGGER.warn("action timeout: node={}, invocationKey={}, "
+                                + "timeoutMs={}, attemptTimeoutMs={}, attempt={}", exactNodeId,
+                                attemptContext.getInvocationKey(), timeoutMs, attemptTimeoutMs,
+                                attemptContext.getAttemptNumber()));
                     } catch (InterruptedException interrupted) {
+                        progress.cancel();
                         cancel(future, executor);
                         try {
                             awaitCancelledAction(actionContext, execution, interrupted);
                         } finally {
                             Thread.currentThread().interrupt();
                         }
-                        LOGGER.warn("action interrupted: node={}, invocationKey={}, attempt={}", exactNodeId,
-                                actionContext.getInvocationKey(), attempt);
+                        BestEffortLogging.run(() -> LOGGER.warn("action interrupted: node={}, invocationKey={}, "
+                                + "attempt={}", exactNodeId, attemptContext.getInvocationKey(),
+                                attemptContext.getAttemptNumber()));
                         throw interrupted;
                     } catch (CancellationException cancelled) {
+                        progress.cancel();
                         cancel(future, executor);
                         awaitCancelledAction(actionContext, execution, cancelled);
                         failure = cancelled;
-                        LOGGER.warn("action cancelled: node={}, invocationKey={}, attempt={}", exactNodeId,
-                                actionContext.getInvocationKey(), attempt);
+                        BestEffortLogging.run(() -> LOGGER.warn("action cancelled: node={}, invocationKey={}, "
+                                + "attempt={}", exactNodeId, attemptContext.getInvocationKey(),
+                                attemptContext.getAttemptNumber()));
                     } catch (ExecutionException executionFailure) {
                         failure = executionFailure.getCause() == null ? executionFailure : executionFailure.getCause();
                         if (failure instanceof Error error) {
@@ -210,16 +259,24 @@ public final class ActionExecutor {
             if (failure == null) {
                 throw new IllegalStateException("Action attempt completed without a result or failure");
             }
-            if (failure instanceof InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw interrupted;
-            }
-            if (failure instanceof CancellationException
+            // Direct invocation and an interrupted Future.get() were handled above on the caller.
+            // An InterruptedException reaching here came from the timeout worker; it must not
+            // manufacture an interrupt on this waiting thread or enter retry/failure-handler policy.
+            if (failure instanceof InterruptedException || failure instanceof CancellationException
                     || failure instanceof CompileFlowException classified && classified.getErrorCode() == ErrorCode.CF_EXEC_007) {
                 throw actionFailure(actionContext, timeoutMs, attemptTimeoutMs, maxAttempts, failure);
             }
-            boolean retry = !(failure instanceof InvocationTimeoutException) && attempt < maxAttempts
+            // Application code may consume interruption before reporting an ordinary failure.
+            // A cancelled branch must not enter retry or failure-handler callbacks.
+            checkCancellation();
+            if (!(failure instanceof InvocationTimeoutException) && invocationBudgetNanos > 0L
+                    && remainingNanos(invocationBudgetNanos, invocationStartedAt) <= 0L) {
+                failure = invocationTimeout(timeoutMs, failure);
+            }
+            boolean retry = retryPolicy != null && progress.mayRetry()
+                    && !(failure instanceof InvocationTimeoutException) && attempt < maxAttempts
                     && shouldRetry(retryPolicy, policy.getRetryOn(), failure);
+            checkCancellation();
             if (retry) {
                 long delay = 0L;
                 if (initialBackoffMs > 0) {
@@ -249,13 +306,19 @@ public final class ActionExecutor {
             FailureContext failureContext = new FailureContext(actionContext, failure);
             FailureResolution resolution = handleFailure(failureHandler, policy.getOnFailure(), failureContext);
             if (resolution == FailureResolution.CONTINUE_PROCESS) {
-                LOGGER.warn("action continued after failure: {}", failureContext);
+                BestEffortLogging.run(() -> LOGGER.warn("action continued after failure: {}", failureContext));
                 return ActionOutcome.skip();
             }
 
-            throw actionFailure(actionContext, timeoutMs, attemptTimeoutMs, maxAttempts, failure)
-                .withContext("initialBackoffMs", initialBackoffMs);
+            throw actionFailure(actionContext, timeoutMs, attemptTimeoutMs, maxAttempts, failure);
         }
+    }
+
+    private static void checkCancellation() throws InterruptedException {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("Action execution was interrupted");
+        }
+        ExecutionCancellation.checkpoint();
     }
 
     private static void cancel(FutureTask<?> future, ExecutorService executor) {
@@ -293,8 +356,8 @@ public final class ActionExecutor {
             return;
         }
 
-        LOGGER.error("Action ignored cancellation: node={}, attempt={}, grace={}", actionContext.getNodeId(),
-                actionContext.getAttemptNumber(), gracePeriod);
+        BestEffortLogging.run(() -> LOGGER.error("Action ignored cancellation: node={}, attempt={}, grace={}",
+                actionContext.getNodeId(), actionContext.getAttemptNumber(), gracePeriod));
         CompileFlowException failure = new CompileFlowException(ErrorCode.CF_EXEC_007,
                 "Action did not stop within the cancellation grace period", cause);
         failure.withContext("nodeId", actionContext.getNodeId());
@@ -341,13 +404,7 @@ public final class ActionExecutor {
     private static CompileFlowException actionFailure(ActionExecutionContext actionContext, long timeoutMs,
             long attemptTimeoutMs, int maxAttempts, Throwable failure) {
         if (failure instanceof CompileFlowException compileFlowFailure) {
-            return compileFlowFailure
-                .withContext("nodeId", actionContext.getNodeId())
-                .withContext("invocationKey", actionContext.getInvocationKey())
-                .withContext("attempts", actionContext.getAttemptNumber())
-                .withContext("timeoutMs", timeoutMs)
-                .withContext("attemptTimeoutMs", attemptTimeoutMs)
-                .withContext("maxAttempts", maxAttempts);
+            return compileFlowFailure;
         }
         if (failure instanceof ProcessExecutionException nestedFailure) {
             throw nestedFailure;
@@ -372,7 +429,9 @@ public final class ActionExecutor {
         if (failure instanceof RejectedExecutionException) {
             return ErrorCode.CF_EXEC_005;
         }
-        return failure instanceof CancellationException ? ErrorCode.CF_EXEC_007 : ErrorCode.CF_EXEC_001;
+        return failure instanceof CancellationException || failure instanceof InterruptedException
+                ? ErrorCode.CF_EXEC_007
+                : ErrorCode.CF_EXEC_001;
     }
 
     private static long effectiveAttemptBudgetNanos(long attemptTimeoutMs, long remainingInvocationNanos) {
@@ -469,11 +528,12 @@ public final class ActionExecutor {
         }
     }
 
-    private static <T> T invokeAttempt(ActionExecutionContext actionContext, ThrowingSupplier<T> supplier)
-            throws Exception {
+    private static <T> T invokeAttempt(ActionExecutionContext actionContext, AttemptSupplier<T> supplier,
+            Attempt progress) throws Exception {
         ActionExecutionContext.Scope scope = ActionExecutionContext.open(actionContext);
         try {
-            return supplier.get();
+            progress.phase = Attempt.Phase.PREPARING;
+            return supplier.get(progress);
         } finally {
             scope.close();
         }
@@ -508,6 +568,65 @@ public final class ActionExecutor {
             throw new IllegalStateException("Action execution requires a non-blank " + name);
         }
         return value;
+    }
+
+    /**
+     * Invocation-local progress, shared with the timeout waiter. A known preparation
+     * or post-return failure must not be treated as a retryable business invocation.
+     * No state is shared across attempts or nested process executions.
+     */
+    public static final class Attempt implements com.alibaba.compileflow.engine.core.runtime.action.InvocationBoundary {
+        private enum Phase {
+            QUEUED,
+            PREPARING,
+            INVOKING,
+            RETURNED
+        }
+
+        private volatile Phase phase = Phase.QUEUED;
+        private volatile boolean cancelled;
+
+        private Attempt() {
+        }
+
+        /**
+         * Checks cancellation during preparation without admitting the business invocation.
+         */
+        public void checkpoint() {
+            ExecutionCancellation.checkpoint();
+            if (cancelled) {
+                throw new CancellationException("Action attempt cancelled before invocation");
+            }
+        }
+
+        @Override
+        public synchronized void beginInvocation() {
+            checkpoint();
+            phase = Phase.INVOKING;
+        }
+
+        @Override
+        public void invocationReturned() {
+            phase = Phase.RETURNED;
+        }
+
+        private synchronized void cancel() {
+            cancelled = true;
+        }
+
+        private boolean mayRetry() {
+            return phase == Phase.QUEUED || phase == Phase.INVOKING;
+        }
+    }
+
+    @FunctionalInterface
+    public interface AttemptSupplier<T> {
+        T get(Attempt attempt) throws Exception;
+    }
+
+    @FunctionalInterface
+    public interface AttemptRunnable {
+        void run(Attempt attempt) throws Exception;
     }
 
     @FunctionalInterface

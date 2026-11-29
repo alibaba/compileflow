@@ -15,7 +15,8 @@ package com.alibaba.compileflow.durable.api.command;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
-import com.alibaba.compileflow.durable.api.model.AuditPrincipal;
+import com.alibaba.compileflow.durable.api.audit.AuditPrincipal;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import java.util.Objects;
 
 /**
@@ -25,8 +26,9 @@ import java.util.Objects;
  * OutboxResolutionDecision#ABANDON} records an operator decision not to publish it. The command is
  * valid only when the referenced delivery is eligible for operator resolution.</p>
  *
+ * @param runId owning Run identity
  * @param eventId exact Outbox event identity
- * @param expectedRevision expected current event revision
+ * @param expectedRevision nonnegative current event revision, including zero before its first claim
  * @param decision operator resolution decision
  * @param actor authenticated operator
  * @param reason bounded audit reason
@@ -34,15 +36,22 @@ import java.util.Objects;
  *
  * @author yusu
  */
-public record ResolveOutboxEventCommand(String eventId, long expectedRevision, OutboxResolutionDecision decision,
-        AuditPrincipal actor, String reason, String auditContextId) {
+public record ResolveOutboxEventCommand(ProcessRunId runId, String eventId, long expectedRevision,
+        OutboxResolutionDecision decision, AuditPrincipal actor, String reason, String auditContextId) {
     public ResolveOutboxEventCommand {
+        runId = Objects.requireNonNull(runId, "runId");
         eventId = DurableIdentifiers.requireCanonicalUuid(eventId, "eventId");
-        expectedRevision = DurableNumbers.requirePositive(expectedRevision, "expectedRevision");
+        expectedRevision = DurableNumbers.requireNonNegative(expectedRevision, "expectedRevision");
         decision = Objects.requireNonNull(decision, "decision");
         actor = Objects.requireNonNull(actor, "actor");
         reason = DurableIdentifiers.requireHumanText(reason, "reason", DurableIdentifiers.MAX_REASON_CHARACTERS);
         auditContextId = DurableIdentifiers.optionalIdentity(auditContextId, "auditContextId",
                 DurableIdentifiers.MAX_AUDIT_CONTEXT_ID_CHARACTERS);
+    }
+
+    @Override
+    public String toString() {
+        return "ResolveOutboxEventCommand{runId=" + runId + ", eventId=" + eventId + ", expectedRevision="
+                + expectedRevision + ", decision=" + decision + '}';
     }
 }

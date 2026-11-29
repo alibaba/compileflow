@@ -1,22 +1,25 @@
 # ProcessEngine 资源管理
 
-`ProcessEngine` 是线程安全、需要长期复用的运行时。它管理容量受限的执行器、运行时与编译缓存，以及生成类使用的
-`ClassLoader`。应在应用装配入口创建引擎，在请求之间复用，并在应用关闭时释放。
+在应用启动时创建 `ProcessEngine`，让多个请求共用它，并在应用关闭时释放。
+引擎是线程安全的，负责管理自身的执行器、运行时缓存、编译缓存，以及加载生成代码的 `ClassLoader`。大部分执行器有明确的容量上限，并行分支执行采用不同的策略。
 
 ## 1. 选择正确的作用域
 
-每组独立的**资源与不可变配置**使用一个引擎。同一引擎支持所有已安装的流程格式，
-TBBPM 与 BPMN 定义共享容量受限的缓存、执行器和生成类生命周期。
+使用相同类加载器、扩展配置和资源上限的请求，可以共用一个引擎。同一引擎支持所有已安装的流程格式，
+TBBPM 和 BPMN 共用缓存、执行器以及生成类的生命周期管理。
 
-不要按请求、流程、租户或版本创建引擎。流程身份与版本路由属于请求数据，本身不需要独立引擎。
-只有确实需要不同的类加载器作用域、扩展快照或资源上限时，才应创建独立引擎。
+不需要为每个流程、租户或版本单独创建引擎，也不要为每次请求创建引擎。
+如果需要隔离类加载器、扩展配置或资源上限，再创建独立引擎。
 
-由构建器或依赖注入容器提供的扩展能力归应用所有；只要它们线程安全，就可以按需共享。
-`ProcessEngine.close()` 只关闭引擎自有资源。
+每个引擎的扩展管理器负责创建和持有通过标准 service 文件声明的实现。
+引擎会等已接收的调用和执行器任务全部结束，再关闭已经创建且实现了 `AutoCloseable` 的扩展。
+应用提供的业务对象解析器（`ProcessComponentResolver`）及其返回的对象、应用 `ClassLoader`，
+以及通过配置传入的 `ProcessAliasRouteSource` 仍由应用管理。
+应用必须保持上述对象可用，直到引擎清理完成。
 
 ## 2. Spring Boot 生命周期
 
-Starter 创建应用级 `ProcessEngine` Bean，并随 `ApplicationContext` 关闭。直接注入并复用即可：
+Starter 默认创建应用级 `ProcessEngine` Bean，并随 `ApplicationContext` 关闭。如果应用自行提供 `ProcessEngine` Bean，Starter 不再创建引擎；应用必须安排其关闭，并保持所借用的依赖可用，直到清理完成。设置 `compileflow.engine.enabled=false` 也会禁用引擎自动创建。下面演示如何注入并复用；`OrderRequest`、`OrderResponse` 和流程文件由应用提供。完整可运行项目见[快速开始](quick-start.md)：
 
 ```java
 import com.alibaba.compileflow.engine.ProcessEngine;
@@ -45,12 +48,12 @@ public final class OrderService {
 }
 ```
 
-CompileFlow Workbench Server 复用同一个引擎执行两种流程格式。
+Workbench Server 在 `PROCESS` 执行模式下复用同一个 `ProcessEngine` 执行两种流程格式。
 
 ## 3. 非 Spring 应用的资源管理
 
-将引擎与其他应用基础设施一起创建，并指定唯一的所有者负责关闭。命令行和批处理应用使用顶层
-`try` 块即可：
+与其他应用组件一起创建引擎，并明确由一个组件负责关闭。
+命令行和批处理应用可以在入口使用 `try-with-resources`。下例假设已添加 TBBPM 模块，并在类路径中提供指定流程文件：
 
 ```java
 import com.alibaba.compileflow.engine.ProcessEngine;
@@ -73,33 +76,55 @@ public final class Application {
 }
 ```
 
-长时间运行的非 Spring 服务应在应用装配入口持有引擎，并由宿主生命周期回调调用
-`close()`。不要使用 JVM 全局可变注册表，也不要在每次请求中调用静态工厂。
+长时间运行的非 Spring 服务，应由创建引擎的应用组件保存它，并在应用关闭回调中调用 `close()`。
+不要在每次请求中调用引擎工厂。
 
-隔离测试和短生命周期工具可以创建临时引擎。应使用 `try-with-resources`，确保发生异常时也能关闭。
+隔离测试和短生命周期工具可以创建临时引擎，用 `try-with-resources` 确保异常时也能关闭。
 
 ## 4. 容量与关闭
 
-执行器与常驻运行时数量默认都有限制。应根据实测负载调整 `ProcessExecutorConfig`、
-`ProcessEngineConfig.maxResidentRuntimes` 和
-`ProcessEngineConfig.runtimeLoadTimeout`，不要根据流程数或租户数推导线程数。队列饱和时应显式失败，而不是无界分配任务。
+大部分执行器和运行时缓存都有默认容量上限。按实测负载调整 `ProcessExecutorConfig`、
+`ProcessEngineConfig.maxResidentRuntimes` 和 `ProcessEngineConfig.runtimeLoadTimeout`，
+不要根据流程数或租户数推算线程数。运行时加载、预检、超时动作、并行协调和事件投递的有界队列满时会拒绝任务。Java 17 的并行分支执行器没有等待队列，自有平台线程上限为可用处理器数量的四倍（最少 8、最多 64）；全部繁忙时，由提交分支的线程执行。Java 21 及以上为每个任务创建虚拟线程，而非固定大小的线程池。两种策略均不限制下游调用的总并发数，应用应按需设置下游并发上限。
 
-`close()` 会立即拒绝新的公共操作，并等待进行中的操作结束。操作排空与引擎自有执行器的有序关闭共享
-`compileflow.engine.shutdown.timeout`（默认 15 秒），而不是每层重新等待一份预算；Java 配置使用
-`ProcessEngineConfig.Builder.shutdownTimeout(...)`。同一预算会在内部预留强制终止时间，不提供独立配置项。
-强制清理会清除引擎自有缓存，并中断仍在运行的执行器任务。异步回调在强制清理开始后再次进入同一引擎时，会立即收到已关闭错误。
-如果工作线程在超时后仍忽略中断，引擎会继续清理其他资源，并让 `close()` 抛出 `IllegalStateException`，而不是报告关闭成功。
-Java 无法安全终止忽略中断的调用方代码；宿主应先停止接收新请求并排空进行中的调用，再关闭引擎。
+运行时数量上限统计引擎缓存持有的条目，包括 `load` 或 Deploy 保留的运行时。
+正在执行的调用可能继续持有已经被缓存淘汰的运行时，直到调用结束，因此该配置不限制所有存活运行时或 JVM 内存总量。
+
+`close()` 开始后，引擎立即拒绝新的公共 API 调用，即使调用方使用的是先前通过 `runtime()` 或 `tooling()` 取得的对象。
+已经受理的操作及其在引擎内发起的后续调用可以继续完成。`close()` 会等待这些操作结束、执行器退出和资源释放。
+这三个阶段共用 `compileflow.engine.shutdown.timeout` 设置的时限，默认 15 秒；
+Java 配置使用 `ProcessEngineConfig.Builder.shutdownTimeout(...)`。
+
+调用结果决定了应用何时可以继续关闭其他组件：
+
+| `close()` 的结果 | 引擎状态及后续处理 |
+| --- | --- |
+| 正常返回 | 已接收的工作和执行器任务已经退出，资源清理完成 |
+| 超时或调用线程被中断，抛出 `IllegalStateException` | 继续拒绝新工作；仍在使用的资源保持可用，后台清理任务继续等待 |
+| 超时或中断后再次调用 `close()` | 等待同一个清理任务，本次调用有自己的等待时限；正常返回才确认清理完成 |
+| 扩展的 `close()` 报错 | 继续尝试关闭其余扩展后报告失败；再次关闭引擎会得到同一清理结果，不会重新调用这些扩展的 `close()` |
+
+清理任务等已接收操作和引擎执行器中的任务实际退出后，才释放引擎持有的加载器、运行时缓存及其中已准备好的脚本程序，每项只释放一次。
+
+Java 无法安全地强制终止任意应用代码，应用和扩展实现必须限制自身阻塞调用的时长。
+关闭引擎前应停止接收请求，并保持应用提供的资源可用，直到引擎清理完成。
+使用官方 Spring 集成时，负责关闭引擎的组件会等待同一个清理任务结束，再让 Spring 继续后续的生命周期阶段或销毁依赖的 Bean。
+这段等待不受公共 `close()` 方法的超时限制。如果清理失败，Spring 集成会记录日志，随后继续销毁其余 Bean。
+官方 QL 执行器只持有堆内存状态，没有关闭操作。自定义扩展通过 `AutoCloseable` 释放自身内部资源，
+由引擎在清理阶段调用其关闭方法。
+
+由应用的生命周期管理组件调用引擎 `close()`。不要在流程动作、监听器或扩展的 `close()` 回调中再次关闭所属引擎；
+这类调用会立即抛出 `IllegalStateException`，避免等待当前回调自身结束。
 
 ## 5. 监控资源使用
 
 重点监控：
 
 - 以 `compileflow-engine-<id>-` 开头的线程；
-- 编译与执行队列的饱和或拒绝；
-- 运行时缓存大小与驱逐行为；
+- 编译与执行队列是否已满，以及任务被拒绝的次数；
+- 运行时缓存大小与淘汰情况；
 - 关闭耗时与关闭失败；
 - 版本释放后的堆内存或类加载器持续增长。
 
-存在 `MeterRegistry` 时，Spring 集成通过 Micrometer 暴露引擎容量指标。受支持的指标和容量配置
+存在 `MeterRegistry` 时，Spring 集成通过 Micrometer 暴露执行器容量指标。受支持的指标和容量配置
 见[监控指南](monitoring.md)与[配置指南](configuration.md)。

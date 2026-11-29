@@ -26,6 +26,8 @@ import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class ProcessArtifactCodecTest {
@@ -34,12 +36,12 @@ class ProcessArtifactCodecTest {
         String content = " \n<definitions/>\n";
         ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.BPMN, "code1", content);
         String digest = ProcessArtifactDigest.compute(definition, Collections.emptyMap());
-        String json =
-                ProcessArtifactCodec.artifactJson("default", "code1", "v1", ProcessModelType.BPMN, content, digest);
+        String json = ProcessArtifactCodec.artifactJson(
+                new ProcessArtifact(ProcessRef.version("default", "code1", "v1"), definition, digest));
 
         ProcessArtifact parsed = ProcessArtifactCodec.parse(json);
 
-        assertThat(parsed.getRef()).isEqualTo(com.alibaba.compileflow.engine.ProcessRef.version("default", "code1", "v1"));
+        assertThat(parsed.getRef()).isEqualTo(ProcessRef.version("default", "code1", "v1"));
         assertThat(parsed.getDefinition().modelType()).isEqualTo(ProcessModelType.BPMN);
         assertThat(parsed.getDefinition().content()).isEqualTo(content);
         assertThat(parsed.getArtifactDigest()).isEqualTo(digest);
@@ -69,6 +71,33 @@ class ProcessArtifactCodecTest {
         assertThat(ProcessArtifactDigest.compute(definition,
                 Map.of("oldPayment", bindings.get(1).target(), "newPayment", bindings.get(0).target())))
             .isNotEqualTo(digest);
+    }
+
+    @Test
+    void writerAcceptsTheLargestReadableBindingArrayAndRejectsTheNextBinding() {
+        ProcessRef.Version root = ProcessRef.version("shop", "order", "v1");
+        ProcessRef.Version child = ProcessRef.version("shop", "child", "v1");
+        ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, root.code(), "<bpm/>");
+        List<ProcessCallBinding> bindings =
+                IntStream
+            .range(0, 19_999)
+            .mapToObj(index -> new ProcessCallBinding("call" + index, child))
+            .toList();
+        List<ProcessCallBinding> accepted = bindings.subList(0, 19_998);
+        ProcessArtifact artifact = new ProcessArtifact(root, definition,
+                ProcessArtifactDigest.compute(definition,
+                        accepted.stream().collect(Collectors.toMap(ProcessCallBinding::callSiteId,
+                                ProcessCallBinding::target))), accepted);
+
+        assertThat(ProcessArtifactCodec.parse(ProcessArtifactCodec.artifactJson(artifact))).isEqualTo(artifact);
+
+        ProcessArtifact excessive = new ProcessArtifact(root, definition,
+                ProcessArtifactDigest.compute(definition,
+                        bindings.stream().collect(Collectors.toMap(ProcessCallBinding::callSiteId,
+                                ProcessCallBinding::target))), bindings);
+        assertThatThrownBy(() -> ProcessArtifactCodec.artifactJson(excessive))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("resource limits");
     }
 
     @Test
@@ -148,8 +177,9 @@ class ProcessArtifactCodecTest {
     void serializerRejectsContentDigestMismatch() {
         String digest = digest("<other/>");
 
-        assertThatThrownBy(() -> ProcessArtifactCodec.artifactJson("default", "code1", "v1", ProcessModelType.BPMN,
-                "<definitions/>", digest))
+        var definition = ProcessDefinition.inline(ProcessModelType.BPMN, "code1", "<definitions/>");
+        var artifact = new ProcessArtifact(ProcessRef.version("default", "code1", "v1"), definition, digest);
+        assertThatThrownBy(() -> ProcessArtifactCodec.artifactJson(artifact))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("does not match");
     }

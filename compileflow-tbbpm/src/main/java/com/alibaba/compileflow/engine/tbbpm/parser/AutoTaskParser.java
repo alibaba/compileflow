@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  * @author wuxiang
  * @author yusu
  */
-public class AutoTaskParser extends AbstractTbbpmElementParser<AutoTaskNode> {
+class AutoTaskParser extends AbstractTbbpmElementParser<AutoTaskNode> {
     @Override
     protected AutoTaskNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         AutoTaskNode autoTaskNode = new AutoTaskNode();

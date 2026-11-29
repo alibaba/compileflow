@@ -13,26 +13,38 @@
  */
 package com.alibaba.compileflow.durable.runtime.worker;
 
+import com.alibaba.compileflow.durable.api.error.DurableErrorCode;
+import com.alibaba.compileflow.durable.api.error.DurableProcessException;
 import com.alibaba.compileflow.durable.api.effect.EffectRecoveryPlan;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.durable.api.effect.EffectReconcileOutcome;
-import com.alibaba.compileflow.durable.api.model.EffectReadinessCode;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
+import com.alibaba.compileflow.durable.api.effect.EffectReadinessCode;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
+import com.alibaba.compileflow.durable.api.wait.WaitOutcome;
+import com.alibaba.compileflow.durable.runtime.mapping.DurableValueMappings;
 import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
+import com.alibaba.compileflow.durable.runtime.process.DurableProcessIdentity;
+import com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeManager;
 import com.alibaba.compileflow.durable.runtime.program.DurableCompilerTestSupport;
+import com.alibaba.compileflow.durable.runtime.program.DurableInterpretedProgramCompiler;
 import com.alibaba.compileflow.durable.runtime.program.DurableJavaProgramCompiler;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Outcome;
-import com.alibaba.compileflow.durable.runtime.program.InMemoryDurableProcessRuntimeCache;
-import com.alibaba.compileflow.durable.runtime.program.DurableProcessRuntime;
+import com.alibaba.compileflow.durable.runtime.process.InMemoryDurableProcessRuntimeCache;
+import com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntime;
+import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
+import com.alibaba.compileflow.durable.spi.store.EffectFailureDiagnostic;
+import com.alibaba.compileflow.engine.ProcessDefinitionDigest;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.config.ProcessDefinitionConfig;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ReconcilePlan;
@@ -45,54 +57,194 @@ import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentMatchers;
+import org.mockito.Mockito;
 
-class DurableEffectWorkerTest {
+public class DurableEffectWorkerTest {
     private static final ProcessRef.Version PROCESS = ProcessRef.version("test", "effect.worker", "v1");
-    private static final UUID PROCESS_ID = UUID.fromString("88d56466-3649-4cdf-a85e-5bf75c9c273c");
-    private static final DurableStore.RunProcess RUN_PROCESS =
-            new DurableStore.RunProcess(PROCESS_ID, PROCESS.namespace(), PROCESS.code(), PROCESS);
     private static final ProcessRunId RUN_ID = new ProcessRunId("3ef19fe9-65b7-443f-818f-8a61e1b70cd7");
     private static final Instant CREATED_AT = Instant.parse("2026-08-13T00:00:00Z");
     private static final Duration LEASE_DURATION = Duration.ofHours(1);
     private static final Duration READINESS_BACKOFF = Duration.ofSeconds(5);
 
+    @BeforeEach
+    void resetBusinessInvocationCounter() {
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        WorkerActions.INVOCATION = null;
+        assertThat(EffectInvocation.current()).isEmpty();
+    }
+
     @Test
-    void returnsFalseAfterCheckingBothEffectLanesWhenNoWorkExists() {
+    void returnsFalseWhenTheRequestedOperationHasNoWork() {
         CapturingStore store = new CapturingStore(null);
 
         assertThat(run(store, new InMemoryDurableProcessRuntimeCache())).isFalse();
-        assertThat(store.claimOperations)
-            .containsExactly(DurableStore.EffectOperation.DISPATCH, DurableStore.EffectOperation.RECONCILE);
+        assertThat(store.claimOperations).containsExactly(DurableStore.EffectOperation.DISPATCH);
         assertThat(store.transition).isNull();
     }
 
     @Test
-    void alternatesThePreferredLaneSoReconciliationCannotStarve() {
+    void claimsOnlyTheRequestedOperationWithoutFallback() {
         CapturingStore store = new CapturingStore(null);
         DurableActionInvoker actions = new DurableActionInvoker(ProcessComponentResolver.disabled(),
                 ScriptExecutorRegistry.from(List.of()), getClass().getClassLoader());
         try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(store.proxy(), LEASE_DURATION)) {
-            DurableEffectWorker worker = new DurableEffectWorker(store.proxy(), new InMemoryDurableProcessRuntimeCache(),
-                    actions, new DurableEffectWorkerOptions("effect-worker", READINESS_BACKOFF), renewer);
+            DurableEffectWorker worker = new DurableEffectWorker(store.proxy(),
+                    processes(store, new InMemoryDurableProcessRuntimeCache()), actions,
+                    new DurableEffectWorkerOptions("effect-worker", READINESS_BACKOFF), renewer);
 
-            assertThat(worker.runOnce()).isFalse();
-            assertThat(worker.runOnce()).isFalse();
+            assertThat(worker.runOnce(DurableStore.EffectOperation.RECONCILE)).isFalse();
+            assertThat(worker.runOnce(DurableStore.EffectOperation.RECONCILE)).isFalse();
+            assertThat(worker.runOnce(DurableStore.EffectOperation.DISPATCH)).isFalse();
         }
 
         assertThat(store.claimOperations)
-            .containsExactly(DurableStore.EffectOperation.DISPATCH, DurableStore.EffectOperation.RECONCILE,
-                    DurableStore.EffectOperation.RECONCILE, DurableStore.EffectOperation.DISPATCH);
+            .containsExactly(DurableStore.EffectOperation.RECONCILE, DurableStore.EffectOperation.RECONCILE,
+                    DurableStore.EffectOperation.DISPATCH);
+    }
+
+    @Test
+    void exposesOnlyTheRealAdmittedClaimAndClearsItBeforeReturning() throws Exception {
+        DurableProcessRuntime program = loadProgram("captureInvocation", "");
+        var claim = claim(program, DurableStore.EffectOperation.DISPATCH, 2, 0);
+        CapturingStore store = new CapturingStore(claim);
+        Instant before = Instant.now();
+        assertThat(run(store, cache(program))).isTrue();
+        var captured = WorkerActions.INVOCATION;
+        assertThat(captured).isNotNull();
+        assertThat(captured.runId()).isEqualTo(claim.runId().value());
+        assertThat(captured.effectId()).isEqualTo(claim.lease().effectId().toString());
+        assertThat(captured.operation()).isEqualTo("DISPATCH");
+        assertThat(captured.dispatchAttemptNo()).isEqualTo(2);
+        assertThat(captured.claimAuthorityTime()).isEqualTo(claim.authorityTime());
+        assertThat(captured.leaseUntilAtClaim()).isEqualTo(claim.leaseUntil());
+        assertThat(captured.leaseTokenFingerprint())
+            .isEqualTo(HexFormat
+                .of()
+                .formatHex(MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(claim.lease().token().toString().getBytes(StandardCharsets.UTF_8))));
+        assertThat(captured.observedBeginInvocationAcceptedAt())
+            .isBetween(before.truncatedTo(ChronoUnit.MICROS), Instant.now());
+        assertThat(EffectInvocation.current()).isEmpty();
+        assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+    }
+
+    @Test
+    void frozenWaitOutcomeInputSurvivesEffectRetries() {
+        var program = waitOutcomeProgram();
+        for (WaitOutcome outcome : WaitOutcome.values()) {
+            var original = claim(program, program.processId(), DurableStore.EffectOperation.DISPATCH, 1, 0,
+                    Map.of("waitOutcome", outcome));
+            Map<String, Object> input = new LinkedHashMap<>(Map.of("waitOutcome", outcome));
+            byte[] frozen = program.valueSerializer().encodeEffectInput("effect", input);
+            input.put("waitOutcome", outcome == WaitOutcome.COMPLETED ? WaitOutcome.TIMED_OUT : WaitOutcome.COMPLETED);
+            for (int attempt : List.of(1, 2)) {
+                var lease = new DurableStore.EffectLease(RUN_ID, original.lease().effectId(), UUID.randomUUID());
+                var replay = new DurableStore.EffectClaim(lease, RUN_ID, original.rootProcess(), original.processId(),
+                        "root", "effect", DurableStore.EffectOperation.DISPATCH, attempt, 0,
+                        new DurableStore.Envelope(frozen), original.recoveryPlan(), original.createdAt(), null,
+                        original.authorityTime().plusSeconds(attempt), original.leaseUntil().plusSeconds(attempt));
+                var store = new CapturingStore(replay);
+                WorkerActions.INVOCATION = null;
+                WorkerActions.CAPTURED_OUTCOME = null;
+                assertThat(run(store, cache(program))).isTrue();
+                assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+                assertThat(WorkerActions.CAPTURED_OUTCOME).isEqualTo(outcome);
+                assertThat(WorkerActions.INVOCATION.dispatchAttemptNo()).isEqualTo(attempt);
+                assertThat(EffectInvocation.current()).isEmpty();
+            }
+        }
+    }
+
+    private DurableProcessRuntime waitOutcomeProgram() {
+        return compileProgramXml("""
+                <bpm code="effect.worker">
+                  <var name="outcome" dataType="%s" inOutType="inner"/>
+                  <start id="start"><transition to="await"/></start>
+                  <waitTask id="await" timeout="PT1S" outcomeVariable="outcome"><transition to="effect"/></waitTask>
+                  <autoTask id="effect">
+                    <action type="class" execution="effect" class="%s" method="captureWaitInvocation">
+                      <input target="waitOutcome" dataType="%s" source="outcome"/>
+                    </action><transition to="end"/>
+                  </autoTask><end id="end"/>
+                </bpm>
+                """
+                    .formatted(WaitOutcome.class.getName(), WorkerActions.class.getName(), WaitOutcome.class.getName()),
+                "effect-worker-wait-outcome");
+    }
+
+    @Test
+    void nativeAuthorityIsClearedAfterAnUncertainInvocation() {
+        DurableProcessRuntime program = loadProgram("captureAndFail", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(WorkerActions.INVOCATION).isNotNull();
+        assertThat(store.transition).isEqualTo(Transition.UNKNOWN);
+        assertThat(EffectInvocation.current()).isEmpty();
+    }
+
+    @Test
+    void refusedBeginInvocationNeverPublishesNativeAuthority() {
+        DurableProcessRuntime program = loadProgram("captureInvocation", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        store.invocationAllowed = false;
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(WorkerActions.INVOCATION).isNull();
+        assertThat(EffectInvocation.current()).isEmpty();
+        assertThat(store.transition).isNull();
+    }
+
+    @Test
+    void dispatchAndReconcileBindByTargetWithReorderedPersistedFields() {
+        var program = compileProgramXml("""
+                <bpm code="effect.worker">
+                  <start id="start"><transition to="effect"/></start>
+                  <autoTask id="effect">
+                    <action type="class" execution="effect" class="%1$s" method="send">
+                      <input target="body" dataType="String" value="message"/>
+                      <input target="to" dataType="String" value="recipient"/>
+                      <effectPolicy recovery="reconcile" maxAttempts="2" maxReconcileAttempts="2" recoveryDelay="PT1S">
+                        <reconcileAction type="class" class="%1$s" method="confirm">
+                          <input source="body" target="content" dataType="String"/>
+                          <input source="to" target="recipient" dataType="String"/>
+                        </reconcileAction>
+                      </effectPolicy>
+                    </action><transition to="end"/>
+                  </autoTask><end id="end"/>
+                </bpm>
+                """
+                    .formatted(WorkerActions.class.getName()), "named-effect-inputs");
+        var request = Map.<String, Object>of("to", "alice@example.org", "body", "Hello");
+        for (var operation : List.of(DurableStore.EffectOperation.DISPATCH, DurableStore.EffectOperation.RECONCILE)) {
+            var store = new CapturingStore(
+                    claim(program, program.processId(), operation, 1,
+                            operation == DurableStore.EffectOperation.RECONCILE ? 1 : 0, request));
+            WorkerActions.MESSAGE = null;
+            assertThat(run(store, cache(program))).isTrue();
+            assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+            assertThat(WorkerActions.MESSAGE).containsExactly("alice@example.org", "Hello");
+        }
     }
 
     @Test
@@ -103,6 +255,342 @@ class DurableEffectWorkerTest {
         assertThat(run(store, cache(program))).isTrue();
         assertThat(store.transition).isEqualTo(Transition.COMPLETED);
         assertThat(store.result.bytes()).isNotEmpty();
+    }
+
+    @Test
+    void nullBoxedReturnForPrimitiveDeclarationRequiresReviewWithoutRedispatch() {
+        DurableProcessRuntime program = compileProgramXml(mappedDefinition("nullInteger", "int", "java.lang.Integer", ""),
+                "null-boxed-effect-result");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_RESULT_ENCODING_FAILED");
+        assertThat(store.completionEnvelopes).isEmpty();
+    }
+
+    @Test
+    void returnedValueMappingFailureRequiresReviewWithoutRedispatch() {
+        DurableProcessRuntime program =
+                compileProgramXml(mappedDefinition("badDigits", "java.lang.String", "int", ""), "invalid-effect-result");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_RESULT_ENCODING_FAILED");
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.completionEnvelopes).isEmpty();
+    }
+
+    @Test
+    void confirmedReconcileResultMappingFailureRequiresReview() {
+        DurableProcessRuntime program = compileProgramXml(mappedDefinition("digits", "java.lang.String", "int",
+                        reconcilePolicy("reconcileBadDigits")), "invalid-reconcile-result");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 1, 1));
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_RESULT_ENCODING_FAILED");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"DISPATCH, ACCEPTED, RESULT_ACCEPTED", "DISPATCH, RETAINED, RESULT_RETAINED",
+            "DISPATCH, DIFFERENT, RESULT_DIFFERENT", "DISPATCH, CONFLICT, RESULT_CONFLICT",
+            "DISPATCH, REJECTED, RESULT_REJECTED", "RECONCILE, ACCEPTED, RESULT_ACCEPTED",
+            "RECONCILE, RETAINED, RESULT_RETAINED", "RECONCILE, DIFFERENT, RESULT_DIFFERENT",
+            "RECONCILE, CONFLICT, RESULT_CONFLICT", "RECONCILE, REJECTED, RESULT_REJECTED"})
+    void resultEvidenceReceiptsRemainDistinctFromExecutionDecisions(DurableStore.EffectOperation operation,
+            DurableStore.EffectResultReceipt receipt, Outcome expected) {
+        DurableProcessRuntime program = compileProgramXml(mappedDefinition("countedResult", "java.lang.String",
+                        "java.lang.String", reconcilePolicy("countedReconcileResult")), "result-receipt-metrics");
+        CapturingStore store = new CapturingStore(
+                claim(program, operation, 1, operation == DurableStore.EffectOperation.RECONCILE ? 1 : 0));
+        store.resultReceipt = receipt;
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+
+        assertThat(run(store, cache(program), metrics)).isTrue();
+
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.invocationBegins).containsExactly(store.claim.lease());
+        assertThat(store.completionEnvelopes)
+            .singleElement()
+            .satisfies(envelope -> assertThat(program
+                .valueSerializer()
+                .decodeEffectOutput("effect", envelope.payload()))
+                .containsEntry("result", "known-result"));
+        assertThat(store.reason).isNull();
+        assertThat(store.transition)
+            .isEqualTo(receipt == DurableStore.EffectResultReceipt.ACCEPTED ? Transition.COMPLETED : null);
+        Operation measured =
+                operation == DurableStore.EffectOperation.DISPATCH
+                ? Operation.EFFECT_DISPATCH
+                : Operation.EFFECT_RECONCILE;
+        for (Outcome outcome : Outcome.values()) {
+            assertThat(metrics.count(measured, outcome))
+                .as("%s / %s", receipt, outcome)
+                .isEqualTo(outcome == Outcome.CLAIMED || outcome == expected ? 1L : 0L);
+        }
+        assertThat(EffectInvocation.current()).isEmpty();
+    }
+
+    @Test
+    void completionRetryReusesFixedBytesAndInvokesBusinessCodeOnce() {
+        DurableProcessRuntime program = loadProgram("countedDispatch", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        store.completionFailures = 1;
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+        assertThat(run(store, cache(program), metrics)).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.completionEnvelopes).hasSize(2);
+        assertThat(store.completionEnvelopes.get(1)).isSameAs(store.completionEnvelopes.get(0));
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.RESULT_ACCEPTED)).isOne();
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.SUCCESS)).isZero();
+    }
+
+    @Test
+    void completionFailureStopsAfterBoundedRetriesAtAnOperatorGate() {
+        DurableProcessRuntime program = loadProgram("countedDispatch", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        store.completionFailures = 100;
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_RESULT_COMMIT_FAILED");
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.completionEnvelopes).hasSize(3);
+        assertThat(store.completionEnvelopes)
+            .allSatisfy(envelope -> assertThat(envelope).isSameAs(store.completionEnvelopes.get(0)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void returnedCollectionErrorsRequireReviewWithoutRedispatch(boolean reconcile) {
+        String listType = "java.util.List&lt;java.lang.Integer&gt;";
+        DurableProcessRuntime program = compileProgramXml(mappedDefinition("unencodableIntegers", listType, listType,
+                        reconcilePolicy("reconcileUnencodableIntegers")), "effect-result-collection-error");
+        DurableStore.EffectOperation operation =
+                reconcile ? DurableStore.EffectOperation.RECONCILE : DurableStore.EffectOperation.DISPATCH;
+        CapturingStore store = new CapturingStore(claim(program, operation, 1, reconcile ? 1 : 0));
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+
+        assertThat(run(store, cache(program), metrics)).isTrue();
+
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_RESULT_ENCODING_FAILED");
+        assertThat(store.completionEnvelopes).isEmpty();
+        assertThat(metrics.count(reconcile ? Operation.EFFECT_RECONCILE : Operation.EFFECT_DISPATCH,
+                Outcome.REVIEW_REQUIRED))
+            .isOne();
+        assertThat(EffectInvocation.current()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fatalOutputEncodingErrorsAfterACompletedInvocationPropagate(boolean virtualMachineFailure) {
+        Error fatal = virtualMachineFailure ? new InternalError("simulated fatal codec error") : new ThreadDeath();
+        DurableProcessRuntime loaded = loadProgram("countedDispatch", "");
+        DurableValueSerializer serializer = Mockito.spy(loaded.valueSerializer());
+        Mockito.doThrow(fatal).when(serializer).encodeEffectOutput(ArgumentMatchers.eq("effect"),
+                ArgumentMatchers.anyMap());
+        DurableProcessRuntime program = new DurableProcessRuntime(loaded.processId(), loaded.processCode(),
+                loaded.modelType(), loaded.definitionDigest(), loaded.machinePlan(), loaded.program(), serializer,
+                loaded.scriptPrograms(), loaded.valueMappings());
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+
+        assertThatThrownBy(() -> run(store, cache(program))).isSameAs(fatal);
+
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.transition).isNull();
+        assertThat(store.completionEnvelopes).isEmpty();
+        assertThat(EffectInvocation.current()).isEmpty();
+    }
+
+    @Test
+    void outputEncodingFailureAfterACompletedInvocationRequiresReview() {
+        DurableProcessRuntime loaded = loadProgram("countedDispatch", "");
+        DurableValueSerializer serializer = Mockito.spy(loaded.valueSerializer());
+        Mockito
+            .doThrow(new IllegalArgumentException("unrepresentable result"))
+            .when(serializer)
+            .encodeEffectOutput(ArgumentMatchers.eq("effect"), ArgumentMatchers.anyMap());
+        DurableProcessRuntime program = new DurableProcessRuntime(loaded.processId(), loaded.processCode(),
+                loaded.modelType(), loaded.definitionDigest(), loaded.machinePlan(), loaded.program(), serializer,
+                loaded.scriptPrograms(), loaded.valueMappings());
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_RESULT_ENCODING_FAILED");
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(store.completionEnvelopes).isEmpty();
+    }
+
+    @Test
+    void rejectedEvidenceStopsCompletionRetriesWithoutReclassifyingTheKnownResult() {
+        DurableProcessRuntime program = loadProgram("countedDispatch", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0), false);
+        store.completionFailures = 1;
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+        assertThat(run(store, cache(program), metrics)).isTrue();
+        assertThat(store.completionEnvelopes).hasSize(2);
+        assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.RESULT_REJECTED)).isOne();
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.LEASE_LOST)).isZero();
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.UNKNOWN)).isZero();
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+    }
+
+    @Test
+    void nonExecutionFactCommitFailureIsNotAnUncertainReconcilerInvocation() {
+        DurableProcessRuntime program = loadProgram("dispatchFailure", reconcilePolicy("reconcileNotExecuted"));
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 3, 1));
+        store.confirmationFailure = true;
+        assertThatThrownBy(() -> run(store, cache(program)))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("injected non-execution commit failure");
+        assertThat(store.transition).isNull();
+    }
+
+    @Test
+    void lostLeaseAfterStructuralPreparationNeverInvokesBusinessCode() {
+        DurableProcessRuntime program = loadProgram("countedDispatch", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        store.leaseCurrent = false;
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+        assertThat(run(store, cache(program), metrics)).isTrue();
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(0);
+        assertThat(store.transition).isNull();
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.LEASE_LOST)).isOne();
+    }
+
+    @Test
+    void adapterEvictionAfterReadinessStillChecksLeaseAfterRebinding() {
+        DurableProcessRuntime program = loadProgram("countedDispatch", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        DurableActionInvoker actions = Mockito.spy(
+                new DurableActionInvoker(ProcessComponentResolver.disabled(), ScriptExecutorRegistry.from(List.of()),
+                        getClass().getClassLoader()));
+        Mockito.doReturn(actions).when(actions).withScriptPrograms(ArgumentMatchers.anyMap());
+        Mockito.doReturn(actions).when(actions).withValueMappings(ArgumentMatchers.any());
+        Mockito
+            .doAnswer(invocation -> {
+                boolean ready = (Boolean) invocation.callRealMethod();
+                actions.clearJavaBindings();
+                store.leaseCurrent = false;
+                return ready;
+            })
+            .when(actions)
+            .isStructurallyReady(ArgumentMatchers.any(ActionPlan.class));
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+        assertThat(run(store, cache(program), metrics, actions)).isTrue();
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(0);
+        assertThat(store.transition).isNull();
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.LEASE_LOST)).isOne();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void invalidGenericMappingFailsDuringLoadBeforeAnyEffectInvocation(boolean interpreted) {
+        DurableProcessRuntime valid = loadProgram("countedDispatch", "");
+        String xml = mappedDefinition("integers", "java.util.List&lt;java.lang.Integer&gt;",
+                "java.util.List&lt;java.lang.String&gt;", "");
+        assertInvalidMappingReleasedBeforeInvocation(valid, xml, interpreted);
+        String invalidInput = xml
+            .replace("<start id=\"start\">",
+                    "<var name=\"values\" dataType=\"java.util.List&lt;java.lang.Integer&gt;\" inOutType=\"param\"/><start id=\"start\">")
+            .replace("<output target=\"result\" dataType=\"java.util.List&lt;java.lang.Integer&gt;\"/>",
+                    "<input target=\"values\" source=\"values\" dataType=\"java.util.List&lt;java.lang.String&gt;\"/>");
+        assertInvalidMappingReleasedBeforeInvocation(valid, invalidInput, interpreted);
+    }
+
+    private void assertInvalidMappingReleasedBeforeInvocation(DurableProcessRuntime valid, String xml,
+            boolean interpreted) {
+        byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
+        String digest = ProcessDefinitionDigest.compute(ProcessModelType.TBBPM, PROCESS.code(), bytes);
+        UUID processId = DurableProcessIdentity.fromDefinitionDigest(digest);
+        CapturingStore store = new CapturingStore(claim(valid, processId, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        store.storedProcess = new DurableStore.StoredProcess(processId, PROCESS.code(), ProcessModelType.TBBPM, bytes,
+                digest, CREATED_AT);
+        store.interpreted = interpreted;
+        assertThatThrownBy(() -> processes(store, new InMemoryDurableProcessRuntimeCache()).requireRuntime(processId))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS))
+            .hasMessageContaining("runtime compilation failed");
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        assertThat(run(store, new InMemoryDurableProcessRuntimeCache())).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.RELEASED);
+        assertThat(store.readinessCode).isEqualTo(EffectReadinessCode.PROCESS_RUNTIME_NOT_READY);
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(0);
+    }
+
+    @Test
+    void dispatchAndReconcileUsePreparedTypedOutputMappings() {
+        for (String method : List.of("letter", "digits")) {
+            String resultType = method.equals("letter") ? "char" : "java.lang.String";
+            DurableProcessRuntime program = compileProgramXml(mappedDefinition(method, resultType,
+                            method.equals("letter") ? "java.lang.Character" : "int", ""), method);
+            CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+            assertThat(run(store, cache(program))).isTrue();
+            assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+            assertThat(program.valueSerializer().decodeEffectOutput("effect", store.result.payload()))
+                .containsEntry("result", method.equals("letter") ? 'A' : (Object) 7);
+        }
+        String policy = "<effectPolicy recovery=\"reconcile\" maxAttempts=\"3\" maxReconcileAttempts=\"3\" recoveryDelay=\"PT1S\">"
+                + "<reconcileAction type=\"class\" class=\"" + WorkerActions.class.getName()
+                + "\" method=\"reconcileLetter\"/></effectPolicy>";
+        DurableProcessRuntime reconciled =
+                compileProgramXml(mappedDefinition("letter", "char", "java.lang.Character", policy), "reconcile-letter");
+        CapturingStore store = new CapturingStore(claim(reconciled, DurableStore.EffectOperation.RECONCILE, 1, 1));
+        assertThat(run(store, cache(reconciled))).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+        assertThat(reconciled.valueSerializer().decodeEffectOutput("effect", store.result.payload()))
+            .containsEntry("result", 'A');
+    }
+
+    private String mappedDefinition(String method, String resultType, String targetType, String policy) {
+        return "<bpm code=\"effect.worker\"><var name=\"result\" dataType=\"" + targetType
+                + "\" inOutType=\"return\"/><start id=\"start\"><transition to=\"effect\"/></start>"
+                + "<autoTask id=\"effect\"><action type=\"class\" execution=\"effect\" class=\""
+                + WorkerActions.class.getName() + "\" method=\"" + method + "\"><output target=\"result\" dataType=\""
+                + resultType + "\"/>" + policy + "</action><transition to=\"end\"/></autoTask><end id=\"end\"/></bpm>";
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void admittedInvocationFailureCarriesSafeCodeLocationsWithoutChangingUnknown(boolean reconcile) {
+        String policy = "<effectPolicy recovery=\"reconcile\" maxAttempts=\"3\" maxReconcileAttempts=\"3\" recoveryDelay=\"PT1S\">"
+                + "<reconcileAction type=\"class\" class=\"" + WorkerActions.class.getName()
+                + "\" method=\"reconcileDiagnosticFailure\"/></effectPolicy>";
+        DurableProcessRuntime program = loadProgram("dispatchDiagnosticFailure", policy);
+        var operation = reconcile ? DurableStore.EffectOperation.RECONCILE : DurableStore.EffectOperation.DISPATCH;
+        CapturingStore store = new CapturingStore(claim(program, operation, 1, reconcile ? 1 : 0));
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+        assertThat(run(store, cache(program), metrics)).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.UNKNOWN);
+        assertThat(store.reason).isEqualTo(IllegalStateException.class.getName());
+        assertThat(store.delay).isEqualTo(Duration.ofSeconds(1));
+        assertThat(store.diagnostic.summary())
+            .contains("java.sql.SQLException", "example.Admission.admit:42", "diagnosticFailure")
+            .doesNotContain("private-sql", "private-payload", "secret-file");
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+        assertThat(metrics.count(reconcile ? Operation.EFFECT_RECONCILE : Operation.EFFECT_DISPATCH, Outcome.UNKNOWN)).isOne();
+        assertThat(store.completionEnvelopes).isEmpty();
+        assertThat(EffectInvocation.current()).isEmpty();
     }
 
     @Test
@@ -133,27 +621,58 @@ class DurableEffectWorkerTest {
     }
 
     @Test
-    void springResolutionIsBeyondPossibleDispatchAndFailureBecomesUnknown() {
-        DurableProcessRuntime program = loadSpringProgram();
+    void returnedResultUsesOriginalEvidencePathAfterInvocationLosesLease() {
+        DurableProcessRuntime program = loadComponentProgram();
         CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
-        AtomicInteger resolutions = new AtomicInteger();
         DurableActionInvoker actions = new DurableActionInvoker(new ProcessComponentResolver() {
                     @Override
                     public <T> T resolve(String name, Class<T> requiredType) {
-                        resolutions.incrementAndGet();
-                        throw new IllegalStateException("lazy bean construction failed");
+                        store.leaseCurrent = false;
+                        return requiredType.cast(new WorkerActions());
+                    }
+                }, ScriptExecutorRegistry.from(List.of()), getClass().getClassLoader());
+        assertThat(run(store, cache(program), new DurableRuntimeMetrics(), actions)).isTrue();
+        assertThat(store.leaseCurrent).isFalse();
+        assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+        assertThat(store.completionEnvelopes).hasSize(1);
+    }
+
+    @Test
+    void componentResolverSideEffectFailureKeepsBegunAttemptUnknown() {
+        DurableProcessRuntime program = loadComponentProgram();
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        AtomicInteger externalWrites = new AtomicInteger();
+        List<DurableStore.EffectLease> beginsObservedByResolver = new ArrayList<>();
+        List<EffectInvocation> authoritiesObservedByResolver = new ArrayList<>();
+        DurableActionInvoker actions = new DurableActionInvoker(new ProcessComponentResolver() {
+                    @Override
+                    public <T> T resolve(String name, Class<T> requiredType) {
+                        beginsObservedByResolver.addAll(store.invocationBegins);
+                        EffectInvocation.current().ifPresent(authoritiesObservedByResolver::add);
+                        externalWrites.incrementAndGet();
+                        throw new IllegalStateException("lazy component initialization failed after external write");
                     }
                 }, ScriptExecutorRegistry.from(List.of()), getClass().getClassLoader());
 
         assertThat(actions.isStructurallyReady(
                 (ActionPlan) program.machinePlan().semanticPlan().requireNode("effect").operation()))
             .isTrue();
-        assertThat(resolutions).hasValue(0);
+        assertThat(externalWrites).hasValue(0);
+        assertThat(store.invocationBegins).isEmpty();
         assertThat(run(store, cache(program), new DurableRuntimeMetrics(), actions)).isTrue();
 
-        assertThat(resolutions).hasValue(1);
+        assertThat(externalWrites).hasValue(1);
         assertThat(store.transition).isEqualTo(Transition.UNKNOWN);
+        assertThat(store.readinessCode).isNull();
         assertThat(store.reason).isEqualTo(IllegalStateException.class.getName());
+        assertThat(store.invocationBegins).containsExactly(store.claim.lease());
+        assertThat(beginsObservedByResolver).containsExactly(store.claim.lease());
+        assertThat(authoritiesObservedByResolver).hasSize(1);
+        assertThat(authoritiesObservedByResolver.get(0).effectId()).isEqualTo(store.claim
+            .lease()
+            .effectId()
+            .toString());
+        assertThat(EffectInvocation.current()).isEmpty();
     }
 
     @Test
@@ -180,12 +699,92 @@ class DurableEffectWorkerTest {
         assertThat(malformed.readinessCode).isNull();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"\"broken\"", "{}", "1.5", "2147483648"})
+    void persistedScalarInputTypeMismatchRequiresReviewBeforeInvocation(String invalidValue) {
+        String xml = """
+            <bpm code="effect.worker">
+              <var name="request" dataType="java.lang.Integer" inOutType="param"/>
+              <start id="start" g="0,0,32,32"><transition to="effect"/></start>
+              <autoTask id="effect" g="60,0,100,40">
+                <action type="class" execution="effect" class="%s" method="scalarInput">
+                  <input source="request" target="request" dataType="java.lang.Integer"/>
+                </action>
+                <transition to="end"/>
+              </autoTask>
+              <end id="end" g="200,0,32,32"/>
+            </bpm>
+            """
+            .formatted(WorkerActions.class.getName());
+        DurableProcessRuntime program = compileProgramXml(xml, "effect-worker-scalar");
+        DurableStore.EffectClaim validClaim =
+                claim(program, program.processId(), DurableStore.EffectOperation.DISPATCH, 1, 0, Map.of("request", 7));
+        String valid = new String(validClaim.input().payload(), StandardCharsets.UTF_8);
+        String corrupt = valid.replace("\"request\":7", "\"request\":" + invalidValue);
+        assertThat(corrupt).isNotEqualTo(valid);
+        DurableStore.EffectClaim changed = new DurableStore.EffectClaim(validClaim.lease(), validClaim.runId(),
+                validClaim.rootProcess(), validClaim.processId(), validClaim.frontierId(), validClaim.elementId(),
+                validClaim.operation(), validClaim.dispatchAttempts(), validClaim.reconcileAttempts(),
+                new DurableStore.Envelope(corrupt.getBytes(StandardCharsets.UTF_8)), validClaim.recoveryPlan(),
+                validClaim.createdAt(), validClaim.unknownSince(), validClaim.authorityTime(), validClaim.leaseUntil());
+        CapturingStore store = new CapturingStore(changed);
+
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_INPUT_INVALID");
+        assertThat(store.readinessCode).isNull();
+        assertThat(store.invocationBegins).isEmpty();
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(0);
+    }
+
+    @Test
+    void temporaryEffectInputRestorationFailureBacksOffWithoutLosingValidPayload() {
+        String inputType = RestoredEffectInput.class.getName();
+        String xml = """
+            <bpm code="effect.worker">
+              <var name="request" dataType="%s" inOutType="param"/>
+              <start id="start" g="0,0,32,32"><transition to="effect"/></start>
+              <autoTask id="effect" g="60,0,100,40">
+                <action type="class" execution="effect" class="%s" method="restoredInput">
+                  <input source="request" target="request" dataType="%s"/>
+                </action>
+                <transition to="end"/>
+              </autoTask>
+              <end id="end" g="200,0,32,32"/>
+            </bpm>
+            """
+            .formatted(inputType, WorkerActions.class.getName(), inputType);
+        DurableProcessRuntime program = compileProgramXml(xml, "effect-worker-restoration");
+        DurableStore.EffectClaim claim = claim(program, program.processId(), DurableStore.EffectOperation.DISPATCH, 1, 0,
+                Map.of("request", new RestoredEffectInput(7)));
+        WorkerActions.DISPATCH_CALLS.set(0);
+        WorkerActions.CAPTURED_OUTCOME = null;
+        rejectEffectInputRestoration = true;
+        try {
+            CapturingStore unavailable = new CapturingStore(claim);
+            assertThat(run(unavailable, cache(program))).isTrue();
+            assertThat(unavailable.transition).isEqualTo(Transition.RELEASED);
+            assertThat(unavailable.readinessCode).isEqualTo(EffectReadinessCode.ACTION_NOT_READY);
+            assertThat(unavailable.delay).isEqualTo(READINESS_BACKOFF);
+            assertThat(unavailable.invocationBegins).isEmpty();
+            assertThat(WorkerActions.DISPATCH_CALLS).hasValue(0);
+        } finally {
+            rejectEffectInputRestoration = false;
+        }
+
+        CapturingStore restored = new CapturingStore(claim);
+        assertThat(run(restored, cache(program))).isTrue();
+        assertThat(restored.transition).isEqualTo(Transition.COMPLETED);
+        assertThat(restored.invocationBegins).containsExactly(claim.lease());
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(1);
+    }
+
     @Test
     void manualRecoveryRequiresOperatorReviewWithoutCallingApplicationCode() {
         DurableProcessRuntime program = loadProgram("dispatchFailure", "");
-        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 1, 1));
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 1, 0));
 
-        assertThat(run(store, cache(program))).isTrue();
+        assertThat(run(store, new InMemoryDurableProcessRuntimeCache())).isTrue();
         assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
         assertThat(store.reason).isEqualTo("MANUAL_EFFECT_OUTCOME_UNKNOWN");
     }
@@ -194,14 +793,14 @@ class DurableEffectWorkerTest {
     void retryRecoveryRedispatchesOnlyWhileAttemptsRemain() {
         String policy = "<effectPolicy recovery=\"retry\" maxAttempts=\"3\" recoveryDelay=\"PT2S\"/>";
         DurableProcessRuntime program = loadProgram("dispatchFailure", policy);
-        CapturingStore retry = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 2, 1));
+        CapturingStore retry = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 2, 0));
 
-        assertThat(run(retry, cache(program))).isTrue();
+        assertThat(run(retry, new InMemoryDurableProcessRuntimeCache())).isTrue();
         assertThat(retry.transition).isEqualTo(Transition.REDISPATCHED);
         assertThat(retry.delay).isEqualTo(Duration.ofSeconds(2));
 
-        CapturingStore exhausted = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 3, 1));
-        assertThat(run(exhausted, cache(program))).isTrue();
+        CapturingStore exhausted = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 3, 0));
+        assertThat(run(exhausted, new InMemoryDurableProcessRuntimeCache())).isTrue();
         assertThat(exhausted.transition).isEqualTo(Transition.REVIEW_REQUIRED);
         assertThat(exhausted.reason).isEqualTo("EFFECT_DISPATCH_ATTEMPTS_EXHAUSTED");
     }
@@ -223,6 +822,86 @@ class DurableEffectWorkerTest {
         assertThat(store.reason).isEqualTo("MANUAL_EFFECT_OUTCOME_UNKNOWN");
     }
 
+    @ParameterizedTest
+    @CsvSource({"true,42", "false,42", "true,invalid", "false,invalid"})
+    void coldReconcileBindsThePersistedRequestBeforeBeginningInvocation(boolean interpreted, String savedValue) {
+        String xml = reconcileInputDefinition("String", "int");
+        DurableProcessRuntime program = compileProgramXml(xml, "effect-worker-request");
+        byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
+        String digest = ProcessDefinitionDigest.compute(ProcessModelType.TBBPM, PROCESS.code(), bytes);
+        UUID id = DurableProcessIdentity.fromDefinitionDigest(digest);
+        CapturingStore store = new CapturingStore(
+                claim(program, id, DurableStore.EffectOperation.RECONCILE, 1, 1, Map.of("effectId", savedValue)));
+        store.storedProcess = new DurableStore.StoredProcess(id, PROCESS.code(), ProcessModelType.TBBPM, bytes, digest,
+                CREATED_AT);
+        store.interpreted = interpreted;
+        var cache = new InMemoryDurableProcessRuntimeCache();
+        assertThat(run(store, cache)).isTrue();
+        if ("42".equals(savedValue)) {
+            assertThat(store.transition).isEqualTo(Transition.COMPLETED);
+            assertThat(store.invocationBegins).containsExactly(store.claim.lease());
+        } else {
+            assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+            assertThat(store.reason).isEqualTo("EFFECT_RECONCILE_INPUT_INVALID");
+            assertThat(store.invocationBegins).isEmpty();
+        }
+        assertThat(processes(store, cache)
+            .requireRuntime(id)
+            .valueSerializer()
+            .decodeEffectInput("effect", store.claim.input().payload()))
+            .containsEntry("effectId", savedValue);
+    }
+
+    @Test
+    void newSubmissionRejectsAnIncompatibleReconcileDeclaration() {
+        CapturingStore store =
+                new CapturingStore(
+                        claim(loadProgram("countedDispatch", ""), DurableStore.EffectOperation.DISPATCH, 1, 0));
+        String xml = reconcileInputDefinition("Boolean", "java.util.UUID");
+        assertThatThrownBy(() -> processes(store, new InMemoryDurableProcessRuntimeCache())
+            .register(com.alibaba.compileflow.engine.ProcessDefinition.inline(ProcessModelType.TBBPM, PROCESS.code(),
+                    xml)))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getContext())
+                .containsEntry("problemCode", "DURABLE_RECONCILE_INPUT_TYPE_INVALID")
+                .containsEntry("nodeId", "effect"));
+    }
+
+    @Test
+    void unavailableReconcileInputTypeWaitsForRuntimeReadiness() {
+        String xml = reconcileInputDefinition("String", "unavailable.ApplicationType");
+        byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
+        String digest = ProcessDefinitionDigest.compute(ProcessModelType.TBBPM, PROCESS.code(), bytes);
+        UUID id = DurableProcessIdentity.fromDefinitionDigest(digest);
+        CapturingStore store = new CapturingStore(
+                claim(loadProgram("countedDispatch", ""), id, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        store.storedProcess = new DurableStore.StoredProcess(id, PROCESS.code(), ProcessModelType.TBBPM, bytes, digest,
+                CREATED_AT);
+        assertThat(run(store, new InMemoryDurableProcessRuntimeCache())).isTrue();
+        assertThat(store.readinessCode).isEqualTo(EffectReadinessCode.PROCESS_RUNTIME_NOT_READY);
+        assertThat(store.transition).isEqualTo(Transition.RELEASED);
+        assertThat(store.invocationBegins).isEmpty();
+    }
+
+    private String reconcileInputDefinition(String sourceType, String targetType) {
+        return """
+                <bpm code="effect.worker">
+                  <var name="requested" dataType="%2$s" inOutType="param"/>
+                  <start id="start"><transition to="effect"/></start>
+                  <autoTask id="effect">
+                    <action type="class" execution="effect" class="%1$s" method="dispatchSuccess">
+                      <input source="requested" target="effectId" dataType="%2$s"/>
+                      <effectPolicy recovery="reconcile" maxAttempts="1" maxReconcileAttempts="1" recoveryDelay="PT1S">
+                        <reconcileAction type="class" class="%1$s" method="reconcileNumber">
+                          <input source="effectId" target="number" dataType="%3$s"/>
+                        </reconcileAction>
+                      </effectPolicy>
+                    </action><transition to="end"/>
+                  </autoTask><end id="end"/>
+                </bpm>
+                """
+            .formatted(WorkerActions.class.getName(), sourceType, targetType);
+    }
+
     @Test
     void unavailableReconcileActionReleasesBeforeInvocation() {
         DurableProcessRuntime program = loadProgram("dispatchFailure", reconcilePolicy("reconcileUnknown"));
@@ -236,9 +915,39 @@ class DurableEffectWorkerTest {
     }
 
     @Test
+    void reconcileRunsWhenDispatchImplementationIsUnavailable() {
+        String xml = """
+            <bpm code="effect.worker">
+              <start id="start" g="0,0,32,32"><transition to="effect"/></start>
+              <autoTask id="effect" g="60,0,100,40">
+                <action type="class" execution="effect" class="missing.Dispatch" method="dispatch">
+                  %s
+                </action>
+                <transition to="end"/>
+              </autoTask>
+              <end id="end" g="200,0,32,32"/>
+            </bpm>
+            """
+            .formatted(reconcilePolicy("reconcileConfirmed"));
+        DurableProcessRuntime program = compileProgramXml(xml, "effect-worker-reconcile-only");
+        CapturingStore dispatch = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        assertThat(run(dispatch, cache(program))).isTrue();
+        assertThat(dispatch.transition).isEqualTo(Transition.RELEASED);
+        assertThat(dispatch.readinessCode).isEqualTo(EffectReadinessCode.ACTION_NOT_READY);
+        assertThat(dispatch.invocationBegins).isEmpty();
+
+        CapturingStore reconcile = new CapturingStore(claim(program, DurableStore.EffectOperation.RECONCILE, 1, 1));
+        assertThat(run(reconcile, cache(program))).isTrue();
+        assertThat(reconcile.transition).isEqualTo(Transition.COMPLETED);
+        assertThat(reconcile.readinessCode).isNull();
+        assertThat(reconcile.invocationBegins).containsExactly(reconcile.claim.lease());
+    }
+
+    @Test
     void reconcileEvidenceMapsToCompletionRedispatchOrContinuedUnknown() {
         assertReconcile("reconcileConfirmed", 1, Transition.COMPLETED, null);
-        assertReconcile("reconcileNotExecuted", 1, Transition.REDISPATCHED, null);
+        assertReconcile("reconcileNotExecuted", 1, Transition.NOT_EXECUTED, null);
+        assertReconcile("reconcileNotExecuted", 3, Transition.NOT_EXECUTED, null);
         assertReconcile("reconcileUnknown", 1, Transition.UNKNOWN, "RECONCILE_STILL_UNKNOWN");
         assertReconcile("reconcileInvalid", 1, Transition.UNKNOWN, "INVALID_RECONCILE_RESULT");
         assertReconcile("reconcileFailure", 1, Transition.UNKNOWN, IllegalArgumentException.class.getName());
@@ -266,7 +975,23 @@ class DurableEffectWorkerTest {
     }
 
     @Test
-    void staleCompletionIsObservedAsLeaseLossInsteadOfSuccess() {
+    void expiredRetryDispatchRequiresReviewBeforeApplicationLoading() {
+        DurableProcessRuntime program = loadProgram("countedDispatch",
+                "<effectPolicy recovery=\"retry\" maxAttempts=\"3\" recoveryDelay=\"PT2S\" maxRecoveryDuration=\"PT30M\"/>");
+        var original = claim(program, DurableStore.EffectOperation.DISPATCH, 2, 0);
+        var expired = new DurableStore.EffectClaim(original.lease(), original.runId(), original.rootProcess(),
+                original.processId(), original.frontierId(), original.elementId(), original.operation(),
+                original.dispatchAttempts(), original.reconcileAttempts(), original.input(), original.recoveryPlan(),
+                CREATED_AT, CREATED_AT, CREATED_AT.plus(Duration.ofHours(1)), original.leaseUntil());
+        CapturingStore store = new CapturingStore(expired);
+        assertThat(run(store, new InMemoryDurableProcessRuntimeCache())).isTrue();
+        assertThat(store.transition).isEqualTo(Transition.REVIEW_REQUIRED);
+        assertThat(store.reason).isEqualTo("EFFECT_DEADLINE_EXCEEDED");
+        assertThat(WorkerActions.DISPATCH_CALLS).hasValue(0);
+    }
+
+    @Test
+    void rejectedResultEvidenceIsObservedSeparatelyFromLeaseLoss() {
         DurableProcessRuntime program = loadProgram("dispatchSuccess", "");
         CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0), false);
         DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
@@ -274,7 +999,8 @@ class DurableEffectWorkerTest {
         assertThat(run(store, cache(program), metrics)).isTrue();
 
         assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.CLAIMED)).isOne();
-        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.LEASE_LOST)).isOne();
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.RESULT_REJECTED)).isOne();
+        assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.LEASE_LOST)).isZero();
         assertThat(metrics.count(Operation.EFFECT_DISPATCH, Outcome.SUCCESS)).isZero();
     }
 
@@ -304,10 +1030,18 @@ class DurableEffectWorkerTest {
     private boolean run(CapturingStore store, InMemoryDurableProcessRuntimeCache cache, DurableRuntimeMetrics metrics,
             DurableActionInvoker actions) {
         try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(store.proxy(), LEASE_DURATION)) {
-            return new DurableEffectWorker(store.proxy(), cache, actions,
+            return new DurableEffectWorker(store.proxy(), processes(store, cache), actions,
                     new DurableEffectWorkerOptions("effect-worker", READINESS_BACKOFF), renewer, metrics)
-                .runOnce();
+                .runOnce(store.claim == null ? DurableStore.EffectOperation.DISPATCH : store.claim.operation());
         }
+    }
+
+    private DurableProcessRuntimeManager processes(CapturingStore store, InMemoryDurableProcessRuntimeCache cache) {
+        return new DurableProcessRuntimeManager(store.proxy(), cache,
+                store.interpreted
+                ? new DurableInterpretedProgramCompiler()
+                : new DurableJavaProgramCompiler(JavaDiagnosticsConfig.defaults()), ProcessDefinitionConfig.defaults(),
+                getClass().getClassLoader(), 32, DurableVersionDefinitionSource.empty());
     }
 
     private InMemoryDurableProcessRuntimeCache cache(DurableProcessRuntime program) {
@@ -330,7 +1064,7 @@ class DurableEffectWorkerTest {
                 new EffectPolicyPlan(policy.recoveryPlanVariable(), policy.recovery(), policy.maxAttempts(),
                         policy.maxReconcileAttempts(), policy.recoveryDelay(), policy.maxRecoveryDuration(),
                         unavailableReconcile));
-        Map<String, ProcessSemanticPlan.NodePlan> nodes = new java.util.LinkedHashMap<>(semantics.getNodes());
+        Map<String, ProcessSemanticPlan.NodePlan> nodes = new LinkedHashMap<>(semantics.getNodes());
         nodes.put(effectNode.id(),
                 new ProcessSemanticPlan.NodePlan(effectNode.id(), effectNode.kind(), effectNode.scopeId(),
                         effectNode.scopeBoundary(), effectNode.outgoingTransitions(), effectNode.controlCondition(),
@@ -341,7 +1075,9 @@ class DurableEffectWorkerTest {
                 original.stateSchema(), original.steps(), original.iterations());
         return new DurableProcessRuntime(program.processId(), program.processCode(), program.modelType(),
                 program.definitionDigest(), unavailableMachine, program.program(),
-                new DurableValueSerializer(unavailableMachine), program.scriptPrograms());
+                new DurableValueSerializer(unavailableMachine), program.scriptPrograms(),
+                DurableValueMappings.compile(unavailableMachine, Thread.currentThread().getContextClassLoader(),
+                        JavaDiagnosticsConfig.defaults()));
     }
 
     private DurableProcessRuntime loadProgram(String dispatchMethod, String policy) {
@@ -349,13 +1085,13 @@ class DurableEffectWorkerTest {
                 ? ""
                 : """
                     <input target="effectId" dataType="java.lang.String"
-                         source="__cf_effect_id"/>
+                         metadata="effectId"/>
                     """;
         String xml = """
             <bpm code="effect.worker">
               <start id="start" g="0,0,32,32"><transition to="effect"/></start>
               <autoTask id="effect" g="60,0,100,40">
-                <action type="java" execution="effect" class="%s" method="%s">
+                <action type="class" execution="effect" class="%s" method="%s">
                     %s
 
                   %s
@@ -369,37 +1105,39 @@ class DurableEffectWorkerTest {
         return compileProgramXml(xml, "effect-worker");
     }
 
-    private DurableProcessRuntime loadSpringProgram() {
+    private DurableProcessRuntime loadComponentProgram() {
         String xml = """
             <bpm code="effect.worker">
               <start id="start" g="0,0,32,32"><transition to="effect"/></start>
               <autoTask id="effect" g="60,0,100,40">
-                <action type="spring-bean" execution="effect" bean="effectBean" class="%s" method="dispatchSuccess"/>
+                <action type="bean" execution="effect" bean="effectBean" class="%s" method="dispatchSuccess"/>
                 <transition to="end"/>
               </autoTask>
               <end id="end" g="200,0,32,32"/>
             </bpm>
             """
             .formatted(WorkerActions.class.getName());
-        return compileProgramXml(xml, "effect-worker-spring");
+        return compileProgramXml(xml, "effect-worker-component");
     }
 
     private DurableProcessRuntime compileProgramXml(String xml, String sourceName) {
-        var model = TbbpmXmlParser
-            .getInstance()
-            .parse(FlowSource.of(sourceName, xml.getBytes(StandardCharsets.UTF_8)));
+        byte[] definitionBytes = xml.getBytes(StandardCharsets.UTF_8);
+        var model = TbbpmXmlParser.getInstance().parse(FlowSource.of(sourceName, definitionBytes));
         DurableMachinePlan machinePlan = DurableCompilerTestSupport.lower(model);
         var program = new DurableJavaProgramCompiler(JavaDiagnosticsConfig.defaults())
             .compile(machinePlan, getClass().getClassLoader());
-        return new DurableProcessRuntime(PROCESS_ID, PROCESS.code(), ProcessModelType.TBBPM, "0".repeat(64), machinePlan,
-                program, new DurableValueSerializer(machinePlan), Map.of());
+        String digest = ProcessDefinitionDigest.compute(ProcessModelType.TBBPM, PROCESS.code(), definitionBytes);
+        return new DurableProcessRuntime(DurableProcessIdentity.fromDefinitionDigest(digest), PROCESS.code(),
+                ProcessModelType.TBBPM, digest, machinePlan, program, new DurableValueSerializer(machinePlan), Map.of(),
+                DurableValueMappings.compile(machinePlan, Thread.currentThread().getContextClassLoader(),
+                        JavaDiagnosticsConfig.defaults()));
     }
 
     private String reconcilePolicy(String method) {
         return """
             <effectPolicy recovery="reconcile" maxAttempts="3" maxReconcileAttempts="2"
                           recoveryDelay="PT2S" maxRecoveryDuration="PT30M">
-              <reconcileAction type="java" class="%s" method="%s"/>
+              <reconcileAction type="class" class="%s" method="%s"/>
             </effectPolicy>
             """
             .formatted(WorkerActions.class.getName(), method);
@@ -407,11 +1145,24 @@ class DurableEffectWorkerTest {
 
     private DurableStore.EffectClaim claim(DurableProcessRuntime program, DurableStore.EffectOperation operation,
             int dispatchAttempts, int reconcileAttempts) {
+        return claim(program, program.processId(), operation, dispatchAttempts, reconcileAttempts);
+    }
+
+    private DurableStore.EffectClaim claim(DurableProcessRuntime program, UUID processId,
+            DurableStore.EffectOperation operation, int dispatchAttempts, int reconcileAttempts) {
+        return claim(program, processId, operation, dispatchAttempts, reconcileAttempts, Map.of());
+    }
+
+    private DurableStore.EffectClaim claim(DurableProcessRuntime program, UUID processId,
+            DurableStore.EffectOperation operation, int dispatchAttempts, int reconcileAttempts,
+            Map<String, Object> input) {
         DurableStore.EffectLease lease = new DurableStore.EffectLease(RUN_ID, UUID.randomUUID(), UUID.randomUUID());
         EffectPolicyPlan policy = effectPolicy(program);
-        return new DurableStore.EffectClaim(lease, RUN_ID, RUN_PROCESS, program.processId(), "root", "effect", operation,
+        DurableStore.RunProcess process =
+                new DurableStore.RunProcess(processId, PROCESS.namespace(), PROCESS.code(), PROCESS);
+        return new DurableStore.EffectClaim(lease, RUN_ID, process, processId, "root", "effect", operation,
                 dispatchAttempts, reconcileAttempts,
-                new DurableStore.Envelope(program.valueSerializer().encodeEffectInput("effect", Map.of())),
+                new DurableStore.Envelope(program.valueSerializer().encodeEffectInput("effect", input)),
                 recoveryPlan(policy), CREATED_AT,
                 operation == DurableStore.EffectOperation.RECONCILE ? CREATED_AT : null, CREATED_AT.plusSeconds(60),
                 CREATED_AT.plus(LEASE_DURATION));
@@ -436,20 +1187,31 @@ class DurableEffectWorkerTest {
         UNKNOWN,
         RELEASED,
         REDISPATCHED,
+        NOT_EXECUTED,
         REVIEW_REQUIRED
     }
 
     private static final class CapturingStore {
         private final DurableStore.EffectClaim claim;
         private final List<DurableStore.EffectOperation> claimOperations = new ArrayList<>();
+        private final List<DurableStore.EffectLease> invocationBegins = new ArrayList<>();
         private final DurableStore proxy;
         private final boolean transitionApplied;
         private boolean claimed;
+        private boolean leaseCurrent = true;
+        private boolean invocationAllowed = true;
+        private DurableStore.StoredProcess storedProcess;
+        private boolean interpreted;
         private Transition transition;
         private Duration delay;
         private EffectReadinessCode readinessCode;
         private String reason;
+        private EffectFailureDiagnostic diagnostic;
         private DurableStore.Envelope result;
+        private int completionFailures;
+        private DurableStore.EffectResultReceipt resultReceipt = DurableStore.EffectResultReceipt.ACCEPTED;
+        private boolean confirmationFailure;
+        private final List<DurableStore.Envelope> completionEnvelopes = new ArrayList<>();
 
         private CapturingStore(DurableStore.EffectClaim claim) {
             this(claim, true);
@@ -461,11 +1223,23 @@ class DurableEffectWorkerTest {
             InvocationHandler handler =
                     (instance, method, arguments) -> switch (method.getName()) {
                 case "claimEffect" -> claim((DurableStore.EffectClaimRequest) arguments[0]);
-                case "renewEffectLeases" -> arguments[0];
-                case "completeEffect" -> transition(Transition.COMPLETED, null, null, arguments[1]);
-                case "markEffectUnknown" -> transition(Transition.UNKNOWN, arguments[1], arguments[2], null);
+                case "renewEffectLeases" -> leaseCurrent ? arguments[0] : Set.of();
+                case "findProcess" -> Optional.ofNullable(storedProcess);
+                case "beginEffectInvocation" -> {
+                    if (!leaseCurrent || !invocationAllowed) {
+                        yield false;
+                    }
+                    invocationBegins.add((DurableStore.EffectLease) arguments[0]);
+                    yield true;
+                }
+                case "recordEffectResult" -> complete((DurableStore.Envelope) arguments[1]);
+                case "markEffectUnknown" -> {
+                    diagnostic = arguments.length == 4 ? (EffectFailureDiagnostic) arguments[3] : null;
+                    yield transition(Transition.UNKNOWN, arguments[1], arguments[2], null);
+                }
                 case "releaseEffectBeforeInvocation" -> release((Duration) arguments[1],
                         (EffectReadinessCode) arguments[2]);
+                case "confirmEffectNotExecuted" -> confirmNotExecuted((Duration) arguments[1]);
                 case "scheduleEffectRedispatch" -> transition(Transition.REDISPATCHED, arguments[1], null, null);
                 case "requireEffectReview" -> transition(Transition.REVIEW_REQUIRED, null, arguments[1], null);
                 case "toString" -> "CapturingEffectStore";
@@ -488,6 +1262,26 @@ class DurableEffectWorkerTest {
             return Optional.empty();
         }
 
+        private boolean confirmNotExecuted(Duration delay) {
+            if (confirmationFailure) {
+                throw new IllegalStateException("injected non-execution commit failure");
+            }
+            return transition(Transition.NOT_EXECUTED, delay, null, null);
+        }
+
+        private DurableStore.EffectResultReceipt complete(DurableStore.Envelope envelope) {
+            completionEnvelopes.add(envelope);
+            if (completionFailures-- > 0) {
+                throw new IllegalStateException("injected completion transaction failure");
+            }
+            if (resultReceipt != DurableStore.EffectResultReceipt.ACCEPTED) {
+                return resultReceipt;
+            }
+            return transition(Transition.COMPLETED, null, null, envelope)
+                    ? DurableStore.EffectResultReceipt.ACCEPTED
+                    : DurableStore.EffectResultReceipt.REJECTED;
+        }
+
         private boolean transition(Transition value, Object delay, Object reason, Object result) {
             if (transition != null) {
                 throw new AssertionError("Effect claim completed more than once");
@@ -505,10 +1299,135 @@ class DurableEffectWorkerTest {
         }
     }
 
+    private static boolean rejectEffectInputRestoration;
+
+    public record RestoredEffectInput(int value) {
+        public RestoredEffectInput {
+            if (rejectEffectInputRestoration) {
+                throw new IllegalArgumentException("temporary Effect input restoration failure");
+            }
+        }
+    }
+
     public static final class WorkerActions {
+        private static final AtomicInteger DISPATCH_CALLS = new AtomicInteger();
+        private static EffectInvocation INVOCATION;
+        private static WaitOutcome CAPTURED_OUTCOME;
+        private static List<String> MESSAGE;
+
+        public void send(String to, String body) {
+            MESSAGE = List.of(to, body);
+        }
+
+        public EffectReconcileOutcome<Void> confirm(String recipient, String content) {
+            MESSAGE = List.of(recipient, content);
+            return EffectReconcileOutcome.confirmed(null);
+        }
+
+        public void scalarInput(Integer request) {
+            DISPATCH_CALLS.incrementAndGet();
+        }
+
+        public void restoredInput(RestoredEffectInput request) {
+            DISPATCH_CALLS.incrementAndGet();
+        }
+
+        public void captureWaitInvocation(WaitOutcome waitOutcome) {
+            CAPTURED_OUTCOME = waitOutcome;
+            INVOCATION = EffectInvocation.current().orElseThrow();
+        }
+
+        public void captureInvocation() {
+            INVOCATION = EffectInvocation.current().orElseThrow();
+        }
+
+        public void captureAndFail() {
+            captureInvocation();
+            throw new IllegalStateException("unknown outcome");
+        }
+
+        public char letter() {
+            return 'A';
+        }
+
+        public String digits() {
+            return "7";
+        }
+
+        public Integer nullInteger() {
+            DISPATCH_CALLS.incrementAndGet();
+            return null;
+        }
+
+        public String badDigits() {
+            DISPATCH_CALLS.incrementAndGet();
+            return "not-an-integer";
+        }
+
+        public EffectReconcileOutcome<String> reconcileBadDigits() {
+            return EffectReconcileOutcome.confirmed("not-an-integer");
+        }
+
+        public List<Integer> unencodableIntegers() {
+            DISPATCH_CALLS.incrementAndGet();
+            return new java.util.AbstractList<Integer>() {
+                @Override
+                public Integer get(int index) {
+                    throw new AssertionError("returned collection cannot be read");
+                }
+
+                @Override
+                public int size() {
+                    return 1;
+                }
+            };
+        }
+
+        public EffectReconcileOutcome<List<Integer>> reconcileUnencodableIntegers() {
+            return EffectReconcileOutcome.confirmed(unencodableIntegers());
+        }
+
+        public List<Integer> integers() {
+            DISPATCH_CALLS.incrementAndGet();
+            return List.of(65);
+        }
+
+        public EffectReconcileOutcome<Character> reconcileLetter() {
+            return EffectReconcileOutcome.confirmed('A');
+        }
+
+        public String countedResult() {
+            DISPATCH_CALLS.incrementAndGet();
+            return "known-result";
+        }
+
+        public EffectReconcileOutcome<String> countedReconcileResult() {
+            return EffectReconcileOutcome.confirmed(countedResult());
+        }
+
+        public void countedDispatch() {
+            DISPATCH_CALLS.incrementAndGet();
+        }
+
         public void dispatchSuccess() {}
 
         public void dispatchSuccess(String effectId) {}
+
+        public void dispatchDiagnosticFailure(String effectId) {
+            throw diagnosticFailure();
+        }
+
+        public EffectReconcileOutcome<Void> reconcileDiagnosticFailure() {
+            throw diagnosticFailure();
+        }
+
+        private static IllegalStateException diagnosticFailure() {
+            DISPATCH_CALLS.incrementAndGet();
+            var cause = new SQLException("private-sql", "secret-state");
+            cause.setStackTrace(
+                    new StackTraceElement[] {new StackTraceElement("example.Admission", "admit", "secret-file", 42)});
+            return new IllegalStateException("private-payload", cause);
+        }
 
         public void dispatchFailure() {
             throw new IllegalStateException("unknown outcome");
@@ -520,6 +1439,13 @@ class DurableEffectWorkerTest {
 
         public void dispatchFailure(String effectId) {
             throw new IllegalStateException("unknown outcome");
+        }
+
+        public EffectReconcileOutcome<Void> reconcileNumber(int number) {
+            if (number != 42) {
+                throw new AssertionError("Unexpected reconciled request value");
+            }
+            return EffectReconcileOutcome.confirmed(null);
         }
 
         public EffectReconcileOutcome<Void> reconcileConfirmed() {
