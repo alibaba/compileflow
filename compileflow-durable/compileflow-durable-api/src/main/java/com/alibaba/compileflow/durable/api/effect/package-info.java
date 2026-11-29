@@ -15,6 +15,8 @@
  * Engine-owned evidence values used only by Process-declared Effect recovery
  * Actions. Effect invocation itself reuses the existing Process Action model.
  *
+ * <p>Effect execution status, readiness, recovery plans, and reconciliation outcomes.</p>
+ *
  * @author yusu
  */
 package com.alibaba.compileflow.durable.api.effect;

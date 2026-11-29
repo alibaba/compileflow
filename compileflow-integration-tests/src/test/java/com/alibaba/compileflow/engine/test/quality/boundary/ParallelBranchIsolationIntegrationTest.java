@@ -23,22 +23,28 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.java.compiler.GeneratedClassCompiler;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContext;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder;
 import com.alibaba.compileflow.engine.core.runtime.executable.ExecutableProcess;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
+import com.alibaba.compileflow.engine.core.runtime.script.JavaSourceScriptExecutor;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import com.alibaba.compileflow.engine.test.support.mocks.AtomicParallelService;
+import com.alibaba.compileflow.engine.test.support.mocks.MockJavaService;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class ParallelBranchIsolationIntegrationTest {
     @Test
@@ -89,7 +95,7 @@ class ParallelBranchIsolationIntegrationTest {
                     <transition to="fail"/>
                 </parallel>
                 <autoTask id="writeOutput" g="180,0,100,48">
-                    <action type="java"
+                    <action type="class"
                             class="com.alibaba.compileflow.engine.test.support.mocks.AtomicParallelService"
                             method="produceValue">
                             <output
@@ -99,7 +105,7 @@ class ParallelBranchIsolationIntegrationTest {
                     <transition to="confirmOutput"/>
                 </autoTask>
                 <autoTask id="confirmOutput" g="320,0,100,48">
-                    <action type="java"
+                    <action type="class"
                             class="com.alibaba.compileflow.engine.test.support.mocks.AtomicParallelService"
                             method="confirmOutputWritten">
                             <input target="value"
@@ -109,7 +115,7 @@ class ParallelBranchIsolationIntegrationTest {
                     <transition to="join"/>
                 </autoTask>
                 <autoTask id="fail" g="180,80,100,48">
-                    <action type="java"
+                    <action type="class"
                             class="com.alibaba.compileflow.engine.test.support.mocks.AtomicParallelService"
                             method="failAfterOutputWritten"/>
                     <transition to="join"/>
@@ -150,7 +156,7 @@ class ParallelBranchIsolationIntegrationTest {
                     <transition to="join"/>
                     <start id="loopStart"><transition to="add"/></start>
                     <autoTask id="add" g="210,40,100,48">
-                        <action type="java"
+                        <action type="class"
                                 class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                                 method="add">
                                 <input target="a"
@@ -168,7 +174,7 @@ class ParallelBranchIsolationIntegrationTest {
                     <end id="loopEnd"/>
                 </foreach>
                 <autoTask id="sibling" g="180,200,100,48">
-                    <action type="java"
+                    <action type="class"
                             class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                             method="multiply">
                             <input target="a"
@@ -224,7 +230,7 @@ class ParallelBranchIsolationIntegrationTest {
                                 sourceRef="subStart" targetRef="sumTask"/>
                   <serviceTask id="sumTask">
                     <extensionElements>
-                      <cf:action type="java"
+                      <cf:action type="bean" bean="sumOwner"
                             class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                             method="add">
                           <cf:input target="a"
@@ -247,7 +253,7 @@ class ParallelBranchIsolationIntegrationTest {
                               sourceRef="sub" targetRef="join"/>
                 <serviceTask id="productTask">
                   <extensionElements>
-                    <cf:action type="java"
+                    <cf:action type="class"
                           class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                           method="multiply">
                         <cf:input target="a"
@@ -283,10 +289,11 @@ class ParallelBranchIsolationIntegrationTest {
         }
         assertThat(source)
             .contains("for (var _cf$branchResult : _cf$branches.run()) {")
-            .contains("this.leftResult = _cf$branchOutcome.branchFrame().leftResult;")
+            .contains("this._cf$state.leftResult = _cf$branchOutcome.branchFrame()._cf$state.leftResult;")
             .doesNotContain("case 1 -> {}", "while (current");
         assertThat(source.indexOf("_cf$branches.run()"))
-            .isLessThan(source.indexOf("this.leftResult = _cf$branchOutcome.branchFrame().leftResult;"));
+            .isLessThan(source.indexOf(
+                    "this._cf$state.leftResult = _cf$branchOutcome.branchFrame()._cf$state.leftResult;"));
 
         Class<?> generatedClass = new GeneratedClassCompiler(ProcessEngineTestFactory.javaDiagnosticsConfig())
             .compile(generatedClassName(source), source, getClass().getClassLoader());
@@ -295,8 +302,7 @@ class ParallelBranchIsolationIntegrationTest {
         AtomicParallelService.reset();
         ProcessEngineExecutors executors =
                 ProcessEngineExecutors.create("parallel-isolation-test", ProcessExecutorConfig.defaults());
-        ScriptExecutorRegistry scripts =
-                ScriptExecutorRegistry.builtIns(ProcessEngineTestFactory.config().getClassLoader());
+        ScriptExecutorRegistry scripts = ScriptExecutorRegistry.from(List.of(new JavaSourceScriptExecutor()));
         try {
             EngineExecutionContext context = EngineExecutionContext
                 .builder()
@@ -321,13 +327,15 @@ class ParallelBranchIsolationIntegrationTest {
                 .hasRootCauseMessage("planned branch failure");
             assertThat(((CompileFlowException) failure).getErrorCode()).isEqualTo(ErrorCode.CF_EXEC_001);
 
-            Field leftResult = generatedClass.getDeclaredField("leftResult");
+            Field stateField = generatedClass.getDeclaredField("_cf$state");
+            stateField.setAccessible(true);
+            Object state = stateField.get(executable);
+            Field leftResult = state.getClass().getDeclaredField("leftResult");
             leftResult.setAccessible(true);
-            assertThat(leftResult.get(executable)).as("parent frame must remain unchanged after any branch fails").isEqualTo(
+            assertThat(leftResult.get(state)).as("parent frame must remain unchanged after any branch fails").isEqualTo(
                     7);
         } finally {
             EngineExecutionContextHolder.clear();
-            scripts.close();
             executors.close();
         }
     }
@@ -341,8 +349,10 @@ class ParallelBranchIsolationIntegrationTest {
         try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
             String source = engine.tooling().generateJavaCode(definition);
 
-            assertThat(source).contains("LoopSemantics.<Integer>snapshot(this.numbers, \"loop\", Integer.class)");
-            assertThat(occurrences(source, "LoopSemantics.<Integer>snapshot(this.numbers,"))
+            assertThat(source)
+                .contains(
+                        "LoopSemantics.<java.lang.Integer>snapshot(this._cf$state.numbers, \"loop\", java.lang.Integer.class)");
+            assertThat(occurrences(source, "LoopSemantics.<java.lang.Integer>snapshot(this._cf$state.numbers,"))
                 .as("the loop body must have one generated owner")
                 .isEqualTo(1);
 
@@ -367,24 +377,36 @@ class ParallelBranchIsolationIntegrationTest {
         }
     }
 
-    @Test
-    void embeddedBpmnSubProcessInsideParallelBranchExecutesOnce() throws Exception {
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void embeddedBpmnSubProcessInsideParallelBranchExecutesOnce(ProcessRuntimeMode mode) throws Exception {
         ProcessDefinition definition = ProcessDefinition.inline(ProcessModelType.BPMN,
                 "test.gateway.bpmnParallelSubProcess", bpmnParallelSubProcessDefinition());
-
-        try (ProcessEngine engine = ProcessEngineTestFactory.create()) {
-            String source = engine.tooling().generateJavaCode(definition);
-
-            assertThat(occurrences(source, "new MockJavaService().add(this.a, this.b)"))
-                .as("the embedded subprocess action must have one owner")
-                .isEqualTo(1);
-
+        AtomicInteger invocations = new AtomicInteger();
+        MockJavaService sumOwner = new MockJavaService() {
+            @Override
+            public Integer add(Integer a, Integer b) {
+                invocations.incrementAndGet();
+                return super.add(a, b);
+            }
+        };
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory
+                    .builder()
+                    .runtimeMode(mode)
+                    .build(), ProcessEngineTestFactory.componentResolver(new ProcessComponentResolver() {
+                    @Override
+                    public <T> T resolve(String name, Class<T> requiredType) {
+                        assertThat(name).isEqualTo("sumOwner");
+                        return requiredType.cast(sumOwner);
+                    }
+                }))) {
             ProcessResult<Map<String, Object>> result = engine.execute(definition, Map.of("a", 3, "b", 4));
 
             assertThat(result.isSuccess())
                 .as("generated BPMN subprocess source must compile and run: %s", result.getError())
                 .isTrue();
             assertThat(result.getOutput()).containsEntry("sum", 7).containsEntry("product", 12);
+            assertThat(invocations.get()).as("the embedded subprocess action must execute exactly once").isEqualTo(1);
         }
     }
 }

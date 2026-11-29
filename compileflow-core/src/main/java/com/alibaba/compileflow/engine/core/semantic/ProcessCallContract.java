@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.semantic;
 
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
@@ -48,23 +49,48 @@ public final class ProcessCallContract {
             if (target.role() != VariableRole.PARAM) {
                 throw invalid(nodeId, "input target '" + input.target() + "' is not a Process parameter");
             }
-            if (input.defaultValue() != null) {
+            if (input.value() != null) {
                 try {
-                    DataTypes.parseDefaultValue(DataTypes.getJavaClass(target.dataType(), loader), input.defaultValue());
+                    DataTypes.parseInputLiteral(DataTypes.getJavaClass(target.dataType(), loader), input.value());
                 } catch (RuntimeException failure) {
                     throw invalid(nodeId,
-                            "default for input target '" + input.target() + "' is not a valid " + target.dataType() + " literal",
+                            "value for input target '" + input.target() + "' is not a valid " + target.dataType() + " literal",
                             failure);
                 }
             }
         }
-        for (ProcessCallPlan.Output output : mapping.outputs()) {
+        for (StateOutputBinding output : mapping.outputs()) {
             VariablePlan source = contract.getVariables().get(output.source());
             if (source == null) {
                 throw invalid(nodeId, "output source '" + output.source() + "' is not declared by the called Process");
             }
             if (source.role() != VariableRole.RETURN) {
                 throw invalid(nodeId, "output source '" + output.source() + "' is not a Process return value");
+            }
+            if (!DataTypes.canMapDeclaredType(source.dataType(), output.targetType(), loader)) {
+                throw invalid(nodeId,
+                        "output source '" + output.source() + "' of type " + source.dataType() + " cannot map to '"
+                        + output.target() + "' of type " + output.targetType());
+            }
+        }
+    }
+
+    public static void validateInputs(String callSiteId, ProcessCallPlan call, ProcessSemanticPlan caller,
+            ProcessSemanticPlan calledProcess, ClassLoader loader) {
+        for (ProcessCallPlan.Input input : call.inputs()) {
+            String expression = input.sourceExpression();
+            if (expression == null) {
+                continue;
+            }
+            var source = caller.visibleVariables(callSiteId).get(expression.strip());
+            if (source == null) {
+                continue;
+            }
+            VariablePlan target = calledProcess.getVariables().get(input.target());
+            if (target != null && !DataTypes.canMapDeclaredType(source.typeName(), target.dataType(), loader)) {
+                throw invalid(callSiteId,
+                        "input source '" + expression + "' of type " + source.typeName() + " cannot map to '"
+                        + input.target() + "' of type " + target.dataType());
             }
         }
     }

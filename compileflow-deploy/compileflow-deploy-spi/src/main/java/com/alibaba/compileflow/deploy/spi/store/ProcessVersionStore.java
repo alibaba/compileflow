@@ -16,6 +16,7 @@ package com.alibaba.compileflow.deploy.spi.store;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.spi.ProcessArtifactSource;
+import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -28,12 +29,32 @@ import java.util.Optional;
 public interface ProcessVersionStore extends ProcessArtifactSource {
     long currentTimeMillis();
 
+    /**
+     * Returns the exact committed version, including the matching immutable definition and artifact digest.
+     */
     ProcessVersionRecord save(ProcessVersionRecord record);
 
+    /**
+     * Returns the exact requested version, or an empty Optional when absent.
+     */
     Optional<ProcessVersionRecord> find(String namespace, String code, String version);
 
-    List<ProcessVersionRecord> list(String namespace, String code, String versionPrefix, PublishedVersionPageKey cursor,
-            int limit);
+    /**
+     * Lists published version metadata in descending creation-time and unsigned UTF-8 byte order of version.
+     * The exclusive cursor is optional; {@code limit} is in {@code 1..101}.
+     * Return only distinct matching versions, at most limit rows, strictly after the exclusive key.
+     * Creation times must be positive epoch milliseconds with no sub-millisecond precision.
+     * The query must not load executable definition bodies or Process call bindings.
+     */
+    List<PublishedProcessVersion> list(String namespace, String code, String versionPrefix,
+            PublishedVersionPageKey cursor, int limit);
+
+    /**
+     * Lists distinct published process codes, with literal case-sensitive prefix matching and ascending
+     * ASCII order. The exclusive {@code afterCode} key is optional; {@code limit} is in {@code 1..101}.
+     * The query must not load definition bodies or depend on authoring drafts or Alias membership.
+     */
+    List<String> listProcessCodes(String namespace, String codePrefix, String afterCode, int limit);
 
     @Override
     default Optional<ProcessArtifact> find(ProcessRef.Version ref) {

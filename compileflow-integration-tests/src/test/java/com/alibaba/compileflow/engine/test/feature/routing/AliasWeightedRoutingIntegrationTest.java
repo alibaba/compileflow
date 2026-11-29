@@ -47,6 +47,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -116,7 +117,7 @@ class AliasWeightedRoutingIntegrationTest {
             } finally {
                 if (executor != null) {
                     executor.shutdownNow();
-                    assertThat(executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
                 }
             }
         }
@@ -440,6 +441,8 @@ class AliasWeightedRoutingIntegrationTest {
                 .filter(route -> route.revision() == 2L)
                 .isPresent(), () -> dumpRoutingState(code));
 
+            assertThat(executeAndGetMarker(code, "prod", userV2)).isEqualTo("v2");
+
             String userV2_5050 = findRoutingKeyForVersion(code, "prod", "v2");
             String userV1_5050 = findRoutingKeyForVersion(code, "prod", "v1");
 
@@ -466,6 +469,8 @@ class AliasWeightedRoutingIntegrationTest {
             String anyUser = "probe-user";
             assertThat(routeVersion(code, "prod", anyUser)).as("100% should always route to v2").isEqualTo("v2");
             assertThat(executeAndGetMarker(code, "prod", anyUser)).isEqualTo("v2");
+            assertThat(executeAndGetMarker(code, "prod", userV1)).isEqualTo("v2");
+            assertThat(executeAndGetMarker(code, "prod", userV2)).isEqualTo("v2");
         }
     }
 }

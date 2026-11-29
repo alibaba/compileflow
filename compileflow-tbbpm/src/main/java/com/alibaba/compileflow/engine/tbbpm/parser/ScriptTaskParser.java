@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  * @author wuxiang
  * @author yusu
  */
-public class ScriptTaskParser extends AbstractTbbpmElementParser<ScriptTaskNode> {
+class ScriptTaskParser extends AbstractTbbpmElementParser<ScriptTaskNode> {
     @Override
     protected ScriptTaskNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         ScriptTaskNode scriptTaskNode = new ScriptTaskNode();

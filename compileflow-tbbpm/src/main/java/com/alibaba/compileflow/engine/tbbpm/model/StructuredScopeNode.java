@@ -35,15 +35,6 @@ public abstract class StructuredScopeNode extends FlowNode implements TbbpmNodeC
     }
 
     @Override
-    public final FlowNode getNode(String id) {
-        return flowNodes
-            .stream()
-            .filter(node -> id.equals(node.getId()))
-            .findFirst()
-            .orElseThrow(() -> new CompileFlowException(ErrorCode.CF_RESOURCE_001, "Undefined node, node id is " + id));
-    }
-
-    @Override
     public final FlowNode getStartNode() {
         return uniqueBoundary(StartNode.class, "start");
     }

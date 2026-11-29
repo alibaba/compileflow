@@ -12,7 +12,7 @@
  * limitations under the License.
  */
 /**
- * Exact stored Process semantics, call bindings, and node-local executable lifecycle.
+ * Exact stored Process identities, call bindings, loaded runtimes, and their node-local caches and lifecycle.
  *
  * @author yusu
  */

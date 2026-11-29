@@ -16,9 +16,12 @@ package com.alibaba.compileflow.deploy.testkit;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
+import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionRecord;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionStore;
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.deploy.spi.store.PublishedVersionPageKey;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -66,7 +69,7 @@ public final class InMemoryProcessVersionStore implements ProcessVersionStore {
     }
 
     @Override
-    public List<ProcessVersionRecord> list(String namespace, String code, String versionPrefix,
+    public List<PublishedProcessVersion> list(String namespace, String code, String versionPrefix,
             PublishedVersionPageKey cursor, int limit) {
         if (limit <= 0 || limit > 101) {
             throw new IllegalArgumentException("limit must be between 1 and 101");
@@ -92,7 +95,13 @@ public final class InMemoryProcessVersionStore implements ProcessVersionStore {
                         && record.getVersion().compareTo(cursor.version()) >= 0));
             }
             int toIndex = Math.min(limit, records.size());
-            return List.copyOf(records.subList(0, toIndex));
+            return records
+                .subList(0, toIndex)
+                .stream()
+                .map(record -> new PublishedProcessVersion(record.getRef(), record.getModelType(),
+                        record.getArtifactDigest(), record.getMetadata(), record.getActor(),
+                        Instant.ofEpochMilli(record.getCreatedAt())))
+                .toList();
         }
     }
 
@@ -114,9 +123,36 @@ public final class InMemoryProcessVersionStore implements ProcessVersionStore {
         }
     }
 
+    @Override
+    public List<String> listProcessCodes(String namespace, String codePrefix, String afterCode, int limit) {
+        String scope = ProcessIdentifiers.requireNamespace(namespace);
+        String prefix = codePrefix == null ? null : ProcessIdentifiers.requireCode(codePrefix);
+        String after = afterCode == null ? null : ProcessIdentifiers.requireCode(afterCode);
+        if (limit < 1 || limit > 101) {
+            throw new IllegalArgumentException("limit must be between 1 and 101");
+        }
+        List<String> codes = new ArrayList<>();
+        for (Ledger ledger : ledgers.values()) {
+            synchronized (ledger) {
+                ledger.versions
+                    .values()
+                    .stream()
+                    .findFirst()
+                    .ifPresent(record -> {
+                        String code = record.getCode();
+                        if (record.getNamespace().equals(scope) && (prefix == null || code.startsWith(prefix))
+                                && (after == null || code.compareTo(after) > 0)) {
+                            codes.add(code);
+                        }
+                    });
+            }
+        }
+        return codes.stream().sorted().limit(limit).toList();
+    }
+
     private String flowKey(String namespace, String code) {
         ProcessRef.Version ref = ProcessRef.version(namespace, code, "key");
-        return ref.namespace() + "\u001f" + ref.code();
+        return ref.namespace() + "\u001F" + ref.code();
     }
 
     private static final class Ledger {

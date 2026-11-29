@@ -18,15 +18,44 @@ import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessError;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 class ProcessFailureClassifierTest {
     @AfterEach
     void clearInterruptFlag() {
         Thread.interrupted();
+    }
+
+    @Test
+    void unwrapsAsynchronousWrappersButNotOrdinaryApplicationFailures() {
+        var failure = new IllegalStateException("application failure") {
+            @Override
+            public synchronized Throwable getCause() {
+                throw new AssertionError("Ordinary application causes must not be inspected");
+            }
+        };
+        assertThat(ProcessFailureClassifier.unwrapAsyncFailure(new ExecutionException(new CompletionException(failure))))
+            .isSameAs(failure);
+    }
+
+    @Test
+    @Timeout(value = 2, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void cyclicAsynchronousWrapperChainTerminates() {
+        var first = new CompletionException("first") {
+        };
+        var second = new ExecutionException("second") {
+        };
+        first.initCause(second);
+        second.initCause(first);
+        assertThat(ProcessFailureClassifier.unwrapAsyncFailure(first)).isSameAs(first);
+        assertThat(ProcessFailureClassifier.unwrapAsyncFailure(second)).isSameAs(second);
     }
 
     @Test
@@ -67,6 +96,18 @@ class ProcessFailureClassifierTest {
 
         assertThat(classified.getErrorCode()).isEqualTo(ErrorCode.CF_EXEC_007);
         assertThat(classified.getMessage()).isEqualTo(ErrorCode.CF_EXEC_007.getMessage());
+        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    }
+
+    @Test
+    void cancellationDoesNotInventOrClearHostInterruption() {
+        CancellationException source = new CancellationException("private cancellation detail");
+        CompileFlowException classified = ProcessFailureClassifier.classify(source);
+        assertThat(classified.getErrorCode()).isEqualTo(ErrorCode.CF_EXEC_007);
+        assertThat(classified.getCause()).isSameAs(source);
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        Thread.currentThread().interrupt();
+        ProcessFailureClassifier.classify(source);
         assertThat(Thread.currentThread().isInterrupted()).isTrue();
     }
 

@@ -58,6 +58,7 @@ public class InvocationPolicyTestService {
     }
 
     public String deterministicFailure() {
+        ACTION_CONTEXTS.add(ActionExecutionContext.current());
         throw new IllegalArgumentException("Deterministic failure - invalid input");
     }
 

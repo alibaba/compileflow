@@ -21,17 +21,37 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
-@EnabledIfEnvironmentVariable(named = "SPRING_DATASOURCE_URL", matches = "jdbc:postgresql:.+")
+@EnabledIf("databaseConfigured")
 class DeploymentExampleApplicationTest {
     @Autowired
     private ReleaseLifecycleService service;
     @Autowired
     private ProcessEngine processEngine;
+
+    static boolean databaseConfigured() {
+        return databaseConfigured(System.getenv());
+    }
+
+    static boolean databaseConfigured(Map<String, String> environment) {
+        boolean configured = environment.containsKey("SPRING_DATASOURCE_URL")
+                || environment.containsKey("SPRING_DATASOURCE_USERNAME")
+                || environment.containsKey("SPRING_DATASOURCE_PASSWORD");
+        if (!configured) {
+            return false;
+        }
+        String url = environment.get("SPRING_DATASOURCE_URL");
+        String prefix = "jdbc:postgresql:";
+        if (url == null || !url.startsWith(prefix) || url.length() == prefix.length() || !url.equals(url.strip())) {
+            throw new IllegalArgumentException(
+                    "Explicit database configuration requires a nonblank PostgreSQL SPRING_DATASOURCE_URL");
+        }
+        return true;
+    }
 
     @Test
     @Timeout(60)

@@ -1,94 +1,103 @@
 # API design principles
 
-## Purpose
+`execute` needs a process and input. A rollout also needs a revision and actor. A list query needs filters and a cursor.
+CompileFlow uses arguments, Options, Commands, and Queries to make those different requirements visible.
+This page explains their uses and the identities and resources callers must keep separate.
 
-CompileFlow chooses an API shape according to the operation's role. The goal is a small, stable public surface in which
-required information is explicit, invalid requests are difficult to construct, and long-lived concepts have one
-canonical representation.
+## Execution, control, and queries
 
-## Choose a Shape by Role
+| Task | API form | Examples |
+| --- | --- | --- |
+| Invoke a process, start a Run, or complete a wait | Required arguments, with optional `Options` | `ProcessEngine.execute`, `DurableProcessEngine.start`, `completeWait` |
+| Change state with auditing or concurrency checks | `verb(Command)` | Publish, rollback, pause, resume, and operator Effect resolution |
+| Read with several filters or pagination | `verb(Query)` | Run, timeline, outbox, version, and rollout queries |
 
-| Role                                           | Shape                               | Examples                                                                |
-| ---------------------------------------------- | ----------------------------------- | ----------------------------------------------------------------------- |
-| Frequent embedded application call             | `verb(required arguments, Options)` | `ProcessEngine.execute`, `DurableProcessEngine.start`, `completeWait`   |
-| Audited or revision-checked control operation  | `verb(Command)`                     | Deploy rollout commands; Durable pause, resume, and resolution commands |
-| Read with several filters or pagination fields | `verb(Query)`                       | Run, timeline, outbox, version, and rollout queries                     |
+Execution methods take required information as arguments. `Options` controls optional behavior for that call and does
+not collect unrelated business data. Calls such as `execute`, `start`, `completeWait`, and `cancel` do not need a
+Command wrapper merely to give every API the same shape.
 
-A small application call needs a command wrapper only when the wrapper adds a meaningful contract.
+A control command groups fields that must be checked together, such as the expected revision, actor, reason, and audit
+context. A query holds immutable filters, ordering, limits, and a cursor. Each form lets the caller see what is required
+before making the request.
 
-## Principles
+## Use types to show valid inputs
 
-1. Choose the method shape from the work it authorizes, not from visual uniformity with unrelated APIs.
-2. Use distinct types or overloads when they prevent an invalid request at low cost. Exact-version and Alias admission,
-   for example, must not accept a generic `ProcessRef` and reject it later.
-3. Put required domain information in method arguments. Put optional per-call behavior in `Options`; do not use an
-   options type as a miscellaneous domain DTO.
-4. Reserve `Command` for audited, privileged, or revision-checked mutations. Do not wrap frequent embedded calls such
-   as execute, start, completeWait, or cancel without a specific semantic need.
-5. Use immutable `Query` values when a read needs several filters, ordering rules, bounds, or a continuation cursor.
-6. Carry canonical identity types end to end. Stable APIs use `ProcessRef.Version` and `ProcessRef.Alias` instead of
-   repeatedly decomposing them into strings.
-7. Keep capabilities and cursors opaque. Applications may transport their scalar value, but must not depend on storage
-   keys, internal run or element identities, or ordering details.
-8. Represent wall-clock time with `Instant`. Represent elapsed time with `Duration`, or include the unit in the field
-   name.
-9. Keep complex public views evolvable. Prefer a builder or another role-appropriate construction boundary to a long
-   positional constructor.
-10. Treat the Java API, wire protocol, and database schema as separate contracts. A JSON string or SQL `bigint` does not
-    determine the public Java domain type.
-11. Do not infer product support from JVM `public` visibility. Implementation metrics, repository records, adapters,
-    and composition plumbing are outside the Supported surface unless the supported-surfaces specification lists them.
-12. Add a public type only when it exposes a necessary capability or prevents a meaningful class of invalid requests.
+When an operation accepts only one reference type, its parameter uses that type. For example, Durable `start` with
+routing options takes `ProcessRef.Alias`. The overload without routing options takes `ProcessRef` and accepts a
+Version or Alias. Pass these objects intact rather than unpacking and rebuilding them as strings.
 
-## Stable Identity and Admission Rules
+Definitions and references are also distinct:
 
-- `ProcessDefinition` has explicit `Inline` and `Classpath` sources; `ProcessRef.Version` and
-  `ProcessRef.Alias` are the two published-reference variants.
-- `ProcessExecution` reports the process identity and optional exact published `ProcessRef.Version` that ran.
-- Immediate execution accepts the reference forms supported by `ProcessEngine` routing.
-- Durable starts from either `ProcessRef.Version` or `ProcessRef.Alias`, resolving an alias once. Both paths store the
-  resolved process definition. The version may be recorded as the start source, but recovery uses the stored process ID
-  and never routes through a version or alias again.
-- Alias is mutable Deploy control-plane state, never Durable recovery identity.
-- Deploy domain artifacts live in `deploy.api.artifact`; protocol parsers, payloads, and keys live in
-  `deploy.protocol`.
+- `ProcessDefinition` supplies source through `Inline` or `Classpath`. Model type, process code, and the exact
+  loaded content determine the definition to execute.
+- `ProcessRef.Version` identifies immutable content supplied by a local binding or Deploy.
+- `ProcessRef.Alias` identifies a published route that selects a version when the invocation is accepted.
 
-## Identity and Ownership
+`ProcessDefinition` does not carry a namespace or version. Direct definition execution by `ProcessEngine` uses the default
+namespace without a version binding. Exact version loading takes the namespace and version from `ProcessRef.Version`,
+whose process code must match the definition.
 
-Identity categories distinguish responsibilities; they do not require a separate public type for every category.
+The reference forms `ProcessEngine` can use depend on the routing capabilities configured by the application.
+After execution, `ProcessExecution` identifies the process that ran and includes the exact `ProcessRef.Version`
+when one was used.
 
-| Category    | Fact and owner                                                                                                   | Must not substitute for                                                   |
-| ----------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Semantic    | `ProcessDefinition` declares model type and code; its resolved snapshot fixes exact source bytes                 | Engine configuration or a mutable resource path as exact content identity |
-| Admission   | `ProcessRef.Version` or `ProcessRef.Alias` identifies the requested published target; admission resolves routing | Durable recovery identity                                                 |
-| Runtime     | Engine-local executable realization includes semantic content, construction pipeline and ClassLoader scope       | A portable database key                                                   |
-| Recovery    | Durable Store retains exact Processes, continuation and frozen call-site targets for a Run                       | Current Alias routes, version sources or local caches                     |
-| Operational | Persisted control state, revisions and lease authority govern operator and worker mutations                      | Process code, invocation attribution or diagnostic worker names alone     |
+When contributing a public API, add a type only if it provides a needed operation or rules out a concrete invalid request.
+Use `Instant` for a point in time and `Duration` for an interval, or state the unit in the field name.
+Use a builder or another suitable construction API for complex objects instead of asking callers to remember a long
+sequence of similarly typed constructor arguments.
 
-An engine manages its construction configuration and runtime resources. Internal components receive only the dependencies
-and values they need. Framework adapters bind properties and coordinate startup and shutdown without duplicating resource
-management already handled by the engine.
+Java types, JSON representations, and database columns serve calling, transport, and storage respectively.
+They need not map one-to-one: an SQL `bigint` does not require a Java API to expose a raw `long`.
 
-Database columns, artifact projections, and diagnostics may hold copies of the same data. Specify which copy is
-authoritative and how other copies are validated and invalidated.
+## Starting a process and recovering a Run
 
-Admission and recovery need different dependencies, not duplicate admission implementations. All sources admitted under
-the same policy pass the same bounds before semantic compilation. Recovery uses stored exact semantics without consulting
-admission sources or applying a new admission-size policy to an existing Run.
+Suppose the `production` Alias points to `v1`. Starting a Durable Run by that Alias saves the selected exact definition
+and its Process ID. Moving `production` to `v2` affects new starts. The existing Run still recovers from its saved definition.
 
-## Complexity and ownership
+Several similar-looking identifiers therefore have different uses:
 
-Each abstraction represents a domain fact, capability, or resource lifetime with one clear owner. Configuration,
-factories, providers, runtime state, database constraints, and framework adapters must preserve that ownership rather
-than create independently configurable copies of the same fact.
+| Information | Purpose | What cannot replace it |
+| --- | --- | --- |
+| Model type, process code, and exact source | Identify the definition | Engine configuration or a mutable file path |
+| Version or Alias | Choose the target of a new invocation | The state used to recover an existing Run |
+| Local runtime identity | Identify a prepared object using content, compilation pipeline, and ClassLoader | A portable database key |
+| The Run's saved Process, position, and call targets | Continue that existing execution | Current Alias routes, version sources, or an object that happens to be cached |
+| Control state, revisions, and leases | Check whether a particular change is still permitted | Process code, execution diagnostics, or a Worker name |
 
-Coordination remains explicit where it enforces concurrency, authority, recovery, or resource-lifetime guarantees.
-Implementation limits stay internal unless they define a documented product contract.
+For new definitions, all sources accepted under the same policy pass the same limits before semantic compilation.
+Recovery reads the saved definition without returning to its original source or applying a new incoming-definition
+size limit to an existing Run.
 
-## Contract summary
+The starting Version can be retained for queries, but does not alter recovery.
+Deploy artifacts live in `deploy.api.artifact`; transport values, parsers, and keys live in `deploy.protocol`,
+keeping executable data separate from its wire representation.
 
-Supported APIs expose the operation's role, invalid-state strategy, canonical identity, time types, construction strategy,
-and support tier. Durable follows the same API design principles.
+## Pass tokens and cursors unchanged
 
-See [Supported Surfaces](supported-surfaces.md), [Version Routing](version-routing.md), and
-[Durable Architecture](durable-architecture.md).
+Pass capability tokens unchanged, without decoding or rewriting them. Java queries return typed keyset cursors; pass the returned cursor to request the next page.
+Transport adapters can encode and sign cursors as opaque page tokens. Do not infer database keys, internal Run or element IDs,
+or ordering rules from those transport tokens. See [Query visibility and pagination](../api-reference.md#query-visibility-and-pagination) for cursor and pagination behavior.
+
+Database records, artifact copies, and diagnostics may contain the same information. The implementation must specify
+which copy is used to make decisions, how the others are checked, and when they become invalid. Similar fields are not
+automatically interchangeable sources for a decision.
+
+## Let the engine manage its resources
+
+The engine manages its configuration and runtime resources. Internal components receive only the dependencies and
+settings they need. Framework adapters bind properties and coordinate startup and shutdown without taking over resources
+already managed by the engine.
+
+`runtime()`, `tooling()`, and `operator()` return objects for runtime management, tooling, and operator actions.
+These objects share the engine's lifecycle. Keeping a reference does not extend resource lifetime or allow new operations after the engine closes.
+
+Configuration, factories, Providers, and persistence components follow the same division of responsibility rather than
+keeping independent settings for the same fact. When concurrency, recovery, or cleanup needs coordination, name the
+component that performs it.
+
+## Which public types applications may use
+
+Java `public` means accessible, not supported for integration. Internal metrics, repository records, adapters, and
+bootstrap code become application APIs only when listed in [Supported surfaces](supported-surfaces.md).
+
+For the execution details, see [Version routing](version-routing.md) and [Durable architecture](durable-architecture.md).

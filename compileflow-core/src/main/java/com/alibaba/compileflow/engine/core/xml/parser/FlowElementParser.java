@@ -16,10 +16,15 @@ package com.alibaba.compileflow.engine.core.xml.parser;
 import com.alibaba.compileflow.engine.core.model.Element;
 
 /**
- * Parser for a single flow element type.
+ * Named parser for a single flow element type.
  *
  * @author yusu
  */
-public interface FlowElementParser<E extends Element> extends Parser {
+public interface FlowElementParser<E extends Element> {
+    /**
+     * Returns the element name handled by this parser.
+     */
+    String getName();
+
     E parse(XmlSource xmlSource, ParseContext parseContext) throws Exception;
 }

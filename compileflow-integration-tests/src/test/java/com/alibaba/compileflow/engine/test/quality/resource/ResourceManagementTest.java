@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -91,8 +92,8 @@ class ResourceManagementTest {
         String version = "v1";
 
         InMemoryProcessVersionStore repo = new InMemoryProcessVersionStore();
-        ProcessEngine engine = ProcessEngineTestFactory.create();
         LocalRoutingState localRoutingState = new LocalRoutingState();
+        ProcessEngine engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(), localRoutingState);
         InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
 
         ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
@@ -155,7 +156,7 @@ class ResourceManagementTest {
                 engine.close();
             } finally {
                 executor.shutdownNow();
-                assertThat(executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(executor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
             }
         }
     }

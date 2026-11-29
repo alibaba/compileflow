@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.java.compiler;
 
+import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
@@ -23,9 +24,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Writes optional compilation debug artifacts when configured.
@@ -33,8 +34,8 @@ import java.util.Set;
  * @author yusu
  */
 final class CompilationDebugExporter {
-    private static final Set<String> RESERVED_METADATA_KEYS =
-            Set.of("primary-class", "source-sha256", "source-count", "java-release", "debug-symbols", "source-file");
+    private static final Set<String> RESERVED_METADATA_KEYS = Set.of("primary-class", "source-sha256", "source-count",
+            "java-release", "debug-symbols", "source-file", "compilation-id");
     private final Path outputDirectory;
     private final boolean bytecodeEnabled;
 
@@ -52,7 +53,8 @@ final class CompilationDebugExporter {
                 case '\n' -> escaped.append("\\n");
                 case '\r' -> escaped.append("\\r");
                 case '\t' -> escaped.append("\\t");
-                case '=', ':' -> escaped.append('\\').append(character);
+                case '\f' -> escaped.append("\\f");
+                case ' ', '=', ':', '#', '!' -> escaped.append('\\').append(character);
                 default -> escaped.append(character);
             }
         }
@@ -103,46 +105,36 @@ final class CompilationDebugExporter {
     }
 
     DebugArtifacts open(JavaSource source, JavaCompileOptions options) {
-        return open(source, List.of(), options);
-    }
-
-    DebugArtifacts open(JavaSource source, List<JavaSource> additionalSources, JavaCompileOptions options) {
         if (outputDirectory == null) {
             return DebugArtifacts.disabled();
         }
         try {
             Files.createDirectories(outputDirectory);
-            Path realOutputDirectory = outputDirectory.toRealPath();
+            Path configuredRoot = outputDirectory.toRealPath();
+            String compilationId = "compilation-" + UUID.randomUUID();
+            Path realOutputDirectory = Files.createDirectory(configuredRoot.resolve(compilationId));
             if (!Files.isDirectory(realOutputDirectory)) {
                 throw new IOException("Configured debug output is not a directory");
             }
-            String sourceDigest = org.apache.commons.codec.digest.DigestUtils.sha256Hex(source
-                .getJavaSourceCode()
-                .getBytes(StandardCharsets.UTF_8));
+            String sourceDigest = Sha256.hexDigest(source.getJavaSourceCode().getBytes(StandardCharsets.UTF_8));
             Path sourcePath =
                     resolveClassPath(realOutputDirectory.resolve("source"), source.getTargetFullClassName(), ".java");
             writeAtomically(sourcePath, source.getJavaSourceCode().getBytes(StandardCharsets.UTF_8));
-            List<JavaSource> companions = List.copyOf(additionalSources);
-            for (JavaSource companion : companions) {
-                Path companionPath =
-                        resolveClassPath(realOutputDirectory.resolve("source"), companion.getTargetFullClassName(),
-                                ".java");
-                writeAtomically(companionPath, companion.getJavaSourceCode().getBytes(StandardCharsets.UTF_8));
-            }
 
             Path metadataPath =
                     resolveClassPath(realOutputDirectory.resolve("metadata"), source.getTargetFullClassName(),
                             ".properties");
             StringBuilder metadata = new StringBuilder()
+                .append("compilation-id=")
+                .append(compilationId)
+                .append('\n')
                 .append("primary-class=")
                 .append(escapeProperty(source.getTargetFullClassName()))
                 .append('\n')
                 .append("source-sha256=")
                 .append(sourceDigest)
                 .append('\n')
-                .append("source-count=")
-                .append(companions.size() + 1)
-                .append('\n')
+                .append("source-count=1\n")
                 .append("java-release=")
                 .append(JavaCompileOptions.JAVA_RELEASE)
                 .append('\n')
@@ -165,7 +157,7 @@ final class CompilationDebugExporter {
                             '\n');
                 });
             writeAtomically(metadataPath, metadata.toString().getBytes(StandardCharsets.UTF_8));
-            return new DebugArtifacts(realOutputDirectory, source.getTargetFullClassName(), bytecodeEnabled);
+            return new DebugArtifacts(realOutputDirectory, compilationId, bytecodeEnabled);
         } catch (IOException | RuntimeException e) {
             throw exportFailure("Failed to export compilation debug source", e);
         }
@@ -195,14 +187,17 @@ final class CompilationDebugExporter {
         }
 
         void exportBytecode(CompiledClasses compiledClasses) {
-            if (outputDirectory == null || !bytecodeEnabled) {
+            if (outputDirectory == null) {
                 return;
             }
             try {
-                for (Map.Entry<String, byte[]> entry : compiledClasses.copyClassBytes().entrySet()) {
-                    Path classPath = resolveClassPath(outputDirectory.resolve("classes"), entry.getKey(), ".class");
-                    writeAtomically(classPath, entry.getValue());
+                if (bytecodeEnabled) {
+                    for (Map.Entry<String, byte[]> entry : compiledClasses.copyClassBytes().entrySet()) {
+                        Path classPath = resolveClassPath(outputDirectory.resolve("classes"), entry.getKey(), ".class");
+                        writeAtomically(classPath, entry.getValue());
+                    }
                 }
+                writeAtomically(outputDirectory.resolve("complete"), new byte[0]);
             } catch (IOException | RuntimeException e) {
                 throw exportFailure("Failed to export compilation debug bytecode", e);
             }

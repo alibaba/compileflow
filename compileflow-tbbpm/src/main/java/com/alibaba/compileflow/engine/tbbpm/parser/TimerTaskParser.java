@@ -23,13 +23,14 @@ import com.alibaba.compileflow.engine.tbbpm.model.TimerTaskNode;
  *
  * @author yusu
  */
-public class TimerTaskParser extends AbstractTbbpmElementParser<TimerTaskNode> {
+class TimerTaskParser extends AbstractTbbpmElementParser<TimerTaskNode> {
     @Override
     protected TimerTaskNode doParse(XmlSource xmlSource, ParseContext parseContext) {
         TimerTaskNode node = new TimerTaskNode();
         parseCommonNodeAttributes(xmlSource, node);
         node.setDuration(xmlSource.getString(TbbpmModelConstants.ATTRIBUTE_DURATION));
         node.setDurationExpression(xmlSource.getString(TbbpmModelConstants.ATTRIBUTE_DURATION_EXPRESSION));
+        node.setWakeAt(xmlSource.getString(TbbpmModelConstants.ATTRIBUTE_WAKE_AT));
         node.setWakeAtExpression(xmlSource.getString(TbbpmModelConstants.ATTRIBUTE_WAKE_AT_EXPRESSION));
         return node;
     }

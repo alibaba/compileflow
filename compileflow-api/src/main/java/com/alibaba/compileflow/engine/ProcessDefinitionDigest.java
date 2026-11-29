@@ -13,10 +13,10 @@
  */
 package com.alibaba.compileflow.engine;
 
-import java.nio.ByteBuffer;
+import com.alibaba.compileflow.common.codec.CanonicalEncoding;
+import com.alibaba.compileflow.common.codec.Sha256;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Objects;
 
@@ -56,7 +56,7 @@ public final class ProcessDefinitionDigest {
      * @return lowercase SHA-256 digest
      */
     public static String compute(ProcessModelType modelType, String processCode, byte[] definitionBytes) {
-        MessageDigest digest = sha256();
+        MessageDigest digest = Sha256.newDigest();
         update(digest, DOMAIN);
         update(digest, Objects.requireNonNull(modelType, "modelType").name());
         update(digest, ProcessIdentifiers.requireCode(processCode));
@@ -64,20 +64,11 @@ public final class ProcessDefinitionDigest {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException("SHA-256 is unavailable", unavailable);
-        }
-    }
-
     private static void update(MessageDigest digest, String value) {
         update(digest, value.getBytes(StandardCharsets.UTF_8));
     }
 
     private static void update(MessageDigest digest, byte[] value) {
-        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(value.length).array());
-        digest.update(value);
+        CanonicalEncoding.updateLengthPrefixedBytes(digest, value);
     }
 }

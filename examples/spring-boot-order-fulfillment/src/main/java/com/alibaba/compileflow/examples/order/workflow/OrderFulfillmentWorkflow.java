@@ -38,7 +38,7 @@ public class OrderFulfillmentWorkflow {
             "example.order.fulfillment", "flows/order-fulfillment.bpm");
     private final ProcessEngine processEngine;
 
-    public OrderFulfillmentWorkflow(ProcessEngine processEngine, OrderOperations orderOperations) {
+    public OrderFulfillmentWorkflow(ProcessEngine processEngine) {
         this.processEngine = processEngine;
         ProcessPreflightReport report = processEngine.tooling().preflight(PROCESS, ProcessPreflightOptions.strict());
         if (report.getOverallStatus() != ProcessPreflightReport.OverallStatus.PASS) {

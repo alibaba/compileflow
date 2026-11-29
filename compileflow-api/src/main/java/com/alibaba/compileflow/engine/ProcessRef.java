@@ -20,6 +20,10 @@ package com.alibaba.compileflow.engine;
  * {@link ProcessRuntimeManager} or supplied by a deployment control plane. {@link Alias} selects
  * through a published Alias route. Definition sources are represented by {@link ProcessDefinition}.
  *
+ * <p>A Version coordinate must always identify the same model type and exact definition content.
+ * The caller or publishing authority must preserve this invariant across unloads, engine restarts,
+ * and other engine instances. Local runtime acquisition does not establish a permanent version registry.
+ *
  * @author yusu
  */
 public sealed interface ProcessRef permits ProcessRef.Version, ProcessRef.Alias {

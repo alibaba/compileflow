@@ -97,7 +97,9 @@ public final class JdkTaskExecutors {
         AtomicInteger counter = new AtomicInteger();
         ThreadFactory factory =
                 task -> {
-            Thread thread = new Thread(decorate(taskDecorator, task), threadNamePrefix + counter.getAndIncrement());
+            Thread thread =
+                    new Thread(null, decorate(taskDecorator, task), threadNamePrefix + counter.getAndIncrement(), 0L,
+                            false);
             thread.setDaemon(true);
             thread.setUncaughtExceptionHandler(exceptionHandler);
             return thread;
@@ -127,6 +129,7 @@ public final class JdkTaskExecutors {
             return new VirtualThreadMethods(Thread.class.getMethod("ofVirtual"),
                     builderType.getMethod("name", String.class, long.class),
                     builderType.getMethod("uncaughtExceptionHandler", Thread.UncaughtExceptionHandler.class),
+                    builderType.getMethod("inheritInheritableThreadLocals", boolean.class),
                     builderType.getMethod("factory"),
                     Executors.class.getMethod("newThreadPerTaskExecutor", ThreadFactory.class));
         } catch (ClassNotFoundException | NoSuchMethodException failure) {
@@ -134,14 +137,15 @@ public final class JdkTaskExecutors {
         }
     }
 
-    private record VirtualThreadMethods(Method ofVirtual, Method name, Method uncaughtExceptionHandler, Method factory,
-            Method newThreadPerTaskExecutor) {
+    private record VirtualThreadMethods(Method ofVirtual, Method name, Method uncaughtExceptionHandler,
+            Method inheritInheritableThreadLocals, Method factory, Method newThreadPerTaskExecutor) {
         ExecutorService newExecutor(String threadNamePrefix, Thread.UncaughtExceptionHandler exceptionHandler,
                 UnaryOperator<Runnable> taskDecorator) {
             try {
                 Object builder = ofVirtual.invoke(null);
                 builder = name.invoke(builder, threadNamePrefix, 0L);
                 builder = uncaughtExceptionHandler.invoke(builder, exceptionHandler);
+                builder = inheritInheritableThreadLocals.invoke(builder, false);
                 ThreadFactory baseFactory = (ThreadFactory) factory.invoke(builder);
                 ThreadFactory decoratedFactory = task -> baseFactory.newThread(decorate(taskDecorator, task));
                 return (ExecutorService) newThreadPerTaskExecutor.invoke(null, decoratedFactory);

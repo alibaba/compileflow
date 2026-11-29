@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public class ScriptParser extends AbstractBpmnElementParser<Script> {
+class ScriptParser extends AbstractBpmnElementParser<Script> {
     @Override
     protected Script doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         Script script = new Script();

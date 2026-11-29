@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:cf="http://www.compileflow.org" targetNamespace="urn:compileflow:examples">
+    <process id="example.memberQuote" name="Member quote" isExecutable="true">
+        <extensionElements>
+            <cf:var name="units" dataType="java.lang.Integer" inOutType="param"/>
+            <cf:var name="unitPriceCents" dataType="java.lang.Integer" inOutType="param"/>
+            <cf:var name="member" dataType="java.lang.Boolean" inOutType="param" defaultValue="false"/>
+            <cf:var name="shippingCents" dataType="java.lang.Integer" inOutType="param" defaultValue="0"/>
+            <cf:var name="goodsCents" dataType="java.lang.Integer" inOutType="inner"/>
+            <cf:var name="totalCents" dataType="java.lang.Integer" inOutType="return"/>
+        </extensionElements>
+
+        <startEvent id="start"/>
+        <serviceTask id="subtotal" name="Calculate subtotal">
+            <extensionElements>
+                <cf:action type="class" class="com.alibaba.compileflow.examples.standalone.PricingService" method="quote">
+                    <cf:input target="discountPercent" value="0" dataType="java.lang.Integer"/>
+                    <cf:input target="units" source="units" dataType="java.lang.Integer"/>
+                    <cf:input target="unitPriceCents" source="unitPriceCents" dataType="java.lang.Integer"/>
+                    <cf:output target="goodsCents" dataType="java.lang.Integer"/>
+                </cf:action>
+            </extensionElements>
+        </serviceTask>
+        <exclusiveGateway id="eligible" name="Member discount?" gatewayDirection="Diverging" default="otherwise">
+            <outgoing>qualifies</outgoing>
+            <outgoing>otherwise</outgoing>
+        </exclusiveGateway>
+        <serviceTask id="discount" name="Apply 10% discount">
+            <extensionElements>
+                <cf:action type="bean" bean="memberPricing" class="com.alibaba.compileflow.examples.standalone.PricingService" method="quote">
+                    <cf:input target="units" value="1" dataType="java.lang.Integer"/>
+                    <cf:input target="unitPriceCents" source="goodsCents" dataType="java.lang.Integer"/>
+                    <cf:input target="discountPercent" value="10" dataType="java.lang.Integer"/>
+                    <cf:output target="goodsCents" dataType="java.lang.Integer"/>
+                </cf:action>
+            </extensionElements>
+        </serviceTask>
+        <exclusiveGateway id="merge" gatewayDirection="Converging"/>
+        <scriptTask id="total" name="Add shipping" scriptFormat="java">
+            <extensionElements>
+                <cf:input target="goods" source="goodsCents" dataType="java.lang.Integer"/>
+                <cf:input target="shipping" source="shippingCents" dataType="java.lang.Integer"/>
+                <cf:output target="totalCents" dataType="java.lang.Integer"/>
+            </extensionElements>
+            <script>return Math.addExact(goods, shipping);</script>
+        </scriptTask>
+        <endEvent id="end"/>
+
+        <sequenceFlow id="toSubtotal" sourceRef="start" targetRef="subtotal"/>
+        <sequenceFlow id="toEligible" sourceRef="subtotal" targetRef="eligible"/>
+        <sequenceFlow id="qualifies" sourceRef="eligible" targetRef="discount">
+            <conditionExpression xsi:type="bpmn:tFormalExpression" language="java"><![CDATA[Boolean.TRUE.equals(member) && goodsCents >= 1000]]></conditionExpression>
+        </sequenceFlow>
+        <sequenceFlow id="otherwise" sourceRef="eligible" targetRef="merge"/>
+        <sequenceFlow id="discounted" sourceRef="discount" targetRef="merge"/>
+        <sequenceFlow id="toTotal" sourceRef="merge" targetRef="total"/>
+        <sequenceFlow id="toEnd" sourceRef="total" targetRef="end"/>
+    </process>
+</definitions>

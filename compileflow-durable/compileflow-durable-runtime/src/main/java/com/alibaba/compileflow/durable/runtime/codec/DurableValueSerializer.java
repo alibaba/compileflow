@@ -13,9 +13,14 @@
  */
 package com.alibaba.compileflow.durable.runtime.codec;
 
+import com.alibaba.compileflow.durable.api.validation.DurablePayload;
+import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
+import com.alibaba.compileflow.durable.runtime.kernel.InvalidDurableStateException;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchActivation;
 import com.alibaba.compileflow.durable.runtime.kernel.ConcurrentBranchFrame;
+import com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFork;
 import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
 import com.alibaba.compileflow.durable.runtime.kernel.ForEachFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierId;
@@ -32,40 +37,87 @@ import com.alibaba.compileflow.durable.runtime.kernel.WhileFrame;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.durable.runtime.state.ProcessStateField;
 import com.alibaba.compileflow.durable.runtime.state.ProcessStateSchema;
+import com.alibaba.compileflow.engine.core.model.FlowModel;
+import com.alibaba.compileflow.engine.core.model.Node;
+import com.alibaba.compileflow.engine.core.model.NodeContainer;
+import com.alibaba.compileflow.engine.core.model.action.Action;
+import com.alibaba.compileflow.engine.core.model.action.HasAction;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
+import java.lang.reflect.Array;
 import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import tools.jackson.core.JsonParser;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.StreamWriteConstraints;
+import tools.jackson.core.exc.InputCoercionException;
+import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
 import tools.jackson.core.json.JsonWriteFeature;
+import tools.jackson.core.util.JsonParserDelegate;
+import tools.jackson.databind.BeanDescription;
+import tools.jackson.databind.DeserializationConfig;
+import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.KeyDeserializer;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.ValueDeserializer;
+import tools.jackson.databind.cfg.CoercionAction;
+import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.cfg.EnumFeature;
 import tools.jackson.databind.cfg.JsonNodeFeature;
+import tools.jackson.databind.deser.ValueDeserializerModifier;
+import tools.jackson.databind.exc.MismatchedInputException;
+import tools.jackson.databind.ext.jdk8.OptionalDoubleDeserializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleDeserializers;
+import tools.jackson.databind.module.SimpleKeyDeserializers;
+import tools.jackson.databind.module.SimpleModule;
 import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.BigIntegerNode;
+import tools.jackson.databind.node.BinaryNode;
+import tools.jackson.databind.node.BooleanNode;
+import tools.jackson.databind.node.DecimalNode;
+import tools.jackson.databind.node.DoubleNode;
+import tools.jackson.databind.node.FloatNode;
+import tools.jackson.databind.node.IntNode;
+import tools.jackson.databind.node.JsonNodeFactory;
+import tools.jackson.databind.node.LongNode;
+import tools.jackson.databind.node.NullNode;
 import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.node.POJONode;
+import tools.jackson.databind.node.ShortNode;
+import tools.jackson.databind.node.StringNode;
+import tools.jackson.databind.type.ArrayType;
+import tools.jackson.databind.type.LogicalType;
 import tools.jackson.databind.type.TypeFactory;
 
 /**
@@ -75,12 +127,17 @@ import tools.jackson.databind.type.TypeFactory;
  */
 public final class DurableValueSerializer {
     private static final int ABSOLUTE_MAX_BYTES = 4 * 1024 * 1024;
+    private static final Set<Class<? extends JsonNode>> STANDARD_NODE_TYPES = Set.of(ObjectNode.class, ArrayNode.class,
+            StringNode.class, BinaryNode.class, ShortNode.class, IntNode.class, LongNode.class, BigIntegerNode.class,
+            FloatNode.class, DoubleNode.class, DecimalNode.class, BooleanNode.class, NullNode.class);
     private static final Set<String> TYPE_ID_NAMES = Set.of("@class", "@type", "$type");
     private final ProcessStateSchema schema;
     private final Map<String, ResumeDescriptor> resumes;
     private final Map<String, JavaType> variableTypes;
+    private final Map<String, JavaType> returnTypes;
     private final Map<String, List<JavaType>> frameTypes;
     private final Map<String, ActionPlan> actions;
+    private final Map<String, AwaitPlan> waits;
     private final Map<String, DurableMachinePlan.Iteration> iterations;
     private final Map<String, DurableMachinePlan.Iteration.ForEach> parallelIterations;
     private final Map<String, JavaType> loopCollectionTypes;
@@ -99,12 +156,16 @@ public final class DurableValueSerializer {
         this.schema = plan.stateSchema();
         this.resumes = plan.resumes();
         Map<String, ActionPlan> actionPlans = new LinkedHashMap<>();
+        Map<String, AwaitPlan> waitPlans = new LinkedHashMap<>();
         plan.semanticPlan().getNodes().forEach((id, node) -> {
             if (node.operation() instanceof ActionPlan action) {
                 actionPlans.put(id, action);
+            } else if (node.operation() instanceof AwaitPlan await) {
+                waitPlans.put(id, await);
             }
         });
         this.actions = Collections.unmodifiableMap(actionPlans);
+        this.waits = Collections.unmodifiableMap(waitPlans);
         this.iterations = plan.iterations();
         Map<String, DurableMachinePlan.Iteration.ForEach> multiInstances = new LinkedHashMap<>();
         this.iterations.forEach((id, iteration) -> {
@@ -117,6 +178,25 @@ public final class DurableValueSerializer {
         this.limits = Objects.requireNonNull(limits, "limits");
         ClassLoader loader = Objects.requireNonNull(classLoader, "classLoader");
         this.classLoader = loader;
+        TypeFactory types = TypeFactory.createDefaultInstance().withClassLoader(loader);
+        this.mapper = createMapper(limits, loader);
+        this.variableTypes = resolveVariableTypes(types);
+        Map<String, JavaType> returns = new LinkedHashMap<>();
+        for (ProcessStateField field : schema.fields()) {
+            if (plan.semanticPlan().getVariables().get(field.name()).role() == ProcessSemanticPlan.VariableRole.RETURN) {
+                returns.put(field.name(), variableTypes.get(field.name()));
+            }
+        }
+        this.returnTypes = Collections.unmodifiableMap(returns);
+        LoopTypes loopTypes = resolveLoopTypes(types);
+        this.loopCollectionTypes = loopTypes.collections();
+        this.loopElementTypes = loopTypes.elements();
+        validateParallelLoopTypes(types);
+        this.frameTypes = resolveFrameTypes(types);
+        this.actionInputTypes = resolveActionInputTypes(types);
+    }
+
+    private static ObjectMapper createMapper(Limits limits, ClassLoader loader) {
         TypeFactory types = TypeFactory.createDefaultInstance().withClassLoader(loader);
         JsonFactory factory = JsonFactory
             .builder()
@@ -133,36 +213,284 @@ public final class DurableValueSerializer {
                 .build())
             .streamWriteConstraints(StreamWriteConstraints.builder().maxNestingDepth(limits.maxDepth()).build())
             .build();
-        this.mapper = JsonMapper
+        SimpleModule typedValues =
+                new SimpleModule("durable-values").setDeserializerModifier(new ValueDeserializerModifier() {
+            @Override
+            public ValueDeserializer<?> modifyDeserializer(DeserializationConfig config,
+                    BeanDescription.Supplier description, ValueDeserializer<?> deserializer) {
+                Class<?> type = deserializer.handledType();
+                return type == Float.class || type == float.class || type == Double.class || type == double.class
+                        ? new FiniteFloatingPointDeserializer(deserializer)
+                        : deserializer;
+            }
+
+            @Override
+            public ValueDeserializer<?> modifyArrayDeserializer(DeserializationConfig config, ArrayType type,
+                    BeanDescription.Supplier description, ValueDeserializer<?> deserializer) {
+                Class<?> raw = type.getRawClass();
+                return raw == float[].class || raw == double[].class
+                        ? new FiniteFloatingPointDeserializer(deserializer)
+                        : deserializer;
+            }
+        });
+        // The default OptionalDouble factory bypasses deserializer modifiers.
+        typedValues.setDeserializers(
+                new SimpleDeserializers(Map.of(OptionalDouble.class,
+                        new FiniteFloatingPointDeserializer(new OptionalDoubleDeserializer()))));
+        typedValues.setKeyDeserializers(new SimpleKeyDeserializers() {
+            @Override
+            public KeyDeserializer findKeyDeserializer(JavaType type, DeserializationConfig config,
+                    BeanDescription.Supplier description) {
+                requireStringMapKey(type);
+                return null;
+            }
+        });
+        return JsonMapper
             .builder(factory)
+            .nodeFactory(StrictJsonNodeFactory.INSTANCE)
+            .addModule(typedValues)
             .typeFactory(types)
             .disable(MapperFeature.USE_ANNOTATIONS)
             .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
+            .withCoercionConfig(LogicalType.Textual, coercion -> {
+                coercion.setCoercion(CoercionInputShape.Integer, CoercionAction.Fail);
+                coercion.setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
+                coercion.setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail);
+            })
             .disable(JsonNodeFeature.STRIP_TRAILING_BIGDECIMAL_ZEROES)
-            .enable(JsonNodeFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .disable(JsonNodeFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(JsonNodeFeature.WRITE_PROPERTIES_SORTED)
             .enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_INVALID_SUBTYPE)
+            .enable(EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
             .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
             .enable(SerializationFeature.FAIL_ON_EMPTY_BEANS)
             .enable(SerializationFeature.FAIL_ON_SELF_REFERENCES)
-            .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
+            // Sort only the validated JSON tree; sorting raw Maps can collapse duplicate text keys.
+            .disable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS)
             .build();
-        this.variableTypes = resolveVariableTypes(types);
-        LoopTypes loopTypes = resolveLoopTypes(types);
-        this.loopCollectionTypes = loopTypes.collections();
-        this.loopElementTypes = loopTypes.elements();
-        validateParallelLoopTypes(types);
-        this.frameTypes = resolveFrameTypes(types);
-        this.actionInputTypes = resolveActionInputTypes(types);
+    }
+
+    /**
+     * A read-only terminal-result view. It resolves only declared return types and shares the
+     * same strict JSON parser and typed decoder as the full execution-value serializer.
+     */
+    public static final class ProcessResultReader {
+        private final ProcessStateSchema schema;
+        private final Map<String, JavaType> types;
+        private final ObjectMapper mapper;
+        private final Limits limits;
+
+        private ProcessResultReader(FlowModel<?> model, Limits limits, ClassLoader loader) {
+            this.limits = Objects.requireNonNull(limits, "limits");
+            this.mapper = createMapper(limits, Objects.requireNonNull(loader, "classLoader"));
+            this.schema = new ProcessStateSchema(model
+                .getReturnVariables()
+                .stream()
+                .map(variable -> new ProcessStateField(variable.getName(), variable.getDataType(), true, false))
+                .toList());
+            TypeFactory factory = TypeFactory.createDefaultInstance().withClassLoader(loader);
+            Map<String, JavaType> resolved = new LinkedHashMap<>();
+            for (ProcessStateField field : schema.fields()) {
+                resolved.put(field.name(),
+                        requirePortableType(mapper, resolveDeclaredType(factory, field.declaredType(), loader)));
+            }
+            this.types = Collections.unmodifiableMap(resolved);
+        }
+
+        public Map<String, Object> decode(byte[] source) {
+            return decodeProcessValues(mapper, limits, schema, types, source, "Process result");
+        }
+    }
+
+    public static ProcessResultReader processResultReader(FlowModel<?> model, Limits limits, ClassLoader classLoader) {
+        return new ProcessResultReader(Objects.requireNonNull(model, "model"), limits, classLoader);
+    }
+
+    /**
+     * Input-only access to the first definition's typed start contract.
+     */
+    public static final class ProcessInputCodec {
+        private final ObjectMapper mapper;
+        private final Limits limits;
+        private final Map<String, JavaType> types;
+        private final ProcessStateSchema schema;
+
+        private ProcessInputCodec(FlowModel<?> model, Limits limits, ClassLoader loader) {
+            this.limits = Objects.requireNonNull(limits, "limits");
+            this.mapper = createMapper(limits, Objects.requireNonNull(loader, "classLoader"));
+            this.schema = new ProcessStateSchema(model
+                .getVariables()
+                .stream()
+                .map(variable -> new ProcessStateField(variable.getName(), variable.getDataType(), true,
+                        "param".equals(variable.getInOutType())))
+                .toList());
+            TypeFactory factory = TypeFactory.createDefaultInstance().withClassLoader(loader);
+            Map<String, JavaType> resolved = new LinkedHashMap<>();
+            model
+                .getParameterVariables()
+                .forEach(variable -> resolved.put(variable.getName(),
+                        requirePortableType(mapper, resolveDeclaredType(factory, variable.getDataType(), loader))));
+            this.types = Collections.unmodifiableMap(resolved);
+        }
+
+        /**
+         * Encodes each supplied value once; omitted fields remain absent.
+         */
+        public byte[] encode(Map<String, ?> input) {
+            ObjectNode encoded = encodeInitialProcessVariables(mapper, limits, schema, types,
+                    input == null ? Map.of() : input, "Start input");
+            return writeBounded(mapper, limits, encoded, "Start input");
+        }
+
+        ObjectMapper jsonMappingPolicy() {
+            return mapper;
+        }
+
+        Map<String, JavaType> requestInputTypes() {
+            return types;
+        }
+    }
+
+    public static ProcessInputCodec processInputCodec(FlowModel<?> model, Limits limits, ClassLoader classLoader) {
+        return new ProcessInputCodec(Objects.requireNonNull(model, "model"), limits, classLoader);
+    }
+
+    /**
+     * Output-only access to one persisted Effect's result contract. Admission has already
+     * validated the definition; settlement needs neither unrelated value types nor execution.
+     */
+    public static final class EffectOutputCodec {
+        private final ObjectMapper mapper;
+        private final Limits limits;
+        private final Map<String, JavaType> types;
+        private final ProcessStateSchema schema;
+
+        private EffectOutputCodec(FlowModel<?> model, String elementId, Limits limits, ClassLoader loader) {
+            this.limits = Objects.requireNonNull(limits, "limits");
+            this.mapper = createMapper(limits, Objects.requireNonNull(loader, "classLoader"));
+            this.schema = new ProcessStateSchema(model
+                .getVariables()
+                .stream()
+                .map(variable -> new ProcessStateField(variable.getName(), variable.getDataType(), true,
+                        "param".equals(variable.getInOutType())))
+                .toList());
+            Action action = requireEffectAction(model, elementId);
+            if (action.getOutputMappings().size() > 1) {
+                throw invalid("Effect Action must declare at most one output mapping", null);
+            }
+            if (action.getOutputMappings().isEmpty()) {
+                this.types = Map.of();
+            } else {
+                ProcessStateField field = schema.requireField(action.getOutputMappings().get(0).getTarget());
+                TypeFactory factory = TypeFactory.createDefaultInstance().withClassLoader(loader);
+                this.types = Map.of(field.name(),
+                        requirePortableType(mapper, resolveDeclaredType(factory, field.declaredType(), loader)));
+            }
+        }
+
+        public byte[] encode(Map<String, ?> output) {
+            return encodeTypedOutput(mapper, limits, schema, types, output, "Effect output");
+        }
+
+        ObjectMapper jsonMappingPolicy() {
+            return mapper;
+        }
+
+        Map<String, JavaType> requestResultTypes() {
+            return types;
+        }
+
+        private static Action requireEffectAction(FlowModel<?> model, String elementId) {
+            Action action = null;
+            boolean found = false;
+            ArrayDeque<NodeContainer<?>> pending = new ArrayDeque<>();
+            pending.add(model);
+            while (!pending.isEmpty()) {
+                for (Node node : pending.removeFirst().getAllNodes()) {
+                    if (elementId.equals(node.getId())) {
+                        if (found) {
+                            throw invalid("Effect element is ambiguous in the exact Process Definition: " + elementId,
+                                    null);
+                        }
+                        found = true;
+                        action = node instanceof HasAction owner ? owner.getAction() : null;
+                    }
+                    if (node instanceof NodeContainer<?> nested) {
+                        pending.addLast(nested);
+                    }
+                }
+            }
+            if (action == null || action.getExecution() != ActionExecution.EFFECT) {
+                throw invalid("Effect Action is absent from the exact Process Definition: " + elementId, null);
+            }
+            return action;
+        }
+    }
+
+    public static EffectOutputCodec effectOutputCodec(FlowModel<?> model, String elementId, Limits limits,
+            ClassLoader classLoader) {
+        return new EffectOutputCodec(Objects.requireNonNull(model, "model"),
+                Objects.requireNonNull(elementId, "elementId"), limits, classLoader);
+    }
+
+    /**
+     * Captures the same typed input representation used in an initial frontier.
+     */
+    public byte[] encodeInput(Map<String, Object> input) {
+        return writeBounded(encodeInitialProcessVariables(input, "Start input"), "Start input");
+    }
+
+    /**
+     * Embeds the already validated input snapshot without materializing application objects again.
+     */
+    public byte[] encodeStart(byte[] inputSnapshot) {
+        JsonNode input = readTree(Objects.requireNonNull(inputSnapshot, "inputSnapshot"));
+        if (!input.isObject() || inputSnapshot.length > limits.maxBytes()) {
+            throw invalid("Start input snapshot must be a bounded object", null);
+        }
+        ObjectNode frontier = encodeFrontier(ContinuationSnapshot.start(Map.of()).onlyFrontier(), null, Map.of());
+        // Replace the empty structural placeholder explicitly; never encode the input twice.
+        frontier.remove("variables");
+        frontier.set("variables", input);
+        ObjectNode root = mapper.createObjectNode();
+        root.putArray("forks");
+        root.putArray("frontiers").add(frontier);
+        return writeBounded(root, "ContinuationSnapshot");
+    }
+
+    ObjectMapper jsonMappingPolicy() {
+        return mapper;
+    }
+
+    Map<String, JavaType> requestInputTypes() {
+        Map<String, JavaType> types = new LinkedHashMap<>();
+        for (ProcessStateField field : schema.fields()) {
+            if (field.startInput()) {
+                types.put(field.name(), variableTypes.get(field.name()));
+            }
+        }
+        return types;
+    }
+
+    Map<String, JavaType> requestEffectResultTypes(String elementId) {
+        return actionOutputTypes(requireEffectAction(elementId));
+    }
+
+    private Map<String, JavaType> actionOutputTypes(ActionPlan action) {
+        return action.output() == null
+                ? Map.of()
+                : Map.of(action.output().target(), variableTypes.get(action.output().target()));
     }
 
     public byte[] encodeEffectInput(String elementId, Map<String, Object> input) {
         requireEffectAction(elementId);
         Map<String, JavaType> types = actionInputTypes.get(elementId);
-        Map<String, Object> values = Objects.requireNonNull(input, "input");
+        Map<String, Object> values = encodingValues(input, "input");
         if (!values.keySet().equals(types.keySet())) {
             throw invalid("Effect input does not match the exact Action contract", null);
         }
@@ -190,7 +518,7 @@ public final class DurableValueSerializer {
             throw invalid("Action is absent from the exact Process Definition: " + actionId, null);
         }
         Map<String, JavaType> contract = actionInputTypes.get(actionId);
-        Map<String, Object> values = Objects.requireNonNull(input, "input");
+        Map<String, Object> values = encodingValues(input, "input");
         if (!values.keySet().equals(contract.keySet())) {
             throw invalid("Action input does not match the exact Action contract", null);
         }
@@ -208,63 +536,78 @@ public final class DurableValueSerializer {
     }
 
     /**
-     * Creates a fully typed detached state/scope graph for an application callback.
+     * Encodes the complete, closed business result of one exact Wait before it commits.
+     * The encoded keys are the declared source fields, not Process variable names.
      */
-    public ContinuationSnapshot detachSnapshot(ResumePoint resumePoint, Map<String, Object> state,
-            List<ScopeFrame> frames) {
-        ContinuationSnapshot snapshot = new ContinuationSnapshot(resumePoint, state, frames);
-        return decode(encode(snapshot));
-    }
-
-    /**
-     * Encodes one Wait result as a typed partial update of Process-owned state.
-     *
-     * <p>A Wait result is committed before the next Machine Turn runs, so accepting an
-     * undeclared or ill-typed value here would create an unrecoverable poison Run.
-     * The exact immutable Process Definition is therefore the authority for every
-     * persisted Wait value.</p>
-     */
-    public byte[] encodeWaitPayload(Map<String, ?> payload) {
-        Map<String, ?> values = Objects.requireNonNull(payload, "payload");
-        if (!variableTypes.keySet().containsAll(values.keySet())) {
-            throw invalid("Wait payload contains an undeclared Process variable", null);
+    public byte[] encodeWaitPayload(String elementId, Map<String, ?> payload) {
+        AwaitPlan await = requireWait(elementId);
+        Map<String, ?> values = encodingValues(payload, "payload");
+        Map<String, JavaType> contract = waitOutputTypes(await);
+        if (!values.keySet().equals(contract.keySet())) {
+            throw invalid("Wait payload does not match the exact Wait output contract", null);
         }
         ObjectNode root = mapper.createObjectNode();
-        for (String name : new TreeSet<>(values.keySet())) {
-            ProcessStateField field = schema.requireField(name);
-            Object value = values.get(name);
-            if (value == null && !field.nullable()) {
-                throw invalid("Process variable is not nullable: " + name, null);
-            }
-            root.set(name, toTree(value, variableTypes.get(name), "Wait payload " + name));
+        for (StateOutputBinding output : await.outputs()) {
+            requireNullableProcessValue(output.target(), values.get(output.source()));
+        }
+        for (String name : new TreeSet<>(contract.keySet())) {
+            root.set(name, toTree(values.get(name), contract.get(name), "Wait payload " + name));
         }
         return writeBounded(root, "Wait payload");
     }
 
     /**
-     * Decodes a previously validated typed Wait state update.
+     * Restores a committed Wait payload using the same exact boundary contract as admission.
      */
-    public Map<String, Object> decodeWaitPayload(byte[] source) {
-        return decodeProcessValues(source, "Wait payload");
+    public Map<String, Object> decodeWaitPayload(String elementId, byte[] source) {
+        AwaitPlan await = requireWait(elementId);
+        Map<String, Object> values = decodeTypedObject(source, waitOutputTypes(await), "Wait payload");
+        for (StateOutputBinding output : await.outputs()) {
+            requireNullableProcessValue(output.target(), values.get(output.source()));
+        }
+        return values;
     }
 
-    private Map<String, Object> decodeProcessValues(byte[] source, String location) {
+    private AwaitPlan requireWait(String elementId) {
+        AwaitPlan await = waits.get(elementId);
+        if (await == null) {
+            throw invalid("Wait is absent from the exact Process Definition: " + elementId, null);
+        }
+        return await;
+    }
+
+    private Map<String, JavaType> waitOutputTypes(AwaitPlan await) {
+        Map<String, JavaType> contract = new LinkedHashMap<>();
+        for (StateOutputBinding output : await.outputs()) {
+            ProcessStateField field = schema.requireField(output.target());
+            JavaType targetType = variableTypes.get(field.name());
+            if (!field.declaredType().equals(output.targetType())) {
+                throw invalid("Wait output type differs from its Process variable", null);
+            }
+            contract.put(output.source(), targetType);
+        }
+        return Collections.unmodifiableMap(contract);
+    }
+
+    private static Map<String, Object> decodeProcessValues(ObjectMapper mapper, Limits limits, ProcessStateSchema schema,
+            Map<String, JavaType> variableTypes, byte[] source, String location) {
         byte[] bytes = Objects.requireNonNull(source, "source").clone();
         if (bytes.length == 0 || bytes.length > limits.maxBytes()) {
             throw invalid(location + " byte length is invalid", null);
         }
         try {
-            JsonNode parsed = mapper.readTree(bytes);
+            JsonNode parsed = readTree(mapper, bytes);
             if (parsed == null || !parsed.isObject()) {
                 throw invalid(location + " root must be an object", null);
             }
             ObjectNode root = parsed.asObject();
+            requireExactProperties(root, variableTypes.keySet(), location);
             rejectUnsafeTree(root);
             LinkedHashMap<String, Object> result = new LinkedHashMap<>();
             for (Map.Entry<String, JsonNode> property : root.properties()) {
                 String name = property.getKey();
                 ProcessStateField field = schema.requireField(name);
-                Object value = fromTree(property.getValue(), variableTypes.get(name), location + " " + name);
+                Object value = fromTree(mapper, property.getValue(), variableTypes.get(name), location + " " + name);
                 if (value == null && !field.nullable()) {
                     throw invalid("Process variable is not nullable: " + name, null);
                 }
@@ -282,72 +625,76 @@ public final class DurableValueSerializer {
     }
 
     public byte[] encodeEffectOutput(String elementId, Map<String, ?> output) {
-        ActionPlan action = requireEffectAction(elementId);
-        Map<String, ?> values = Objects.requireNonNull(output, "output");
-        Map<String, JavaType> contract = action.output() == null
-                ? Map.of()
-                : Map.of(action.output().target(), variableTypes.get(action.output().target()));
-        if (!values.keySet().equals(contract.keySet())) {
-            throw invalid("Effect output does not match the exact Action contract", null);
-        }
-        ObjectNode root = mapper.createObjectNode();
-        for (Map.Entry<String, JavaType> field : contract.entrySet()) {
-            requireNullableProcessValue(field.getKey(), values.get(field.getKey()));
-            root.set(field.getKey(),
-                    toTree(values.get(field.getKey()), field.getValue(), "Effect output " + field.getKey()));
-        }
-        return writeBounded(root, "Effect output");
-    }
-
-    public byte[] encodeProcessResult(Map<String, Object> output) {
-        Map<String, Object> values = Objects.requireNonNull(output, "output");
-        if (!variableTypes.keySet().containsAll(values.keySet())) {
-            throw invalid("Process result contains an undeclared variable", null);
-        }
-        ObjectNode root = mapper.createObjectNode();
-        for (String name : new TreeSet<>(values.keySet())) {
-            requireNullableProcessValue(name, values.get(name));
-            root.set(name, toTree(values.get(name), variableTypes.get(name), "Process result " + name));
-        }
-        return writeBounded(root, "Process result");
+        return encodeTypedOutput(mapper, limits, schema, requestEffectResultTypes(elementId), output, "Effect output");
     }
 
     /**
-     * Decodes a terminal Process result against the exact immutable state schema.
+     * Detaches a replayable Action's declared output update before applying it to Process state.
+     */
+    public Map<String, Object> detachReplayableOutput(String elementId, Map<String, Object> output) {
+        ActionPlan action = actions.get(elementId);
+        if (action == null || action.execution() != ActionExecution.REPLAYABLE) {
+            throw invalid("Replayable Action is absent from the exact Process Definition: " + elementId, null);
+        }
+        Map<String, JavaType> contract = actionOutputTypes(action);
+        byte[] encoded = encodeTypedOutput(mapper, limits, schema, contract, output, "Action output");
+        return decodeProcessValues(mapper, limits, schema, contract, encoded, "Action output");
+    }
+
+    private static byte[] encodeTypedOutput(ObjectMapper mapper, Limits limits, ProcessStateSchema schema,
+            Map<String, JavaType> contract, Map<String, ?> output, String location) {
+        Map<String, ?> values = encodingValues(output, location);
+        if (!values.keySet().equals(contract.keySet())) {
+            throw invalid(location + " does not match the exact output contract", null);
+        }
+        ObjectNode root = mapper.createObjectNode();
+        for (Map.Entry<String, JavaType> field : contract.entrySet()) {
+            requireNullableProcessValue(schema, field.getKey(), values.get(field.getKey()));
+            root.set(field.getKey(),
+                    toTree(mapper, limits, values.get(field.getKey()), field.getValue(), location + " " + field.getKey()));
+        }
+        return writeBounded(mapper, limits, root, location);
+    }
+
+    public byte[] encodeProcessResult(Map<String, Object> output) {
+        return encodeTypedOutput(mapper, limits, schema, returnTypes, output, "Process result");
+    }
+
+    /**
+     * Decodes a terminal Process result against its exact return-field contract.
      */
     public Map<String, Object> decodeProcessResult(byte[] source) {
-        return decodeProcessValues(source, "Process result");
+        return decodeProcessValues(mapper, limits, schema, returnTypes, source, "Process result");
     }
 
     public Map<String, Object> decodeEffectOutput(String elementId, byte[] source) {
-        ActionPlan action = requireEffectAction(elementId);
-        Map<String, JavaType> contract = action.output() == null
-                ? Map.of()
-                : Map.of(action.output().target(), variableTypes.get(action.output().target()));
-        Map<String, Object> result = decodeTypedObject(source, contract, "Effect output");
-        result.forEach(this::requireNullableProcessValue);
-        return result;
+        return decodeProcessValues(mapper, limits, schema, requestEffectResultTypes(elementId), source, "Effect output");
     }
 
     public byte[] encode(ContinuationSnapshot snapshot) {
         Objects.requireNonNull(snapshot, "snapshot");
         try {
             ObjectNode root = mapper.createObjectNode();
+            ArrayNode encodedForks = root.putArray("forks");
+            Map<ConcurrentFork, Integer> forkIds = new IdentityHashMap<>();
+            for (FrontierSnapshot frontier : snapshot.frontiers()) {
+                for (BranchFrame branch : frontier.branchFrames()) {
+                    if (branch instanceof ConcurrentBranchFrame concurrent && !forkIds.containsKey(concurrent.fork())) {
+                        forkIds.put(concurrent.fork(), encodedForks.size());
+                        encodedForks.add(encodeFork(concurrent.fork()));
+                    }
+                }
+            }
             ArrayNode encodedFrontiers = root.putArray("frontiers");
             Map<FrontierId, FrontierSnapshot> byId = new LinkedHashMap<>();
             snapshot
                 .frontiers()
                 .forEach(frontier -> byId.put(frontier.frontierId(), frontier));
             for (FrontierSnapshot frontier : snapshot.frontiers()) {
-                Map<String, Object> baseline = iterationBaseline(frontier, byId);
-                encodedFrontiers.add(encodeFrontier(frontier, baseline));
+                Map<String, Object> baseline = frontierBaseline(frontier.branchFrames(), byId);
+                encodedFrontiers.add(encodeFrontier(frontier, baseline, forkIds));
             }
-            rejectUnsafeTree(root);
-            byte[] encoded = mapper.writeValueAsBytes(root);
-            if (encoded.length == 0 || encoded.length > limits.maxBytes()) {
-                throw invalid("ContinuationSnapshot exceeds the byte limit", null);
-            }
-            return encoded;
+            return writeBounded(root, "ContinuationSnapshot");
         } catch (RuntimeException failure) {
             if (failure instanceof IllegalArgumentException illegal) {
                 throw illegal;
@@ -364,18 +711,18 @@ public final class DurableValueSerializer {
             throw invalid("ContinuationSnapshot byte length is invalid", null);
         }
         try {
-            JsonNode parsed = mapper.readTree(encoded);
+            JsonNode parsed = readTree(encoded);
             if (parsed == null || !parsed.isObject()) {
                 throw invalid("ContinuationSnapshot root must be an object", null);
             }
             ObjectNode root = parsed.asObject();
-            requireExactProperties(root, Set.of("frontiers"), "continuation");
+            requireExactProperties(root, Set.of("forks", "frontiers"), "continuation");
             rejectUnsafeTree(root);
             JsonNode frontiersNode = root.get("frontiers");
             if (frontiersNode == null || !frontiersNode.isArray() || frontiersNode.isEmpty()) {
                 throw invalid("ContinuationSnapshot frontiers must be a non-empty array", null);
             }
-            if (frontiersNode.size() > 256) {
+            if (frontiersNode.size() > ContinuationSnapshot.MAX_FRONTIERS) {
                 throw invalid("ContinuationSnapshot contains too many frontiers", null);
             }
             List<JsonNode> encodedFrontiers = new ArrayList<>(frontiersNode.size());
@@ -386,18 +733,22 @@ public final class DurableValueSerializer {
                 .sorted(Comparator.comparingInt(DurableValueSerializer::branchDepth))
                 .toList();
             Map<FrontierId, FrontierSnapshot> decoded = new LinkedHashMap<>();
-            Map<JsonNode, ConcurrentBranchFrame> sharedBranches = new LinkedHashMap<>();
+            List<ConcurrentFork> forks = decodeForks(root.get("forks"));
+            Set<Integer> referencedForks = new HashSet<>();
             for (JsonNode frontier : dependencyOrder) {
-                FrontierSnapshot restored = decodeFrontier(frontier, decoded, sharedBranches);
+                FrontierSnapshot restored = decodeFrontier(frontier, decoded, forks, referencedForks);
                 if (decoded.putIfAbsent(restored.frontierId(), restored) != null) {
                     throw invalid("ContinuationSnapshot contains duplicate frontier identities", null);
                 }
             }
+            if (referencedForks.size() != forks.size()) {
+                throw invalid("Continuation contains an unreferenced concurrent fork", null);
+            }
             List<FrontierSnapshot> frontiers = encodedFrontiers
                 .stream()
-                .map(frontier -> decoded.get(new FrontierId(text(frontier.asObject(), "id"))))
+                .map(frontier -> decoded.get(structural(() -> new FrontierId(text(frontier.asObject(), "id")))))
                 .toList();
-            return new ContinuationSnapshot(frontiers);
+            return structural(() -> new ContinuationSnapshot(frontiers));
         } catch (RuntimeException failure) {
             if (failure instanceof IllegalArgumentException illegal) {
                 throw illegal;
@@ -416,7 +767,69 @@ public final class DurableValueSerializer {
         return branches != null && branches.isArray() ? branches.size() : Integer.MAX_VALUE;
     }
 
-    private ObjectNode encodeFrontier(FrontierSnapshot frontier, Map<String, Object> iterationBaseline) {
+    private ObjectNode encodeFork(ConcurrentFork fork) {
+        ObjectNode encoded = mapper.createObjectNode();
+        encoded.put("parentId", fork.parentFrontierId().value());
+        encoded.put("splitId", fork.splitId());
+        encoded.put("joinId", fork.joinId());
+        encoded.set("baseline", encodeProcessVariables(fork.baselineVariables(), "fork baseline"));
+        ArrayNode selected = encoded.putArray("selected");
+        for (BranchActivation activation : fork.selectedActivations()) {
+            ObjectNode branch = selected.addObject();
+            branch.put("ordinal", activation.ordinal());
+            branch.put("branchStartId", activation.branchStartId());
+        }
+        return encoded;
+    }
+
+    private List<ConcurrentFork> decodeForks(JsonNode source) {
+        if (source == null || !source.isArray()
+                || source.size() > ContinuationSnapshot.MAX_FRONTIERS * FrontierSnapshot.MAX_BRANCH_FRAMES) {
+            throw invalid("Continuation concurrent forks must be a bounded array", null);
+        }
+        List<ConcurrentFork> forks = new ArrayList<>(source.size());
+        Set<ForkCoordinate> coordinates = new HashSet<>();
+        for (JsonNode node : source) {
+            if (node == null || !node.isObject()) {
+                throw invalid("Concurrent fork must be an object", null);
+            }
+            ObjectNode encoded = node.asObject();
+            requireExactProperties(encoded, Set.of("parentId", "splitId", "joinId", "baseline", "selected"),
+                    "concurrent fork");
+            FrontierId parent = structural(() -> new FrontierId(text(encoded, "parentId")));
+            String splitId = text(encoded, "splitId");
+            String joinId = text(encoded, "joinId");
+            if (!coordinates.add(new ForkCoordinate(parent, splitId))) {
+                throw invalid("Concurrent fork coordinates must be unique", null);
+            }
+            JsonNode selectedNode = encoded.get("selected");
+            if (!selectedNode.isArray() || selectedNode.isEmpty()
+                    || selectedNode.size() > ContinuationSnapshot.MAX_FRONTIERS) {
+                throw invalid("Concurrent selected branches must be a bounded non-empty array", null);
+            }
+            Set<BranchActivation> selected = new LinkedHashSet<>();
+            for (JsonNode selectedBranch : selectedNode) {
+                if (!selectedBranch.isObject()) {
+                    throw invalid("Concurrent selected branches must be activation objects", null);
+                }
+                ObjectNode activationNode = selectedBranch.asObject();
+                requireExactProperties(activationNode, Set.of("ordinal", "branchStartId"), "selected branch activation");
+                BranchActivation activation = structural(() -> new BranchActivation(integer(activationNode, "ordinal"),
+                        text(activationNode, "branchStartId")));
+                if (!selected.add(activation)) {
+                    throw invalid("Concurrent selected branch activations must be unique", null);
+                }
+            }
+            Map<String, Object> baseline = decodeProcessVariables(encoded.get("baseline"), "fork baseline");
+            forks.add(structural(() -> new ConcurrentFork(parent, splitId, joinId, baseline, selected)));
+        }
+        return List.copyOf(forks);
+    }
+
+    private record ForkCoordinate(FrontierId parentId, String splitId) {}
+
+    private ObjectNode encodeFrontier(FrontierSnapshot frontier, Map<String, Object> baseline,
+            Map<ConcurrentFork, Integer> forkIds) {
         ResumeDescriptor resume = requireResume(frontier.resumePoint());
         requireFrames(frontier.scopeFrames(), resume);
         ObjectNode encoded = mapper.createObjectNode();
@@ -428,8 +841,8 @@ public final class DurableValueSerializer {
             encoded.put("resumeElement", frontier.resumePoint().elementId());
         }
         encoded.set("variables",
-                iterationBaseline != null
-                ? encodeProcessVariableDelta(frontier.variables(), iterationBaseline)
+                baseline != null
+                ? encodeProcessVariableDelta(frontier.variables(), baseline)
                 : frontier.resumePoint().isStart()
                 ? encodeInitialProcessVariables(frontier.variables(), "initial frontier variables")
                 : encodeProcessVariables(frontier.variables(), "frontier variables"));
@@ -451,28 +864,24 @@ public final class DurableValueSerializer {
             }
             ConcurrentBranchFrame concurrent = (ConcurrentBranchFrame) branch;
             encodedBranch.put("kind", "CONCURRENT");
-            encodedBranch.put("parentId", concurrent.parentFrontierId().value());
-            encodedBranch.put("splitId", concurrent.splitId());
-            encodedBranch.put("joinId", concurrent.joinId());
+            encodedBranch.put("fork", Objects.requireNonNull(forkIds.get(concurrent.fork()), "concurrent fork index"));
             encodedBranch.put("branchOrdinal", concurrent.activation().ordinal());
             encodedBranch.put("branchStartId", concurrent.activation().branchStartId());
-            encodedBranch.set("baseline", encodeProcessVariables(concurrent.baselineVariables(), "branch baseline"));
-            ArrayNode selected = encodedBranch.putArray("selected");
-            concurrent
-                .selectedActivations()
-                .forEach(activation -> {
-                    ObjectNode encodedActivation = selected.addObject();
-                    encodedActivation.put("ordinal", activation.ordinal());
-                    encodedActivation.put("branchStartId", activation.branchStartId());
-                });
             ArrayNode writes = encodedBranch.putArray("writes");
-            concurrent.writtenVariables().forEach(writes::add);
+            for (String variable : concurrent.writtenVariables()) {
+                schema.requireField(variable);
+                writes.add(variable);
+            }
         }
         MultiInstanceState controller = frontier.multiInstanceController();
         if (controller == null) {
             encoded.putNull("multiInstance");
         } else {
             DurableMachinePlan.Iteration.ForEach loop = requireParallelIteration(controller.loopId());
+            if (controller.totalIterations() > limits.maxCollectionEntries()) {
+                throw new DurableEncodingLimitException(
+                        "Parallel foreach iteration count exceeds the persistence limit");
+            }
             ObjectNode multi = encoded.putObject("multiInstance");
             multi.put("loopId", controller.loopId());
             multi.put("nextIndex", controller.nextIndex());
@@ -485,14 +894,13 @@ public final class DurableValueSerializer {
             }
             ArrayNode active = multi.putArray("active");
             controller.activeIndices().forEach(active::add);
-            ArrayNode completed = multi.putArray("completed");
-            controller.completedIndices().forEach(completed::add);
+            multi.put("completedCount", controller.completedCount());
         }
         return encoded;
     }
 
     private FrontierSnapshot decodeFrontier(JsonNode source, Map<FrontierId, FrontierSnapshot> decodedFrontiers,
-            Map<JsonNode, ConcurrentBranchFrame> sharedBranches) {
+            List<ConcurrentFork> forks, Set<Integer> referencedForks) {
         if (source == null || !source.isObject()) {
             throw invalid("Continuation frontier must be an object", null);
         }
@@ -506,13 +914,13 @@ public final class DurableValueSerializer {
         if (!actual.equals(expected)) {
             throw invalid("frontier properties do not match the persisted contract", null);
         }
-        FrontierId frontierId = new FrontierId(text(encoded, "id"));
+        FrontierId frontierId = structural(() -> new FrontierId(text(encoded, "id")));
         ResumePoint position = decodeResumePoint(encoded);
         ResumeDescriptor resume = requireResume(position);
-        List<BranchFrame> branches = decodeBranchFrames(encoded.get("branches"), sharedBranches);
-        Map<String, Object> iterationBaseline = iterationBaseline(branches, decodedFrontiers);
-        Map<String, Object> variables = iterationBaseline != null
-                ? decodeProcessVariableDelta(encoded.get("variables"), iterationBaseline)
+        List<BranchFrame> branches = decodeBranchFrames(encoded.get("branches"), forks, referencedForks);
+        Map<String, Object> baseline = frontierBaseline(branches, decodedFrontiers);
+        Map<String, Object> variables = baseline != null
+                ? decodeProcessVariableDelta(encoded.get("variables"), baseline)
                 : position.isStart()
                 ? decodeInitialProcessVariables(encoded.get("variables"), "initial frontier variables")
                 : decodeProcessVariables(encoded.get("variables"), "frontier variables");
@@ -539,9 +947,9 @@ public final class DurableValueSerializer {
         return new FrontierSnapshot(frontierId, position, variables, scopes, branches, controller);
     }
 
-    private List<BranchFrame> decodeBranchFrames(JsonNode branchesNode,
-            Map<JsonNode, ConcurrentBranchFrame> sharedBranches) {
-        if (branchesNode == null || !branchesNode.isArray() || branchesNode.size() > 64) {
+    private List<BranchFrame> decodeBranchFrames(JsonNode branchesNode, List<ConcurrentFork> forks,
+            Set<Integer> referencedForks) {
+        if (branchesNode == null || !branchesNode.isArray() || branchesNode.size() > FrontierSnapshot.MAX_BRANCH_FRAMES) {
             throw invalid("Continuation frontier branch ancestry is invalid", null);
         }
         List<BranchFrame> branches = new ArrayList<>(branchesNode.size());
@@ -555,58 +963,36 @@ public final class DurableValueSerializer {
                 requireExactProperties(branch, Set.of("kind", "parentId", "loopId", "index"),
                         "multi-instance branch frame");
                 branches.add(
-                        new MultiInstanceBranchFrame(new FrontierId(text(branch, "parentId")), text(branch, "loopId"),
-                                integer(branch, "index")));
+                        structural(() -> new MultiInstanceBranchFrame(new FrontierId(text(branch, "parentId")),
+                                text(branch, "loopId"), integer(branch, "index"))));
                 continue;
             }
             if (!"CONCURRENT".equals(branchKind)) {
                 throw invalid("Branch frame kind is not supported", null);
             }
-            // Restore shared ancestry by its complete persisted value. Application values such
-            // as byte arrays need not implement Java value equality after independent decoding.
-            ConcurrentBranchFrame shared = sharedBranches.get(branchNode);
-            if (shared != null) {
-                branches.add(shared);
-                continue;
+            requireExactProperties(branch, Set.of("kind", "fork", "branchOrdinal", "branchStartId", "writes"),
+                    "concurrent branch frame");
+            int forkIndex = integer(branch, "fork");
+            if (forkIndex < 0 || forkIndex >= forks.size()) {
+                throw invalid("Concurrent branch references an unknown fork", null);
             }
-            requireExactProperties(branch,
-                    Set.of("kind", "parentId", "splitId", "joinId", "branchOrdinal", "branchStartId", "baseline",
-                            "selected", "writes"), "branch frame");
-            JsonNode selectedNode = branch.get("selected");
-            if (selectedNode == null || !selectedNode.isArray() || selectedNode.isEmpty() || selectedNode.size() > 256) {
-                throw invalid("Concurrent selected branches must be a bounded non-empty array", null);
-            }
-            LinkedHashSet<BranchActivation> selected = new LinkedHashSet<>();
-            for (JsonNode selectedBranch : selectedNode) {
-                if (!selectedBranch.isObject()) {
-                    throw invalid("Concurrent selected branches must be activation objects", null);
-                }
-                ObjectNode encodedActivation = selectedBranch.asObject();
-                requireExactProperties(encodedActivation, Set.of("ordinal", "branchStartId"),
-                        "selected branch activation");
-                BranchActivation activation =
-                        new BranchActivation(integer(encodedActivation, "ordinal"),
-                                text(encodedActivation, "branchStartId"));
-                if (!selected.add(activation)) {
-                    throw invalid("Concurrent selected branch activations must be unique", null);
-                }
-            }
+            ConcurrentFork fork = forks.get(forkIndex);
+            referencedForks.add(forkIndex);
             JsonNode writesNode = branch.get("writes");
-            if (writesNode == null || !writesNode.isArray() || writesNode.size() > 256) {
-                throw invalid("Concurrent branch writes must be a bounded array", null);
+            if (writesNode == null || !writesNode.isArray()) {
+                throw invalid("Concurrent branch writes must be an array", null);
             }
             LinkedHashSet<String> writes = new LinkedHashSet<>();
             for (JsonNode write : writesNode) {
                 if (!write.isString() || !writes.add(write.stringValue())) {
                     throw invalid("Concurrent branch writes must be unique text values", null);
                 }
+                structural(() -> schema.requireField(write.stringValue()));
             }
-            ConcurrentBranchFrame restored = new ConcurrentBranchFrame(new FrontierId(text(branch, "parentId")),
-                    text(branch, "splitId"), text(branch, "joinId"),
-                    new BranchActivation(integer(branch, "branchOrdinal"), text(branch, "branchStartId")),
-                    decodeProcessVariables(branch.get("baseline"), "branch baseline"), selected, writes);
-            sharedBranches.put(branchNode, restored);
-            branches.add(restored);
+            BranchActivation activation =
+                    structural(() -> new BranchActivation(integer(branch, "branchOrdinal"),
+                    text(branch, "branchStartId")));
+            branches.add(structural(() -> new ConcurrentBranchFrame(fork, activation, writes)));
         }
         return List.copyOf(branches);
     }
@@ -616,7 +1002,8 @@ public final class DurableValueSerializer {
             throw invalid("Parallel foreach controller must be an object or null", null);
         }
         ObjectNode multi = source.asObject();
-        requireExactProperties(multi, Set.of("loopId", "nextIndex", "totalIterations", "results", "active", "completed"),
+        requireExactProperties(multi,
+                Set.of("loopId", "nextIndex", "totalIterations", "results", "active", "completedCount"),
                 "parallel foreach controller");
         String loopId = text(multi, "loopId");
         DurableMachinePlan.Iteration.ForEach loop = requireParallelIteration(loopId);
@@ -636,8 +1023,8 @@ public final class DurableValueSerializer {
             results.add(resultType == null ? null : fromTree(result, resultType, "parallel foreach result"));
         }
         return new MultiInstanceState(loopId, totalIterations, results,
-                integerSet(multi.get("active"), "parallel active indices"),
-                integerSet(multi.get("completed"), "parallel completed indices"), integer(multi, "nextIndex"));
+                integerSet(multi.get("active"), "parallel active indices"), integer(multi, "completedCount"),
+                integer(multi, "nextIndex"));
     }
 
     private Set<Integer> integerSet(JsonNode source, String location) {
@@ -675,7 +1062,7 @@ public final class DurableValueSerializer {
         try {
             kind = ResumePoint.Kind.valueOf(text(root, "resumeKind"));
         } catch (IllegalArgumentException invalidKind) {
-            throw invalid("Continuation resumeKind is unsupported", invalidKind);
+            throw new InvalidDurableStateException("Continuation resumeKind is unsupported", invalidKind);
         }
         JsonNode elementNode = root.get("resumeElement");
         String elementId = null;
@@ -685,37 +1072,36 @@ public final class DurableValueSerializer {
             }
             elementId = elementNode.stringValue();
         }
-        return new ResumePoint(kind, elementId);
+        String restoredElementId = elementId;
+        return structural(() -> new ResumePoint(kind, restoredElementId));
     }
 
     private ObjectNode encodeProcessVariables(Map<String, Object> source, String location) {
-        Map<String, Object> variables = schema.validate(source);
+        Map<String, Object> variables = structural(() -> schema.validateCompleteState(source));
         ObjectNode encoded = mapper.createObjectNode();
         for (ProcessStateField field : schema.fields()) {
             Object value = variables.get(field.name());
-            if (value == null && !field.nullable()) {
-                throw invalid("Process variable is not nullable: " + field.name(), null);
-            }
             encoded.set(field.name(), toTree(value, variableTypes.get(field.name()), location + " " + field.name()));
         }
         return encoded;
     }
 
     private ObjectNode encodeProcessVariableDelta(Map<String, Object> source, Map<String, Object> baseline) {
-        Map<String, Object> current = schema.validate(source);
-        Map<String, Object> parent = schema.validate(baseline);
-        if (!current.keySet().equals(parent.keySet())) {
-            throw invalid("Parallel iteration state does not match its controller state schema", null);
-        }
+        Map<String, Object> current = structural(() -> schema.validateCompleteState(source));
+        Map<String, Object> parent = structural(() -> schema.validateCompleteState(baseline));
         ObjectNode encoded = mapper.createObjectNode();
         for (ProcessStateField field : schema.fields()) {
             Object value = current.get(field.name());
-            if (!Objects.equals(value, parent.get(field.name()))) {
-                if (value == null && !field.nullable()) {
-                    throw invalid("Process variable is not nullable: " + field.name(), null);
-                }
-                encoded.set(field.name(),
-                        toTree(value, variableTypes.get(field.name()), "parallel iteration variable " + field.name()));
+            Object baselineValue = parent.get(field.name());
+            if (value == baselineValue) {
+                continue;
+            }
+            JavaType type = variableTypes.get(field.name());
+            JsonNode currentTree = toTree(value, type, "frontier variable " + field.name());
+            JsonNode baselineTree = toTree(baselineValue, type, "frontier baseline variable " + field.name());
+            // Business equals may ignore persisted fields; tree equality may ignore decimal scale.
+            if (!Arrays.equals(mapper.writeValueAsBytes(currentTree), mapper.writeValueAsBytes(baselineTree))) {
+                encoded.set(field.name(), currentTree);
             }
         }
         return encoded;
@@ -729,17 +1115,21 @@ public final class DurableValueSerializer {
      * an explicit {@code null} overrides that default. Later continuations are always complete.</p>
      */
     private ObjectNode encodeInitialProcessVariables(Map<String, Object> source, String location) {
-        Map<String, Object> variables = schema.validateStartInput(source);
+        return encodeInitialProcessVariables(mapper, limits, schema, variableTypes, source, location);
+    }
+
+    private static ObjectNode encodeInitialProcessVariables(ObjectMapper mapper, Limits limits,
+            ProcessStateSchema schema, Map<String, JavaType> types, Map<String, ?> source, String location) {
+        Map<String, ?> variables = encodingValues(source, location);
+        for (String name : variables.keySet()) {
+            if (!schema.requireField(name).startInput()) {
+                throw invalid("Process variable is not a Start input: " + name, null);
+            }
+            requireNullableProcessValue(schema, name, variables.get(name));
+        }
         ObjectNode encoded = mapper.createObjectNode();
-        for (ProcessStateField field : schema.fields()) {
-            if (!variables.containsKey(field.name())) {
-                continue;
-            }
-            Object value = variables.get(field.name());
-            if (value == null && !field.nullable()) {
-                throw invalid("Process variable is not nullable: " + field.name(), null);
-            }
-            encoded.set(field.name(), toTree(value, variableTypes.get(field.name()), location + " " + field.name()));
+        for (String name : new TreeSet<>(variables.keySet())) {
+            encoded.set(name, toTree(mapper, limits, variables.get(name), types.get(name), location + " " + name));
         }
         return encoded;
     }
@@ -768,10 +1158,10 @@ public final class DurableValueSerializer {
         call
             .inputs()
             .stream()
-            .filter(binding -> binding.defaultValue() != null)
+            .filter(binding -> binding.value() != null)
             .forEach(binding -> {
                 JavaType type = variableTypes.get(binding.target());
-                normalized.put(binding.target(), DataTypes.parseDefaultValue(type.getRawClass(), binding.defaultValue()));
+                normalized.put(binding.target(), DataTypes.parseInputLiteral(type.getRawClass(), binding.value()));
             });
         return Collections.unmodifiableMap(normalized);
     }
@@ -781,8 +1171,7 @@ public final class DurableValueSerializer {
             throw invalid(location + " must be an object", null);
         }
         ObjectNode encoded = source.asObject();
-        requireExactProperties(encoded,
-                schema.fields().stream().map(ProcessStateField::name).collect(Collectors.toSet()), location);
+        requireExactProperties(encoded, variableTypes.keySet(), location);
         Map<String, Object> variables = new LinkedHashMap<>();
         for (ProcessStateField field : schema.fields()) {
             Object decoded =
@@ -797,44 +1186,34 @@ public final class DurableValueSerializer {
 
     private Map<String, Object> decodeProcessVariableDelta(JsonNode source, Map<String, Object> baseline) {
         if (source == null || !source.isObject()) {
-            throw invalid("Parallel iteration variables must be an object", null);
+            throw invalid("Frontier variable delta must be an object", null);
         }
-        Map<String, Object> variables = new LinkedHashMap<>(schema.validate(baseline));
+        Map<String, Object> variables = new LinkedHashMap<>(structural(() -> schema.validateCompleteState(baseline)));
         for (Map.Entry<String, JsonNode> property : source.asObject().properties()) {
             String name = property.getKey();
-            ProcessStateField field = schema.requireField(name);
-            Object decoded =
-                    fromTree(property.getValue(), variableTypes.get(name), "parallel iteration variable " + name);
+            ProcessStateField field = structural(() -> schema.requireField(name));
+            Object decoded = fromTree(property.getValue(), variableTypes.get(name), "frontier variable " + name);
             if (decoded == null && !field.nullable()) {
                 throw invalid("Process variable is not nullable: " + name, null);
             }
             variables.put(name, decoded);
         }
-        return schema.validate(variables);
+        return structural(() -> schema.validateCompleteState(variables));
     }
 
-    private Map<String, Object> iterationBaseline(FrontierSnapshot frontier,
-            Map<FrontierId, FrontierSnapshot> frontiers) {
-        if (frontier.branchFrames().isEmpty()) {
-            return null;
-        }
-        BranchFrame top = frontier.branchFrames().get(frontier.branchFrames().size() - 1);
-        if (!(top instanceof MultiInstanceBranchFrame iteration)) {
-            return null;
-        }
-        return requireIterationController(iteration, frontiers).variables();
-    }
-
-    private Map<String, Object> iterationBaseline(List<BranchFrame> branches,
+    private Map<String, Object> frontierBaseline(List<BranchFrame> branches,
             Map<FrontierId, FrontierSnapshot> frontiers) {
         if (branches.isEmpty()) {
             return null;
         }
         BranchFrame top = branches.get(branches.size() - 1);
-        if (!(top instanceof MultiInstanceBranchFrame iteration)) {
-            return null;
+        if (top instanceof ConcurrentBranchFrame concurrent) {
+            return concurrent.fork().baselineVariables();
         }
-        return requireIterationController(iteration, frontiers).variables();
+        if (top instanceof MultiInstanceBranchFrame iteration) {
+            return requireIterationController(iteration, frontiers).variables();
+        }
+        throw invalid("Unsupported frontier branch ancestry", null);
     }
 
     private FrontierSnapshot requireIterationController(MultiInstanceBranchFrame iteration,
@@ -856,7 +1235,7 @@ public final class DurableValueSerializer {
         Map<String, Object> variables = new LinkedHashMap<>();
         for (Map.Entry<String, JsonNode> property : encoded.properties()) {
             String name = property.getKey();
-            ProcessStateField field = schema.requireField(name);
+            ProcessStateField field = structural(() -> schema.requireField(name));
             if (!field.startInput()) {
                 throw invalid("Process variable is not a Start input: " + name, null);
             }
@@ -875,6 +1254,9 @@ public final class DurableValueSerializer {
         encoded.put("loopId", descriptor.loopId());
         encoded.put("position", frame.position());
         if (frame instanceof ForEachFrame forEach) {
+            if (forEach.snapshotSize() > limits.maxCollectionEntries()) {
+                throw new DurableEncodingLimitException("Foreach snapshot exceeds the persistence limit");
+            }
             DurableMachinePlan.Iteration.ForEach loop = requireSequentialIteration(descriptor.loopId());
             List<Object> completedResults = forEach.completedResults();
             int expectedResults = loop.outputSourceVariable() == null ? 0 : forEach.position();
@@ -922,14 +1304,14 @@ public final class DurableValueSerializer {
             if (position < 0 || descriptor.maxIterations() != null && position >= descriptor.maxIterations()) {
                 throw invalid("While scope position exceeds the Process Definition bound", null);
             }
-            return new WhileFrame(descriptor.loopId(), position);
+            return structural(() -> new WhileFrame(descriptor.loopId(), position));
         }
         if (descriptor.kind() == FrameKind.PARALLEL_FOR_EACH) {
             if (position < 0) {
                 throw invalid("Parallel foreach position must be non-negative", null);
             }
-            return new ParallelForEachFrame(descriptor.loopId(), position,
-                    fromTree(frame.get("item"), itemType, "parallel foreach item " + descriptor.loopId()));
+            Object item = fromTree(frame.get("item"), itemType, "parallel foreach item " + descriptor.loopId());
+            return new ParallelForEachFrame(descriptor.loopId(), position, item);
         }
         DurableMachinePlan.Iteration.ForEach sequential = requireSequentialIteration(descriptor.loopId());
         JsonNode snapshot = frame.get("snapshot");
@@ -956,32 +1338,114 @@ public final class DurableValueSerializer {
     }
 
     private JsonNode toTree(Object value, JavaType type, String location) {
-        if (value != null && !boxed(type.getRawClass()).isInstance(value)) {
-            throw invalid(location + " does not match declared type " + type, null);
+        return toTree(mapper, limits, value, type, location);
+    }
+
+    private static JsonNode toTree(ObjectMapper mapper, Limits limits, Object value, JavaType type, String location) {
+        JsonNode tree = applicationTree(mapper, limits, value, type, location);
+        // Recovery must preserve canonical bytes, including numeric representation.
+        // Keep application getters, container traversal and typed restoration outside
+        // the pure JSON budget checks: callbacks can invoke another codec themselves.
+        byte[] encoded = writeBounded(mapper, limits, tree, location);
+        final Object restored;
+        try {
+            restored = fromTree(mapper, readTree(mapper, encoded), type, location);
+        } catch (Exception failure) {
+            throw invalid(location + " is not a supported typed JSON value", failure);
+        }
+        JsonNode restoredTree = applicationTree(mapper, limits, restored, type, location);
+        if (!Arrays.equals(encoded, writeBounded(mapper, limits, restoredTree, location))) {
+            throw invalid(location + " changes its canonical JSON representation after typed restoration", null);
+        }
+        return tree;
+    }
+
+    private static JsonNode applicationTree(ObjectMapper mapper, Limits limits, Object value, JavaType type,
+            String location) {
+        try {
+            requireDeclaredValue(value, type, location);
+        } catch (DurableEncodingLimitException failure) {
+            throw invalid(location + " could not be read", failure);
         }
         try {
             JsonNode tree = mapper.valueToTree(value);
-            rejectUnsafeTree(tree);
-            // A typed read proves the value can be reconstructed without type metadata.
-            mapper.treeToValue(tree, type);
-            return tree;
+            // writeTree may retain containers backed by application Maps, Lists or node factories.
+            // Validate each child as it is copied once into our own containers. A separate
+            // validation pass followed by deepCopy would trust mutable application contents.
+            return copyEncodingTree(mapper, tree, limits.maxDepth(), 0);
+        } catch (EncodingTreeDepthException failure) {
+            throw new DurableEncodingLimitException(location + " exceeds the JSON depth limit", failure);
         } catch (Exception failure) {
             throw invalid(location + " is not a supported typed JSON value", failure);
         }
     }
 
-    private Object fromTree(JsonNode value, JavaType type, String location) {
+    private static <T> Map<String, T> encodingValues(Map<String, T> values, String location) {
         try {
-            return mapper.treeToValue(value, type);
+            Map<String, T> copy = new LinkedHashMap<>();
+            for (Map.Entry<String, T> entry : Objects.requireNonNull(values, location).entrySet()) {
+                String name = entry.getKey();
+                if (copy.containsKey(name)) {
+                    throw invalid(location + " contains duplicate field names", null);
+                }
+                copy.put(name, entry.getValue());
+            }
+            return copy;
+        } catch (DurableEncodingLimitException failure) {
+            throw invalid(location + " could not be read", failure);
+        }
+    }
+
+    private static void requireDeclaredValue(Object value, JavaType type, String location) {
+        if (value == null) {
+            return;
+        }
+        if (!boxed(type.getRawClass()).isInstance(value)) {
+            throw invalid(location + " does not match declared type " + type, null);
+        }
+        // Erased containers must obey the same declared-value rule as a scalar variable.
+        // Stop at application objects; their structure is validated by the existing typed read.
+        if (type.isMapLikeType()) {
+            for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
+                requireDeclaredValue(entry.getKey(), type.getKeyType(), location);
+                requireDeclaredValue(entry.getValue(), type.getContentType(), location);
+            }
+        } else if (type.isCollectionLikeType()) {
+            for (Object item : (Collection<?>) value) {
+                requireDeclaredValue(item, type.getContentType(), location);
+            }
+        } else if (type.isArrayType() && !type.getContentType().isPrimitive()) {
+            for (int index = 0; index < Array.getLength(value); index++) {
+                requireDeclaredValue(Array.get(value, index), type.getContentType(), location);
+            }
+        }
+    }
+
+    private Object fromTree(JsonNode value, JavaType type, String location) {
+        return fromTree(mapper, value, type, location);
+    }
+
+    private static Object fromTree(ObjectMapper mapper, JsonNode value, JavaType type, String location) {
+        String message = location + " does not match declared type " + type;
+        JsonParser parser = mapper.treeAsTokens(value);
+        try (parser) {
+            return mapper.readerFor(type).with(JsonNodeFactory.instance).readValue(parser);
+        } catch (MismatchedInputException | InputCoercionException failure) {
+            // Only this retained value's input failure is structural. Application callbacks
+            // may perform their own JSON reads and propagate the same exception types.
+            if (failure.processor() == parser) {
+                throw new InvalidDurableStateException(message, failure);
+            }
+            throw invalid(message, failure);
         } catch (Exception failure) {
-            throw invalid(location + " does not match declared type " + type, failure);
+            throw invalid(message, failure);
         }
     }
 
     private Map<String, JavaType> resolveVariableTypes(TypeFactory types) {
         Map<String, JavaType> resolved = new LinkedHashMap<>();
         for (ProcessStateField field : schema.fields()) {
-            resolved.put(field.name(), requirePortableType(resolveDeclaredType(types, field.declaredType())));
+            resolved.put(field.name(), requirePortableType(mapper, resolveDeclaredType(types, field.declaredType())));
         }
         return Collections.unmodifiableMap(resolved);
     }
@@ -1029,7 +1493,7 @@ public final class DurableValueSerializer {
                         frame.kind() != FrameKind.WHILE
                         ? inferred != null
                         ? inferred
-                        : requirePortableType(resolveDeclaredType(types, frame.itemType()))
+                        : requirePortableType(mapper, resolveDeclaredType(types, frame.itemType()))
                         : null);
             }
             resolved.put(resume.resumePoint().key(), Collections.unmodifiableList(fields));
@@ -1072,12 +1536,12 @@ public final class DurableValueSerializer {
         JavaType declared = resolveDeclaredType(types, loop.itemType());
         JavaType collection = visible.get(loop.collectionVariable());
         if (collection == null || collection.getContentType() == null) {
-            return requirePortableType(declared);
+            return requirePortableType(mapper, declared);
         }
         JavaType inferred = collection.getContentType();
         return inferred.getRawClass() == Object.class && declared.getRawClass() != Object.class
-                ? requirePortableType(declared)
-                : requirePortableType(inferred);
+                ? requirePortableType(mapper, declared)
+                : requirePortableType(mapper, inferred);
     }
 
     private record LoopTypes(Map<String, JavaType> collections, Map<String, JavaType> elements) {}
@@ -1089,7 +1553,8 @@ public final class DurableValueSerializer {
             LinkedHashMap<String, JavaType> fields = new LinkedHashMap<>();
             for (ActionPlan.Input input : action.inputs()) {
                 if (!effectMetaInput(input)) {
-                    fields.put(input.target(), requirePortableType(resolveDeclaredType(types, input.declaredType())));
+                    fields.put(input.target(),
+                            requirePortableType(mapper, resolveDeclaredType(types, input.declaredType())));
                 }
             }
             resolved.put(entry.getKey(), Collections.unmodifiableMap(fields));
@@ -1110,6 +1575,10 @@ public final class DurableValueSerializer {
     }
 
     private void requireNullableProcessValue(String name, Object value) {
+        requireNullableProcessValue(schema, name, value);
+    }
+
+    private static void requireNullableProcessValue(ProcessStateSchema schema, String name, Object value) {
         ProcessStateField field = schema.requireField(name);
         if (value == null && !field.nullable()) {
             throw invalid("Process variable is not nullable: " + name, null);
@@ -1122,7 +1591,7 @@ public final class DurableValueSerializer {
             throw invalid(location + " byte length is invalid", null);
         }
         try {
-            JsonNode parsed = mapper.readTree(bytes);
+            JsonNode parsed = readTree(bytes);
             if (parsed == null || !parsed.isObject()) {
                 throw invalid(location + " root must be an object", null);
             }
@@ -1145,14 +1614,48 @@ public final class DurableValueSerializer {
         }
     }
 
+    private JsonNode readTree(byte[] source) {
+        return readTree(mapper, source);
+    }
+
+    private static JsonNode readTree(ObjectMapper mapper, byte[] source) {
+        try {
+            return parseTree(mapper, source);
+        } catch (RuntimeException malformed) {
+            throw new InvalidDurableStateException("Durable JSON structure is invalid", malformed);
+        }
+    }
+
+    private static JsonNode parseTree(ObjectMapper mapper, byte[] source) {
+        try (JsonParser parser = new JsonParserDelegate(mapper.createParser(source)) {
+            @Override
+            public NumberTypeFP getNumberTypeFP() {
+                // Float and Double both encode negative zero as -0.0; BigDecimal loses its sign.
+                // Preserve that exact representation and keep every other decimal's precision and scale.
+                return "-0.0".equals(delegate.getString()) ? NumberTypeFP.DOUBLE64 : NumberTypeFP.BIG_DECIMAL;
+            }
+        }) {
+            return mapper.readTree(parser);
+        }
+    }
+
     private byte[] writeBounded(JsonNode value, String location) {
+        return writeBounded(mapper, limits, value, location);
+    }
+
+    private static byte[] writeBounded(ObjectMapper mapper, Limits limits, JsonNode value, String location) {
         try {
             rejectUnsafeTree(value);
             byte[] encoded = mapper.writeValueAsBytes(value);
-            if (encoded.length == 0 || encoded.length > limits.maxBytes()) {
-                throw invalid(location + " exceeds the byte limit", null);
+            if (encoded.length > limits.maxBytes()) {
+                throw new DurableEncodingLimitException(location + " exceeds the byte limit");
             }
+            // A committed value must also satisfy recovery's token, string, name and number limits.
+            // Tree conversion alone bypasses the constraints enforced by the byte-stream parser.
+            parseTree(mapper, encoded);
             return encoded;
+        } catch (StreamConstraintsException failure) {
+            throw new DurableEncodingLimitException(location + " exceeds the JSON encoding limits", failure);
         } catch (RuntimeException failure) {
             if (failure instanceof IllegalArgumentException illegal) {
                 throw illegal;
@@ -1164,6 +1667,10 @@ public final class DurableValueSerializer {
     }
 
     private JavaType resolveDeclaredType(TypeFactory types, String declaration) {
+        return resolveDeclaredType(types, declaration, classLoader);
+    }
+
+    private static JavaType resolveDeclaredType(TypeFactory types, String declaration, ClassLoader classLoader) {
         Class<?> raw = DataTypes.getJavaClass(declaration, classLoader);
         int dimensions = 0;
         while (raw.isArray()) {
@@ -1173,7 +1680,7 @@ public final class DurableValueSerializer {
         JavaType[] arguments = DataTypes
             .getTypeArguments(declaration)
             .stream()
-            .map(argument -> resolveDeclaredType(types, argument))
+            .map(argument -> resolveDeclaredType(types, argument, classLoader))
             .toArray(JavaType[]::new);
         JavaType resolved =
                 arguments.length == 0 ? types.constructType(raw) : types.constructParametricType(raw, arguments);
@@ -1183,7 +1690,29 @@ public final class DurableValueSerializer {
         return resolved;
     }
 
-    private JavaType requirePortableType(JavaType type) {
+    private static void requireStringMapKey(JavaType keyType) {
+        if (keyType == null || keyType.getRawClass() != String.class) {
+            throw new IllegalArgumentException("Durable Map types require String keys");
+        }
+    }
+
+    private static JavaType requirePortableType(ObjectMapper mapper, JavaType type) {
+        try (JsonParser parser = mapper.createParser("")) {
+            requirePortableType(type);
+            // Resolve nested declarations before omitted Start values can become a Run.
+            // The mapper owns this context; no token or application value is read.
+            DeserializationContext context = (DeserializationContext) parser.objectReadContext();
+            if (context.findRootValueDeserializer(type) == null) {
+                throw new IllegalArgumentException("No JSON reader is available for " + type);
+            }
+            return type;
+        } catch (RuntimeException failure) {
+            throw new IllegalArgumentException("Unsupported Durable value declaration: " + type + ": "
+                    + failure.getMessage(), failure);
+        }
+    }
+
+    private static JavaType requirePortableType(JavaType type) {
         if (type == null || type.isJavaLangObject()) {
             throw invalid("Object is not a Durable Process variable type", null);
         }
@@ -1192,9 +1721,9 @@ public final class DurableValueSerializer {
             return type;
         }
         if (type.isMapLikeType()) {
-            if (type.getKeyType() == null || type.getKeyType().getRawClass() != String.class
-                    || type.getContentType() == null || type.getContentType().isJavaLangObject()) {
-                throw invalid("Durable Map types require String keys and a concrete value type", null);
+            requireStringMapKey(type.getKeyType());
+            if (type.getContentType() == null || type.getContentType().isJavaLangObject()) {
+                throw invalid("Durable Map types require a concrete value type", null);
             }
             requirePortableType(type.getContentType());
             return type;
@@ -1258,13 +1787,66 @@ public final class DurableValueSerializer {
         }
     }
 
-    private void rejectUnsafeTree(JsonNode node) {
+    private static void requireStandardNode(JsonNode node) {
         if (node == null) {
             throw invalid("JSON tree must not be null", null);
         }
-        if (node.isFloatingPointNumber() && !Double.isFinite(node.doubleValue())) {
+        // A tree must retain the same meaning when written. Exact classes exclude
+        // application nodes that report one value but serialize another. Jackson 3
+        // represents ordinary byte[] values as embedded POJONode values.
+        if (!STANDARD_NODE_TYPES.contains(node.getClass())
+                && !(node.getClass() == POJONode.class && ((POJONode) node).getPojo() instanceof byte[])) {
+            throw invalid("Non-standard JSON nodes are not supported", null);
+        }
+        if (node.getClass() == DecimalNode.class
+                && (node.decimalValue() == null || node.decimalValue().getClass() != BigDecimal.class)) {
+            throw invalid("Non-standard decimal values are not supported", null);
+        }
+        if (node.getClass() == BigIntegerNode.class
+                && (node.bigIntegerValue() == null || node.bigIntegerValue().getClass() != BigInteger.class)) {
+            throw invalid("Non-standard integer values are not supported", null);
+        }
+        if (node.isFloatingPointNumber() && !node.isBigDecimal() && !Double.isFinite(node.doubleValue())) {
             throw invalid("Non-finite numbers are not supported", null);
         }
+    }
+
+    private static JsonNode copyEncodingTree(ObjectMapper mapper, JsonNode node, int maxDepth, int depth) {
+        if (depth > maxDepth) {
+            throw new EncodingTreeDepthException();
+        }
+        requireStandardNode(node);
+        if (node.isObject()) {
+            ObjectNode copy = mapper.createObjectNode();
+            for (Map.Entry<String, JsonNode> property : node.properties()) {
+                String name = property.getKey();
+                if (TYPE_ID_NAMES.contains(name)) {
+                    throw invalid("Persisted type identifiers are not supported", null);
+                }
+                copy.set(name, copyEncodingTree(mapper, property.getValue(), maxDepth, depth + 1));
+            }
+            return copy;
+        }
+        if (node.isArray()) {
+            ArrayNode copy = mapper.createArrayNode();
+            for (JsonNode child : node) {
+                copy.add(copyEncodingTree(mapper, child, maxDepth, depth + 1));
+            }
+            return copy;
+        }
+        // Jackson binary leaves can retain application-owned byte arrays.
+        if (node.getClass() == BinaryNode.class || node.getClass() == POJONode.class) {
+            return mapper.getNodeFactory().binaryNode(node.binaryValue().clone());
+        }
+        return node;
+    }
+
+    private static final class EncodingTreeDepthException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private static void rejectUnsafeTree(JsonNode node) {
+        requireStandardNode(node);
         if (node.isObject()) {
             for (Map.Entry<String, JsonNode> property : node.properties()) {
                 if (TYPE_ID_NAMES.contains(property.getKey())) {
@@ -1346,8 +1928,21 @@ public final class DurableValueSerializer {
         return DataTypes.getJavaClass(dataType, classLoader);
     }
 
+    // Validate only kernel-owned coordinates and container invariants here. Application value
+    // restoration (fromTree) must finish before entering this boundary.
+    private static <T> T structural(Supplier<T> validation) {
+        try {
+            return validation.get();
+        } catch (InvalidDurableStateException invalid) {
+            throw invalid;
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidDurableStateException(invalid.getMessage(), invalid);
+        }
+    }
+
     private static IllegalArgumentException invalid(String message, Throwable cause) {
-        return cause == null ? new IllegalArgumentException(message) : new IllegalArgumentException(message, cause);
+        // Explicit fixed-contract validation is distinct from a failure in application value construction.
+        return cause == null ? new InvalidDurableStateException(message) : new IllegalArgumentException(message, cause);
     }
 
     public record Limits(int maxBytes, int maxDepth, long maxTokens, int maxCollectionEntries, int maxStringBytes,
@@ -1363,7 +1958,10 @@ public final class DurableValueSerializer {
         }
 
         public static Limits defaults() {
-            return new Limits(256 * 1024, 64, 200_000, 100_000, 256 * 1024, 512, 1_000);
+            // The UTF-8 parser counts bytes, while declared names are bounded in Unicode code points.
+            int maxNameBytes = 4 * Math.max(ProcessStateField.MAX_NAME_CHARACTERS, DurablePayload.MAX_KEY_CHARACTERS);
+            int maxBytes = DurablePayload.defaultMaxEncodedBytes();
+            return new Limits(maxBytes, 64, 200_000, 100_000, maxBytes, maxNameBytes, 1_000);
         }
     }
 }

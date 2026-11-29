@@ -14,48 +14,40 @@
 package com.alibaba.compileflow.durable.runtime.kernel;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
+import com.alibaba.compileflow.durable.runtime.state.ProcessStateField;
 import java.util.Collections;
 import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * Process-owned ancestry and split-state baseline for one structured concurrent branch.
+ * Activation and exact write set for one branch of a shared split occurrence.
  *
  * @author yusu
  */
-public record ConcurrentBranchFrame(FrontierId parentFrontierId, String splitId, String joinId,
-        BranchActivation activation, Map<String, Object> baselineVariables, Set<BranchActivation> selectedActivations,
-        Set<String> writtenVariables) implements BranchFrame {
-    public ConcurrentBranchFrame(FrontierId parentFrontierId, String splitId, String joinId, BranchActivation activation,
-            Map<String, Object> baselineVariables, Set<BranchActivation> selectedActivations) {
-        this(parentFrontierId, splitId, joinId, activation, baselineVariables, selectedActivations, Set.of());
+public record ConcurrentBranchFrame(ConcurrentFork fork, BranchActivation activation, Set<String> writtenVariables)
+        implements BranchFrame {
+    public ConcurrentBranchFrame(ConcurrentFork fork, BranchActivation activation) {
+        this(fork, activation, Set.of());
     }
 
     public ConcurrentBranchFrame {
-        parentFrontierId = Objects.requireNonNull(parentFrontierId, "parentFrontierId");
-        splitId = requireText(splitId, "splitId");
-        joinId = requireText(joinId, "joinId");
+        fork = Objects.requireNonNull(fork, "fork");
         activation = Objects.requireNonNull(activation, "activation");
-        baselineVariables = DurableValueSnapshots.immutableMap(Objects.requireNonNull(baselineVariables,
-                "baselineVariables"));
-        List<BranchActivation> selected =
-                BranchActivation.immutableSorted(selectedActivations, "selectedActivations", 1, 256);
-        if (!selected.contains(activation)) {
-            throw new IllegalArgumentException("Selected branches must contain this branch within the 1..256 bound");
+        if (!fork.selectedActivations().contains(activation)) {
+            throw new InvalidDurableStateException("Selected branches must contain this branch");
         }
-        selectedActivations = Collections.unmodifiableSet(new LinkedHashSet<>(selected));
         TreeSet<String> writes = new TreeSet<>();
         for (String variable : Objects.requireNonNull(writtenVariables, "writtenVariables")) {
-            writes.add(requireText(variable, "written variable"));
-        }
-        if (writes.size() > 256) {
-            throw new IllegalArgumentException("One branch may track at most 256 written variables");
+            writes.add(requireText(variable, "written variable", ProcessStateField.MAX_NAME_CHARACTERS));
         }
         writtenVariables = Collections.unmodifiableSet(new LinkedHashSet<>(writes));
+    }
+
+    @Override
+    public FrontierId parentFrontierId() {
+        return fork.parentFrontierId();
     }
 
     /**
@@ -63,17 +55,20 @@ public record ConcurrentBranchFrame(FrontierId parentFrontierId, String splitId,
      */
     @Override
     public FrontierId frontierId() {
-        return FrontierId.branch(parentFrontierId, splitId, activation.stableIdentity());
+        return FrontierId.branch(fork.parentFrontierId(), fork.splitId(), activation.stableIdentity());
     }
 
     public ConcurrentBranchFrame recordWrites(Set<String> variables) {
         TreeSet<String> merged = new TreeSet<>(writtenVariables);
         merged.addAll(Objects.requireNonNull(variables, "variables"));
-        return new ConcurrentBranchFrame(parentFrontierId, splitId, joinId, activation, baselineVariables,
-                selectedActivations, merged);
+        return new ConcurrentBranchFrame(fork, activation, merged);
     }
 
-    private static String requireText(String value, String name) {
-        return DurableIdentifiers.requireIdentity(value, name, 128);
+    private static String requireText(String value, String name, int maxCharacters) {
+        try {
+            return DurableIdentifiers.requireIdentity(value, name, maxCharacters);
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidDurableStateException(invalid.getMessage(), invalid);
+        }
     }
 }

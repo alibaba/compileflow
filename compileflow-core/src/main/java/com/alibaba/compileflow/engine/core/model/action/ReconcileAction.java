@@ -33,7 +33,7 @@ public final class ReconcileAction extends AbstractElement {
     private String bean;
     private String language;
     private String source;
-    private List<ReconcileInput> inputs = new ArrayList<>();
+    private final List<ReconcileInput> inputs = new ArrayList<>();
 
     public ActionType getType() {
         return type;
@@ -89,10 +89,6 @@ public final class ReconcileAction extends AbstractElement {
 
     public List<ReconcileInput> getInputs() {
         return inputs;
-    }
-
-    public void setInputs(List<ReconcileInput> inputs) {
-        this.inputs = Objects.requireNonNull(inputs, "inputs");
     }
 
     public void addInput(ReconcileInput input) {

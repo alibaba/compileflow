@@ -21,7 +21,6 @@ public class OrderCreateActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         if (businessContext.getOrderId() == null) {
-            // String orderId = "ORDER-" + System.currentTimeMillis();
             String orderId = "ORDER-" + System.currentTimeMillis();
             businessContext.setOrderId(orderId);
         }

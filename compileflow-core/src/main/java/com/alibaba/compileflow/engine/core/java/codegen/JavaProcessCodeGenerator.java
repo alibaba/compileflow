@@ -13,16 +13,24 @@
  */
 package com.alibaba.compileflow.engine.core.java.codegen;
 
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
+import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceComment.safeComment;
+import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.assignment;
 import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.line;
 import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.literal;
-import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.logicalExpressionLines;
+import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.methodDeclaration;
 import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.readableStringExpression;
-import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.safeComment;
+import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.core.classloader.ProcessClassLoaderResolver;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayBranchKey;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayBranchPlan;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayPlan;
 import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan;
+import com.alibaba.compileflow.engine.core.java.NamedActionMethod;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
+import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionSource;
+import com.alibaba.compileflow.engine.core.java.expression.JavaValueConversion;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
@@ -38,8 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * Generates one specialized Java realization from source-neutral Process semantics.
@@ -51,42 +58,28 @@ import java.util.TreeSet;
  * @author yusu
  */
 public final class JavaProcessCodeGenerator {
-    public static final String GENERATOR_VERSION = "compileflow.process-java/v2";
+    public static final String GENERATOR_VERSION = "compileflow.process-java/v7";
     private static final int MAX_NODES_PER_FLOW_METHOD = 200;
     private static final String NORMAL = "_CF_NORMAL";
     private static final String BREAK = "_CF_BREAK";
     private static final String CONTINUE = "_CF_CONTINUE";
     private static final String PAUSED = "_CF_PAUSED";
-    private static final Set<String> GENERATOR_TYPES = Set.of("com.alibaba.compileflow.engine.ProcessRef",
-            "com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy",
-            "com.alibaba.compileflow.engine.core.model.action.RetryJitter",
-            "com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder",
-            "com.alibaba.compileflow.engine.core.runtime.executable.ExecutableProcess",
-            "com.alibaba.compileflow.engine.core.runtime.executable.TriggerableProcess",
-            "com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor",
-            "com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics",
-            "com.alibaba.compileflow.engine.core.runtime.execution.GatewayExecutor",
-            "com.alibaba.compileflow.engine.core.runtime.execution.LoopSemantics",
-            "com.alibaba.compileflow.engine.core.runtime.execution.ProcessCallOutputs",
-            "com.alibaba.compileflow.engine.core.runtime.execution.TriggerValidation",
-            "com.alibaba.compileflow.engine.core.type.DataTypes",
-            "com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec", "java.util.ArrayList",
-            "java.util.Collections", "java.util.LinkedHashMap", "java.util.List", "java.util.Map", "java.util.Objects",
-            "javax.annotation.processing.Generated");
     private final ProcessSemanticPlan semantics;
     private final StructuredControlFlowPlan structure;
     private final Map<String, String> nodeNames;
     private final String className;
     private final String simpleName;
+    private final ClassLoader classLoader;
     private final Map<String, String> activityMethodNames;
     private final Map<String, String> actionMethodNames;
     private final Map<String, String> scriptSpecFieldNames;
     private final Map<String, String> policyFieldNames;
     private final Map<String, String> gatewayMethodNames;
-    private Map<String, String> typeReplacements;
     private final Map<FlowKey, String> flowMethodNames = new LinkedHashMap<>();
     private final List<FlowKey> flowMethodQueue = new ArrayList<>();
     private final Map<String, String> flowMethodOwners = new LinkedHashMap<>();
+    private final Map<String, String> namedMethodDeclarations = new LinkedHashMap<>();
+    private final Map<ExpressionTemplate, String> expressionMethodNames = new LinkedHashMap<>();
 
     public JavaProcessCodeGenerator(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure) {
         this(semantics, structure, Map.of());
@@ -94,6 +87,13 @@ public final class JavaProcessCodeGenerator {
 
     public JavaProcessCodeGenerator(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
             Map<String, String> nodeNames) {
+        this(semantics, structure, nodeNames,
+                ProcessClassLoaderResolver.resolveEffectiveClassLoader(null, JavaProcessCodeGenerator.class));
+    }
+
+    public JavaProcessCodeGenerator(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
+            Map<String, String> nodeNames, ClassLoader classLoader) {
+        this.classLoader = Objects.requireNonNull(classLoader, "classLoader");
         this.semantics = Objects.requireNonNull(semantics, "semantics");
         this.structure = Objects.requireNonNull(structure, "structure");
         this.nodeNames = Map.copyOf(Objects.requireNonNull(nodeNames, "nodeNames"));
@@ -107,13 +107,15 @@ public final class JavaProcessCodeGenerator {
     }
 
     public String generateCode() {
-        typeReplacements = null;
         flowMethodNames.clear();
         flowMethodQueue.clear();
         flowMethodOwners.clear();
+        expressionMethodNames.clear();
+        namedMethodDeclarations.clear();
         StringBuilder code = new StringBuilder(Math.max(8_192, semantics.getNodes().size() * 1_024));
         int separator = className.lastIndexOf('.');
         line(code, 0, "package " + className.substring(0, separator) + ";");
+        int importOffset = code.length();
         line(code, 0, "");
         line(code, 0, "// Generated CompileFlow process: " + safeComment(semantics.getProcessCode()));
         line(code, 0, "// Semantic digest: " + semantics.getDigest());
@@ -123,26 +125,36 @@ public final class JavaProcessCodeGenerator {
                 : "com.alibaba.compileflow.engine.core.runtime.executable.ExecutableProcess";
         String generatedValue = literal(GENERATOR_VERSION);
         String generatedComments = literal("process=" + semantics.getProcessCode());
-        String generatedAnnotation = "@Generated(value = " + generatedValue + ", comments = " + generatedComments + ")";
+        String generatedAnnotation = "@javax.annotation.processing.Generated(value = " + generatedValue
+                + ", comments = " + generatedComments + ")";
         if (generatedAnnotation.length() <= 120) {
-            line(code, 0,
-                    "@javax.annotation.processing.Generated(value = " + generatedValue + ", comments = " + generatedComments + ")");
+            line(code, 0, generatedAnnotation);
         } else {
             line(code, 0, "@javax.annotation.processing.Generated(");
             line(code, 1, "value = " + generatedValue + ",");
             line(code, 1, "comments = " + generatedComments + ")");
         }
-        line(code, 0, "public final class " + simpleName + " implements " + processInterface + " {");
+        String declaration = "public final class " + simpleName + " implements " + processInterface + " {";
+        if (declaration.length() <= 120) {
+            line(code, 0, declaration);
+        } else {
+            line(code, 0, "public final class " + simpleName + " implements");
+            line(code, 1, processInterface + " {");
+        }
         fields(code);
+        constructor(code);
         entryMethods(code);
         branchFrameFactory(code);
         activityMethods(code);
         actionMethods(code);
+        namedMethodDeclarations.keySet().forEach(code::append);
+        code.insert(importOffset, String.join("", namedMethodDeclarations.values()));
         gatewayMethods(code);
         flowMethods(code);
+        stateClass(code);
         removeTrailingBlankLines(code);
         line(code, 0, "}");
-        return organizeImports(code.toString());
+        return code.toString();
     }
 
     private static void removeTrailingBlankLines(StringBuilder code) {
@@ -169,14 +181,7 @@ public final class JavaProcessCodeGenerator {
         line(code, 1, "");
         scriptSpecFields(code);
         policyFields(code);
-        for (ProcessSemanticPlan.VariablePlan variable : semantics.getVariables().values()) {
-            DataTypes.DefaultValueCode value =
-                    DataTypes.generateDefaultValueCode(DataTypes.getJavaClass(variable.dataType()),
-                            variable.defaultValue());
-            String defaultValue = value.expression();
-            String initializer = "null".equals(defaultValue) ? "" : " = " + defaultValue;
-            line(code, 1, "private " + variable.dataType() + " " + variable.name() + initializer + ";");
-        }
+        line(code, 1, "private final _cf$State _cf$state = new _cf$State();");
         if (triggerable()) {
             if (!semantics.getVariables().isEmpty()) {
                 line(code, 1, "");
@@ -185,12 +190,47 @@ public final class JavaProcessCodeGenerator {
                 line(code, 1, "private String _cf$triggerEvent;");
             }
             line(code, 1, "private boolean _cf$triggerPending;");
+            line(code, 1, "private com.alibaba.compileflow.engine.ProcessTrigger _cf$reachedTrigger;");
         }
         line(code, 1, "");
         if (hasConcurrentGateway()) {
             line(code, 1, "private record _cf$BranchOutcome(" + simpleName + " branchFrame, int signal) {}");
             line(code, 1, "");
         }
+    }
+
+    private void constructor(StringBuilder code) {
+        line(code, 1, "public " + simpleName + "() {");
+        for (ProcessSemanticPlan.VariablePlan variable : semantics.getVariables().values()) {
+            String value = defaultValue(variable.dataType(), variable.defaultValue());
+            if (!"null".equals(value)) {
+                line(code, 2, stateVariable(variable.name()) + " = " + value + ";");
+            }
+        }
+        line(code, 1, "}");
+        line(code, 1, "");
+    }
+
+    private void stateClass(StringBuilder code) {
+        // Authored names are isolated from generated helper calls, while this.name remains valid Java.
+        line(code, 1, "private static final class _cf$State {");
+        for (ProcessSemanticPlan.VariablePlan variable : semantics.getVariables().values()) {
+            line(code, 2, "private " + sourceType(variable.dataType()) + " " + variable.name() + ";");
+        }
+        expressionMethodNames.forEach((expression, name) -> {
+            line(code, 1, "");
+            List<String> parameters = expression
+                .parameters()
+                .stream()
+                .map(parameter -> sourceType(parameter.typeName()) + " " + parameter.name())
+                .toList();
+            methodDeclaration(code, 2, "private " + sourceType(expression.resultType()), name, parameters,
+                    " throws Exception");
+            line(code, 3, "return " + JavaExpressionSource.parenthesized(expression.source()) + ";");
+            line(code, 2, "}");
+        });
+        line(code, 1, "}");
+        line(code, 1, "");
     }
 
     private void scriptSpecFields(StringBuilder code) {
@@ -216,12 +256,12 @@ public final class JavaProcessCodeGenerator {
                 for (int index = 0; index < action.inputs().size(); index++) {
                     ActionPlan.Input input = action.inputs().get(index);
                     String suffix = index + 1 == action.inputs().size() ? "" : ",";
-                    String source = "new ScriptProgramSpec.Input(" + literal(input.target()) + ", "
-                            + literal(input.declaredType()) + ")" + suffix;
+                    String source = "new com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec.Input("
+                            + literal(input.target()) + ", " + literal(input.declaredType()) + ")" + suffix;
                     if (source.length() + 16 <= 120) {
                         line(code, 4, source);
                     } else {
-                        line(code, 4, "new ScriptProgramSpec.Input(");
+                        line(code, 4, "new com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec.Input(");
                         line(code, 5, literal(input.target()) + ",");
                         line(code, 5, literal(input.declaredType()) + ")" + suffix);
                     }
@@ -241,8 +281,15 @@ public final class JavaProcessCodeGenerator {
             }
             String field = policyFieldNames.get(node.id());
             if (emitted.add(field)) {
-                line(code, 1,
-                        "private static final com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy " + field + " =");
+                String declaration =
+                        "private static final com.alibaba.compileflow.engine.core.model.action."
+                        + "EffectiveInvocationPolicy";
+                if (declaration.length() + field.length() + 7 <= 120) {
+                    line(code, 1, declaration + " " + field + " =");
+                } else {
+                    line(code, 1, declaration);
+                    line(code, 2, field + " =");
+                }
                 line(code, 2, policySource(action.invocationPolicy()) + ";");
                 line(code, 1, "");
             }
@@ -252,31 +299,33 @@ public final class JavaProcessCodeGenerator {
     private void entryMethods(StringBuilder code) {
         String rootStart = structure.getEntryNodeId();
         String rootFlow = requestFlow(rootStart, null);
-        String mapType = "java.util.Map<String, Object>";
+        String outcomeType = "com.alibaba.compileflow.engine.core.runtime.ProcessRuntime.Outcome";
+        String outcome = "new " + outcomeType + "(\n            _cf$buildResult(), "
+                + (triggerable() ? "this._cf$reachedTrigger" : "null") + ")";
         String triggerExecutorType = "com.alibaba.compileflow.engine.core.runtime.execution.TriggerValidation";
         line(code, 1, "@Override");
-        line(code, 1, "public " + mapType + " execute(" + mapType + " context) throws Exception {");
+        methodDeclaration(code, 1, "public " + outcomeType, "execute", List.of("java.util.Map<String, ?> context"),
+                " throws Exception");
         if (triggerable() || hasParameters()) {
             line(code, 2, "_cf$loadParameters(context);");
         } else {
             line(code, 2, "java.util.Objects.requireNonNull(context, \"context\");");
         }
         line(code, 2, rootFlow + "();");
-        line(code, 2, "return _cf$buildResult();");
+        line(code, 2, "return " + outcome + ";");
         line(code, 1, "}");
         line(code, 1, "");
 
         if (triggerable()) {
             line(code, 1, "@Override");
-            line(code, 1,
-                    "public java.util.Map<String, Object> trigger(String nodeId, java.util.Map<String, Object> context) throws Exception {");
+            line(code, 1, "public " + outcomeType + " trigger(");
+            line(code, 2, "String nodeId, java.util.Map<String, ?> context) throws Exception {");
             line(code, 2, "return trigger(nodeId, null, context);");
             line(code, 1, "}");
             line(code, 1, "");
             line(code, 1, "@Override");
-            line(code, 1,
-                    "public java.util.Map<String, Object> trigger(String nodeId, String event, java.util."
-                    + "Map<String, Object> context) throws Exception {");
+            line(code, 1, "public " + outcomeType + " trigger(");
+            line(code, 2, "String nodeId, String event, java.util.Map<String, ?> context) throws Exception {");
             line(code, 2, "_cf$restoreState(context);");
             if (hasAwaitEvent()) {
                 line(code, 2, "this._cf$triggerEvent = event;");
@@ -290,15 +339,16 @@ public final class JavaProcessCodeGenerator {
                 .filter(node -> node.operation() instanceof AwaitPlan)
                 .forEach(node -> line(code, 3,
                         "case " + literal(node.id()) + " -> " + requestFlow(node.id(), null) + "();"));
-            line(code, 3, "default -> throw " + triggerExecutorType + ".unknownNodeId(nodeId);");
+            line(code, 3, "default -> throw");
+            line(code, 4, triggerExecutorType + ".unknownNodeId(nodeId);");
             line(code, 2, "}");
-            line(code, 2, "return _cf$buildResult();");
+            line(code, 2, "return " + outcome + ";");
             line(code, 1, "}");
             line(code, 1, "");
         }
 
         if (triggerable() || hasParameters()) {
-            line(code, 1, "private void _cf$loadParameters(java.util.Map<String, Object> context) {");
+            line(code, 1, "private void _cf$loadParameters(java.util.Map<String, ?> context) {");
             line(code, 2, "java.util.Objects.requireNonNull(context, \"context\");");
             for (ProcessSemanticPlan.VariablePlan variable : semantics.getVariables().values()) {
                 if (variable.role() != ProcessSemanticPlan.VariableRole.PARAM) {
@@ -311,7 +361,7 @@ public final class JavaProcessCodeGenerator {
         }
 
         if (triggerable()) {
-            line(code, 1, "private void _cf$restoreState(java.util.Map<String, Object> context) {");
+            line(code, 1, "private void _cf$restoreState(java.util.Map<String, ?> context) {");
             line(code, 2, "_cf$loadParameters(context);");
             semantics
                 .getVariables()
@@ -335,11 +385,12 @@ public final class JavaProcessCodeGenerator {
         } else if (returns.size() == 1) {
             ProcessSemanticPlan.VariablePlan returned = returns.get(0);
             line(code, 2,
-                    "return java.util.Collections.singletonMap(" + literal(returned.name()) + ", this." + returned.name() + ");");
+                    "return java.util.Collections.singletonMap(" + literal(returned.name()) + ", "
+                    + stateVariable(returned.name()) + ");");
         } else {
             line(code, 2, "java.util.Map<String, Object> _cf$result = new java.util.LinkedHashMap<>();");
             returns.forEach(variable -> line(code, 2,
-                    "_cf$result.put(" + literal(variable.name()) + ", this." + variable.name() + ");"));
+                    "_cf$result.put(" + literal(variable.name()) + ", " + stateVariable(variable.name()) + ");"));
             line(code, 2, "return _cf$result;");
         }
         line(code, 1, "}");
@@ -349,10 +400,11 @@ public final class JavaProcessCodeGenerator {
     private void contextAssignment(StringBuilder code, ProcessSemanticPlan.VariablePlan variable, int indent) {
         String key = literal(variable.name());
         String value = hasDefaultValue(variable)
-                ? "context.getOrDefault(" + key + ", this." + variable.name() + ")"
+                ? "(context.containsKey(" + key + ") ? context.get(" + key + ") : " + stateVariable(variable.name())
+                + ")"
                 : "context.get(" + key + ")";
-        String assignment = "this." + variable.name() + " = " + convertFromObject(value, variable.dataType()) + ";";
-        line(code, indent, assignment);
+        String convertedValue = convertFromObject(value, variable.dataType(), indent + 1);
+        assignment(code, indent, stateVariable(variable.name()), convertedValue);
     }
 
     private void branchFrameFactory(StringBuilder code) {
@@ -367,7 +419,8 @@ public final class JavaProcessCodeGenerator {
             .values()
             .stream()
             .filter(variable -> copiedVariables.contains(variable.name()))
-            .forEach(variable -> line(code, 2, "_cf$branchFrame." + variable.name() + " = this." + variable.name() + ";"));
+            .forEach(variable -> line(code, 2,
+                    "_cf$branchFrame._cf$state." + variable.name() + " = " + stateVariable(variable.name()) + ";"));
         line(code, 2, "return _cf$branchFrame;");
         line(code, 1, "}");
         line(code, 1, "");
@@ -376,8 +429,8 @@ public final class JavaProcessCodeGenerator {
     private void flowMethods(StringBuilder code) {
         for (int index = 0; index < flowMethodQueue.size(); index++) {
             FlowKey flow = flowMethodQueue.get(index);
-            line(code, 1,
-                    "private int " + flowMethodNames.get(flow) + parameterDeclaration(flow.startNodeId()) + " throws Exception {");
+            methodDeclaration(code, 1, "private int", flowMethodNames.get(flow),
+                    parameterDeclarations(flow.startNodeId()), " throws Exception");
             flowBody(code, flow, 2);
             line(code, 1, "}");
             line(code, 1, "");
@@ -399,6 +452,8 @@ public final class JavaProcessCodeGenerator {
                         "Cycle reached while generating structured flow at node '" + current + "'");
             }
             ProcessSemanticPlan.NodePlan node = semantics.requireNode(current);
+            line(code, indent,
+                    "com.alibaba.compileflow.engine.core.runtime.execution.ExecutionCancellation.checkpoint();");
             if (node.kind() == ProcessSemanticPlan.NodeKind.END) {
                 line(code, indent, "return " + NORMAL + ";");
                 return;
@@ -431,9 +486,7 @@ public final class JavaProcessCodeGenerator {
                     line(code, indent, "return " + signal + ";");
                     return;
                 }
-                line(code, indent,
-                        "if (com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics.isTrue("
-                        + node.controlCondition() + ")) {");
+                condition(code, indent, expression(node.id(), node.controlCondition(), "java.lang.Boolean"), false);
                 line(code, indent + 1, "return " + signal + ";");
                 line(code, indent, "}");
                 current = node.outgoingTransitions().isEmpty() ? null : nextNode(node);
@@ -525,8 +578,8 @@ public final class JavaProcessCodeGenerator {
                 continue;
             }
             ProcessSemanticPlan.NodePlan node = semantics.requireNode(gateway.getGatewayId());
-            line(code, 1,
-                    "private int " + gatewayMethodNames.get(node.id()) + parameterDeclaration(node.id()) + " throws Exception {");
+            methodDeclaration(code, 1, "private int", gatewayMethodNames.get(node.id()),
+                    parameterDeclarations(node.id()), " throws Exception");
             if (node.kind() == ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY) {
                 exclusiveGateway(code, node, gateway, 2);
             } else {
@@ -551,31 +604,15 @@ public final class JavaProcessCodeGenerator {
         ProcessSemanticPlan.TransitionPlan fallback = null;
         List<ProcessSemanticPlan.TransitionPlan> conditions = new ArrayList<>();
         for (ProcessSemanticPlan.TransitionPlan transition : node.outgoingTransitions()) {
-            if (transition.defaultFlow() || transition.condition() == null) {
-                if (fallback == null) {
-                    fallback = transition;
-                }
+            if (transition.condition() == null) {
+                fallback = transition;
             } else {
                 conditions.add(transition);
             }
         }
 
         for (ProcessSemanticPlan.TransitionPlan transition : conditions) {
-            String condition = "if (com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics.isTrue("
-                    + transition.condition() + ")) {";
-            int organizedLength = condition.length() - "com.alibaba.compileflow.engine.core.runtime.execution."
-                .length();
-            if (organizedLength + indent * 4 <= 120) {
-                line(code, indent, condition);
-            } else {
-                line(code, indent,
-                        "if (com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics.isTrue(");
-                List<String> expressionLines = logicalExpressionLines(transition.condition());
-                for (int index = 0; index < expressionLines.size(); index++) {
-                    String suffix = index + 1 == expressionLines.size() ? ")) {" : "";
-                    line(code, indent + 2, expressionLines.get(index) + suffix);
-                }
-            }
+            condition(code, indent, expression(node.id(), transition.condition(), "java.lang.Boolean"), false);
             line(code, indent + 1,
                     "return " + flowInvocation(transition.targetId(), gateway.getConvergenceNodeId(), null) + ";");
             line(code, indent, "}");
@@ -606,16 +643,14 @@ public final class JavaProcessCodeGenerator {
         ProcessSemanticPlan.TransitionPlan fallback = null;
         int ordinal = 0;
         for (ProcessSemanticPlan.TransitionPlan transition : node.outgoingTransitions()) {
-            if (inclusive && (transition.defaultFlow() || transition.condition() == null)) {
-                if (fallback == null) {
-                    fallback = transition;
-                }
+            if (inclusive && transition.condition() == null) {
+                fallback = transition;
                 ordinal++;
                 continue;
             }
             String operation = inclusive
                     ? "when(com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics.isTrue("
-                    + transition.condition() + "), "
+                    + expression(node.id(), transition.condition(), "java.lang.Boolean") + "), "
                     : "branch(";
             branchRegistration(code, operation, ordinal, transition, gateway, indent);
             ordinal++;
@@ -638,7 +673,8 @@ public final class JavaProcessCodeGenerator {
             GatewayBranchPlan branch = gateway.requireBranch(GatewayBranchKey.of(node.id(), transition.targetId()));
             line(code, indent + 2, "case " + literal(transition.targetId()) + " -> {");
             for (String variable : branch.getWrites()) {
-                line(code, indent + 3, "this." + variable + " = _cf$branchOutcome.branchFrame()." + variable + ";");
+                line(code, indent + 3,
+                        stateVariable(variable) + " = _cf$branchOutcome.branchFrame()._cf$state." + variable + ";");
             }
             line(code, indent + 2, "}");
         }
@@ -666,13 +702,17 @@ public final class JavaProcessCodeGenerator {
             }
             boolean reusable = isReusableActionActivity(node);
             boolean returnsSignal = activityReturnsSignal(node);
-            String parameters =
-                    reusable ? reusableActionParameterDeclaration(node.id()) : parameterDeclaration(node.id());
+            List<String> parameters =
+                    reusable ? reusableActionParameterDeclarations(node.id()) : parameterDeclarations(node.id());
             String throwsClause = node.operation() instanceof AwaitPlan ? "" : " throws Exception";
-            line(code, 1,
-                    "private " + (returnsSignal ? "int " : "void ") + activityMethod(node.id()) + parameters + throwsClause + " {");
+            methodDeclaration(code, 1, returnsSignal ? "private int" : "private void", activityMethod(node.id()),
+                    parameters, throwsClause);
+            line(code, 2, "com.alibaba.compileflow.engine.core.runtime.execution.ExecutionCancellation.checkpoint();");
             if (node.operation() instanceof AwaitPlan await) {
                 line(code, 2, "if (!this._cf$triggerPending) {");
+                line(code, 3,
+                        "this._cf$reachedTrigger = new com.alibaba.compileflow.engine.ProcessTrigger("
+                        + literal(node.id()) + ", " + (await.event() == null ? "null" : literal(await.event())) + ");");
                 line(code, 3, "return " + PAUSED + ";");
                 line(code, 2, "}");
                 line(code, 2, "this._cf$triggerPending = false;");
@@ -701,10 +741,11 @@ public final class JavaProcessCodeGenerator {
     private void whileActivity(StringBuilder code, ProcessSemanticPlan.NodePlan node, IterationPlan.While loop) {
         line(code, 2, "int _cf$completedIterations = 0;");
         if (loop.indexVariable() != null) {
-            line(code, 2, "int " + loop.indexVariable() + " = _cf$completedIterations;");
+            line(code, 2, "int " + lexicalVariable(loop.indexVariable()) + " = _cf$completedIterations;");
         }
         line(code, 2, "boolean _cf$firstIteration = true;");
         line(code, 2, "while (true) {");
+        line(code, 3, "com.alibaba.compileflow.engine.core.runtime.execution.ExecutionCancellation.checkpoint();");
         String evaluationGuard = loop.timing() == IterationPlan.ConditionTiming.BEFORE ? "true" : "!_cf$firstIteration";
         line(code, 3, "if (" + evaluationGuard + ") {");
         if (loop.limitBehavior() == IterationPlan.LimitBehavior.STOP && loop.maxIterations() != null) {
@@ -712,8 +753,7 @@ public final class JavaProcessCodeGenerator {
             line(code, 5, "return " + NORMAL + ";");
             line(code, 4, "}");
         }
-        line(code, 4,
-                "if (!com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics.isTrue(" + loop.condition() + ")) {");
+        condition(code, 4, expression(node.id(), loop.condition(), "java.lang.Boolean"), true);
         line(code, 5, "return " + NORMAL + ";");
         line(code, 4, "}");
         if (loop.limitBehavior() == IterationPlan.LimitBehavior.FAIL && loop.maxIterations() != null) {
@@ -746,30 +786,33 @@ public final class JavaProcessCodeGenerator {
         }
         line(code, 3, "_cf$completedIterations++;");
         if (loop.indexVariable() != null) {
-            line(code, 3, loop.indexVariable() + " = _cf$completedIterations;");
+            line(code, 3, lexicalVariable(loop.indexVariable()) + " = _cf$completedIterations;");
         }
         line(code, 2, "}");
     }
 
     private void forEachActivity(StringBuilder code, ProcessSemanticPlan.NodePlan node, IterationPlan.ForEach loop) {
-        String itemType = loop.itemType();
+        String itemType = sourceType(loop.itemType());
         line(code, 2, "java.util.List<" + boxedSourceType(itemType) + "> _cf$iterationValues =");
         line(code, 3,
                 "com.alibaba.compileflow.engine.core.runtime.execution.LoopSemantics.<" + boxedSourceType(itemType)
                 + ">snapshot(" + expression(node.id(), loop.collectionVariable()) + ", " + literal(node.id()) + ", "
-                + boxedSourceType(itemType) + ".class);");
+                + rawSourceType(itemType) + ".class);");
         if (loop.outputTargetVariable() != null) {
             line(code, 2, "java.util.List<Object> _cf$collectedOutputs =");
             line(code, 3, "new java.util.ArrayList<>(_cf$iterationValues.size());");
         }
         line(code, 2, "for (int _cf$position = 0; _cf$position < _cf$iterationValues.size(); _cf$position++) {");
+        line(code, 3, "com.alibaba.compileflow.engine.core.runtime.execution.ExecutionCancellation.checkpoint();");
         if (loop.outputSourceVariable() != null) {
             ProcessSemanticPlan.VariablePlan output = semantics.requireVariable(loop.outputSourceVariable());
-            line(code, 3, "this." + output.name() + " = " + defaultValue(output.dataType(), output.defaultValue()) + ";");
+            line(code, 3,
+                    stateVariable(output.name()) + " = " + defaultValue(output.dataType(), output.defaultValue()) + ";");
         }
-        line(code, 3, itemType + " " + loop.itemVariable() + " = _cf$iterationValues.get(_cf$position);");
+        line(code, 3,
+                itemType + " " + lexicalVariable(loop.itemVariable()) + " = _cf$iterationValues.get(_cf$position);");
         if (loop.indexVariable() != null) {
-            line(code, 3, "int " + loop.indexVariable() + " = _cf$position;");
+            line(code, 3, "int " + lexicalVariable(loop.indexVariable()) + " = _cf$position;");
         }
         if (requiresLoopSignal()) {
             unitToSignal(code, node, 3);
@@ -794,9 +837,11 @@ public final class JavaProcessCodeGenerator {
         }
         line(code, 2, "}");
         if (loop.outputTargetVariable() != null) {
+            line(code, 2, "com.alibaba.compileflow.engine.core.runtime.execution.ExecutionCancellation.checkpoint();");
             String type = semantics.requireVariable(loop.outputTargetVariable()).dataType();
             line(code, 2,
-                    "this." + loop.outputTargetVariable() + " = " + convertFromObject("_cf$collectedOutputs", type) + ";");
+                    stateVariable(loop.outputTargetVariable()) + " = "
+                    + convertFromObject("java.util.Collections.unmodifiableList(_cf$collectedOutputs)", type) + ";");
         }
         line(code, 2, "return " + NORMAL + ";");
     }
@@ -857,15 +902,16 @@ public final class JavaProcessCodeGenerator {
                 line(code, indent, rawSourceType(action.output().targetType()) + " _cf$actionResult;");
             }
             line(code, indent,
-                    "com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor.ActionScope _cf$actionScope = com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor.open("
-                    + nodeIdSource + ");");
+                    "com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor.ActionScope _cf$actionScope =");
+            line(code, indent + 1,
+                    "com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor.open(" + nodeIdSource + ");");
             line(code, indent, "try (_cf$actionScope) {");
             line(code, indent + 1, action.output() == null ? invocation + ";" : "_cf$actionResult = " + invocation + ";");
             line(code, indent, "} catch (Exception _cf$actionFailure) {");
             line(code, indent + 1, "throw _cf$actionScope.failure(_cf$actionFailure);");
             line(code, indent, "}");
             if (action.output() != null) {
-                line(code, indent, "this." + action.output().target() + " = _cf$actionResult;");
+                line(code, indent, stateVariable(action.output().target()) + " = _cf$actionResult;");
             }
             return;
         }
@@ -873,14 +919,15 @@ public final class JavaProcessCodeGenerator {
         if (action.output() == null) {
             line(code, indent, "com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor.run(");
             line(code, indent + 1, nodeIdSource + ",");
-            line(code, indent + 1, "() -> " + invocation + ",");
+            line(code, indent + 1, "_cf$attempt -> " + invocation + ",");
             line(code, indent + 1, policySource + ");");
         } else {
             line(code, indent, "com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor.callAndCommit(");
             line(code, indent + 1, nodeIdSource + ",");
-            line(code, indent + 1, "() -> " + invocation + ",");
+            line(code, indent + 1, "_cf$attempt -> " + invocation + ",");
             line(code, indent + 1, policySource + ",");
-            line(code, indent + 1, "_cf$actionResult -> this." + action.output().target() + " = _cf$actionResult);");
+            line(code, indent + 1,
+                    "_cf$actionResult -> " + stateVariable(action.output().target()) + " = _cf$actionResult);");
         }
     }
 
@@ -918,21 +965,15 @@ public final class JavaProcessCodeGenerator {
             line(code, indent, processCall + ";");
             return;
         }
-        line(code, indent, "java.util.Map<String, Object> _cf$processCallOutput = " + processCall + ";");
+        assignment(code, indent, "java.util.Map<String, Object> _cf$processCallOutput", processCall);
         int outputIndex = 0;
         List<String> convertedOutputs = new ArrayList<>();
-        Set<String> outputNames = new LinkedHashSet<>();
-        for (ProcessCallPlan.Output output : call.outputs()) {
-            String convertedOutput = "_cf$converted" + JavaIdentifiers.toMethodSuffix(output.source());
-            if (!outputNames.add(convertedOutput)) {
-                convertedOutput += outputIndex;
-                outputNames.add(convertedOutput);
-            }
-            outputIndex++;
+        for (StateOutputBinding output : call.outputs()) {
+            String convertedOutput = "_cf$convertedOutput" + outputIndex++;
             convertedOutputs.add(convertedOutput);
-            String requiredOutput = "com.alibaba.compileflow.engine.core.runtime.execution.ProcessCallOutputs.requireOutput(_cf$processCallOutput, "
-                    + literal(call.code()) + ", " + literal(nodeId) + ", " + literal(output.source()) + ")";
-            String assignment = output.targetType() + " " + convertedOutput + " = "
+            String requiredOutput = "com.alibaba.compileflow.engine.core.runtime.execution.ProcessCallOutputs.requireOutput(_cf$processCallOutput,"
+                    + " " + literal(call.code()) + ", " + literal(nodeId) + ", " + literal(output.source()) + ")";
+            String assignment = sourceType(output.targetType()) + " " + convertedOutput + " = "
                     + convertFromObject(requiredOutput, output.targetType()) + ";";
             if (assignment.length() + indent * 4 <= 120) {
                 line(code, indent, assignment);
@@ -942,8 +983,8 @@ public final class JavaProcessCodeGenerator {
             }
         }
         outputIndex = 0;
-        for (ProcessCallPlan.Output output : call.outputs()) {
-            line(code, indent, "this." + output.target() + " = " + convertedOutputs.get(outputIndex++) + ";");
+        for (StateOutputBinding output : call.outputs()) {
+            line(code, indent, stateVariable(output.target()) + " = " + convertedOutputs.get(outputIndex++) + ";");
         }
     }
 
@@ -952,7 +993,7 @@ public final class JavaProcessCodeGenerator {
         Class<?> type = DataTypes.getJavaClass(targetType);
         Class<?> raw = type.isPrimitive() ? DataTypes.getWrapperClass(type) : type;
         String suffix = type.isPrimitive() ? "." + DataTypes.getUnboxingMethodName(type) : "";
-        line(code, indent, targetType + " " + target + " =");
+        line(code, indent, sourceType(targetType) + " " + target + " =");
         line(code, indent + 1, "com.alibaba.compileflow.engine.core.type.DataTypes.transfer(");
         line(code, indent + 2, "com.alibaba.compileflow.engine.core.runtime.execution.ProcessCallOutputs.requireOutput(");
         line(code, indent + 3, "_cf$processCallOutput,");
@@ -968,10 +1009,9 @@ public final class JavaProcessCodeGenerator {
             if (!(node.operation() instanceof ActionPlan action) || !emitted.add(actionMethod(node.id()))) {
                 continue;
             }
-            String returnType = action.output() == null ? "void" : action.output().targetType();
-            line(code, 1,
-                    "private " + returnType + " " + actionMethod(node.id()) + actionParameterDeclaration(node.id())
-                    + " throws Exception {");
+            String returnType = action.output() == null ? "void" : sourceType(action.output().targetType());
+            methodDeclaration(code, 1, "private " + returnType, actionMethod(node.id()),
+                    actionParameterDeclarations(node.id()), " throws Exception");
             actionBody(code, node.id(), action, 2);
             line(code, 1, "}");
             line(code, 1, "");
@@ -983,30 +1023,31 @@ public final class JavaProcessCodeGenerator {
             scriptAction(code, nodeId, action, indent);
             return;
         }
-        List<String> arguments = action
-            .inputs()
-            .stream()
-            .map(input -> actionInput(nodeId, input))
-            .toList();
-        String invocation;
-        if (action.invocation() instanceof ActionInvocation.Java java) {
-            String target = "new " + sourceClassName(java.className()) + "()";
-            String methodCall = "." + java.method() + "(" + String.join(", ", arguments) + ")";
-            invocation = target + methodCall;
-            String statement =
-                    action.output() == null
-                    ? invocation + ";"
-                    : "return " + convertedResult(invocation, action.output()) + ";";
-            String renderedStatement = shortenQualifiedTypes(statement, typeReplacements(), new LinkedHashSet<>());
-            if (indent * 4 + renderedStatement.length() > 120) {
-                invocation = target + "\n" + "    ".repeat(indent + 1) + methodCall;
-            }
-        } else if (action.invocation() instanceof ActionInvocation.SpringBean spring) {
+        List<String> inputs = materializeActionInputs(code, nodeId, action, indent);
+        actionCancellationCheckpoint(code, action, indent);
+        NamedActionMethod method;
+        String receiver;
+        if (action.invocation() instanceof ActionInvocation.ClassMethod classMethod) {
+            method = namedMethod(nodeId, action, classMethod.className(), classMethod.method());
+            receiver = "new " + sourceType(classMethod.className()) + "()";
+        } else if (action.invocation() instanceof ActionInvocation.Bean componentInvocation) {
+            method = namedMethod(nodeId, action, componentInvocation.declaredClass(), componentInvocation.method());
             String continuation = "\n" + "    ".repeat(indent + 1);
-            invocation = "com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder"
-                    + continuation + ".component(" + literal(spring.beanName()) + ", "
-                    + sourceClassName(spring.declaredClass()) + ".class)" + continuation + "." + spring.method() + "("
-                    + String.join(", ", arguments) + ")";
+            String component = ".component(" + literal(componentInvocation.name()) + ", "
+                    + sourceType(componentInvocation.declaredClass()) + ".class)";
+            if (component.length() + (indent + 1) * 4 > 120) {
+                String argumentIndent = "\n" + "    ".repeat(indent + 2);
+                String componentType = sourceType(componentInvocation.declaredClass());
+                int memberSeparator = componentType.lastIndexOf('.');
+                if (componentType.length() + ".class)".length() + (indent + 2) * 4 > 120 && memberSeparator > 0) {
+                    componentType = componentType.substring(0, memberSeparator) + argumentIndent + "    "
+                            + componentType.substring(memberSeparator);
+                }
+                component = ".component(" + argumentIndent + literal(componentInvocation.name()) + "," + argumentIndent
+                        + componentType + ".class)";
+            }
+            receiver = "com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder" + continuation
+                    + component;
         } else {
             throw new IllegalArgumentException(
                     "Unsupported compiled Action at node '" + nodeId + "': " + action
@@ -1014,68 +1055,129 @@ public final class JavaProcessCodeGenerator {
                         .getClass()
                         .getName());
         }
+        // Evaluate the receiver before the invocation boundary: host constructors and component
+        // resolvers can consume time or observe cancellation, just like input preparation.
+        assignment(code, indent, "var _cf$receiver", receiver);
+        boolean observedDirect = !method.usesBridge() && !defaultPolicy(action.invocationPolicy());
+        if (observedDirect) {
+            line(code, indent, "_cf$attempt.beginInvocation();");
+        } else if (defaultPolicy(action.invocationPolicy())) {
+            actionCancellationCheckpoint(code, action, indent);
+        }
+        String invocation = method.call("_cf$receiver", inputs, invocationBoundary(action));
+        if (!method.usesBridge()) {
+            String statement = action.output() == null
+                    ? invocation + ";"
+                    : sourceType(action.output().resultType()) + " _cf$result = " + invocation + ";";
+            if (indent * 4 + statement.length() > 120) {
+                invocation = method.call("_cf$receiver\n" + "    ".repeat(indent + 1), inputs,
+                        invocationBoundary(action));
+            }
+        }
         if (action.output() == null) {
             line(code, indent, invocation + ";");
+            if (observedDirect) {
+                line(code, indent, "_cf$attempt.invocationReturned();");
+            }
         } else {
-            line(code, indent, "return " + convertedResult(invocation, action.output()) + ";");
+            if (observedDirect) {
+                invocation = "_cf$attempt.returnedValue(" + invocation + ")";
+            }
+            assignment(code, indent, sourceType(action.output().resultType()) + " _cf$result", invocation);
+            line(code, indent, "return " + convertedResult("_cf$result", action.output()) + ";");
+        }
+    }
+
+    private static void actionCancellationCheckpoint(StringBuilder code, ActionPlan action, int indent) {
+        line(code, indent,
+                defaultPolicy(action.invocationPolicy())
+                ? "com.alibaba.compileflow.engine.core.runtime.execution.ExecutionCancellation.checkpoint();"
+                : "_cf$attempt.checkpoint();");
+    }
+
+    private static String invocationBoundary(ActionPlan action) {
+        return defaultPolicy(action.invocationPolicy()) ? null : "_cf$attempt";
+    }
+
+    private NamedActionMethod namedMethod(String nodeId, ActionPlan action, String declaredClass, String method) {
+        try {
+            NamedActionMethod binding = NamedActionMethod.resolve(declaredClass, method,
+                    action.inputs().stream().map(ActionPlan.Input::target).toList(),
+                    action.inputs().stream().map(ActionPlan.Input::declaredType).toList(),
+                    action.output() == null ? null : action.output().resultType(), classLoader,
+                    !defaultPolicy(action.invocationPolicy()));
+            if (action.invocationPolicy().isRetryEnabled()) {
+                binding.requireObservableBoundary();
+            }
+            if (binding.usesBridge()) {
+                namedMethodDeclarations.put(binding.declarations(), binding.imports(className));
+            }
+            return binding;
+        } catch (IllegalArgumentException failure) {
+            throw new CompileFlowException(ErrorCode.CF_VALIDATION_005,
+                    "Action at node '" + nodeId + "': " + failure.getMessage(), failure);
         }
     }
 
     private void scriptAction(StringBuilder code, String nodeId, ActionPlan action, int indent) {
+        List<String> arguments = materializeActionInputs(code, nodeId, action, indent);
         String inputs;
         if (action.inputs().isEmpty()) {
             inputs = "java.util.Collections.emptyMap()";
         } else if (action.inputs().size() == 1) {
             ActionPlan.Input input = action.inputs().get(0);
-            inputs = "java.util.Collections.singletonMap(" + literal(input.target()) + ", " + actionInput(nodeId, input)
-                    + ")";
+            inputs = "java.util.Collections.singletonMap(" + literal(input.target()) + ", " + arguments.get(0) + ")";
         } else {
             line(code, indent, "java.util.Map<String, Object> _cf$scriptInputs = new java.util.LinkedHashMap<>();");
-            for (ActionPlan.Input input : action.inputs()) {
+            for (int index = 0; index < action.inputs().size(); index++) {
+                ActionPlan.Input input = action.inputs().get(index);
                 line(code, indent,
-                        "_cf$scriptInputs.put(" + literal(input.target()) + ", " + actionInput(nodeId, input) + ");");
+                        "_cf$scriptInputs.put(" + literal(input.target()) + ", " + arguments.get(index) + ");");
             }
             inputs = "java.util.Collections.unmodifiableMap(_cf$scriptInputs)";
         }
-        String invocation = "com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder.evaluateScript("
-                + scriptSpecFieldNames.get(nodeId) + ", " + inputs + ")";
-        if (action.output() == null) {
-            emitInvocation(code, indent, invocation + ";");
+        if (defaultPolicy(action.invocationPolicy())) {
+            actionCancellationCheckpoint(code, action, indent);
         } else {
+            line(code, indent, "_cf$attempt.beginInvocation();");
+        }
+        if (action.output() != null) {
             line(code, indent, "Object _cf$scriptResult =");
-            emitInvocation(code, indent + 1, invocation + ";");
-            String typedResult = convertFromObject("_cf$scriptResult", action.output().resultType());
-            line(code, indent, "return " + convertedResult(typedResult, action.output()) + ";");
+        }
+        int invocationIndent = action.output() == null ? indent : indent + 1;
+        line(code, invocationIndent,
+                "com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder.evaluateScript(");
+        line(code, invocationIndent + 1, scriptSpecFieldNames.get(nodeId) + ",");
+        line(code, invocationIndent + 1, inputs + ");");
+        if (!defaultPolicy(action.invocationPolicy())) {
+            line(code, indent, "_cf$attempt.invocationReturned();");
+        }
+        if (action.output() != null) {
+            String typedResult = convertFromObject("_cf$scriptResult", action.output().resultType(), indent + 1);
+            assignment(code, indent, sourceType(action.output().resultType()) + " _cf$result", typedResult);
+            line(code, indent, "return " + convertedResult("_cf$result", action.output()) + ";");
         }
     }
 
-    private void emitInvocation(StringBuilder code, int indent, String invocation) {
-        if (invocation.length() + indent * 4 <= 120) {
-            line(code, indent, invocation);
-            return;
+    private List<String> materializeActionInputs(StringBuilder code, String nodeId, ActionPlan action, int indent) {
+        List<String> arguments = new ArrayList<>();
+        for (int index = 0; index < action.inputs().size(); index++) {
+            ActionPlan.Input input = action.inputs().get(index);
+            String argument = "_cf$input" + index;
+            assignment(code, indent, sourceType(input.declaredType()) + " " + argument, actionInput(nodeId, input));
+            arguments.add(argument);
         }
-        int arguments = invocation.indexOf('(');
-        int separator = invocation.indexOf(", ", arguments);
-        if (arguments < 0 || separator < 0) {
-            line(code, indent, invocation);
-            return;
-        }
-        line(code, indent, invocation.substring(0, arguments + 1));
-        line(code, indent + 1, invocation.substring(arguments + 1, separator + 1));
-        line(code, indent + 1, invocation.substring(separator + 2));
+        return arguments;
     }
 
     private String actionInput(String nodeId, ActionPlan.Input input) {
         if (input.source() instanceof ActionPlan.InputSource.Literal literal) {
-            return defaultValue(input.declaredType(), literal.value());
+            return DataTypes
+                .generateInputLiteralCode(DataTypes.getJavaClass(input.declaredType()), literal.value())
+                .expression();
         }
         if (input.source() instanceof ActionPlan.InputSource.Expression expression) {
-            String source = expression(nodeId, expression.value());
-            ProcessSemanticPlan.VisibleVariable visible = visibleVariable(nodeId, expression.value());
-            if (visible == null) {
-                return source;
-            }
-            return conversion(visible.typeName(), input.declaredType(), source);
+            return expression(nodeId, expression.value(), input.declaredType());
         }
         throw new IllegalStateException(
                 "Compiled ProcessRuntime cannot materialize Action input source " + input.source().getClass());
@@ -1086,11 +1188,36 @@ public final class JavaProcessCodeGenerator {
     }
 
     private String expression(String nodeId, String source) {
+        return expression(nodeId, source, "java.lang.Object");
+    }
+
+    private String expression(String nodeId, String source, String resultType) {
         ProcessSemanticPlan.VisibleVariable visible = visibleVariable(nodeId, source);
-        if (visible == null) {
-            return source;
+        if (visible != null) {
+            return visible.origin() == ProcessSemanticPlan.VisibleVariable.Origin.PROCESS
+                    ? stateVariable(source)
+                    : lexicalVariable(source);
         }
-        return visible.origin() == ProcessSemanticPlan.VisibleVariable.Origin.PROCESS ? "this." + source : source;
+        List<LexicalParameter> parameters = lexicalParameters(nodeId);
+        Set<String> referenced = JavaExpressionInspector.referencedIdentifiers(source,
+                parameters.stream().map(LexicalParameter::name).collect(Collectors.toSet()));
+        parameters = parameters
+            .stream()
+            .filter(parameter -> referenced.contains(parameter.name()))
+            .toList();
+        ExpressionTemplate expression = new ExpressionTemplate(source, resultType, parameters);
+        String method =
+                expressionMethodNames.computeIfAbsent(expression, ignored -> "_cf$evaluate"
+                + expressionMethodNames.size());
+        return "this._cf$state." + method + argumentList(parameters);
+    }
+
+    private static String stateVariable(String name) {
+        return "this._cf$state." + name;
+    }
+
+    private static String lexicalVariable(String name) {
+        return "_cf$var$" + name;
     }
 
     private ProcessSemanticPlan.VisibleVariable visibleVariable(String nodeId, String name) {
@@ -1098,26 +1225,30 @@ public final class JavaProcessCodeGenerator {
     }
 
     private String conversion(String sourceType, String targetType, String expression) {
-        Class<?> source = DataTypes.getJavaClass(sourceType);
-        Class<?> target = DataTypes.getJavaClass(targetType);
-        if (DataTypes.isJavaAssignmentCompatible(source, target)) {
-            return expression;
-        }
-        if (target.isPrimitive()) {
-            Class<?> wrapper = DataTypes.getWrapperClass(target);
-            return "com.alibaba.compileflow.engine.core.type.DataTypes.transfer(" + expression + ", "
-                    + sourceType(wrapper) + ".class)." + DataTypes.getUnboxingMethodName(target);
-        }
-        return "com.alibaba.compileflow.engine.core.type.DataTypes.transfer(" + expression + ", " + sourceType(target)
-                + ".class)";
+        return JavaValueConversion.expression(sourceType, targetType, expression);
     }
 
     private String convertFromObject(String expression, String targetType) {
-        Class<?> type = DataTypes.getJavaClass(targetType);
-        Class<?> raw = type.isPrimitive() ? DataTypes.getWrapperClass(type) : type;
-        String conversion = "com.alibaba.compileflow.engine.core.type.DataTypes.transfer(" + expression + ", "
-                + sourceType(raw) + ".class)";
-        return type.isPrimitive() ? conversion + "." + DataTypes.getUnboxingMethodName(type) : conversion;
+        return JavaValueConversion.fromObject(expression, targetType);
+    }
+
+    private String convertFromObject(String expression, String targetType, int indent) {
+        String converted = convertFromObject(expression, targetType);
+        return converted.length() + indent * 4 <= 120
+                ? converted
+                : JavaValueConversion.fromObject(expression, targetType, (indent + 1) * 4);
+    }
+
+    private static void condition(StringBuilder code, int indent, String expression, boolean negate) {
+        String prefix = "if (" + (negate ? "!" : "")
+                + "com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics.isTrue(";
+        String condition = prefix + expression + ")) {";
+        if (condition.length() + indent * 4 <= 120) {
+            line(code, indent, condition);
+        } else {
+            line(code, indent, prefix);
+            line(code, indent + 1, expression + ")) {");
+        }
     }
 
     private String defaultValue(String typeName, String value) {
@@ -1136,220 +1267,6 @@ public final class JavaProcessCodeGenerator {
 
     private static boolean defaultPolicy(EffectiveInvocationPolicy policy) {
         return EffectiveInvocationPolicy.defaults().equals(policy);
-    }
-
-    private List<DataTypes.DefaultValueCode> defaultValueCodes() {
-        List<DataTypes.DefaultValueCode> result = new ArrayList<>();
-        semantics
-            .getVariables()
-            .values()
-            .forEach(variable -> result.add(DataTypes.generateDefaultValueCode(DataTypes.getJavaClass(variable.dataType()),
-                    variable.defaultValue())));
-        semantics.getNodes().values().forEach(node -> {
-            if (node.operation() instanceof ActionPlan action) {
-                action
-                    .inputs()
-                    .stream()
-                    .filter(input -> input.source() instanceof ActionPlan.InputSource.Literal)
-                    .map(input -> DataTypes.generateDefaultValueCode(DataTypes.getJavaClass(input.declaredType()),
-                            ((ActionPlan.InputSource.Literal) input.source()).value()))
-                    .forEach(result::add);
-            }
-        });
-        return List.copyOf(result);
-    }
-
-    private static String simpleTypeName(String typeName) {
-        int separator = typeName.lastIndexOf('.');
-        return separator < 0 ? typeName : typeName.substring(separator + 1);
-    }
-
-    private String organizeImports(String source) {
-        Map<String, String> replacements = typeReplacements();
-        Set<String> usedTypes = new LinkedHashSet<>();
-        String body = shortenQualifiedTypes(source, replacements, usedTypes);
-        Set<String> organizedImports = new TreeSet<>();
-        String generatedPackage = className.substring(0, className.lastIndexOf('.'));
-        usedTypes
-            .stream()
-            .filter(type -> !packageName(type).equals("java.lang"))
-            .filter(type -> !packageName(type).equals(generatedPackage))
-            .forEach(organizedImports::add);
-        if (organizedImports.isEmpty()) {
-            return body;
-        }
-
-        int packageEnd = body.indexOf('\n');
-        StringBuilder result = new StringBuilder(body.length() + organizedImports.size() * 48);
-        result.append(body, 0, packageEnd + 1).append('\n');
-        organizedImports.forEach(type -> result.append("import ").append(type).append(";\n"));
-        result.append(body, packageEnd + 1, body.length());
-        return result.toString();
-    }
-
-    private Map<String, String> typeReplacements() {
-        if (typeReplacements != null) {
-            return typeReplacements;
-        }
-        Set<String> candidates = typeCandidates();
-        Map<String, Set<String>> bySimpleName = new TreeMap<>();
-        candidates.forEach(type -> bySimpleName
-            .computeIfAbsent(simpleTypeName(type), ignored -> new LinkedHashSet<>())
-            .add(type));
-
-        Set<String> variableNames = new LinkedHashSet<>(semantics.getVariables().keySet());
-        semantics.getNodes().values().forEach(node -> {
-            if (node.iteration() instanceof IterationPlan.ForEach loop) {
-                variableNames.add(loop.itemVariable());
-                variableNames.add(loop.indexVariable());
-            } else if (node.iteration() instanceof IterationPlan.While loop) {
-                variableNames.add(loop.indexVariable());
-            }
-        });
-        Map<String, String> replacements = new LinkedHashMap<>();
-        bySimpleName.forEach((simpleName, types) -> {
-            if (simpleName.equals(this.simpleName) || variableNames.contains(simpleName)) {
-                return;
-            }
-            if (types.size() == 1) {
-                replacements.put(types.iterator().next(), simpleName);
-            }
-        });
-        typeReplacements = Map.copyOf(replacements);
-        return typeReplacements;
-    }
-
-    private Set<String> typeCandidates() {
-        Set<String> result = new LinkedHashSet<>(GENERATOR_TYPES);
-        defaultValueCodes()
-            .stream()
-            .flatMap(value -> value.referencedTypes().stream())
-            .filter(type -> !type.isPrimitive())
-            .map(JavaProcessCodeGenerator::sourceType)
-            .forEach(type -> addTypeCandidates(result, type));
-        semantics
-            .getVariables()
-            .values()
-            .forEach(variable -> addTypeCandidates(result, variable.dataType()));
-        semantics.getNodes().values().forEach(node -> {
-            if (node.iteration() instanceof IterationPlan.ForEach forEach) {
-                addTypeCandidates(result, forEach.itemType());
-            }
-            if (node.operation() instanceof ActionPlan action) {
-                action
-                    .inputs()
-                    .forEach(input -> addTypeCandidates(result, input.declaredType()));
-                if (action.output() != null) {
-                    addTypeCandidates(result, action.output().resultType());
-                    addTypeCandidates(result, action.output().targetType());
-                }
-                if (action.invocation() instanceof ActionInvocation.Java java) {
-                    result.add(java.className());
-                } else if (action.invocation() instanceof ActionInvocation.SpringBean spring) {
-                    result.add(spring.declaredClass());
-                }
-            } else if (node.operation() instanceof ProcessCallPlan call) {
-                call
-                    .outputs()
-                    .forEach(output -> addTypeCandidates(result, output.targetType()));
-            }
-        });
-        return result;
-    }
-
-    private static void addTypeCandidates(Set<String> target, String sourceName) {
-        JavaTypeName
-            .of(sourceName)
-            .getReferencedTypes()
-            .stream()
-            .map(JavaTypeName::getImportName)
-            .filter(Objects::nonNull)
-            .forEach(target::add);
-    }
-
-    private static String shortenQualifiedTypes(String source, Map<String, String> replacements, Set<String> usedTypes) {
-        List<String> qualifiedNames = replacements
-            .keySet()
-            .stream()
-            .sorted((left, right) -> Integer.compare(right.length(), left.length()))
-            .toList();
-        StringBuilder result = new StringBuilder(source.length());
-        int cursor = 0;
-        while (cursor < source.length()) {
-            if (source.startsWith("//", cursor)) {
-                cursor = copyThroughLine(source, cursor, result);
-                continue;
-            }
-            if (source.startsWith("/*", cursor)) {
-                cursor = copyThrough(source, cursor, "*/", 2, result);
-                continue;
-            }
-            if (source.startsWith("\"\"\"", cursor)) {
-                cursor = copyThrough(source, cursor, "\"\"\"", 3, result);
-                continue;
-            }
-            char current = source.charAt(cursor);
-            if (current == '\"' || current == '\'') {
-                cursor = copyQuoted(source, cursor, current, result);
-                continue;
-            }
-            String match = null;
-            for (String candidate : qualifiedNames) {
-                if (source.startsWith(candidate, cursor) && typeBoundary(source, cursor - 1)
-                        && typeBoundary(source, cursor + candidate.length())) {
-                    match = candidate;
-                    break;
-                }
-            }
-            if (match == null) {
-                result.append(current);
-                cursor++;
-            } else {
-                result.append(replacements.get(match));
-                usedTypes.add(match);
-                cursor += match.length();
-            }
-        }
-        return result.toString();
-    }
-
-    private static boolean typeBoundary(String source, int index) {
-        return index < 0 || index >= source.length()
-                || (!Character.isJavaIdentifierPart(source.charAt(index)) && source.charAt(index) != '$');
-    }
-
-    private static int copyThroughLine(String source, int start, StringBuilder target) {
-        int end = source.indexOf('\n', start + 2);
-        int exclusiveEnd = end < 0 ? source.length() : end + 1;
-        target.append(source, start, exclusiveEnd);
-        return exclusiveEnd;
-    }
-
-    private static int copyThrough(String source, int start, String delimiter, int delimiterLength,
-            StringBuilder target) {
-        int end = source.indexOf(delimiter, start + delimiterLength);
-        int exclusiveEnd = end < 0 ? source.length() : end + delimiterLength;
-        target.append(source, start, exclusiveEnd);
-        return exclusiveEnd;
-    }
-
-    private static int copyQuoted(String source, int start, char delimiter, StringBuilder target) {
-        int cursor = start + 1;
-        while (cursor < source.length()) {
-            char current = source.charAt(cursor++);
-            if (current == '\\' && cursor < source.length()) {
-                cursor++;
-            } else if (current == delimiter) {
-                break;
-            }
-        }
-        target.append(source, start, cursor);
-        return cursor;
-    }
-
-    private static String packageName(String typeName) {
-        int separator = typeName.lastIndexOf('.');
-        return separator < 0 ? "" : typeName.substring(0, separator);
     }
 
     private boolean triggerable() {
@@ -1397,36 +1314,53 @@ public final class JavaProcessCodeGenerator {
         return prefix + requestFlow(startNodeId, boundaryNodeId) + argumentList(startNodeId);
     }
 
-    private String actionParameterDeclaration(String nodeId) {
-        return parameterDeclaration(actionLexicalParameters(nodeId));
+    private List<String> actionParameterDeclarations(String nodeId) {
+        List<String> parameters = new ArrayList<>();
+        if (!defaultPolicy(((ActionPlan) semantics.requireNode(nodeId).operation()).invocationPolicy())) {
+            parameters.add("com.alibaba.compileflow.engine.core.runtime.execution.ActionExecutor.Attempt _cf$attempt");
+        }
+        parameters.addAll(parameterDeclarations(actionLexicalParameters(nodeId)));
+        return parameters;
     }
 
-    private String reusableActionParameterDeclaration(String nodeId) {
+    private List<String> reusableActionParameterDeclarations(String nodeId) {
         List<String> parameters = new ArrayList<>(List.of("String _cf$nodeId"));
-        actionLexicalParameters(nodeId).forEach(parameter -> parameters.add(
-                parameter.typeName() + " " + parameter.name()));
-        return parenthesized(parameters);
+        actionLexicalParameters(nodeId)
+            .forEach(parameter -> parameters.add(
+                    sourceType(parameter.typeName()) + " " + lexicalVariable(parameter.name())));
+        return parameters;
     }
 
     private String actionArgumentList(String nodeId) {
-        return argumentList(actionLexicalParameters(nodeId));
+        List<String> arguments = new ArrayList<>();
+        if (!defaultPolicy(((ActionPlan) semantics.requireNode(nodeId).operation()).invocationPolicy())) {
+            arguments.add("_cf$attempt");
+        }
+        actionLexicalParameters(nodeId)
+            .stream()
+            .map(parameter -> lexicalVariable(parameter.name()))
+            .forEach(arguments::add);
+        return parenthesized(arguments);
     }
 
     private String reusableActionArgumentList(String nodeId) {
         List<String> arguments = new ArrayList<>(List.of(literal(nodeId)));
-        actionLexicalParameters(nodeId).stream().map(LexicalParameter::name).forEach(arguments::add);
+        actionLexicalParameters(nodeId)
+            .stream()
+            .map(parameter -> lexicalVariable(parameter.name()))
+            .forEach(arguments::add);
         return parenthesized(arguments);
     }
 
-    private String parameterDeclaration(String nodeId) {
-        return parameterDeclaration(flowLexicalParameters(nodeId));
+    private List<String> parameterDeclarations(String nodeId) {
+        return parameterDeclarations(flowLexicalParameters(nodeId));
     }
 
-    private static String parameterDeclaration(List<LexicalParameter> parameters) {
-        return parenthesized(parameters
+    private static List<String> parameterDeclarations(List<LexicalParameter> parameters) {
+        return parameters
             .stream()
-            .map(parameter -> parameter.typeName() + " " + parameter.name())
-            .toList());
+            .map(parameter -> sourceType(parameter.typeName()) + " " + lexicalVariable(parameter.name()))
+            .toList();
     }
 
     private String argumentList(String nodeId) {
@@ -1434,7 +1368,10 @@ public final class JavaProcessCodeGenerator {
     }
 
     private static String argumentList(List<LexicalParameter> parameters) {
-        return parenthesized(parameters.stream().map(LexicalParameter::name).toList());
+        return parenthesized(parameters
+            .stream()
+            .map(parameter -> lexicalVariable(parameter.name()))
+            .toList());
     }
 
     private static String parenthesized(List<String> values) {
@@ -1464,10 +1401,8 @@ public final class JavaProcessCodeGenerator {
         ProcessSemanticPlan.NodePlan node = semantics.requireNode(nodeId);
         ActionPlan action = (ActionPlan) node.operation();
         List<LexicalParameter> visible = lexicalParameters(nodeId);
-        Set<String> candidates = visible
-            .stream()
-            .map(LexicalParameter::name)
-            .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        Set<String> candidates =
+                visible.stream().map(LexicalParameter::name).collect(Collectors.toCollection(LinkedHashSet::new));
         Set<String> referenced = new LinkedHashSet<>();
         action
             .inputs()
@@ -1524,7 +1459,7 @@ public final class JavaProcessCodeGenerator {
                     readableIdentity = "";
                 }
             } else if (node.scopeBoundary() != null) {
-                prefix = "_cf$run";
+                prefix = "_cf$scope";
             } else {
                 prefix = node.operation() instanceof ActionPlan ? "_cf$execute" : "_cf$activity";
             }
@@ -1596,10 +1531,7 @@ public final class JavaProcessCodeGenerator {
         String suffix = readableIdentity == null || readableIdentity.isBlank()
                 ? ""
                 : JavaIdentifiers.toMethodSuffix(readableIdentity);
-        String base = prefix + suffix;
-        if (base.length() > 96) {
-            base = base.substring(0, 96);
-        }
+        String base = truncateIdentifier(prefix + suffix, 96);
         String owner = owners.putIfAbsent(base, uniqueIdentity);
         if (owner == null || owner.equals(uniqueIdentity)) {
             return base;
@@ -1610,12 +1542,20 @@ public final class JavaProcessCodeGenerator {
             return readableCandidate;
         }
         String stableSuffix = "$" + JavaIdentifiers.toStableMethodSuffix(uniqueIdentity);
-        String allocated = base.substring(0, Math.min(base.length(), 96 - stableSuffix.length())) + stableSuffix;
+        String allocated = truncateIdentifier(base, 96 - stableSuffix.length()) + stableSuffix;
         String collision = owners.putIfAbsent(allocated, uniqueIdentity);
         if (collision != null && !collision.equals(uniqueIdentity)) {
             throw new IllegalStateException("Generated method collision for '" + uniqueIdentity + "'");
         }
         return allocated;
+    }
+
+    private static String truncateIdentifier(String value, int maximumLength) {
+        int end = Math.min(value.length(), maximumLength);
+        if (end < value.length() && end > 0 && Character.isHighSurrogate(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(0, end);
     }
 
     private String readableNodeIdentity(ProcessSemanticPlan.NodePlan node) {
@@ -1633,17 +1573,17 @@ public final class JavaProcessCodeGenerator {
             return await.event();
         }
         if (node.operation() instanceof ActionPlan action) {
-            if (action.invocation() instanceof ActionInvocation.SpringBean spring) {
-                String beanName = spring.beanName();
-                return beanName.endsWith("Activity") && beanName.length() > "Activity".length()
-                        ? beanName.substring(0, beanName.length() - "Activity".length())
-                        : beanName;
+            if (action.invocation() instanceof ActionInvocation.Bean componentInvocation) {
+                String componentName = componentInvocation.name();
+                return componentName.endsWith("Activity") && componentName.length() > "Activity".length()
+                        ? componentName.substring(0, componentName.length() - "Activity".length())
+                        : componentName;
             }
-            if (action.invocation() instanceof ActionInvocation.Java java) {
-                String className = java.className();
+            if (action.invocation() instanceof ActionInvocation.ClassMethod classMethod) {
+                String className = classMethod.className();
                 int separator = Math.max(className.lastIndexOf('.'), className.lastIndexOf('$'));
                 String simpleClassName = className.substring(separator + 1);
-                return "execute".equals(java.method()) ? simpleClassName : java.method();
+                return "execute".equals(classMethod.method()) ? simpleClassName : classMethod.method();
             }
             if (action.invocation() instanceof ActionInvocation.Script) {
                 return action.output() == null ? "execute-script" : "compute-" + action.output().target();
@@ -1701,7 +1641,7 @@ public final class JavaProcessCodeGenerator {
         for (String stem :
                 List.of("activity", "action", "autotask", "callactivity", "exclusive", "exclusivegateway", "foreach",
                         "gateway", "inclusive", "inclusivegateway", "parallel", "parallelgateway", "receivetask",
-                        "scripttask", "servicetask", "subprocess", "task", "waiteventtask", "waittask", "while")) {
+                        "scripttask", "servicetask", "subprocess", "task", "waittask", "while")) {
             if (identity.equals(stem)
                     || (identity.startsWith(stem)
                     && identity.substring(stem.length()).chars().allMatch(Character::isDigit))) {
@@ -1821,9 +1761,7 @@ public final class JavaProcessCodeGenerator {
                 readable += "To" + JavaIdentifiers.toMethodSuffix(boundaryIdentity);
             }
         }
-        if (readable.length() > 96) {
-            readable = readable.substring(0, 96);
-        }
+        readable = truncateIdentifier(readable, 96);
         String identity = startNodeId + '\0' + Objects.toString(boundaryNodeId, "");
         String owner = flowMethodOwners.putIfAbsent(readable, identity);
         String allocated = readable;
@@ -1912,20 +1850,16 @@ public final class JavaProcessCodeGenerator {
     }
 
     private static String sourceType(Class<?> type) {
-        String canonical = type.getCanonicalName();
-        return canonical == null ? type.getName().replace('$', '.') : canonical;
+        return DataTypes.getJavaSourceTypeName(type);
     }
 
-    private static String sourceClassName(String binaryName) {
-        try {
-            return sourceType(Class.forName(binaryName, false, Thread.currentThread().getContextClassLoader()));
-        } catch (ClassNotFoundException | LinkageError unavailable) {
-            // The compiler will report a missing application dependency with its standard diagnostics.
-            return binaryName.replace('$', '.');
-        }
+    private static String sourceType(String typeName) {
+        return DataTypes.getJavaSourceTypeName(typeName);
     }
 
     private record LexicalParameter(String name, String typeName) {}
+
+    private record ExpressionTemplate(String source, String resultType, List<LexicalParameter> parameters) {}
 
     private record ActionTemplate(ActionPlan action, List<LexicalParameter> parameters) {}
 

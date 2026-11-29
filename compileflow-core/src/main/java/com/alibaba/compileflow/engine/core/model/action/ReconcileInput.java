@@ -14,7 +14,6 @@
 package com.alibaba.compileflow.engine.core.model.action;
 
 import com.alibaba.compileflow.engine.core.model.AbstractElement;
-import com.alibaba.compileflow.engine.core.type.DataTypes;
 
 /**
  * Maps one persisted Effect request field to a reconcile invocation argument.
@@ -23,6 +22,7 @@ import com.alibaba.compileflow.engine.core.type.DataTypes;
  */
 public final class ReconcileInput extends AbstractElement {
     private String source;
+    private String metadata;
     private String target;
     private String dataType;
 
@@ -34,6 +34,14 @@ public final class ReconcileInput extends AbstractElement {
         this.source = source;
     }
 
+    public String getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(String metadata) {
+        this.metadata = metadata;
+    }
+
     public String getTarget() {
         return target;
     }
@@ -43,7 +51,7 @@ public final class ReconcileInput extends AbstractElement {
     }
 
     public String getDataType() {
-        return DataTypes.normalizeToObjectTypeName(dataType);
+        return dataType;
     }
 
     public void setDataType(String dataType) {

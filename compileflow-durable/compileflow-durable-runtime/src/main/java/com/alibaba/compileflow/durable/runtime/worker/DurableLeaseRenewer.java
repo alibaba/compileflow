@@ -67,15 +67,15 @@ public final class DurableLeaseRenewer implements AutoCloseable {
         this.metrics = Objects.requireNonNull(metrics, "metrics");
         AtomicInteger threadSequence = new AtomicInteger();
         this.scheduler = Executors.newScheduledThreadPool(LANE_COUNT, runnable -> {
-            Thread thread =
-                    new Thread(() -> {
-                renewalThread.set(Boolean.TRUE);
-                try {
-                    runnable.run();
-                } finally {
-                    renewalThread.remove();
-                }
-            }, "compileflow-durable-lease-renewer-" + threadSequence.incrementAndGet());
+            Thread thread = new Thread(null,
+                    () -> {
+                        renewalThread.set(Boolean.TRUE);
+                        try {
+                            runnable.run();
+                        } finally {
+                            renewalThread.remove();
+                        }
+                    }, "compileflow-durable-lease-renewer-" + threadSequence.incrementAndGet(), 0L, false);
             thread.setDaemon(true);
             return thread;
         });
@@ -111,6 +111,20 @@ public final class DurableLeaseRenewer implements AutoCloseable {
 
     public Handle trackOutbox(DurableStore.OutboxLease lease) {
         return track(outbox, Objects.requireNonNull(lease, "lease"));
+    }
+
+    /**
+     * Confirms and extends a tracked Run lease immediately before application execution.
+     */
+    public boolean confirmRun(DurableStore.RunLease lease) {
+        return runs.confirm(Objects.requireNonNull(lease, "lease"));
+    }
+
+    /**
+     * Confirms and extends a tracked Effect lease immediately before application execution.
+     */
+    public boolean confirmEffect(DurableStore.EffectLease lease) {
+        return effects.confirm(Objects.requireNonNull(lease, "lease"));
     }
 
     private <T> Handle track(LeaseLane<T> lane, T authority) {
@@ -172,6 +186,27 @@ public final class DurableLeaseRenewer implements AutoCloseable {
             });
         }
 
+        private boolean confirm(T authority) {
+            synchronized (this) {
+                if (stopped || !authorities.contains(authority)) {
+                    return false;
+                }
+            }
+            Set<T> batch = Set.of(authority);
+            // Never hold the lane monitor over JDBC. Concurrent heartbeat and confirmation
+            // use the same token; Store row locks and a fresh authority clock serialize them.
+            Set<T> renewed = Set.copyOf(Objects.requireNonNull(renewal.renew(batch, leaseDuration), "renewed"));
+            if (!batch.containsAll(renewed)) {
+                throw new IllegalStateException("Lease Store returned an authority outside the renewal batch");
+            }
+            synchronized (this) {
+                if (!renewed.contains(authority)) {
+                    authorities.remove(authority);
+                }
+                return !stopped && authorities.contains(authority) && renewed.contains(authority);
+            }
+        }
+
         private void renewSnapshot() {
             List<T> snapshot;
             synchronized (this) {
@@ -209,8 +244,12 @@ public final class DurableLeaseRenewer implements AutoCloseable {
                 metrics.record(Operation.LEASE_RENEWAL, Outcome.SUCCESS, renewed.size());
                 metrics.record(Operation.LEASE_RENEWAL, Outcome.LEASE_LOST, lost.size());
                 return null;
-            } catch (RuntimeException | LinkageError failure) {
+            } catch (RuntimeException | Error failure) {
                 metrics.record(Operation.LEASE_RENEWAL, Outcome.FAULT, batch.size());
+                if (failure instanceof VirtualMachineError || failure instanceof ThreadDeath) {
+                    recordCycle(failure);
+                    throw (Error) failure;
+                }
                 // A Store fault is not proof of authority loss. Keep the batch registered so a
                 // later heartbeat can recover before expiry; completion remains token-fenced.
                 return failure;

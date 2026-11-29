@@ -13,17 +13,17 @@
  */
 package com.alibaba.compileflow.engine.spi.execution;
 
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Immutable identity of a synchronous {@link com.alibaba.compileflow.engine.ProcessEngine}
+ * Immutable identity of a synchronous {@link ProcessEngine}
  * action attempt running on the current thread.
  *
  * <p>The invocation key identifies one logical action invocation within one
@@ -229,13 +229,8 @@ public final class ActionExecutionContext {
         appendIdentityPart(material, processInvocationId);
         appendIdentityPart(material, nodeId);
         appendIdentityPart(material, Long.toString(invocationOrdinal));
-        try {
-            byte[] digest =
-                    MessageDigest.getInstance("SHA-256").digest(material.toString().getBytes(StandardCharsets.UTF_8));
-            return "cfai_" + Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is not available", impossible);
-        }
+        byte[] digest = Sha256.newDigest().digest(material.toString().getBytes(StandardCharsets.UTF_8));
+        return "cfai_" + Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
     }
 
     /**

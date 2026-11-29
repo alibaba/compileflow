@@ -1,6 +1,10 @@
 # Hot-deploy integration
 
-This page is for hosts that embed Deploy with separate control-plane and execution processes. Use [Hot deployment](hot-deploy.md) for publishing, canary, promotion, abort, and rollback workflows.
+Use this guide when the application that manages deployments runs separately from the applications that execute flows.
+It covers the components and configuration needed to connect them.
+For publication, canary, promotion, abort, rollback, and Alias retirement commands, see [Hot deployment](hot-deploy.md).
+
+For database-only Core workers, use the [AUTHORITY setup](hot-deploy.md#authority-backed-core-workers). The rest of this guide covers `DISTRIBUTED` projection delivery.
 
 ## Process roles
 
@@ -14,20 +18,37 @@ Every distributed process declares its role explicitly. Missing infrastructure i
 
 All roles require `compileflow.deploy.enabled=true` and `topology=DISTRIBUTED`.
 
+## Artifact modes
+
+| Mode               | Resolution                                                                                                     | Required access                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `SOURCE`           | Workers read immutable content from the version repository through `ProcessArtifactSource`.                    | Read access to the version store.                                                   |
+| `PROJECTION_STORE` | The control plane copies immutable artifacts to `DeploymentProjectionStore`, where workers read them. | Projection-store durability, capacity, access control, and atomic create-if-absent. |
+
+Both modes carry and verify content digests. In projection mode, the writer rejects oversized encoded artifacts before attempting a remote write; readers must also validate received payloads. If an existing artifact conflicts with the new content or is corrupt, fail without overwriting it.
+
 ## Control plane
 
-Use `ProcessDeploymentService` for publication and rollout commands. The control plane stores immutable versions, Alias routes, rollout history, and outbox state through one semantic `DeployStore`. A route mutation and its outbox record commit in one Provider transaction.
+The control process accepts publication and rollout commands through `ProcessDeploymentService`.
+Its `DeployStore` saves immutable versions, Alias routes, rollout history, and Outbox state.
+A route change and its Outbox record commit in the same Provider transaction.
 
-`RoutingOutboxDispatcher` delivers only committed state to the projection store. Delivery is retryable and observable as pending, processing, expired, or dead-letter work. The control plane must have one complete database Provider and one audited `DeploymentProjectionStore`; CompileFlow does not bundle a remote projection implementation.
+`RoutingOutboxDispatcher` copies committed routes to `DeploymentProjectionStore` for runtime nodes to consume.
+Failed delivery can be retried. Inspect counts of pending and processing records, expired claims, and dead letters to assess delivery.
+Supply one complete database Provider and a projection store that meets the contract below.
+CompileFlow does not bundle a remote projection-store implementation. The projection-store SPI is Provider Preview and must match the CompileFlow version; independently verify your remote implementation before production use.
 
-PostgreSQL and MySQL 8.4 are supported Deploy databases. Use exactly one matching Provider starter. H2 is test-only. The neutral starter is for hosts that supply a complete custom `DeployStore`; it does not supply a driver, Store, or migration.
+PostgreSQL and MySQL 8.4 are supported Deploy databases. Use exactly one matching Provider starter.
+H2 is test-only. The neutral starter requires a complete `DeployStore` supplied by the application and provides no driver, Store, or migration.
 
-Apply the exact packaged migration before enabling command ingress or background delivery. Provider starters default to
-`compileflow.deploy.database.migrate=false`: they validate externally applied migrations and reject pending or inconsistent
-schemas. Explicit `true` applies migrations using the configured DataSource identity. For MySQL with binary logging,
-the packaged triggers require a DDL administrator with the required trigger-creation privileges; schema-scoped DDL
-grants alone may be insufficient. Run migrations separately, then use a DML-only application identity with migration
-disabled. Do not enable global `log_bin_trust_function_creators` to bypass that ownership boundary.
+Apply the packaged migrations before accepting commands or starting background delivery.
+Provider starters default to `compileflow.deploy.database.migrate=false`: startup validates migration history and
+checksums and rejects pending or unknown migrations. This is not a full validation of the physical schema; changes made outside the migration process may go undetected.
+Setting it to `true` applies migrations with the configured DataSource account.
+
+On MySQL with binary logging, creating the packaged triggers requires the relevant administrator privileges;
+schema-scoped DDL grants alone may not be enough. Run migrations separately, then run the application with a DML-only
+account and migration disabled. Do not bypass this requirement by globally enabling `log_bin_trust_function_creators`.
 
 ```yaml
 compileflow:
@@ -40,7 +61,8 @@ compileflow:
 
 ## Runtime worker
 
-Each worker hosts one Spring-managed `DeploymentRuntime`. Spring owns subscription, reconciliation, installation, and shutdown. Application code must not construct or start this pipeline manually.
+Each execution node has one Spring-managed `DeploymentRuntime`. Spring starts and stops its subscriptions,
+reconciliation, and runtime installation. Let Spring construct and start these components.
 
 ```yaml
 compileflow:
@@ -57,36 +79,42 @@ compileflow:
             aliases: [production]
 ```
 
-Subscriptions are explicit capacity and ownership declarations. A worker installs only the exact versions required by its desired Alias routes and publishes a local-ready snapshot after digest verification. It executes the last valid local-ready revision while convergence is in progress and fails closed when no valid revision exists.
-
-## Artifact modes
-
-| Mode               | Resolution                                                                                                     | Required access                                                                     |
-| ------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `SOURCE`           | Workers read immutable content from the version repository through `ProcessArtifactSource`.                    | Read access to the version store.                                                   |
-| `PROJECTION_STORE` | The control plane projects immutable artifact payloads and workers read them from `DeploymentProjectionStore`. | Projection-store durability, capacity, access control, and atomic create-if-absent. |
-
-Both modes carry and verify the content digest. Projection mode must reject an oversized payload before remote I/O. A conflicting or corrupt existing artifact fails closed; it is never overwritten.
+Subscriptions specify which routes a node serves and therefore which versions it must keep installed.
+When a node receives an updated Alias route, it installs the specified versions and verifies their digests before
+making the new route locally ready. While this is in progress, it continues executing the last valid local-ready revision.
+If it has no valid revision, requests fail. Retirement delivers a higher-revision tombstone without version targets. Once applied locally, new Alias calls fail, and delayed older updates cannot reactivate the route. Do not simulate retirement by deleting a projection key.
 
 ## Projection contract
 
-The control plane publishes committed state only. A projection implementation must provide server-side atomic compare-and-set, including create-if-absent. A client-side read followed by write is not sufficient.
+Only committed state is published to the projection store. The store must provide server-side atomic compare-and-set,
+including create-if-absent. Reading and then writing from the client is not atomic and does not satisfy this requirement.
+The store must be thread-safe, compare exact content, honor operation deadlines, and preserve interruption. After a subscription is established, successful updates must eventually be reflected in callbacks; intermediate updates may be coalesced and callbacks may be delayed or duplicated. Isolate callback failures from the listener and other subscriptions. The caller closes its subscriptions; the application owns the store lifecycle.
 
-Routing keys are transport details derived from a complete identity tuple:
+Projection keys use the prefixes below. Their digests identify an Alias or exact Version.
+They are separate from the per-request routing key used to choose canary traffic:
 
 ```text
 compileflow.deployment.alias.{identityDigest}
 compileflow.process.version.{identityDigest}
 ```
 
-`identityDigest` is lowercase SHA-256 over the ordered, length-prefixed UTF-8 identity tuple. Payloads carry the full identity and consumers verify it against the key. Alias payloads carry one monotonic revision; duplicates and older revisions are ignored.
+To compute `identityDigest`, encode the identity fields in order as length-prefixed UTF-8, calculate SHA-256, and use
+lowercase hexadecimal. Alias state uses `(namespace, code, alias)`; artifacts use `(namespace, code, version)`.
+Each payload includes the full identity, which consumers verify against the key. Alias payloads also have a monotonically
+increasing revision. Consumers ignore older revisions. Identical repeats reach local convergence so a failed installation can retry without creating a new authoritative revision; already-ready versions are not reinstalled. Different content at the same revision is a conflict. Keep the last valid state and investigate the authoritative record.
 
 ## Startup and recovery
 
 - A control plane without a projection store fails startup.
 - A runtime without subscriptions, a projection store, or its selected artifact source fails startup.
 - Installation never falls back to unversioned source or process-local desired state.
-- Reconciliation repairs repository-to-projection drift using the same idempotent delivery contract.
-- Operators monitor outbox backlog, runtime installation failures, and convergence time.
+- Reconciliation checks repository-to-projection differences. In repair mode it enqueues a route correction for an absent projection or one with the same identity and a lower revision. It creates missing immutable artifact projections only in `PROJECTION_STORE` mode, traversing the active Alias targets and their bound dependencies. Conflicting content is not overwritten. A queued correction is not proof of delivery. The Alias scan is paginated, and each active Alias has a bounded artifact graph walk. Exceeding the traversal limit marks reconciliation incomplete; it does not invalidate the published process. The reported mismatch details can be truncated independently of the counts. A complete scan is not proof that every mismatch is repaired; see [configuration](configuration.md) and [version routing](architecture/version-routing.md#6-commit-and-runtime-convergence).
+- Operators monitor Outbox backlog, runtime installation failures, and the time until a new route becomes ready on each node.
 
-For operational response, use [Operations playbook](operations-playbook.md).
+After connecting the components, verify the complete path with a controlled release:
+
+1. [Publish a test version and create an Alias](hot-deploy.md). Read `ProcessDeploymentService.getAlias(...)` to confirm the expected version and revision were saved.
+2. Inspect node-local runtime diagnostics on every node that must serve the Alias. For a runtime implementation's internal inspection, `DeploymentRuntime.snapshot()` provides these diagnostics; see the [operations playbook](operations-playbook.md#where-to-inspect-state) for the supported diagnostic entry points. Confirm that the required version is installed and the local-ready route has the expected revision.
+3. Execute test input through the Alias and check the effective version and route revision in protected execution logs. A successful control command establishes only the first check.
+
+If a check fails, use the [operations playbook](operations-playbook.md) to investigate that component. After the repair, repeat the failed checks until all three produce the expected result.

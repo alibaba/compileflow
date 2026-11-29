@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.runtime.artifact;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
@@ -37,7 +37,7 @@ public final class ProjectionStoreArtifactResolver implements ProcessArtifactRes
     public ProjectionStoreArtifactResolver(DeploymentProjectionStore projectionStore, String keyPrefix,
             Duration operationTimeout) {
         this.projectionStore = Objects.requireNonNull(projectionStore, "projectionStore");
-        String configuredPrefix = ProcessText.requireNonBlank(keyPrefix, "keyPrefix");
+        String configuredPrefix = UnicodeText.requireNonBlank(keyPrefix, "keyPrefix");
         this.keyPrefix = ProcessArtifactKeys.requirePrefix(configuredPrefix);
         this.operationTimeout = Objects.requireNonNull(operationTimeout, "operationTimeout");
         if (operationTimeout.isZero() || operationTimeout.isNegative()) {
@@ -50,7 +50,7 @@ public final class ProjectionStoreArtifactResolver implements ProcessArtifactRes
         Objects.requireNonNull(key, "key");
         String contentKey = ProcessArtifactKeys.versioned(keyPrefix, key.namespace(), key.code(), key.version());
         String payload = projectionStore.read(contentKey, operationTimeout);
-        if (payload == null || payload.isBlank()) {
+        if (payload == null) {
             throw DeploymentException
                 .builder(DeploymentErrorCode.VERSION_NOT_FOUND,
                         "Process artifact missing in projection store: key=" + contentKey)

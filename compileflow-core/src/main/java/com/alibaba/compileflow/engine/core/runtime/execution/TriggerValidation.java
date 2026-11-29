@@ -30,8 +30,9 @@ public final class TriggerValidation {
         if (Objects.equals(expectedEvent, actualEvent)) {
             return;
         }
-        CompileFlowException failure =
-                new CompileFlowException(ErrorCode.CF_EXEC_008, "Unexpected event at trigger entry '" + nodeId + "'");
+        CompileFlowException failure = new CompileFlowException(ErrorCode.CF_EXEC_008,
+                "Unexpected event at trigger entry '" + nodeId
+                + "'. Use ProcessTrigger.on(nodeId, event) with the declared event name");
         failure.withContext("nodeId", nodeId);
         failure.withContext("expectedEvent", expectedEvent);
         if (actualEvent != null) {

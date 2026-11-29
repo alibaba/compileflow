@@ -16,10 +16,10 @@ package com.alibaba.compileflow.engine.tbbpm.model;
 import com.alibaba.compileflow.engine.core.model.EndElement;
 
 /**
- * Marks the termination point of a TBBPM process.
+ * Marks the end of a flow path in its enclosing TBBPM scope.
  *
- * <p>Each process must have at least one end node. When execution reaches
- * an end node, the process instance completes normally.
+ * <p>An end node has no outgoing transitions. Each process and each structured scope
+ * declares exactly one local end node.
  *
  * @author wuxiang
  * @author yusu

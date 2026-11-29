@@ -27,7 +27,6 @@ public final class TbbpmModelConstants {
     public static final String END = "end";
     public static final String AUTO_TASK = "autoTask";
     public static final String WAIT_TASK = "waitTask";
-    public static final String WAIT_EVENT_TASK = "waitEventTask";
     public static final String TIMER_TASK = "timerTask";
     public static final String SCRIPT_TASK = "scriptTask";
     public static final String EXCLUSIVE = "exclusive";
@@ -73,8 +72,10 @@ public final class TbbpmModelConstants {
     public static final String ATTRIBUTE_TYPE = "type";
     public static final String ATTRIBUTE_EVENT = "event";
     public static final String ATTRIBUTE_TIMEOUT = "timeout";
+    public static final String ATTRIBUTE_TIMEOUT_EXPRESSION = "timeoutExpression";
     public static final String ATTRIBUTE_DURATION = "duration";
     public static final String ATTRIBUTE_DURATION_EXPRESSION = "durationExpression";
+    public static final String ATTRIBUTE_WAKE_AT = "wakeAt";
     public static final String ATTRIBUTE_WAKE_AT_EXPRESSION = "wakeAtExpression";
     // Process-level attributes
     public static final String ATTRIBUTE_CODE = "code";
@@ -90,7 +91,9 @@ public final class TbbpmModelConstants {
     public static final String ATTRIBUTE_IN_OUT_TYPE = "inOutType";
     public static final String ATTRIBUTE_DATA_TYPE = "dataType";
     public static final String ATTRIBUTE_DEFAULT_VALUE = "defaultValue";
+    public static final String ATTRIBUTE_VALUE = "value";
     public static final String ATTRIBUTE_SOURCE = "source";
+    public static final String ATTRIBUTE_METADATA = "metadata";
     public static final String ATTRIBUTE_TARGET = "target";
     // Note attribute
     public static final String ATTRIBUTE_COMMENT = "comment";

@@ -26,34 +26,31 @@ def git(repo: Path, *args: str) -> str:
     return result.stdout
 
 
-def signed_off_by_author(message: str, author_email: str) -> bool:
+def signed_off_by_author(trailers: str, author_email: str) -> bool:
+    """Match an author against the trailer block already parsed by Git."""
     return any(
         email.casefold() == author_email.casefold()
-        for email in SIGN_OFF_RE.findall(message)
+        for email in SIGN_OFF_RE.findall(trailers)
     )
 
 
 def check_range(repo: Path, base: str, head: str) -> list[str]:
     base_commit = git(repo, "rev-parse", "--verify", f"{base}^{{commit}}").strip()
     head_commit = git(repo, "rev-parse", "--verify", f"{head}^{{commit}}").strip()
-    commits = git(
+    fields = git(
         repo,
-        "rev-list",
+        "log",
         "--reverse",
         "--no-merges",
+        "-z",
+        "--format=%H%x00%ae%x00%s%x00%(trailers:key=Signed-off-by)",
         f"{base_commit}..{head_commit}",
-    ).splitlines()
+    ).split("\0")
 
     errors: list[str] = []
-    for commit in commits:
-        author_email, subject, message = git(
-            repo,
-            "show",
-            "-s",
-            "--format=%ae%n%s%n%B",
-            commit,
-        ).split("\n", 2)
-        if not signed_off_by_author(message, author_email):
+    for index in range(0, len(fields) - 1, 4):
+        commit, author_email, subject, trailers = fields[index:index + 4]
+        if not signed_off_by_author(trailers, author_email):
             errors.append(
                 f"{commit[:12]} {subject!r} has no Signed-off-by trailer matching author {author_email}"
             )

@@ -1,0 +1,12 @@
+# Explicit native Durable host binding. Select database credentials through the usual Spring configuration.
+compileflow:
+  deploy:
+    topology: AUTHORITY
+  workbench:
+    execution:
+      target: DURABLE
+  durable:
+    enabled: true
+    database:
+      provider: ${compileflow.workbench.server.database.provider:POSTGRESQL}
+      migrate: ${compileflow.workbench.server.database.migrate:false}

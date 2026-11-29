@@ -14,7 +14,6 @@
 package com.alibaba.compileflow.engine.core.model.mapping;
 
 import com.alibaba.compileflow.engine.core.model.AbstractElement;
-import com.alibaba.compileflow.engine.core.type.DataTypes;
 
 /**
  * Maps a boundary result into Process state.
@@ -43,7 +42,7 @@ public final class OutputMapping extends AbstractElement {
     }
 
     public String getDataType() {
-        return DataTypes.normalizeToObjectTypeName(dataType);
+        return dataType;
     }
 
     public void setDataType(String dataType) {

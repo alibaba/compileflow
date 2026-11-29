@@ -13,12 +13,9 @@
  */
 package com.alibaba.compileflow.engine.bpmn.model;
 
-import com.alibaba.compileflow.engine.CompileFlowException;
-import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.core.model.AbstractFlowElement;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -37,15 +34,6 @@ public class SubProcess extends Activity implements BpmnElementContainer {
     @Override
     public void addElement(AbstractFlowElement element) {
         flowElements.add(element);
-    }
-
-    @Override
-    public AbstractFlowElement getElement(String id) {
-        return flowElements
-            .stream()
-            .filter(e -> Objects.equals(e.getId(), id))
-            .findFirst()
-            .orElseThrow(() -> new CompileFlowException(ErrorCode.CF_RESOURCE_001, "No element found, id is " + id));
     }
 
     @Override

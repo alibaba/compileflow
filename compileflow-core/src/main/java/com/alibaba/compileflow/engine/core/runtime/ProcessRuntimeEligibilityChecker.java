@@ -19,6 +19,7 @@ import com.alibaba.compileflow.engine.core.controlflow.GatewayBranchPlan;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayBranchKey;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayPlan;
 import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan;
+import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
@@ -58,19 +59,21 @@ public final class ProcessRuntimeEligibilityChecker {
 
     private static void validateOperations(ProcessSemanticPlan semanticPlan) {
         for (ProcessSemanticPlan.NodePlan node : semanticPlan.getNodes().values()) {
-            if (node.operation() instanceof AwaitPlan await && await.timeout() != null) {
+            if (node.operation() instanceof AwaitPlan await && await.hasDeadline()) {
                 throw invalid("Timed Wait at node '" + node.id() + "' requires Durable execution");
             }
-            if (node.operation() instanceof TimerPlan) {
-                throw invalid("Timer at node '" + node.id() + "' requires Durable execution");
+            if (node.operation() instanceof AwaitPlan await
+                    && (await.outcomeVariable() != null || await.resolvedAtVariable() != null
+                    || !await.outputs().isEmpty())) {
+                throw invalid(
+                        "Wait outputs or result projection at node '" + node.id() + "' requires Durable execution");
             }
-            if (node.operation() instanceof ActionPlan action
-                    && action
-                        .inputs()
-                        .stream()
-                        .map(ActionPlan.Input::source)
-                        .anyMatch(ActionPlan.InputSource.EffectId.class::isInstance)) {
-                throw invalid("Effect metadata input at node '" + node.id() + "' requires Durable execution");
+            if (node.operation() instanceof TimerPlan) {
+                throw invalid(
+                        "Timer at node '" + node.id() + "' requires Durable execution and resumes at its scheduled time");
+            }
+            if (node.operation() instanceof ActionPlan action && action.execution() == ActionExecution.EFFECT) {
+                throw invalid("Effect Action at node '" + node.id() + "' requires Durable execution");
             }
         }
     }

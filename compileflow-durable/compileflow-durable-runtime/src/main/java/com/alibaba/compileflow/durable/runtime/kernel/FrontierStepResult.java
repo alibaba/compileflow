@@ -71,8 +71,9 @@ public sealed interface FrontierStepResult
         public Yielded {
             checkpoint = Objects.requireNonNull(checkpoint, "checkpoint");
             state = DurableValueSnapshots.immutableMap(Objects.requireNonNull(state, "state"));
-            if (!checkpoint.resumePoint().isBeforeElement()) {
-                throw new IllegalArgumentException("Yield must resume before one exact Process element");
+            if (!checkpoint.resumePoint().isBeforeElement() && !checkpoint.resumePoint().isBeforeIterationBody()) {
+                throw new IllegalArgumentException(
+                        "Yield must resume before one exact Process element or iteration body");
             }
         }
 
@@ -196,16 +197,12 @@ public sealed interface FrontierStepResult
     }
 
     /**
-     * Internal dynamic collection split consumed by the generated frontier coordinator.
+     * Internal dynamic collection split; the frozen parent state or scope owns its input.
      */
-    record ForkedEach(String loopId, List<Object> snapshot, Map<String, Object> state, List<ScopeFrame> scopeFrames)
+    record ForkedEach(String loopId, Map<String, Object> state, List<ScopeFrame> scopeFrames)
             implements FrontierStepResult {
         public ForkedEach {
             loopId = requireText(loopId, "loopId");
-            snapshot = DurableValueSnapshots.immutableList(Objects.requireNonNull(snapshot, "snapshot"));
-            if (snapshot.isEmpty()) {
-                throw new IllegalArgumentException("A parallel foreach split requires a non-empty snapshot");
-            }
             state = DurableValueSnapshots.immutableMap(Objects.requireNonNull(state, "state"));
             scopeFrames = List.copyOf(Objects.requireNonNull(scopeFrames, "scopeFrames"));
         }

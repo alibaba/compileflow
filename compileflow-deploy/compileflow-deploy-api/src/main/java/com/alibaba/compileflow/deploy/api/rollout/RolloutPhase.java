@@ -24,7 +24,8 @@ public enum RolloutPhase {
      */
     IN_PROGRESS,
     /**
-     * The requested target is the only version in the committed Alias.
+     * The requested terminal Alias state is committed, with either one target version
+     * or no route targets for a retired Alias.
      */
     COMPLETED,
     /**

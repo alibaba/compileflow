@@ -36,7 +36,9 @@ public final class ProcessAliasRecord {
 
     private ProcessAliasRecord(Builder builder) {
         ref = ProcessRef.alias(builder.namespace, builder.code, builder.alias);
-        stableVersion = ProcessRef.version(ref.namespace(), ref.code(), builder.stableVersion).version();
+        stableVersion = builder.stableVersion == null
+                ? null
+                : ProcessRef.version(ref.namespace(), ref.code(), builder.stableVersion).version();
         candidateVersion = builder.candidateVersion == null
                 ? null
                 : ProcessRef.version(ref.namespace(), ref.code(), builder.candidateVersion).version();
@@ -68,6 +70,10 @@ public final class ProcessAliasRecord {
         return stableVersion;
     }
 
+    public boolean isRetired() {
+        return stableVersion == null;
+    }
+
     public String getCandidateVersion() {
         return candidateVersion;
     }
@@ -94,6 +100,9 @@ public final class ProcessAliasRecord {
 
     private void validate() {
         boolean hasCandidate = candidateVersion != null;
+        if (isRetired() && hasCandidate) {
+            throw new IllegalArgumentException("A retired Alias cannot have a candidate");
+        }
         if (hasCandidate != (candidateWeightBps != null)) {
             throw new IllegalArgumentException(
                     "candidateVersion and candidateWeightBps must either both be set or both be absent");

@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  *
  * @author yusu
  */
-public class BreakParser extends AbstractTbbpmElementParser<BreakNode> {
+class BreakParser extends AbstractTbbpmElementParser<BreakNode> {
     @Override
     protected BreakNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         BreakNode breakNode = new BreakNode();

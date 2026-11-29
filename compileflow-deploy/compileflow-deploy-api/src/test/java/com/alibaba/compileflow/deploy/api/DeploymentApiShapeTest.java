@@ -33,16 +33,19 @@ class DeploymentApiShapeTest {
                     Set.of("ProcessArtifact", "ProcessArtifactDigest", "ProcessCallBinding")),
             Map.entry(API_PACKAGE + ".command",
                     Set.of("AbortRolloutCommand", "CreateRolloutCommand", "PromoteRolloutCommand",
-                            "PublishProcessVersionCommand", "RollbackRolloutCommand", "UpdateCanaryWeightCommand")),
+                            "PublishProcessVersionCommand", "RetireAliasCommand", "RollbackRolloutCommand",
+                            "UpdateCanaryWeightCommand")),
             Map.entry(API_PACKAGE + ".error", Set.of("DeploymentErrorCode", "DeploymentException")),
             Map.entry(API_PACKAGE + ".release", Set.of("DeploymentAudit", "ReleaseMetadata", "ReleaseMetadataKeys")),
             Map.entry(API_PACKAGE + ".rollout",
-                    Set.of("ProcessRollout", "RolloutConstraints", "RolloutCursor", "RolloutEvent",
+                    Set.of("ProcessRollout", "RolloutConstraints", "RolloutCursor", "RolloutEvent", "RolloutEventPage",
                             "RolloutOperationKind", "RolloutPage", "RolloutPhase", "RolloutQuery", "RolloutStrategy")),
             Map.entry(API_PACKAGE + ".routing", Set.of("ProcessAliasState")),
+            Map.entry(API_PACKAGE + ".runtime", Set.of("ProcessVersionRuntime", "VersionRuntimeLease")),
             Map.entry(API_PACKAGE + ".spi", Set.of("ProcessArtifactSource")),
             Map.entry(API_PACKAGE + ".version",
-                    Set.of("PublishedProcessVersion", "PublishedVersionCursor", "PublishedVersionPage",
+                    Set.of("PublishedProcessCursor", "PublishedProcessPage", "PublishedProcessQuery",
+                            "PublishedProcessVersion", "PublishedVersionCursor", "PublishedVersionPage",
                             "PublishedVersionQuery")));
 
     @Test

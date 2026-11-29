@@ -13,8 +13,10 @@
  */
 package com.alibaba.compileflow.engine.tbbpm.validation;
 
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import com.alibaba.compileflow.engine.core.validation.AbstractFlowModelValidator;
 import com.alibaba.compileflow.engine.core.validation.ExecutableModelValidation;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
@@ -23,7 +25,7 @@ import com.alibaba.compileflow.engine.core.model.AbruptCompletionElement;
 import com.alibaba.compileflow.engine.core.model.EndElement;
 import com.alibaba.compileflow.engine.core.model.ForEachElement;
 import com.alibaba.compileflow.engine.core.model.FlowModel;
-import com.alibaba.compileflow.engine.core.model.ProcessVariableContainer;
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
 import com.alibaba.compileflow.engine.core.model.StartElement;
 import com.alibaba.compileflow.engine.core.model.TransitionNode;
 import com.alibaba.compileflow.engine.core.model.action.Action;
@@ -43,16 +45,15 @@ import com.alibaba.compileflow.engine.tbbpm.model.StructuredScopeNode;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmNodeContainer;
 import com.alibaba.compileflow.engine.tbbpm.model.TimerTaskNode;
-import com.alibaba.compileflow.engine.tbbpm.model.WaitEventTaskNode;
 import com.alibaba.compileflow.engine.tbbpm.model.WaitTaskNode;
 import com.alibaba.compileflow.engine.tbbpm.model.WhileNode;
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -64,8 +65,6 @@ import org.apache.commons.lang3.StringUtils;
  * @author yusu
  */
 public final class TbbpmModelValidator extends AbstractFlowModelValidator {
-    private static final long MAX_WAIT_TIMEOUT_MILLIS = Duration.ofDays(36500).toMillis();
-
     @Override
     public List<ValidationFailure> validate(FlowModel<?> flowModel) {
         List<ValidationFailure> messages = new ArrayList<>(super.validate(flowModel));
@@ -77,8 +76,9 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
         if (StringUtils.isBlank(tbbpmModel.getCode())) {
             messages.add(ValidationFailure.of("TBBPM process code must not be blank"));
         }
-        Set<String> processVariableNames =
+        Map<String, Variable> processVariables =
                 ExecutableModelValidation.validateProcessVariables("TBBPM", tbbpmModel, messages);
+        Set<String> processVariableNames = processVariables.keySet();
         Set<String> innerProcessVariableNames = tbbpmModel.getVariables() == null
                 ? Set.of()
                 : tbbpmModel
@@ -96,7 +96,7 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
                 messages);
         validateBpmCallVariables(tbbpmModel.getAllNodes(), processVariableNames, messages);
         validateActions(tbbpmModel.getAllNodes(), processVariableNames, messages);
-        validateTriggerEntryProperties(tbbpmModel.getAllNodes(), messages);
+        validateTriggerEntryProperties(tbbpmModel.getAllNodes(), processVariables, messages);
         validateTimerProperties(tbbpmModel.getAllNodes(), messages);
         return messages;
     }
@@ -107,16 +107,25 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
                 int schedules = 0;
                 schedules += timer.getDuration() != null ? 1 : 0;
                 schedules += timer.getDurationExpression() != null ? 1 : 0;
+                schedules += timer.getWakeAt() != null ? 1 : 0;
                 schedules += timer.getWakeAtExpression() != null ? 1 : 0;
                 if (schedules != 1
-                        || StringUtils.isAllBlank(timer.getDuration(), timer.getDurationExpression(),
+                        || StringUtils.isAllBlank(timer.getDuration(), timer.getDurationExpression(), timer.getWakeAt(),
                                 timer.getWakeAtExpression())) {
                     messages.add(ValidationFailure.of(
-                            "TBBPM timerTask must declare exactly one non-blank duration, durationExpression, or wakeAtExpression, id="
+                            "TBBPM timerTask must declare exactly one non-blank duration, durationExpression, wakeAt, or wakeAtExpression, id="
                             + node.getId()));
                 }
                 if (StringUtils.isNotBlank(timer.getDuration())) {
                     validateLiteralDuration(timer, messages);
+                }
+                if (StringUtils.isNotBlank(timer.getWakeAt())) {
+                    try {
+                        java.time.Instant.parse(timer.getWakeAt());
+                    } catch (java.time.DateTimeException invalid) {
+                        messages.add(ValidationFailure.of(
+                                "TBBPM timerTask wakeAt must be an ISO-8601 Instant, id=" + node.getId()));
+                    }
                 }
             }
             validateTimerProperties(childNodes(node), messages);
@@ -131,32 +140,20 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
         }
     }
 
-    private void validateTriggerEntryProperties(List<? extends FlowNode> nodes, List<ValidationFailure> messages) {
+    private void validateTriggerEntryProperties(List<? extends FlowNode> nodes, Map<String, Variable> variables,
+            List<ValidationFailure> messages) {
         for (FlowNode node : nodes) {
-            if (node instanceof WaitEventTaskNode waitEvent) {
-                if (StringUtils.isBlank(waitEvent.getEvent())) {
-                    messages.add(ValidationFailure.of(
-                            "TBBPM waitEventTask must declare a non-blank event, id=" + node.getId()));
+            if (node instanceof WaitTaskNode wait) {
+                try {
+                    ProcessIdentifiers.optionalEvent(wait.getEvent());
+                } catch (IllegalArgumentException invalid) {
+                    messages.add(ValidationFailure.of("TBBPM waitTask " + invalid.getMessage() + ", id=" + node.getId()));
                 }
-                validateWaitTimeout(waitEvent.getTimeout(), waitEvent.getId(), messages);
-            } else if (node instanceof WaitTaskNode wait) {
-                validateWaitTimeout(wait.getTimeout(), wait.getId(), messages);
+                ExecutableModelValidation.validateWaitDeadline(wait.getTimeout(), wait.getTimeoutExpression(),
+                        wait.getDeadlineAt(), wait.getDeadlineAtExpression(), wait.getOutcomeVariable(),
+                        wait.getResolvedAtVariable(), wait.getOutputMappings(), variables, wait.getId(), messages);
             }
-            validateTriggerEntryProperties(childNodes(node), messages);
-        }
-    }
-
-    private void validateWaitTimeout(String value, String nodeId, List<ValidationFailure> messages) {
-        if (value == null) {
-            return;
-        }
-        try {
-            long timeout = ProtocolDuration.parseNonNegativeMillis(value, "TBBPM wait timeout");
-            if (timeout > MAX_WAIT_TIMEOUT_MILLIS) {
-                messages.add(ValidationFailure.of("TBBPM wait timeout must be in [PT0S, P36500D], id=" + nodeId));
-            }
-        } catch (IllegalArgumentException invalid) {
-            messages.add(ValidationFailure.of(invalid.getMessage() + ", id=" + nodeId));
+            validateTriggerEntryProperties(childNodes(node), variables, messages);
         }
     }
 
@@ -199,9 +196,9 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
             return;
         }
         ActionType type = action.getType();
-        if (node instanceof AutoTaskNode && type != null && type != ActionType.JAVA && type != ActionType.SPRING_BEAN) {
+        if (node instanceof AutoTaskNode && type != null && type != ActionType.CLASS && type != ActionType.BEAN) {
             messages.add(ValidationFailure.of(
-                    "TBBPM autoTask action type must be java or spring-bean, id=" + node.getId() + ", actionType=" + type));
+                    "TBBPM autoTask action type must be class or bean, id=" + node.getId() + ", actionType=" + type));
         }
         if (node instanceof ScriptTaskNode && type != ActionType.SCRIPT) {
             messages.add(ValidationFailure.of(
@@ -261,11 +258,11 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
         }
         String expression = node instanceof BreakNode breakNode ? breakNode.getCondition() : ((ContinueNode) node)
             .getCondition();
-        if (StringUtils.isNotBlank(expression)) {
+        if (expression != null) {
             validateConditionExpression("TBBPM " + loopControlName(node) + " condition on node " + node.getId(),
                     expression, messages);
         }
-        if (StringUtils.isBlank(expression) && !node.getOutgoingTransitions().isEmpty()) {
+        if (expression == null && !node.getOutgoingTransitions().isEmpty()) {
             messages.add(ValidationFailure.of(
                     "Unconditional TBBPM " + loopControlName(node) + " node must not declare an outgoing transition, id=" + node.getId()));
         }
@@ -356,7 +353,7 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
             List<ValidationFailure> messages) {
         String loopId = loop.getId();
         requireNonBlank(loopId, "condition", loop.getCondition(), messages);
-        if (StringUtils.isNotBlank(loop.getCondition())) {
+        if (loop.getCondition() != null) {
             validateConditionExpression("TBBPM while condition on loop " + loopId, loop.getCondition(), messages);
         }
         validateGeneratedVariable(loopId, "index", loop.getIndex(), messages);

@@ -47,7 +47,7 @@ public final class ArtifactSourceResolver implements ProcessArtifactResolver {
         Objects.requireNonNull(key, "key");
         Optional<ProcessArtifact> artifact;
         try {
-            artifact = source.find(key);
+            artifact = Objects.requireNonNull(source.find(key), "Artifact source returned a null Optional");
         } catch (DeploymentException failure) {
             throw failure;
         } catch (Exception failure) {

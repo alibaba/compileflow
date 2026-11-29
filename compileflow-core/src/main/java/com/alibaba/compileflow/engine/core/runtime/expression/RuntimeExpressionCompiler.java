@@ -13,17 +13,17 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.expression;
 
+import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.core.java.compiler.GeneratedClassCompiler;
 import com.alibaba.compileflow.engine.core.java.compiler.JavaCompiler;
+import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionSource;
+import com.alibaba.compileflow.engine.core.java.expression.JavaValueConversion;
 import com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,7 +38,7 @@ import java.util.stream.Collectors;
  * @author yusu
  */
 public final class RuntimeExpressionCompiler {
-    public static final String GENERATOR_VERSION = "compileflow.runtime-expressions/v2";
+    public static final String GENERATOR_VERSION = "compileflow.runtime-expressions/v4";
     private static final String GENERATED_PACKAGE = "com.alibaba.compileflow.generated.expression";
     private final GeneratedClassCompiler classCompiler;
 
@@ -83,32 +83,29 @@ public final class RuntimeExpressionCompiler {
     private static String source(String simpleName, List<RuntimeExpression> expressions, ClassLoader classLoader) {
         StringBuilder source = new StringBuilder(4_096 + expressions.size() * 512);
         source.append("package ").append(GENERATED_PACKAGE).append(";\n\n");
-        if (expressions
-            .stream()
-            .anyMatch(expression -> expression.kind() == RuntimeExpression.Kind.CONDITION)) {
-            source.append("import ").append(ConditionSemantics.class.getName()).append(";\n");
-        }
         source
-            .append("import ")
-            .append(RuntimeExpressionProgram.class.getName())
-            .append(";\n")
-            .append("import javax.annotation.processing.Generated;\n\n")
-            .append("@Generated(value = \"")
+            .append("@javax.annotation.processing.Generated(value = \"")
             .append(GENERATOR_VERSION)
             .append("\")\n")
             .append("public final class ")
             .append(simpleName)
-            .append(" implements RuntimeExpressionProgram {\n")
+            .append(" implements ")
+            .append(RuntimeExpressionProgram.class.getName())
+            .append(" {\n")
             .append("    @Override\n")
-            .append("    public Object evaluate(int expressionIndex, Object[] arguments) {\n")
+            .append("    public Object evaluate(int expressionIndex, Object[] arguments) throws Exception {\n")
             .append("        return switch (expressionIndex) {\n");
         for (int index = 0; index < expressions.size(); index++) {
             source.append("            case ").append(index).append(" -> ");
             boolean condition = expressions.get(index).kind() == RuntimeExpression.Kind.CONDITION;
             if (condition) {
-                source.append("ConditionSemantics.isTrue(");
+                source.append(ConditionSemantics.class.getName()).append(".isTrue(");
             }
-            source.append("expression").append(index).append("(arguments)");
+            if (expressions.get(index).declaredSourceType() != null) {
+                source.append("mapped").append(index).append("(arguments)");
+            } else {
+                source.append("new Expression").append(index).append("(arguments).evaluate()");
+            }
             if (condition) {
                 source.append(')');
             }
@@ -120,7 +117,23 @@ public final class RuntimeExpressionCompiler {
             .append("        };\n")
             .append("    }\n\n");
         for (int index = 0; index < expressions.size(); index++) {
-            appendExpression(source, index, expressions.get(index), classLoader);
+            RuntimeExpression expression = expressions.get(index);
+            if (expression.declaredSourceType() != null) {
+                // Conversion helpers live outside binding frames so a Process variable named
+                // "com" or "java" cannot shadow generated package-qualified helper references.
+                source
+                    .append("    private static ")
+                    .append(declaredType(expression.resultType(), classLoader))
+                    .append(" mapped")
+                    .append(index)
+                    .append("(Object[] arguments) throws Exception {\n")
+                    .append("        return ")
+                    .append(JavaValueConversion.expression(loadType(expression.declaredSourceType(), classLoader),
+                            loadType(expression.resultType(), classLoader),
+                            "new Expression" + index + "(arguments).evaluate()"))
+                    .append(";\n    }\n\n");
+            }
+            appendExpression(source, index, expression, classLoader);
         }
         removeTrailingBlankLines(source);
         return source.append("}\n").toString();
@@ -141,25 +154,35 @@ public final class RuntimeExpressionCompiler {
         while (bindingNames.contains(parameter)) {
             parameter = '_' + parameter;
         }
-        source
-            .append("    private static ")
-            .append(expression.kind() == RuntimeExpression.Kind.CONDITION ? "Boolean" : "Object")
-            .append(" expression")
-            .append(index)
-            .append("(Object[] ")
-            .append(parameter)
-            .append(") {\n");
+        String frame = "Expression" + index;
+        String[] fields = new String[expression.bindings().size()];
+        source.append("    private static final class ").append(frame).append(" {\n");
+        for (int argument = 0; argument < expression.bindings().size(); argument++) {
+            RuntimeExpression.Binding binding = expression.bindings().get(argument);
+            String field = binding.name();
+            if (binding.origin() == RuntimeExpression.Origin.LEXICAL) {
+                field = "_cf$binding" + argument;
+                while (bindingNames.contains(field)) {
+                    field = '_' + field;
+                }
+            }
+            fields[argument] = field;
+            source
+                .append("        private final ")
+                .append(bindingType(binding, classLoader))
+                .append(' ')
+                .append(field)
+                .append(";\n");
+        }
+        source.append("        private ").append(frame).append("(Object[] ").append(parameter).append(") {\n");
         for (int argument = 0; argument < expression.bindings().size(); argument++) {
             RuntimeExpression.Binding binding = expression.bindings().get(argument);
             Class<?> type = loadType(binding.typeName(), classLoader);
-            String declaredType =
-                    DataTypes.getTypeArguments(binding.typeName()).isEmpty() ? sourceType(type) : binding.typeName();
-            String castType = type.isPrimitive() ? sourceType(DataTypes.getWrapperClass(type)) : declaredType;
+            String castType =
+                    type.isPrimitive() ? sourceType(DataTypes.getWrapperClass(type)) : bindingType(binding, classLoader);
             source
-                .append("        ")
-                .append(declaredType)
-                .append(' ')
-                .append(binding.name())
+                .append("            this.")
+                .append(fields[argument])
                 .append(" = (")
                 .append(castType)
                 .append(") ")
@@ -168,48 +191,67 @@ public final class RuntimeExpressionCompiler {
                 .append(argument)
                 .append("];\n");
         }
-        source.append("        return ").append(expression.source()).append(";\n    }\n\n");
+        String resultType = declaredType(expression.declaredSourceType() == null
+                ? expression.resultType()
+                : expression.declaredSourceType(), classLoader);
+        source.append("        }\n        private ").append(resultType).append(" evaluate() throws Exception {\n");
+        for (int argument = 0; argument < expression.bindings().size(); argument++) {
+            RuntimeExpression.Binding binding = expression.bindings().get(argument);
+            if (binding.origin() == RuntimeExpression.Origin.LEXICAL) {
+                source
+                    .append("            ")
+                    .append(bindingType(binding, classLoader))
+                    .append(' ')
+                    .append(binding.name())
+                    .append(" = this.")
+                    .append(fields[argument])
+                    .append(";\n");
+            }
+        }
+        source
+            .append("            return ")
+            .append(JavaExpressionSource.parenthesized(expression.source()))
+            .append(";\n        }\n    }\n\n");
+    }
+
+    private static String declaredType(String typeName, ClassLoader classLoader) {
+        return DataTypes.getJavaSourceTypeName(typeName, classLoader);
+    }
+
+    private static String bindingType(RuntimeExpression.Binding binding, ClassLoader classLoader) {
+        return declaredType(binding.typeName(), classLoader);
     }
 
     private static Class<?> loadType(String typeName, ClassLoader classLoader) {
-        Thread thread = Thread.currentThread();
-        ClassLoader previous = thread.getContextClassLoader();
-        try {
-            thread.setContextClassLoader(classLoader);
-            return DataTypes.getJavaClass(typeName);
-        } finally {
-            thread.setContextClassLoader(previous);
-        }
+        return DataTypes.getJavaClass(typeName, classLoader);
     }
 
     private static String sourceType(Class<?> type) {
-        if ("java.lang".equals(type.getPackageName())) {
-            return type.getSimpleName();
-        }
-        String canonicalName = type.getCanonicalName();
-        return canonicalName == null ? type.getName() : canonicalName;
+        return DataTypes.getJavaSourceTypeName(type);
     }
 
     private static String digest(List<RuntimeExpression> expressions) {
         StringBuilder canonical = new StringBuilder();
         for (RuntimeExpression expression : expressions) {
-            canonical.append(expression.kind()).append('\u0000').append(expression.source()).append('\u0000');
+            canonical
+                .append(expression.kind())
+                .append('\u0000')
+                .append(expression.source())
+                .append('\u0000')
+                .append(expression.resultType())
+                .append('\u0000')
+                .append(expression.declaredSourceType())
+                .append('\u0000');
             expression
                 .bindings()
                 .forEach(binding -> canonical
                     .append(binding.name())
                     .append('\u0000')
                     .append(binding.typeName())
+                    .append('\u0000')
+                    .append(binding.origin())
                     .append('\u0000'));
         }
-        try {
-            return HexFormat
-                .of()
-                .formatHex(MessageDigest
-                    .getInstance("SHA-256")
-                    .digest(canonical.toString().getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is unavailable", impossible);
-        }
+        return Sha256.hexDigest(canonical.toString().getBytes(StandardCharsets.UTF_8));
     }
 }

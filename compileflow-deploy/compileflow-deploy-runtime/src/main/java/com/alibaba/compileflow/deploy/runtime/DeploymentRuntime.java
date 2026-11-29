@@ -23,13 +23,17 @@ import java.util.Set;
 /**
  * Owns the deployment runtime lifecycle.
  *
+ * <p>Lifecycle transitions must be initiated outside subscriber worker and callback operations,
+ * and managed installation, publication, and cleanup callbacks. Diagnostic snapshots remain
+ * available while those operations drain.
+ *
  * @author yusu
  */
 public final class DeploymentRuntime implements AutoCloseable {
     private final DesiredRoutingStateSubscriber stateSubscriber;
     private final VersionRuntimeManager versionRuntimeManager;
     private final LocalRoutingReconciler localRoutingReconciler;
-    private boolean started;
+    private volatile boolean started;
     private boolean closed;
 
     /**
@@ -52,29 +56,37 @@ public final class DeploymentRuntime implements AutoCloseable {
     /**
      * Starts subscribing to routing state and installing demanded process versions.
      */
-    public synchronized void start() {
-        if (closed) {
-            throw new IllegalStateException("DeploymentRuntime is closed");
+    public void start() {
+        versionRuntimeManager.requireLifecycleTransitionAllowed();
+        stateSubscriber.requireLifecycleTransitionAllowed();
+        synchronized (this) {
+            if (closed) {
+                throw new IllegalStateException("DeploymentRuntime is closed");
+            }
+            if (started) {
+                return;
+            }
+            stateSubscriber.start(localRoutingReconciler::apply);
+            started = true;
         }
-        if (started) {
-            return;
-        }
-        stateSubscriber.start(localRoutingReconciler::apply);
-        started = true;
     }
 
     /**
      * Stops routing-state subscription without discarding local-ready routes or installed
      * runtime ownership.
      */
-    public synchronized void stop() {
-        if (!started) {
-            return;
-        }
-        try {
-            stateSubscriber.stop();
-        } finally {
-            started = false;
+    public void stop() {
+        versionRuntimeManager.requireLifecycleTransitionAllowed();
+        stateSubscriber.requireLifecycleTransitionAllowed();
+        synchronized (this) {
+            if (!started) {
+                return;
+            }
+            try {
+                stateSubscriber.stop();
+            } finally {
+                started = false;
+            }
         }
     }
 
@@ -83,39 +95,43 @@ public final class DeploymentRuntime implements AutoCloseable {
      *
      * @return runtime start state and version lifecycle diagnostics
      */
-    public synchronized DeploymentRuntimeSnapshot snapshot() {
+    public DeploymentRuntimeSnapshot snapshot() {
         return new DeploymentRuntimeSnapshot(started, localRoutingReconciler.snapshot(),
                 versionRuntimeManager.snapshot());
     }
 
     @Override
-    public synchronized void close() {
-        if (closed) {
-            return;
-        }
-        closed = true;
-        Throwable failure = null;
-        try {
-            stateSubscriber.close();
-        } catch (RuntimeException | Error stopFailure) {
-            failure = stopFailure;
-        } finally {
-            started = false;
-        }
-        try {
-            versionRuntimeManager.close();
-        } catch (RuntimeException | Error closeFailure) {
-            if (failure == null) {
-                failure = closeFailure;
-            } else {
-                failure.addSuppressed(closeFailure);
+    public void close() {
+        versionRuntimeManager.requireLifecycleTransitionAllowed();
+        stateSubscriber.requireLifecycleTransitionAllowed();
+        synchronized (this) {
+            if (closed) {
+                return;
             }
-        }
-        if (failure instanceof RuntimeException runtimeFailure) {
-            throw runtimeFailure;
-        }
-        if (failure instanceof Error fatalFailure) {
-            throw fatalFailure;
+            closed = true;
+            Throwable failure = null;
+            try {
+                stateSubscriber.close();
+            } catch (RuntimeException | Error stopFailure) {
+                failure = stopFailure;
+            } finally {
+                started = false;
+            }
+            try {
+                versionRuntimeManager.close();
+            } catch (RuntimeException | Error closeFailure) {
+                if (failure == null) {
+                    failure = closeFailure;
+                } else if (failure != closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+            }
+            if (failure instanceof RuntimeException runtimeFailure) {
+                throw runtimeFailure;
+            }
+            if (failure instanceof Error fatalFailure) {
+                throw fatalFailure;
+            }
         }
     }
 }

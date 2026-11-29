@@ -3,75 +3,15 @@
 CompileFlow runs process definitions inside the host JVM; compiled mode generates Java code before execution. Treat
 every process definition as executable code.
 
-The [Threat Model](threat-model.md) records assets, actors, trust boundaries, mitigations, and residual deployment risks.
-This guide turns those boundaries into configuration and operating requirements.
+This guide explains what to configure before production and how to operate those controls. See the [Threat Model](threat-model.md) for the threats, built-in protections, and risks that the deployment must address.
 
 ## Security Boundary
 
-CompileFlow is safe for trusted, reviewed flow definitions. It is not a sandbox for arbitrary user-submitted XML, inline
-Java, scripts, Spring bean calls, or deployment requests.
+Execute only trusted, reviewed, and authorized process definitions. XML definitions, Java scripts, other scripts, and host component calls can all use the host application's privileges. CompileFlow does not provide a sandbox for arbitrary user code.
 
-Use application-level controls for authentication, authorization, tenant isolation, approval, and audit logging.
+The application or operations platform is responsible for authenticating users, authorizing operations, isolating tenants, approving changes, and recording audits.
 
-## Built-In Protections
-
-### XML Parser Hardening
-
-The shared XML stream parser enables secure processing and disables DTDs, external entities, and external schema access
-before parsing BPMN/TBBPM definitions. Mandatory security controls are fail-closed: if the active JAXP provider cannot
-apply one of them, engine configuration fails instead of parsing with weaker settings.
-
-Inline and classpath definitions share `compileflow.engine.definition.max-size` (4 MiB by default). The loader reads
-each source once into a bounded immutable byte snapshot, so schema validation and model parsing see the same bytes.
-Known network URL protocols returned by an application ClassLoader are rejected.
-
-The embedded engine also performs no remote URL fetches for process definitions. Remote artifact retrieval belongs to
-the application or deployment resolver, where authentication, network allowlists, timeouts, size limits, and digest
-verification can be enforced before trusted content reaches the compiler.
-
-### Java Identifier Normalization
-
-Generated Java package, class, and engine-helper method names are normalized through `JavaIdentifiers` and
-`GeneratedProcessNames`. Process variable names are instead validated as legal, non-reserved Java identifiers during
-semantic validation and preserved in generated source, keeping the model, expressions, source mapping, and runtime
-state aligned. These constraints prevent invalid generated identifiers and reduce injection risk in generated source
-names. Compiler disk output resolves generated source and class files under the configured compile directory after
-validating Java fully-qualified names and normalizing paths. In-memory compiled artifacts expose defensive snapshots of
-class bytes.
-
-### Server Authentication Guard
-
-`compileflow-workbench-server` supports `X-API-Key` authentication through
-`compileflow.workbench.server.authentication.api-key` or
-`COMPILEFLOW_WORKBENCH_SERVER_CONFIG_AUTHENTICATION_API_KEY`. The key maps to the explicit
-`compileflow.workbench.server.authentication.service-principal`; that stable service principal is the audited actor for
-control-plane mutations.
-
-Authentication defaults to `API_KEY`, and startup fails when its key is missing or weak. The `DISABLED` mode is accepted
-only with an explicit `dev` or `test` profile and never together with `prod`. Vite exposes every `VITE_*` value to
-browser clients, so the Web configuration schema accepts no credential. Use an authentication-capable gateway to
-authenticate and authorize users, remove client-supplied internal headers, and inject the private Workbench Server
-credential only on its protected upstream hop. One shared server key identifies one service principal, not an end user.
-Do not accept an unsigned browser actor header. Per-user audit identity is outside the API-key contract; a trusted
-authentication gateway must verify and propagate the user principal.
-
-The server compares the configured API key using a constant-time digest comparison. Only `/actuator/health`,
-`/actuator/health/liveness`, and `/actuator/health/readiness` are anonymous; do not expose other Actuator, deployment,
-or control endpoints through broad path rules.
-
-Do not trust browser-supplied `X-API-Key`, internal identity, forwarding, or client-IP headers. The production gateway
-must remove those values before adding its own service credential. Proxy connection failures belong in protected logs;
-browser responses should use a safe Problem Detail or a generic gateway error.
-
-### Trusted Draft Execution
-
-`POST /api/executions/preview` compiles and executes the submitted definition with Workbench Server privileges. It is
-not a sandbox, and preflight success does not make execution side-effect free. The endpoint is absent by default and is
-registered only when `compileflow.workbench.server.preview-execution.enabled=true`.
-
-Keep it disabled in production unless the identity gateway authorizes a dedicated draft-execution capability for trusted
-flow authors. Run the Server with least-privilege filesystem, network, database, and container permissions, and expose
-only narrowly reviewed Spring action beans. Validation-only workflows must call preflight instead.
+For an embedded engine, focus on definition sources, action permissions, and resource limits. A Workbench Server deployment also needs server authentication, gateway authorization, draft-execution controls, and audits.
 
 ## Required Production Controls
 
@@ -85,95 +25,85 @@ ProcessDefinition definition =
 engine.runtime().warmUp(definition);
 ```
 
-Avoid executing raw XML submitted directly by end users. If external content must be accepted, validate and review it
-before deployment:
+When accepting external XML, authorize the submitter and review the code before running strict preflight in a trusted environment. Preflight checks the root definition and whether the selected execution mode can prepare its runtime, including the declared classes, methods, and script languages. It does not look up business objects or verify external dependencies. A script executor can defer its own compilation until evaluation, as MVEL does, so strict preflight does not guarantee successful script execution. Preflight is not a security sandbox. Keep raw diagnostic messages out of unauthorized responses and ordinary logs because they may contain source literals:
 
 ```java
 ProcessDefinition definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "order.process", xmlContent);
 ProcessPreflightOptions options = ProcessPreflightOptions.strict();
 ProcessPreflightReport report = engine.tooling().preflight(definition, options);
 if (report.getOverallStatus() == ProcessPreflightReport.OverallStatus.FAIL) {
-    String reason = report.getItems().stream()
-            .filter(item -> item.getStatus() != ProcessPreflightReport.ItemStatus.PASS)
-            .map(ProcessPreflightReport.Item::getMessage)
-            .findFirst()
-            .orElse("Unknown preflight failure");
-    throw new SecurityException("Flow preflight failed: " + reason);
+    // Keep the detailed report available only to maintainers authorized to inspect the source.
+    throw new SecurityException("Flow preflight failed");
 }
 ```
 
+### Server Authentication Guard
+
+`compileflow-workbench-server` authenticates requests using `X-API-Key`. Configure the key through `compileflow.workbench.server.authentication.api-key` or `COMPILEFLOW_WORKBENCH_SERVER_CONFIG_AUTHENTICATION_API_KEY`, and set `compileflow.workbench.server.authentication.service-principal` to the service account it represents. The server records that account as the actor for control-plane changes.
+
+Authentication defaults to `API_KEY`. In this mode a missing key or one outside the required length and character set prevents startup.
+Use a randomly generated production key. Startup validation checks for 32–256 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~`, and `-`; it does not assess randomness.
+A service principal is required in both modes: 1–128 visible ASCII characters without whitespace. `DISABLED` requires an explicit `dev` or `test` profile and an absent API key. The Server rejects combinations of `prod` with either local profile even in `API_KEY` mode.
+
+In production, a trusted gateway authenticates and authorizes end users, then adds the private Workbench Server key to its protected upstream connection. The gateway must first strip client-supplied `X-API-Key`, internal identity, forwarding, and client-IP headers. Vite exposes all `VITE_*` values to the browser, so the Web configuration accepts no credentials.
+
+For example, if Alice and Bob reach the Server through a gateway that uses one shared key, the Server records both users' operations under that key's service account. It does not read a browser actor header or use it to identify the end user. For per-user accountability, the gateway must retain the authenticated user's identity, authorization result, and action in its own audit trail. Server audits continue to record the configured service account.
+
+The server validates API keys with a constant-time digest comparison. A valid shared key authenticates requests to all registered non-public endpoints; it does not enforce per-user or per-operation permissions. Those checks belong at the trusted gateway or the integrating application. With the default Actuator paths, only `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness` allow anonymous access. List allowed paths explicitly so other Actuator, deployment, or control endpoints are not opened accidentally. Keep proxy connection details in protected logs; return a Problem Detail without sensitive information or a generic gateway error to the browser.
+
+### Trusted Draft Execution
+
+In `PROCESS` execution mode, `POST /api/executions/preview` compiles and executes a submitted definition with Workbench Server privileges and can produce real side effects. Passing preflight does not establish that execution is safe. The endpoint is absent by default and becomes available only with `compileflow.workbench.server.preview-execution.enabled=true`.
+
+In `DURABLE` mode, previews use `POST /api/durable/preview-runs` and create persisted Runs. The Server requires Run admission to be enabled, the preview flag above, and an isolated `PREVIEW` host. Its Store, Workers, credentials, and external integrations must be isolated from production; setting the preview flag alone is insufficient. See [Durable Workbench](../../compileflow-workbench/server/docs/DURABLE_WORKBENCH.md).
+
+Keep it disabled in production. If it is required, the gateway must grant a dedicated draft-execution permission only to trusted flow authors. Run the server with minimal filesystem, network, database, and container privileges, and review the Spring business methods invoked by those definitions and the permissions they require. Use preflight when only validation is needed.
+
 ### Restrict Executable Actions
 
-Java actions, Java Code, and Spring bean actions execute with the host application's privileges. The
-core-provided QLExpress 4 executor is fixed to `ISOLATED`, a one-second deadline, a per-dimension array limit, and a
-fixed safe function set. Compiled QL programs belong to the exact Process runtime that loaded them; there is no
-provider-global expression cache. The bundled `qlexpress` provider has no host-access switch. A different function surface or
-access policy must use a new semantic language name and own its security and persistence contract.
+`class` actions, `bean` actions, and Java scripts run with the host application's privileges.
 
-A Java action is generated as direct Java construction and invocation. Its class and method names are validated, and the
-declared class must expose a public no-argument constructor accessible to generated code. It does not fall back to
-private reflection or dependency injection. Use a Spring bean action when the component needs injected dependencies.
+The optional MVEL executor is for trusted expressions. Property reads can call getters, and method calls on mapped inputs use the privileges of the host application. See the [MVEL execution policy](../../compileflow-scripts/compileflow-script-mvel/README.md#expression-and-execution-policy).
 
-Java Code is a method body compiled into a generated typed wrapper with `javac --release 17`. Core registers the built-in
-Java executor by default. Declared inputs and outputs must use Java platform types. The compiler class path is empty, so
-definition-owned code cannot accidentally bind to embedding-application JARs. This limits accidental exposure; it does
-not restrict execution authority. Java Code remains trusted in-process computation, not a security sandbox. Do not run
-untrusted author code in Workbench Server. If an application accepts such code, execute it outside the CompileFlow
-deployment in an environment isolated by operating-system or container controls.
+The optional QLExpress executor restricts host access, but definitions still require review and resource controls. Before using it, check the accepted types, snapshot behavior, and timeout scope under [QLExpress input and execution limits](#qlexpress-input-and-execution-limits).
 
-Spring bean actions are denied by default. Expose only exact reviewed names through
-`compileflow.engine.components.allowed-beans`, or supply one custom `ProcessComponentResolver`; do not configure both.
-An unresolved component fails execution and is never instantiated from the class declared in XML. The bean allowlist
-does not create a method sandbox, so expose a narrow adapter/interface containing only operations that flows may call.
+A `class` action generates code that constructs an object and calls its method directly. The engine validates class and method names first. The target class must provide a `public` no-argument constructor accessible to the generated code. The engine does not substitute private reflection or dependency injection. To call an existing business object, use a `bean` action with the component lookup described below.
 
-Variable defaults are always data literals and are parsed before Java source is generated. `@` has no special meaning.
-Invalid literals and unsupported object defaults fail preflight instead of silently becoming `null` or source
-fragments.
+A Java script (`language="java"`) is a method body that CompileFlow places in a generated typed wrapper and compiles with `javac --release 17`. Core includes the Java executor's service declaration. Declared inputs and outputs must use Java platform types. An empty compiler classpath prevents accidental dependencies on host-application JARs, but the script still runs with the host process's privileges. Execute only trusted code in Workbench Server. Untrusted code needs an execution environment outside the CompileFlow deployment, isolated through operating-system or container controls.
 
-Runtime type conversion is strict and locale-independent: integral narrowing must be exact, temporal text uses ISO-8601
-without an implicit default timezone, and conversion failures do not include the source value. See
-[Process Data Types and Conversion](type-system.md) for the complete contract.
+With Spring Boot integration, component actions obtain business objects by the declared name and type from the application's `ApplicationContext`; no separate extension declaration is needed for these objects. A missing bean or incompatible type fails execution, without constructing the class declared in XML as a substitute.
 
-Custom script languages are not core-provided executors. Registering one through `ScriptExecutor` explicitly adds that
-language and makes its security, timeout, cache, ClassLoader, and lifecycle policy the
-application's responsibility. Production deployments should:
+A plain Java application supplies a `ProcessComponentResolver` through `ProcessEngineFactory.create(config, resolver)` to call its existing business objects. The application owns the resolver and those objects; the engine does not close them. See the [Extension guide](extension-guide.md) for component lookup. In either integration, review the business methods a definition invokes and the permissions they require.
 
-- Allow only reviewed flow definitions.
-- Treat any definition containing QLExpress or Java Code as executable input and admit only reviewed definitions.
-- Keep `compileflow.engine.components.allowed-beans` empty unless a reviewed Spring action requires a bean.
-- Restrict which methods are reachable by exposing narrow Spring adapters or resolver-returned interfaces.
-- Prefer narrow service adapters over broad application service exposure.
+Variable defaults are data literals, parsed strictly before Java source is generated. `@` has no special meaning. Invalid literals and unsupported object defaults fail preflight; they are not converted to `null` or executed as source.
+
+Converting an integer to a narrower type must preserve its value. Time text uses explicit ISO formats, and conversion errors omit the original value. `Instant` represents an absolute time. Conversions to and from JDBC local-calendar types (`java.sql.Date`, `Time`, and `Timestamp`) preserve the JDK's default-timezone behavior, so JVMs exchanging those values should use the same timezone. See [Process Data Types and Conversion](type-system.md) for the full rules.
+
+A custom `ScriptExecutor` implementation must define its security, timeout, cache, and ClassLoader policies. Declare the implementation in the Extension service file. The engine creates instances through public no-argument constructors and calls `close()` on instances that implement `AutoCloseable`. In production:
+
+- Admit only reviewed and authorized flow definitions, regardless of script language, including Java, QLExpress, and MVEL.
+- Keep flow-facing business methods in focused components or interfaces, and review their external access and sensitive operations.
 - Run the host application with least-privilege OS, container, database, and network permissions.
 
 ### Protect Deployment And Operate APIs
 
-- Require both `COMPILEFLOW_WORKBENCH_SERVER_CONFIG_AUTHENTICATION_API_KEY` and
-  `COMPILEFLOW_WORKBENCH_SERVER_CONFIG_AUTHENTICATION_SERVICE_PRINCIPAL` in production.
-- Serve APIs only over HTTPS or behind a trusted TLS-terminating gateway.
-- Keep Actuator and deployment/control APIs off the public internet. Only `/actuator/health`,
-  `/actuator/health/liveness`, and `/actuator/health/readiness` are anonymous.
-- Keep Workbench Server and its selected database Provider on private networks behind the same access-control boundary as the trusted edge.
-- Never send the Server API key to a browser; CORS and plain Ingress routing are not authentication.
-- Configure the edge to strip a browser-supplied `X-API-Key`, internal identity headers, and untrusted
-  forwarding/client-IP headers before adding its own service credential.
-- Keep edge and upstream failure details in protected logs; browser responses should use safe Problem Details or generic
-  gateway errors.
-- Workbench Server compares its configured API key with a constant-time digest comparison.
+- Configure both `COMPILEFLOW_WORKBENCH_SERVER_CONFIG_AUTHENTICATION_API_KEY` and `COMPILEFLOW_WORKBENCH_SERVER_CONFIG_AUTHENTICATION_SERVICE_PRINCIPAL`. Set up the gateway and audits as described under [Server Authentication Guard](#server-authentication-guard).
+- Serve APIs over HTTPS or through a trusted gateway that terminates TLS. Keep Workbench Server and its database on access-controlled private networks. Do not expose Actuator, deployment, or control APIs directly to the public internet.
+- Transmit the server API key only over protected server-side connections; never send it to the browser. CORS and ordinary ingress routing cannot replace authentication.
 
 ### Isolate Tenants And Environments
 
-- Embedded Engine/Deploy namespaces provide logical scoping, not authorization. Workbench supports only `default`; use separate deployments for isolated tenants.
-- Enforce authorization before publishing, creating or changing rollouts, rolling back, executing, or inspecting.
-- Use separate databases or row-level isolation where tenant data requires hard boundaries.
-- Do not rely on namespace strings alone as an authorization mechanism.
+Embedded Engine and Deploy namespaces separate logical scopes; they do not authorize users. Workbench supports only `default`. Use separate deployments for tenant isolation, and separate databases where strict data isolation is required.
 
-### Limit Resource Exposure
+Check the operator's permissions before publishing versions, creating or changing rollouts, promoting, aborting, rolling back, retiring an Alias, executing, or inspecting processes. Alias retirement stops new admission through that Alias once the serving node observes the retirement; it does not cancel admitted work or delete the published versions.
+
+### Limit Resource Usage
 
 - Put execution endpoints behind rate limits and request-size limits.
-- Keep async invocation queue sizes, worker counts, and lease intervals bounded.
+- Bound worker concurrency and lease duration. Limit asynchronous admission at the application or gateway and monitor the persisted queue backlog; worker concurrency does not bound the number of queued database records.
 - Monitor compilation time, execution duration, memory, and failure rate.
 - Keep `compileflow.engine.definition.max-size` close to the largest reviewed production definition; increasing it
-  raises the memory available to each concurrent parse.
+  increases the memory each concurrent parse may consume.
 - Reject structurally invalid flow definitions before deployment.
 - In Workbench, treat flow expressions as user input. Client-side simulation must use the allowlisted expression
   interpreter instead of `eval` or
@@ -181,14 +111,61 @@ application's responsibility. Production deployments should:
 
 ### Audit Security-Sensitive Actions
 
-Record who performed:
+Record the actor, time, tenant or environment, and target for:
 
 - Flow creation and update.
-- Preflight, publish, rollout create/update/promote/abort, rollback, and delete operations.
+- Preflight, publish, rollout create/update/promote/abort, rollback, Alias retirement, and delete operations.
 - Real execution requests.
 - API key and production configuration changes.
 
 Store audit logs in append-only or centrally managed logging infrastructure.
+
+Before production, verify these controls in a controlled environment: unauthenticated requests cannot reach deployment, execution, or control APIs; the gateway rejects users without the required permission; and the preview endpoint is unavailable when draft execution is disabled. Check that the browser build contains no server key and that one authorized operation can be correlated across gateway and Server audits.
+
+## Built-In Protections
+
+### XML Parser Hardening
+
+The shared BPMN/TBBPM stream parser disables DTDs, external entities, and external DTD access, and limits XML element nesting to 128 levels. When XSD validation is enabled, the schema factory also enables secure processing; both the schema factory and validator prohibit external DTD and schema access. Schema imports are limited to permitted relative classpath resources. If a required security setting cannot be applied, parsing fails before reading the process model.
+
+For `ProcessEngine`, inline and classpath definitions share `compileflow.engine.definition.max-size`, which defaults to 4 MiB. Durable has its own `compileflow.durable.definition.max-size`, also 4 MiB by default. The loader creates one immutable byte snapshot within that limit. For a classpath definition, every matching resource must contain identical bytes; conflicting copies are rejected. Schema validation and model parsing use the selected snapshot. The loader checks classpath URL syntax before opening a stream: only local `file`, `jrt`, or `nested` locations (including supported JAR wrappers) are accepted. Remote authorities, UNC paths, and other protocols are rejected. This is not a sandbox for custom ClassLoaders or URL handlers; trust the host-provided implementations.
+
+The embedded engine does not download process definitions from URLs. When remote artifacts are needed, the application or deployment resolver retrieves them and enforces authentication, network access controls, timeouts, size limits, and digest checks before passing them to the compiler.
+
+### QLExpress Input and Execution Limits
+
+The QLExpress 4 executor discovered from the optional `compileflow-script-qlexpress` module uses a fixed `ISOLATED` profile, blocks host-object method calls, and exposes a fixed set of safe functions. QL array allocations are limited to 10,000 elements per dimension.
+
+Before each evaluation, the executor snapshots the Action's explicitly mapped inputs. Every mapped input must meet the following rules, even if the script never reads it. Process variables that are not mapped into the Action are not traversed.
+
+| Input category | Accepted values |
+| --- | --- |
+| Null and simple scalars | `null`, `String`, `Boolean`, `Character` |
+| Numbers | The JDK classes `Byte`, `Short`, `Integer`, `Long`, `Float`, `Double`, `BigInteger`, and `BigDecimal` |
+| Containers | Maps, Lists, Sets, and arrays whose contents satisfy the rules in this section |
+
+Scalar values must use the exact classes listed above; custom scalar implementations and subclasses are rejected. Container copying also follows these rules:
+
+- Map keys and Set members must be one of the accepted immutable scalars or `null`.
+- Maps, Lists, and Sets become standard data containers. Their custom classes, comparators, and rules for looking up objects by instance identity are not retained.
+- Shared references and cycles through Map values, List elements, and array elements are preserved within the snapshot. Script assignments modify the copies without mutating the caller's containers.
+- If distinct Map keys or Set members would be treated as one equal value in the copy, the executor rejects the input with `EVALUATION_FAILED`.
+
+Application objects outside the accepted types, including `Function` values and custom scalar implementations, fail with `EVALUATION_FAILED`. Array copies retain their original component type. If a copied element cannot be stored in an array of that type, evaluation also fails with `EVALUATION_FAILED`.
+
+Building the snapshot traverses the mapped input objects and their references. For V objects and E references, it takes O(V + E) time and space. This work happens before the interpreter's one-second cooperative timeout starts, so that timeout does not cap the duration or memory use of the whole call. The 10,000-element limit per array dimension applies to arrays created by the script; it does not bound the total input size. Continue to review definitions and apply resource limits in the application.
+
+Prepared QL programs are retained by the Process runtime that loaded them. The executor holds only heap state, has no global expression cache, and requires no explicit shutdown.
+
+This module's `qlexpress` executor cannot enable host access. To use different functions or access rules, implement a public no-argument `ScriptExecutor`, annotate it with `@ExtensionRealization` and a higher priority, and list it in the Extension service file. It may use the same language key. See the [Extension guide](extension-guide.md) for the complete declaration.
+
+If definitions in one engine must select different language semantics or access policies, expose them under distinct keys. Each language key resolves to the implementation selected by declared priority. Language keys do not enforce permissions or create a sandbox; the application remains responsible for the selected implementation's security and Durable replay semantics.
+
+### Java Identifier Normalization
+
+The engine normalizes generated Java package, class, and helper-method names through `JavaIdentifiers` and `GeneratedProcessNames`. Process variable names must be legal, non-reserved Java identifiers. After validation, they keep their original names so the model, expressions, source mappings, and runtime state agree. These checks prevent invalid identifiers and reduce the risk of injecting code through generated names.
+
+Before writing files, the compiler validates Java fully qualified names and normalizes paths, then writes source and class files under the configured compilation directory. In-memory compilation returns copies of class bytes, so callers cannot modify the internal compiled result.
 
 ## Reporting Vulnerabilities
 

@@ -15,7 +15,9 @@ package com.alibaba.compileflow.durable.runtime.worker;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
+import com.alibaba.compileflow.durable.spi.store.ClaimSelector;
 import java.time.Duration;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -24,8 +26,14 @@ import java.util.concurrent.ThreadLocalRandom;
  * @author yusu
  */
 public record DurableOutboxPublisherOptions(String workerId, Duration initialRetryDelay, Duration maxRetryDelay,
-        int maxAttempts) {
+        int maxAttempts, ClaimSelector claimSelector) {
+    public DurableOutboxPublisherOptions(String workerId, Duration initialRetryDelay, Duration maxRetryDelay,
+            int maxAttempts) {
+        this(workerId, initialRetryDelay, maxRetryDelay, maxAttempts, ClaimSelector.untagged());
+    }
+
     public DurableOutboxPublisherOptions {
+        Objects.requireNonNull(claimSelector, "claimSelector");
         workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
         initialRetryDelay = DurableNumbers.requirePositiveDurationMillis(initialRetryDelay, Duration.ofHours(1),
                 "initialRetryDelay");

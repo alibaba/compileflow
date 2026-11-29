@@ -16,7 +16,7 @@ package com.alibaba.compileflow.engine.core.controlflow;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
@@ -125,18 +125,16 @@ public final class StructuredControlFlowAnalyzer {
         }
 
         validateJoinPairing(graph, joins, regions);
-        validateRegionNesting(regions);
+        validateRegionNesting(graph, regions);
 
         for (String split : splits) {
             SplitRegion region = regions.get(split);
-            ContinuationBoundary boundary = findParentBoundary(split, regions, end);
             Map<GatewayBranchKey, List<String>> branches = buildBranchPaths(graph, split, region.convergence());
-            List<String> continuation = buildContinuationPath(graph, region.convergence(), boundary);
             boolean concurrent = graph.isConcurrentGateway(split);
             boolean suspending = region.nodes().stream().anyMatch(graph::isSuspending);
             putPlan(destination,
                     GatewayPlan.split(split, region.convergence(), buildBranchPlans(branches, region.variableAccesses()),
-                            continuation, concurrent, suspending));
+                            concurrent, suspending));
         }
 
         for (String join : joins) {
@@ -150,7 +148,6 @@ public final class StructuredControlFlowAnalyzer {
             }
             putPlan(destination, GatewayPlan.join(join));
         }
-        validateSingleOwnership(graph, destination);
     }
 
     private Set<String> reachableNodes(ScopeGraph graph, String start) {
@@ -316,7 +313,8 @@ public final class StructuredControlFlowAnalyzer {
             incoming = 1;
         }
         int outgoing = graph.outgoing(gateway).size();
-        if (incoming == 1 && outgoing > 1) {
+        if (incoming >= 1 && outgoing > 1
+                && (incoming == 1 || graph.kind(gateway) == ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY)) {
             return GatewayShape.SPLIT;
         }
         if (incoming > 1 && outgoing == 1) {
@@ -350,10 +348,8 @@ public final class StructuredControlFlowAnalyzer {
             return;
         }
         if (kind == ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY) {
-            if (graph.isGateway(convergence)) {
-                requireMatchingJoin(graph, split, convergence, ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY,
-                        "exclusive");
-            }
+            // Exclusive routing carries one activation. Its post-dominator may be an activity,
+            // another decision, or an enclosing concurrent join; it is not a synchronization pair.
             return;
         }
         throw invalid("Unsupported gateway type at node '" + split + "'");
@@ -377,6 +373,10 @@ public final class StructuredControlFlowAnalyzer {
             Set<String> branchNodes = collectUntil(graph, branchStart, convergence);
             branches.add(new BranchRegion(branchStart, branchNodes));
             for (String branchNode : branchNodes) {
+                if (!graph.isConcurrentGateway(split)) {
+                    allRegionNodes.add(branchNode);
+                    continue;
+                }
                 if (!dominates(split, branchNode, trees.immediateDominators())) {
                     throw invalid("Gateway region '" + split + "' has an external entry at node '" + branchNode + "'");
                 }
@@ -389,6 +389,12 @@ public final class StructuredControlFlowAnalyzer {
                 }
                 allRegionNodes.add(branchNode);
             }
+        }
+        if (graph.isConcurrentGateway(split) && graph.isGateway(convergence)
+                && !dominates(split, convergence, trees.immediateDominators())) {
+            throw invalid(
+                    "Gateway region '" + split + "' has an external entry at its join '" + convergence
+                    + "'; a synchronizing join must be entered through its paired split");
         }
         Map<GatewayBranchKey, VariableAccess> accesses =
                 graph.isConcurrentGateway(split) ? collectBranchAccess(semanticPlan, graph, split, branches) : Map.of();
@@ -488,6 +494,16 @@ public final class StructuredControlFlowAnalyzer {
             call
                 .outputs()
                 .forEach(output -> writes.add(output.target()));
+        } else if (operation instanceof AwaitPlan await) {
+            if (await.outcomeVariable() != null) {
+                writes.add(await.outcomeVariable());
+            }
+            if (await.resolvedAtVariable() != null) {
+                writes.add(await.resolvedAtVariable());
+            }
+            await
+                .outputs()
+                .forEach(output -> writes.add(output.target()));
         }
     }
 
@@ -544,13 +560,16 @@ public final class StructuredControlFlowAnalyzer {
     private void validateJoinPairing(ScopeGraph graph, List<String> joins, Map<String, SplitRegion> regions) {
         Map<String, List<String>> owners = new LinkedHashMap<>();
         regions.forEach((split, region) -> {
-            if (graph.isGateway(region.convergence())) {
+            if (graph.isConcurrentGateway(split) && graph.isGateway(region.convergence())) {
                 owners
                     .computeIfAbsent(region.convergence(), ignored -> new ArrayList<>())
                     .add(split);
             }
         });
         for (String join : joins) {
+            if (!graph.isConcurrentGateway(join)) {
+                continue;
+            }
             List<String> pairedSplits = owners.getOrDefault(join, List.of());
             if (pairedSplits.size() != 1) {
                 throw invalid(
@@ -561,8 +580,13 @@ public final class StructuredControlFlowAnalyzer {
         }
     }
 
-    private void validateRegionNesting(Map<String, SplitRegion> regions) {
-        List<Map.Entry<String, SplitRegion>> entries = new ArrayList<>(regions.entrySet());
+    private void validateRegionNesting(ScopeGraph graph, Map<String, SplitRegion> regions) {
+        List<Map.Entry<String, SplitRegion>> entries =
+                regions
+            .entrySet()
+            .stream()
+            .filter(entry -> graph.isConcurrentGateway(entry.getKey()))
+            .toList();
         for (int firstIndex = 0; firstIndex < entries.size(); firstIndex++) {
             Map.Entry<String, SplitRegion> first = entries.get(firstIndex);
             for (int secondIndex = firstIndex + 1; secondIndex < entries.size(); secondIndex++) {
@@ -593,26 +617,11 @@ public final class StructuredControlFlowAnalyzer {
         }
     }
 
-    private ContinuationBoundary findParentBoundary(String split, Map<String, SplitRegion> regions, String endNode) {
-        SplitRegion parent = null;
-        for (Map.Entry<String, SplitRegion> candidate : regions.entrySet()) {
-            if (candidate.getKey().equals(split) || !candidate.getValue().nodes().contains(split)) {
-                continue;
-            }
-            if (parent == null || candidate.getValue().nodes().size() < parent.nodes().size()) {
-                parent = candidate.getValue();
-            }
-        }
-        return parent == null
-                ? new ContinuationBoundary(endNode, true)
-                : new ContinuationBoundary(parent.convergence(), false);
-    }
-
     private Map<GatewayBranchKey, List<String>> buildBranchPaths(ScopeGraph graph, String split, String convergence) {
         Map<GatewayBranchKey, List<String>> result = new LinkedHashMap<>();
         for (String branchStart : graph.outgoing(split)) {
             GatewayBranchKey key = GatewayBranchKey.of(split, branchStart);
-            List<String> path = linearPath(graph, branchStart, convergence, "branch of '" + split + "'", false);
+            List<String> path = linearPath(graph, branchStart, convergence, "branch of '" + split + "'");
             List<String> existing = result.putIfAbsent(key, path);
             if (existing != null && !existing.equals(path)) {
                 throw invalid(
@@ -632,22 +641,7 @@ public final class StructuredControlFlowAnalyzer {
         return result;
     }
 
-    private List<String> buildContinuationPath(ScopeGraph graph, String convergence, ContinuationBoundary boundary) {
-        if (graph.kind(convergence) == ProcessSemanticPlan.NodeKind.END) {
-            return List.of();
-        }
-        if (convergence.equals(boundary.node())) {
-            return boundary.inclusive() && !graph.isGateway(convergence) ? List.of(convergence) : List.of();
-        }
-        String continuationStart = graph.isGateway(convergence)
-                ? onlyOutgoing(graph, convergence, "join gateway '" + convergence + "'")
-                : convergence;
-        return linearPath(graph, continuationStart, boundary.node(), "continuation after '" + convergence + "'",
-                boundary.inclusive());
-    }
-
-    private List<String> linearPath(ScopeGraph graph, String start, String boundary, String description,
-            boolean includeBoundary) {
+    private List<String> linearPath(ScopeGraph graph, String start, String boundary, String description) {
         List<String> path = new ArrayList<>();
         Set<String> visited = new LinkedHashSet<>();
         String current = start;
@@ -661,15 +655,16 @@ public final class StructuredControlFlowAnalyzer {
                 break;
             }
             if (graph.isGateway(current)) {
-                if (gatewayShape(graph, current) != GatewayShape.SPLIT) {
-                    throw invalid("Unexpected join gateway '" + current + "' inside " + description);
+                if (gatewayShape(graph, current) == GatewayShape.SPLIT) {
+                    break;
                 }
-                break;
+                if (graph.kind(current) != ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY) {
+                    throw invalid("Unexpected synchronizing join gateway '" + current + "' inside " + description);
+                }
+                // An exclusive merge passes through the activation that reached it. It may be
+                // shared by alternative routes before their nearest common post-dominator.
             }
             current = onlyOutgoing(graph, current, description);
-        }
-        if (includeBoundary && graph.kind(boundary) != ProcessSemanticPlan.NodeKind.END && !graph.isGateway(boundary)) {
-            path.add(boundary);
         }
         return List.copyOf(path);
     }
@@ -681,31 +676,6 @@ public final class StructuredControlFlowAnalyzer {
                     "Node '" + node + "' in " + description + " must have exactly one outgoing transition, found " + outgoing.size());
         }
         return outgoing.get(0);
-    }
-
-    private void validateSingleOwnership(ScopeGraph graph, Map<String, GatewayPlan> plans) {
-        Map<String, String> owners = new HashMap<>();
-        for (GatewayPlan plan : plans.values()) {
-            for (Map.Entry<GatewayBranchKey, GatewayBranchPlan> branch : plan.getBranches().entrySet()) {
-                claimNodes(graph, branch.getValue().getNodeIds(), "branch " + branch.getKey(), owners);
-            }
-            claimNodes(graph, plan.getContinuationNodeIds(), "continuation of " + plan.getGatewayId(), owners);
-        }
-    }
-
-    private void claimNodes(ScopeGraph graph, List<String> nodeIds, String owner, Map<String, String> owners) {
-        for (String nodeId : nodeIds) {
-            if (!graph.contains(nodeId) || graph.isGateway(nodeId)
-                    || graph.kind(nodeId) == ProcessSemanticPlan.NodeKind.END) {
-                continue;
-            }
-            String previous = owners.putIfAbsent(nodeId, owner);
-            if (previous != null && !previous.equals(owner)) {
-                throw invalid(
-                        "Executable node '" + nodeId + "' is owned by both " + previous + " and " + owner
-                        + "; shared code must have one structured continuation");
-            }
-        }
     }
 
     private void putPlan(Map<String, GatewayPlan> destination, GatewayPlan plan) {
@@ -735,8 +705,6 @@ public final class StructuredControlFlowAnalyzer {
             Map<GatewayBranchKey, VariableAccess> variableAccesses) {}
 
     private record BranchRegion(String start, Set<String> nodes) {}
-
-    private record ContinuationBoundary(String node, boolean inclusive) {}
 
     private record VariableAccess(Set<String> reads, Set<String> writes) {
         private static final VariableAccess NONE = new VariableAccess(Set.of(), Set.of());

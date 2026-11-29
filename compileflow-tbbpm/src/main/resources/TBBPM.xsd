@@ -77,7 +77,7 @@
     <xs:simpleType name="ExpressionString">
         <xs:restriction base="xs:string">
             <xs:minLength value="1"/>
-            <xs:pattern value=".*[^\s\p{Z}].*"/>
+            <xs:pattern value="[\s\S]*[^\s\p{Z}][\s\S]*"/>
         </xs:restriction>
     </xs:simpleType>
 
@@ -103,8 +103,8 @@
 
     <xs:simpleType name="ActionKind">
         <xs:restriction base="xs:string">
-            <xs:enumeration value="java"/>
-            <xs:enumeration value="spring-bean"/>
+            <xs:enumeration value="class"/>
+            <xs:enumeration value="bean"/>
             <xs:enumeration value="script"/>
         </xs:restriction>
     </xs:simpleType>
@@ -149,17 +149,28 @@
         </xs:complexType>
     </xs:element>
 
+    <xs:simpleType name="EffectInputMetadata">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="effectId"/>
+        </xs:restriction>
+    </xs:simpleType>
+
     <xs:complexType name="InputType">
         <xs:attribute name="source" type="ExpressionString"/>
-        <xs:attribute name="target" use="required" type="NonBlankString"/>
+        <xs:attribute name="metadata" type="EffectInputMetadata"/>
+        <xs:attribute name="target" use="required" type="NonBlankString">
+            <xs:annotation>
+                <xs:documentation>For class and bean actions, this is the exact Java parameter name on the declared type. For scripts, this is the binding name.</xs:documentation>
+            </xs:annotation>
+        </xs:attribute>
         <xs:attribute name="dataType" use="required" type="NonBlankString"/>
-        <xs:attribute name="defaultValue" type="xs:string"/>
+        <xs:attribute name="value" type="xs:string"/>
     </xs:complexType>
 
     <xs:complexType name="CallInputType">
         <xs:attribute name="source" type="ExpressionString"/>
         <xs:attribute name="target" use="required" type="NonBlankString"/>
-        <xs:attribute name="defaultValue" type="xs:string"/>
+        <xs:attribute name="value" type="xs:string"/>
     </xs:complexType>
 
     <xs:complexType name="ActionOutputType">
@@ -236,8 +247,13 @@
     </xs:complexType>
 
     <xs:complexType name="ReconcileInputType">
-        <xs:attribute name="source" use="required" type="NonBlankString"/>
-        <xs:attribute name="target" use="required" type="NonBlankString"/>
+        <xs:attribute name="source" type="NonBlankString"/>
+        <xs:attribute name="metadata" type="EffectInputMetadata"/>
+        <xs:attribute name="target" use="required" type="NonBlankString">
+            <xs:annotation>
+                <xs:documentation>For class and bean reconciliation, this is the exact Java parameter name on the declared type. For scripts, this is the binding name.</xs:documentation>
+            </xs:annotation>
+        </xs:attribute>
         <xs:attribute name="dataType" use="required" type="NonBlankString"/>
     </xs:complexType>
 
@@ -344,28 +360,21 @@
         </xs:complexType>
     </xs:element>
 
-    <xs:element name="waitEventTask">
-        <xs:complexType>
-            <xs:sequence>
-                <xs:element ref="transition" minOccurs="0" maxOccurs="unbounded"/>
-            </xs:sequence>
-            <xs:attribute name="name" type="xs:string"/>
-            <xs:attribute name="description" type="xs:string"/>
-            <xs:attribute name="event" type="EventSelector" use="required"/>
-            <xs:attribute name="timeout" type="NonNegativeDuration"/>
-            <xs:attribute name="id" type="NodeIdentifier" use="required"/>
-            <xs:attribute name="g" type="NonBlankString"/>
-        </xs:complexType>
-    </xs:element>
-
     <xs:element name="waitTask">
         <xs:complexType>
             <xs:sequence>
+                <xs:element name="output" type="CallOutputType" minOccurs="0" maxOccurs="unbounded"/>
                 <xs:element ref="transition" minOccurs="0" maxOccurs="unbounded"/>
             </xs:sequence>
             <xs:attribute name="name" type="xs:string"/>
             <xs:attribute name="description" type="xs:string"/>
+            <xs:attribute name="event" type="EventSelector"/>
             <xs:attribute name="timeout" type="NonNegativeDuration"/>
+            <xs:attribute name="timeoutExpression" type="ExpressionString"/>
+            <xs:attribute name="outcomeVariable" type="NonBlankString"/>
+            <xs:attribute name="resolvedAtVariable" type="NonBlankString"/>
+            <xs:attribute name="deadlineAt" type="xs:dateTime"/>
+            <xs:attribute name="deadlineAtExpression" type="ExpressionString"/>
             <xs:attribute name="id" type="NodeIdentifier" use="required"/>
             <xs:attribute name="g" type="NonBlankString"/>
         </xs:complexType>
@@ -379,8 +388,9 @@
             <xs:attribute name="name" type="xs:string"/>
             <xs:attribute name="description" type="xs:string"/>
             <xs:attribute name="duration" type="NonNegativeDuration"/>
-            <xs:attribute name="durationExpression" type="xs:string"/>
-            <xs:attribute name="wakeAtExpression" type="xs:string"/>
+            <xs:attribute name="durationExpression" type="ExpressionString"/>
+            <xs:attribute name="wakeAt" type="xs:dateTime"/>
+            <xs:attribute name="wakeAtExpression" type="ExpressionString"/>
             <xs:attribute name="id" type="NodeIdentifier" use="required"/>
             <xs:attribute name="g" type="NonBlankString"/>
         </xs:complexType>
@@ -395,7 +405,6 @@
             <xs:element ref="parallel"/>
             <xs:element ref="inclusive"/>
             <xs:element ref="waitTask"/>
-            <xs:element ref="waitEventTask"/>
             <xs:element ref="timerTask"/>
             <xs:element ref="while"/>
             <xs:element ref="foreach"/>

@@ -25,6 +25,10 @@ import java.util.TreeSet;
 /**
  * Immutable coordinator state for one bounded parallel foreach scope.
  *
+ * <p>Completed indices are the issued prefix minus the bounded active set. An independent
+ * completion count validates issuance without retaining or traversing completed history.
+ * Collected result slots, when requested, remain proportional to the input size.</p>
+ *
  * @author yusu
  */
 public final class MultiInstanceState {
@@ -33,54 +37,46 @@ public final class MultiInstanceState {
     private final int totalIterations;
     private final List<Object> results;
     private final Set<Integer> activeIndices;
-    private final Set<Integer> completedIndices;
+    private final int completedCount;
     private final int nextIndex;
 
     public MultiInstanceState(String loopId, int totalIterations) {
-        this(loopId, totalIterations, emptyResults(totalIterations), Set.of(), Set.of(), 0);
+        this(loopId, totalIterations, emptyResults(totalIterations), Set.of(), 0, 0);
     }
 
     public MultiInstanceState(String loopId, int totalIterations, boolean collectResults) {
-        this(loopId, totalIterations, collectResults ? emptyResults(totalIterations) : List.of(), Set.of(), Set.of(), 0);
+        this(loopId, totalIterations, collectResults ? emptyResults(totalIterations) : List.of(), Set.of(), 0, 0);
     }
 
     public MultiInstanceState(String loopId, int totalIterations, List<?> results, Set<Integer> activeIndices,
-            Set<Integer> completedIndices, int nextIndex) {
+            int completedCount, int nextIndex) {
         this.loopId = requireText(loopId);
         this.totalIterations = totalIterations;
         this.results = DurableValueSnapshots.immutableList(Objects.requireNonNull(results, "results"));
         this.activeIndices = orderedIndices(activeIndices, "activeIndices");
-        this.completedIndices = orderedIndices(completedIndices, "completedIndices");
+        this.completedCount = completedCount;
         this.nextIndex = nextIndex;
         validate();
     }
 
     private void validate() {
         if (totalIterations <= 0) {
-            throw new IllegalArgumentException("Parallel foreach state requires at least one iteration");
+            throw new InvalidDurableStateException("Parallel foreach state requires at least one iteration");
         }
         if (!results.isEmpty() && results.size() != totalIterations) {
-            throw new IllegalArgumentException("Parallel foreach result slots must match totalIterations");
+            throw new InvalidDurableStateException("Parallel foreach result slots must match totalIterations");
         }
         if (nextIndex < 0 || nextIndex > totalIterations) {
-            throw new IllegalArgumentException("nextIndex is outside totalIterations");
+            throw new InvalidDurableStateException("nextIndex is outside totalIterations");
         }
-        if (activeIndices.size() > ABSOLUTE_MAX_ACTIVE || !Collections.disjoint(activeIndices, completedIndices)) {
-            throw new IllegalArgumentException("Parallel foreach active/completed iteration sets are invalid");
+        if (activeIndices.size() > ABSOLUTE_MAX_ACTIVE || completedCount < 0 || completedCount > nextIndex
+                || activeIndices.size() != nextIndex - completedCount) {
+            throw new InvalidDurableStateException(
+                    "Issued parallel iterations must partition active and completed work");
         }
-        LinkedHashSet<Integer> issued = new LinkedHashSet<>(activeIndices);
-        issued.addAll(completedIndices);
-        if (issued.size() != nextIndex) {
-            throw new IllegalArgumentException("Issued parallel iterations must partition active and completed sets");
-        }
-        for (int index = 0; index < nextIndex; index++) {
-            if (!issued.contains(index)) {
-                throw new IllegalArgumentException("Parallel iteration issuance must be a contiguous input prefix");
-            }
-        }
-        for (Integer index : issued) {
+        for (Integer index : activeIndices) {
             if (index < 0 || index >= nextIndex) {
-                throw new IllegalArgumentException("Parallel iteration index is outside the issued prefix");
+                throw new InvalidDurableStateException("Parallel iteration index is outside the issued prefix");
             }
         }
     }
@@ -101,8 +97,8 @@ public final class MultiInstanceState {
         return activeIndices;
     }
 
-    public Set<Integer> completedIndices() {
-        return completedIndices;
+    public int completedCount() {
+        return completedCount;
     }
 
     public boolean canIssue(int maxActive) {
@@ -111,7 +107,7 @@ public final class MultiInstanceState {
     }
 
     public boolean complete() {
-        return nextIndex == totalIterations && activeIndices.isEmpty() && completedIndices.size() == totalIterations;
+        return nextIndex == totalIterations && activeIndices.isEmpty() && completedCount == totalIterations;
     }
 
     public List<Object> orderedResults() {
@@ -130,7 +126,7 @@ public final class MultiInstanceState {
         }
         LinkedHashSet<Integer> active = new LinkedHashSet<>(activeIndices);
         active.add(nextIndex);
-        return new MultiInstanceState(loopId, totalIterations, results, active, completedIndices, nextIndex + 1);
+        return new MultiInstanceState(loopId, totalIterations, results, active, completedCount, nextIndex + 1);
     }
 
     public MultiInstanceState recordResult(int index, Object result) {
@@ -140,13 +136,11 @@ public final class MultiInstanceState {
         List<Object> updatedResults = results;
         if (!results.isEmpty()) {
             updatedResults = new ArrayList<>(results);
-            updatedResults.set(index, DurableValueSnapshots.detachedValue(result));
+            updatedResults.set(index, result);
         }
         LinkedHashSet<Integer> active = new LinkedHashSet<>(activeIndices);
         active.remove(index);
-        LinkedHashSet<Integer> completed = new LinkedHashSet<>(completedIndices);
-        completed.add(index);
-        return new MultiInstanceState(loopId, totalIterations, updatedResults, active, completed, nextIndex);
+        return new MultiInstanceState(loopId, totalIterations, updatedResults, active, completedCount + 1, nextIndex);
     }
 
     /**
@@ -172,7 +166,11 @@ public final class MultiInstanceState {
     }
 
     private static String requireText(String value) {
-        return DurableIdentifiers.requireIdentity(value, "loopId", 128);
+        try {
+            return DurableIdentifiers.requireIdentity(value, "loopId", 128);
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidDurableStateException(invalid.getMessage(), invalid);
+        }
     }
 
     private static void requireMaxActive(int maxActive) {
@@ -184,7 +182,7 @@ public final class MultiInstanceState {
     @Override
     public String toString() {
         return "MultiInstanceState[loopId=" + loopId + ", size=" + totalIterations + ", nextIndex=" + nextIndex
-                + ", active=" + activeIndices.size() + ", completed=" + completedIndices.size() + ']';
+                + ", active=" + activeIndices.size() + ", completed=" + completedCount + ']';
     }
 
     @Override
@@ -197,11 +195,11 @@ public final class MultiInstanceState {
         }
         return nextIndex == other.nextIndex && loopId.equals(other.loopId) && totalIterations == other.totalIterations
                 && results.equals(other.results) && activeIndices.equals(other.activeIndices)
-                && completedIndices.equals(other.completedIndices);
+                && completedCount == other.completedCount;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(loopId, totalIterations, results, activeIndices, completedIndices, nextIndex);
+        return Objects.hash(loopId, totalIterations, results, activeIndices, completedCount, nextIndex);
     }
 }

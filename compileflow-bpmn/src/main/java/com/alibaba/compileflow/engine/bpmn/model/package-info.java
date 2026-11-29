@@ -34,24 +34,24 @@
  * </ul>
  *
  * <p>See {@code docs/en/node-support.md} for the user-facing supported subset
- * and {@code docs/en/architecture/process-model.md} for the BPMN 2.0 protocol
- * specification.
+ * and {@code docs/en/specifications/bpmn-extensions.md} for the CompileFlow BPMN
+ * extension contract.
  *
  * <h2>Unsupported elements</h2>
  *
  * <p>Elements that CompileFlow cannot execute (userTask, manualTask,
  * businessRuleTask, sendTask, boundaryEvent, unsupported intermediate events, signal,
  * choreography, collaboration, conversation, global task family, data
- * stores, resource roles, etc.) are outside this package's executable subset. They
- * require semantics that are not defined by the current shared Process profile. Unsupported
- * collaboration, compensation, and event constructs are rejected because their Process
- * meaning and recovery contract have not been proven, not because an implementation lacks
- * persistence infrastructure; the optional Durable product defines a separate recovery profile.
+ * stores, and resource roles) are outside the supported process model. Durable
+ * executes the same supported subset with persisted execution state; it does not
+ * add support for these BPMN elements.
  *
  * <p>Unknown or unsupported elements fail parsing because the parser registry has
- * no implementation for them. The only ignored elements are the standard
- * {@code incoming} and {@code outgoing} reference text nodes; executable
- * transitions are built from {@link SequenceFlow} definitions.
+ * no implementation for them. Standard {@code documentation} and {@code BPMNDiagram}
+ * metadata subtrees are skipped. The {@code incoming} and {@code outgoing} reference
+ * lists may be omitted. When supplied, each list must match the node's corresponding
+ * {@link SequenceFlow} endpoints exactly, without duplicates. Executable transitions
+ * are built from {@code SequenceFlow} definitions.
  *
  * <h2>Stability</h2>
  * <p>

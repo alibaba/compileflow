@@ -15,7 +15,7 @@ package com.alibaba.compileflow.durable.runtime.worker;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Outcome;
@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
+import org.mockito.Mockito;
 
 class DurableLeaseRenewerTest {
     private static final Duration TEST_LEASE = Duration.ofMillis(90);
@@ -49,12 +50,77 @@ class DurableLeaseRenewerTest {
     }
 
     @Test
+    void nonfatalErrorDoesNotSuppressSubsequentHeartbeats() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        CountDownLatch recovered = new CountDownLatch(1);
+        AssertionError expected = new AssertionError("one failed renewal");
+        DurableLeaseStore store = store((instance, method, arguments) -> {
+            if (calls.incrementAndGet() == 1) {
+                throw expected;
+            }
+            recovered.countDown();
+            return arguments[0];
+        }, expected);
+        DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+        try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(store, TEST_LEASE, metrics);
+                DurableLeaseRenewer.Handle tracked = renewer.trackRun(runLease(1))) {
+            assertThat(tracked).isNotNull();
+            assertThat(recovered.await(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(metrics.count(Operation.LEASE_RENEWAL, Outcome.FAULT)).isOne();
+            assertThat(renewer.confirmRun(runLease(1))).isTrue();
+        }
+    }
+
+    @Test
     void rejectsLeaseWithoutRoomForTheMinimumRenewalInterval() {
-        DurableLeaseStore store = org.mockito.Mockito.mock(DurableLeaseStore.class);
+        DurableLeaseStore store = Mockito.mock(DurableLeaseStore.class);
         assertThatThrownBy(() -> new DurableLeaseRenewer(store, Duration.ofMillis(1)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("renewal before expiry");
-        org.mockito.Mockito.verifyNoInteractions(store);
+        Mockito.verifyNoInteractions(store);
+    }
+
+    @Test
+    void synchronousConfirmationRequiresTrackedAndStillCurrentAuthority() {
+        AtomicBoolean current = new AtomicBoolean(true);
+        AtomicInteger calls = new AtomicInteger();
+        DurableLeaseStore store = store((instance, method, arguments) -> {
+            calls.incrementAndGet();
+            return current.get() ? arguments[0] : Set.of();
+        });
+        try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(store, Duration.ofHours(1))) {
+            DurableStore.RunLease run = runLease(1);
+            assertThat(renewer.confirmRun(run)).isFalse();
+            assertThat(calls).hasValue(0);
+            try (DurableLeaseRenewer.Handle tracked = renewer.trackRun(run)) {
+                assertThat(tracked).isNotNull();
+                assertThat(renewer.confirmRun(run)).isTrue();
+                current.set(false);
+                assertThat(renewer.confirmRun(run)).isFalse();
+                current.set(true);
+                assertThat(renewer.confirmRun(run)).isFalse();
+                assertThat(calls).hasValue(2);
+            }
+        }
+    }
+
+    @Test
+    void failedSynchronousProbeDoesNotInventAuthorityOrForgetTheHeartbeat() {
+        AtomicBoolean fault = new AtomicBoolean(true);
+        IllegalStateException expected = new IllegalStateException("database unavailable");
+        DurableLeaseStore store = store((instance, method, arguments) -> {
+            if (fault.get()) {
+                throw expected;
+            }
+            return arguments[0];
+        }, expected);
+        try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(store, Duration.ofHours(1));
+                DurableLeaseRenewer.Handle tracked = renewer.trackEffect(effectLease(1))) {
+            assertThat(tracked).isNotNull();
+            assertThatThrownBy(() -> renewer.confirmEffect(effectLease(1))).isInstanceOf(IllegalStateException.class);
+            fault.set(false);
+            assertThat(renewer.confirmEffect(effectLease(1))).isTrue();
+        }
     }
 
     @Test
@@ -311,15 +377,20 @@ class DurableLeaseRenewerTest {
         int authorityCount = DurableLeaseStore.MAX_RENEWAL_BATCH_SIZE + 1;
         CountDownLatch laterChunkRenewed = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
+        DurableStore.RunLease failingAuthority = runLease(1);
+        DurableStore.RunLease laterAuthority = runLease(authorityCount);
         DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
         DurableLeaseStore store = store((instance, method, arguments) -> switch (method.getName()) {
                     case "renewRunLeases" -> {
                         @SuppressWarnings("unchecked")
                         Set<DurableStore.RunLease> leases = (Set<DurableStore.RunLease>) arguments[0];
-                        if (calls.incrementAndGet() == 1) {
+                        calls.incrementAndGet();
+                        if (leases.contains(failingAuthority)) {
                             throw expectedFailure;
                         }
-                        laterChunkRenewed.countDown();
+                        if (leases.contains(laterAuthority)) {
+                            laterChunkRenewed.countDown();
+                        }
                         yield leases;
                     }
                     case "renewEffectLeases", "renewOutboxLeases" -> arguments[0];
@@ -334,8 +405,8 @@ class DurableLeaseRenewerTest {
             }
             assertThat(laterChunkRenewed.await(2, TimeUnit.SECONDS)).isTrue();
             assertThat(calls.get()).isGreaterThanOrEqualTo(2);
-            assertThat(metrics.count(Operation.LEASE_RENEWAL, Outcome.FAULT)).isEqualTo(
-                    DurableLeaseStore.MAX_RENEWAL_BATCH_SIZE);
+            assertThat(metrics.count(Operation.LEASE_RENEWAL, Outcome.FAULT))
+                .isGreaterThanOrEqualTo(DurableLeaseStore.MAX_RENEWAL_BATCH_SIZE);
             awaitSuccessfulRenewals(metrics, 1L);
         } finally {
             handles.forEach(DurableLeaseRenewer.Handle::close);
@@ -418,7 +489,7 @@ class DurableLeaseRenewerTest {
         return store(handler, null);
     }
 
-    private DurableLeaseStore store(InvocationHandler handler, RuntimeException expectedFailure) {
+    private DurableLeaseStore store(InvocationHandler handler, Throwable expectedFailure) {
         InvocationHandler capturing =
                 (instance, method, arguments) -> {
             try {

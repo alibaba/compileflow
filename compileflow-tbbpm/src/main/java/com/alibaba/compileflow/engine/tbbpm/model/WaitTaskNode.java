@@ -13,20 +13,82 @@
  */
 package com.alibaba.compileflow.engine.tbbpm.model;
 
+import com.alibaba.compileflow.engine.core.model.TriggerEntryElement;
+import com.alibaba.compileflow.engine.core.model.mapping.OutputMapping;
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * Defines a named entry for a later trigger invocation.
+ * A Wait with an optional event selector. ProcessEngine exposes a fresh trigger entry;
+ * Durable persists the suspension and resumes the same Run.
  *
- * <p>ProcessEngine execution ends the current invocation at this node and exposes a later trigger
- * entry. Durable execution persists the suspension and resumes the same Run when the wait completes.
- *
- * @author wuxiang
  * @author yusu
  */
-public class WaitTaskNode extends TriggerEntryNode {
+public class WaitTaskNode extends FlowNode implements TriggerEntryElement {
+    private String event;
     private String timeout;
+    private String timeoutExpression;
+    private String deadlineAt;
+    private String deadlineAtExpression;
+    private String outcomeVariable;
+    private String resolvedAtVariable;
+    private final List<OutputMapping> outputMappings = new ArrayList<>();
 
     /**
-     * Optional ISO-8601 duration measured from the committed suspension time.
+     * Optional exact event name; null means the node ID alone selects the entry.
+     */
+    public String getEvent() {
+        return event;
+    }
+
+    public void setEvent(String event) {
+        this.event = event;
+    }
+
+    public String getResolvedAtVariable() {
+        return resolvedAtVariable;
+    }
+
+    public void setResolvedAtVariable(String value) {
+        resolvedAtVariable = value;
+    }
+
+    public List<OutputMapping> getOutputMappings() {
+        return List.copyOf(outputMappings);
+    }
+
+    public void addOutputMapping(OutputMapping output) {
+        outputMappings.add(output);
+    }
+
+    public String getOutcomeVariable() {
+        return outcomeVariable;
+    }
+
+    public void setOutcomeVariable(String value) {
+        outcomeVariable = value;
+    }
+
+    public String getDeadlineAt() {
+        return deadlineAt;
+    }
+
+    public void setDeadlineAt(String value) {
+        deadlineAt = value;
+    }
+
+    public String getDeadlineAtExpression() {
+        return deadlineAtExpression;
+    }
+
+    public void setDeadlineAtExpression(String value) {
+        deadlineAtExpression = value;
+    }
+
+    /**
+     * Returns the duration measured from the committed suspension time.
+     *
+     * @return ISO-8601 duration literal or null
      */
     public String getTimeout() {
         return timeout;
@@ -34,5 +96,18 @@ public class WaitTaskNode extends TriggerEntryNode {
 
     public void setTimeout(String timeout) {
         this.timeout = timeout;
+    }
+
+    /**
+     * Returns the duration expression evaluated when this Wait is entered.
+     *
+     * @return expression source or null
+     */
+    public String getTimeoutExpression() {
+        return timeoutExpression;
+    }
+
+    public void setTimeoutExpression(String value) {
+        timeoutExpression = value;
     }
 }

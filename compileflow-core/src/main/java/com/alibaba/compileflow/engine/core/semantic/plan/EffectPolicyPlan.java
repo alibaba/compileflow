@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import com.alibaba.compileflow.engine.core.model.action.EffectRecovery;
 import com.alibaba.compileflow.engine.core.semantic.ProtocolDuration;
 import com.alibaba.compileflow.engine.core.semantic.SemanticText;

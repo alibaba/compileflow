@@ -47,6 +47,12 @@ public final class RuntimeTestFixtures {
                 ProcessDefinition.inline(ProcessModelType.TBBPM, code, content));
     }
 
+    public static ProcessDefinitionSnapshot resolved(ProcessDefinition definition, ProcessRef.Version binding) {
+        return resolved(
+                binding == null ? ProcessRuntimeRequest.from(definition) : ProcessRuntimeRequest.versioned(binding,
+                        definition));
+    }
+
     public static ProcessDefinitionSnapshot resolved(ProcessRuntimeRequest request) {
         ProcessRuntimeRequest supplied = Objects.requireNonNull(request, "request");
         ProcessDefinition definition =

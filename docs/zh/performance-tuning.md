@@ -1,161 +1,125 @@
 # 性能与可扩展性指南
 
-以下建议适用于 `execute` 和 `trigger` 的高并发调用。日常运维与组件接入分别见[运维手册](operations-playbook.md)和[热部署集成](hot-deploy-integration.md)。
+本页介绍 `ProcessEngine.execute` 和 `trigger` 在高请求量下的表现：任务在哪些线程执行、如何设置队列和缓存容量，以及应该测量什么。Durable 的 Worker 与租约设置见[Durable 配置](configuration.md#durable-配置)。
+日常运维和部署配置见[运维手册](operations-playbook.md)与[热部署集成](hot-deploy-integration.md)。
 
-## 目标
+## 先确定耗时发生在哪里
 
-- 降低单次请求的执行开销。
-- 避免冷启动带来的延迟尖峰，以及集中读取和编译造成的资源争用。
-- 在高负载下保持可观测、可预测的运行状态。
+先区分准备流程的时间、等待执行的时间和 Action 本身的时间，再调整对应配置。
+首次调用慢，通常需要检查源码读取、运行时准备和预热；持续负载下变慢，则要同时看队列、拒绝率和下游响应时间。
+单纯增加线程或缓存，未必能解决正在等待数据库或远程服务的请求。
 
-## 热路径基本原则
+- Deploy 管理的高频调用使用已发布的 `ProcessRef.Version` 或 `ProcessRef.Alias`。
+  生产环境也可以直接执行 `ProcessDefinition`，但每次调用都要先读取源码字节，再查找内容完全相同的缓存。
+  应保持源码不变，并按预期请求量测量这部分开销。
+- 回放或任务已经确定版本时，显式传入版本，跳过版本选择。
+- 路由策略不做远程 I/O，避免大量分配对象；逐请求的详细日志使用 DEBUG 级别。
 
-- 由 CompileFlow Deploy 管理的高并发调用应使用已发布的 `ProcessRef.Version` 或 `ProcessRef.Alias`。
-  生产环境也可以直接执行 `ProcessDefinition`，但在匹配精确缓存前需要读取流程内容。流程内容应保持不变，并在预期请求量下验证这部分开销。
-- 若调用方已知版本（回放/任务等），显式设置 `version` 以跳过选择器。
-- 路由策略不能执行远程 I/O，并应尽量减少对象分配；高频路径的详细日志只在 DEBUG 级别记录。
+## 线程、队列和请求容量
 
-## 交易场景
+让请求线程共享一个长期复用、已经预热的引擎。
+两种运行模式下，没有超时设置的串行 Action 都在调用线程执行，网关只选中一个分支时也直接执行。
+设置超时的 Action 使用超时动作执行器，网关选中多个并行分支时使用并行执行器。
+这两种执行器都不会限制无超时串行调用的总并发数。并发网关还受 `compileflow.engine.executor.parallel.coordinator-max-concurrency` 限制，默认 `min(64, max(4, CPUs))`，等待队列默认长度为 0。它限制独立的并行协调组，不限制每组分支数；嵌套并行复用外层协调组的执行许可。超出容量的独立协调组会在执行分支前被拒绝。
 
-多个请求线程应共享一个长生命周期且已预热的引擎。在两种运行模式下，没有超时设置的串行动作都在调用线程执行；网关只选中一个分支时也直接执行。设置动作超时后使用专用执行器，选中多个并行分支时使用并行执行器。这些辅助执行器不会限制无超时串行流程的总调用并发数。存在阻塞操作的流程必须由允许阻塞的线程调用，不能阻塞网络事件循环。
+如果流程可能阻塞，应在允许阻塞的应用线程中调用，避免阻塞网络事件循环线程。
 
 | 配置           | 默认值与调优建议                                                                                                       |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 运行模式       | 交易热路径使用 `COMPILED`，同时支持 `INTERPRETED`。                                                                    |
-| 动作超时与重试 | 默认不设置引擎超时，只尝试一次。在 HTTP、RPC 或 JDBC 边界分别配置连接获取和实际操作超时。                              |
+| 运行模式       | 默认使用 `COMPILED`。按实际负载比较它与 `INTERPRETED` 的准备成本和稳态延迟。                                                                    |
+| 动作超时与重试 | 默认不设置引擎超时，只尝试一次。调用 HTTP、RPC 或 JDBC 时，分别为获取连接和执行操作设置超时。                              |
 | 超时动作并发   | `max(4, CPUs)` 是保守的辅助容量。大量使用带超时动作时，应根据请求到达率、工作线程占用时长和下游容量明确设置。          |
 | 超时动作排队   | `0`，没有可用工作线程时立即拒绝。只有压测证明需要吸收短时突发，且等待时间仍在请求预算内时，才配置较小的队列。          |
 | 运行时加载     | 根据 CPU 计算 1..2 个并发加载、4 个等待任务，调用方最多等待 10 秒。应在接入流量前加载热点版本；10 秒不是业务请求超时。 |
-| 事件           | 异步投递，默认 2 个并发任务和 16 个等待任务。适合耗时与资源消耗有界的观测监听器，并应监控事件丢弃数和处理时间。        |
-| 取消           | 超时动作和失败的并行分支默认最多协作排空 2 秒，实际返回时间可能超过动作超时。                                          |
-| 关闭           | 引擎总预算为 15 秒。宿主先停止接收请求，容器预算还需覆盖宿主排空和资源关闭。                                           |
+| 事件           | 异步投递，默认 2 个并发任务和 16 个等待任务。监听器的处理时间和资源使用应有明确上限，并监控事件丢弃数和处理时间。        |
+| 取消           | 取消超时动作或失败的并行分支后，默认最多等待 2 秒让任务退出；实际返回时间可能超过动作超时。                                          |
+| 关闭           | 调用方默认最多等待 15 秒；等待超时后，清理仍会在活跃任务退出后继续。应用应先停止接收新请求，容器的关闭宽限时间需覆盖任务结束和资源清理。                                           |
 
-带超时动作的平均工作线程占用数可按 `每秒尝试数 × 平均占用秒数` 估算，其中包括重试以及取消后仍未停止的任务。
-例如每秒 1,000 次尝试、每次占用 20ms，平均需要 20 个工作线程。将并发上限设为 32 时，仍需满足下游分配的并发与 CPU
-预算；20 或 32 都不能保证尾延迟。如果下游预算小于所需占用，应先减少接纳量、降低耗时或扩充下游容量。
-多副本及同一进程内其他连接池共同消耗依赖的总容量。
+具体属性见配置参考中的[执行器高级调优](configuration.md#执行器高级调优)、[缓存](configuration.md#缓存)和[可观测性](configuration.md#可观测性)。
 
-队列只能吸收短时突发，不能提高持续吞吐。例如系统饱和时有 4 个工作线程、每个任务耗时 50ms、队列中有 32 个等待任务，队尾可能增加约
-400ms 等待。实际尾延迟还取决于到达和耗时分布。零排队也可能在平均容量尚有余量时拒绝短暂调度突发，因此应比较稳态、
-突发和持续过载下的有效完成交易数、拒绝率与 p99。压测到达计划不能随服务变慢而自动降速；仅测闭环吞吐会掩盖排队增长。
+带超时 Action 平均占用的工作线程数，可以按下面的公式估算：
 
-Spring 命令式事务绑定当前线程。带超时 Action 与并行分支需要明确设计事务边界；MDC 传播不会传播事务，也不会使共享 JDBC
-连接变得安全。Engine 执行失败可能返回失败的 `ProcessResult`；应在事务方法内部按应用回滚规则处理，例如调用
-`orElseThrow()`。超时或中断不会撤销外部副作用。重试需要幂等、明确的可重试条件及总预算；只开启重试会继承 Policy 默认值，
-并不代表事务可以安全重放。
+`每秒尝试数 × 平均占用秒数`
+
+尝试数要包括重试，线程占用时间要包括取消后仍在运行的部分。例如，每秒 1,000 次尝试，每次占用 20ms，平均占用 20 个工作线程。
+如果尝试将上限设为 32，还要确认下游分配的并发容量和 CPU 能够支撑。20 或 32 都不能保证尾延迟。
+所需并发超过下游容量时，应先减少接收的请求、缩短处理时间或扩充下游容量，再提高上限。
+多个副本以及应用中其他使用同一依赖的连接池，都要计入总容量。
+
+队列可以吸收突发请求，不能提高持续吞吐。假设 4 个工作线程已满，每个任务耗时 50ms，队列中有 32 个任务，
+队尾任务可能等待约 400ms。实际尾延迟还受请求到达规律和耗时波动影响。
+队列长度为零时，即使平均容量足够，也可能拒绝短暂的调度突发。
+
+比较稳定流量、突发流量和持续过载下的完成请求数、拒绝率及 p99 延迟。
+压测应按预定节奏持续发出请求，即使服务端变慢也不自动降低请求量；
+等待响应后才发送下一批请求的测试可能掩盖队列增长。
+
+Spring 命令式事务属于当前线程。带超时 Action 和并行分支需要单独设计事务处理，
+传播 MDC 不会传递事务，也不会使共享 JDBC 连接变得安全。
+引擎可能通过失败的 `ProcessResult` 报告错误，应在事务方法内部按应用的回滚规则处理，例如调用 `orElseThrow()`。
+
+超时和中断不会撤销外部副作用。启用重试前，要明确可重试的失败、保证操作幂等，并设置总时限。
+仅打开重试会采用策略默认值，不表示事务可以安全重复执行。
 
 上面的数字只用于说明容量计算方法，不是 CompileFlow 的性能测试结果。
 
-## 别名目标选择
+## 限制并发加载
 
-- 只有当前路由指定了目标选择策略，运行时才会创建 `ProcessAliasTargetingContext`。不要将路由键或属性放入流程变量 Map。
-- `ProcessAliasTargetingPolicy` 只应执行确定、耗时有界的本地决策；外部策略状态应在高频调用路径之外异步刷新。
-- Spring Boot 应用可以暴露多个具名 `ProcessAliasTargetingPolicy` bean。只有应用拥有不同 serving-route 权威时才配置自定义
-  `ProcessAliasRouteSource`。
-
-### 示例：应用侧 Targeting Policy Bean
-
-```java
-import com.alibaba.compileflow.engine.ProcessAliasTarget;
-import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingContext;
-import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy;
-import java.util.Optional;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-
-@Configuration
-class RoutingConfiguration {
-
-    @Bean
-    ProcessAliasTargetingPolicy tierTargetingPolicy() {
-        return new ProcessAliasTargetingPolicy() {
-            @Override
-            public String name() {
-                return "tier-targeting";
-            }
-
-            @Override
-            public Optional<ProcessAliasTarget> target(ProcessAliasTargetingContext context) {
-                return "vip".equals(context.getAttributes().get("tier"))
-                        ? Optional.of(ProcessAliasTarget.CANDIDATE)
-                        : Optional.empty();
-            }
-        };
-    }
-}
-```
-
-注意：
-
-- 所有目标选择策略都应保持无副作用且执行迅速，只读取不可变上下文。
-- Alias 通过 `ProcessRef.Alias` 传递，路由身份和自定义策略输入通过不可变的 `ProcessExecutionOptions` 传递；策略不会收到无关业务变量。
-- 在别名发布中显式绑定策略名称。已注册但未被引用的策略不会生效；别名指定的策略不可用时，路由不能进入本地就绪状态。
-- 标准灰度发布使用协议固定的确定性百分比分桶；自定义策略只能选择目标或放行，不能替代百分比选择。
-
-## 冷路径削峰
-
-- 引擎会合并内容相同且正在进行的运行时加载。使用 `compileflow.engine.executor.runtime-load.max-concurrency` 调节活动加载数，
-  使用 `compileflow.engine.executor.runtime-load.max-pending` 调节等待槽位的额外加载数；需要立即拒绝过载时将 pending 设为 `0`。
-- 只有性能测量表明版本仓库存在压力时，才为不可变的 `(namespace, code, version)` 制品查询增加秒级热点
-  缓存。路由选择应读取在热路径之外异步更新的本地内存快照。
+并发请求需要同一个运行时时，会共享一次正在进行的加载。
+用 `compileflow.engine.executor.runtime-load.max-concurrency` 设置同时加载的数量，
+用 `compileflow.engine.executor.runtime-load.max-pending` 设置最多允许排队的加载任务数。
+希望加载器满时立即拒绝新任务，可以把 pending 设为 `0`。
 
 ## 运行时缓存容量
 
-- 根据热点精确版本、ProcessCall 依赖以及发布或回滚期间并存的版本数量设置 `compileflow.engine.max-resident-runtimes`。
-  默认 2048 是数量上限，不是预分配或字节预算。调整前同时测量 heap、metaspace、驱逐和重加载。
-  被引用的运行时也占用容量；全部容量都被占用时，新加载会失败，不会驱逐仍在使用的运行时。
-- 避免在热路径手动清理缓存。
+设置 `compileflow.engine.max-resident-runtimes` 时，要计入热点精确版本、它们的 ProcessCall 依赖，
+以及发布或回滚期间需要同时保留的版本。默认值 2048 限制的是缓存管理的运行时数量，不会预先分配这些运行时，也不限制总字节数。
 
-## 运行时加载与驱逐
+调整前先测量堆内存、元空间、淘汰次数和重新加载次数。通过 `runtime().load(...)` 或 Deploy 显式保留的运行时也占用容量；
+它们占满所有槽位时，新加载会失败，不会淘汰这些条目。
 
-- 避免同时触发大量冷运行时加载，应分批预热并逐步引入流量。
-- 缓存替换或删除会释放对运行时和生成类加载器的强引用；活动执行结束且应用不再引用后，由 JVM 回收。稳定的缓存容量可以减少重复编译和类加载抖动。
+活动调用会持有自己的强引用。未被显式保留的运行时即使从缓存淘汰，原调用仍可继续执行，
+所以这项配置不限制 JVM 中所有仍被引用的运行时对象总数。不要在处理请求时手动清理缓存。
+
+## 减少重复加载
+
+分批预热或逐步接入流量，避免同时触发大量冷加载。
+淘汰未被保留的运行时时，会移除其缓存条目和关联绑定，并释放缓存对该运行时的强引用。
+等活动执行结束、应用也不再引用它后，JVM 才能回收对应的类加载器。
+缓存容量在创建引擎时确定。根据压测和运行指标调整配置，避免因容量不足而频繁淘汰、重新编译和加载类。
+
+## 别名目标选择
+
+只有路由包含候选版本且指定了策略，引擎才创建 `ProcessAliasTargetingContext`。
+路由键和属性放在 `ProcessExecutionOptions` 中，不要混入流程变量。
+策略应只读取本地数据，在有限时间内返回确定的结果。依赖外部状态时，在请求处理之外异步刷新本地数据。
+
+为 `ProcessAliasTargetingPolicy` 实现声明 `@ExtensionRealization`，提供 public 无参构造函数，并将实现类列入标准 Extension 服务文件。
+只有应用自行提供可执行路由时，才配置自定义 `ProcessAliasRouteSource`。
+
+### 策略声明与路由绑定
+
+[扩展指南中的目标选择示例](extension-guide.md#别名路由与目标选择)演示如何声明策略实现，并在路由中绑定其名称。声明实现后，还需在 Alias 路由中指定其名称，策略才会生效。策略返回空结果时，引擎根据路由键和配置的权重，使用默认的确定性规则选择版本。
 
 ## 日志与 MDC
 
-- 默认关闭 MDC 传播（性能更优）：
-    - `compileflow.engine.observability.mdc-propagation-enabled=false`
-- 逐请求过载日志使用 DEBUG，通过 executor 拒绝与事件丢弃计数告警。在应用边界记录请求结果与延迟；
-  尽力投递的异步事件不能提供精确交易计数。
+`compileflow.engine.observability.mdc-propagation-enabled` 默认为 `false`。
+诊断需要 MDC 时再开启，并在压测中计入传播开销。
 
-## 版本仓库访问
+逐请求过载日志使用 DEBUG，执行器拒绝数和事件丢弃数用于告警。
+在应用接收和完成请求的位置记录结果与延迟；异步事件可能丢失，不能用它准确统计完成的请求数。
 
-- 高频请求不直接查询数据库路由；应在请求路径之外异步更新不可变的本地路由快照。
-- 只有测量证明有必要时才缓存不可变制品，并以 `(namespace, code, version)` 为键，同时限制容量和过期时间。路由缓存必须携带权威
-  revision。
+## 减少版本仓库访问
+
+异步更新不可变的本地路由快照，让请求选择路由时无需查询数据库。
+只有测量证明有必要时，才为不可变制品查询增加容量较小、秒级过期的缓存，以 `(namespace, code, version)` 为键。
+缓存路由时，必须保留路由存储返回的修订号，不能自行重新编号。
 
 ## 启动预热
 
-```java
-import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.ProcessDefinition;
-import com.alibaba.compileflow.engine.ProcessModelType;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.stereotype.Component;
+按[高级用法中的启动预热示例](advanced-features.md#检查和提前准备流程)准备热点定义，并在启动准备完成后接入流量。
 
-@Component
-class FlowWarmup {
-    private final ProcessEngine engine;
-
-    FlowWarmup(ProcessEngine engine) {
-        this.engine = engine;
-    }
-
-    @EventListener(ApplicationReadyEvent.class)
-    public void warmProcessCache() {
-        engine.runtime().warmUp(ProcessDefinition.classpath(
-                ProcessModelType.TBBPM, "order.rule", "flows/order-rule.bpm"));
-    }
-}
-```
-
-## 快速核对清单
-
-- [ ] Deploy 管理的高吞吐链路使用版本或别名引用，不在请求中携带流程内容
-- [ ] 选择器纯内存，并且只读取本地快照
-- [ ] 编译线程、队列和在途任务注册表已按负载设置有界容量
-- [ ] 运行时缓存容量合理，驱逐较少
-- [ ] 关闭 MDC；热路径日志 DEBUG；指标采样
-- [ ] 制品缓存有测量依据、容量有界，并按不可变版本建立键
-- [ ] 启动时显式预热已知定义或路由版本
+`warmUp` 只处理传入的定义，不递归准备子流程；类路径子流程的定义需要显式加入预热列表。
+它将运行时放入本地缓存，不建立 Version 绑定；预热条目仍可能被淘汰，因此预热成功不保证首次请求完全没有准备开销。
+接收 Deploy 管理的 Version 或 Alias 请求前，先等待 Deploy 完成所需版本和路由的准备。
+使用本地管理的 Version 时，在接收流量前通过运行时管理接口分别加载根流程及其引用的所有子流程版本。

@@ -13,11 +13,11 @@
  */
 package com.alibaba.compileflow.engine;
 
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -51,7 +51,7 @@ public record AliasRoutingOptions(String routingKey, Map<String, String> attribu
     public AliasRoutingOptions {
         routingKey = routingKey == null || routingKey.isEmpty() ? null : routingKey;
         if (routingKey != null) {
-            ProcessText.requireUnicode(routingKey, "routingKey");
+            UnicodeText.requireUnicode(routingKey, "routingKey");
         }
         requireMaximumCharacters(routingKey, "routingKey", MAX_ROUTING_KEY_CHARACTERS);
         attributes = immutableAttributes(attributes);
@@ -82,16 +82,22 @@ public record AliasRoutingOptions(String routingKey, Map<String, String> attribu
         }
         LinkedHashMap<String, String> copy = new LinkedHashMap<>();
         source.forEach((name, value) -> {
+            if (copy.size() >= MAX_ATTRIBUTE_ENTRIES) {
+                throw new IllegalArgumentException(
+                        "Alias routing attributes must not contain more than " + MAX_ATTRIBUTE_ENTRIES + " entries");
+            }
+            if (name == null || value == null) {
+                throw new IllegalArgumentException("Alias routing attribute names and values must not be null");
+            }
             String exact =
                     ProcessIdentifiers.requireExactIdentity(name, "Alias routing attribute name",
                             MAX_ATTRIBUTE_NAME_CHARACTERS);
             if (RESERVED_NAMES.contains(exact) || exact.startsWith(ENGINE_METADATA_PREFIX)) {
                 throw new IllegalArgumentException("Alias routing attribute name is reserved: " + exact);
             }
-            String checked = Objects.requireNonNull(value, "Alias routing attribute value must not be null: " + exact);
-            ProcessText.requireUnicode(checked, "Alias routing attribute value");
-            requireMaximumCharacters(checked, "Alias routing attribute value", MAX_ATTRIBUTE_VALUE_CHARACTERS);
-            if (copy.putIfAbsent(exact, checked) != null) {
+            UnicodeText.requireUnicode(value, "Alias routing attribute value");
+            requireMaximumCharacters(value, "Alias routing attribute value", MAX_ATTRIBUTE_VALUE_CHARACTERS);
+            if (copy.putIfAbsent(exact, value) != null) {
                 throw new IllegalArgumentException("Duplicate Alias routing attribute name: " + exact);
             }
         });

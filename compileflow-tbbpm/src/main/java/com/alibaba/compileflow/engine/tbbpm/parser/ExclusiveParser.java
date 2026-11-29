@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  * @author wuxiang
  * @author yusu
  */
-public class ExclusiveParser extends AbstractTbbpmElementParser<ExclusiveNode> {
+class ExclusiveParser extends AbstractTbbpmElementParser<ExclusiveNode> {
     @Override
     protected ExclusiveNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         ExclusiveNode node = new ExclusiveNode();

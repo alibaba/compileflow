@@ -1,10 +1,11 @@
-FROM node:24.20.0-alpine3.24@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf AS web-build
+FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS web-build
 WORKDIR /workbench
 COPY compileflow-workbench/package.json compileflow-workbench/pnpm-lock.yaml compileflow-workbench/pnpm-workspace.yaml ./
-COPY compileflow-workbench/apps/web/package.json apps/web/
-RUN corepack enable && corepack install
+COPY compileflow-workbench/patches patches
+COPY compileflow-workbench/web/package.json web/
+RUN npm install --global --ignore-scripts pnpm@11.11.0
 RUN pnpm install --frozen-lockfile --filter @compileflow/workbench-web
-COPY compileflow-workbench/apps/web apps/web
+COPY compileflow-workbench/web web
 COPY compileflow-workbench/scripts/check-web-bundle-budget.mjs scripts/
 ARG VITE_COMPILEFLOW_OPERATE_MODE=real
 ARG VITE_COMPILEFLOW_DEBUG=false
@@ -14,35 +15,37 @@ ENV VITE_COMPILEFLOW_DEBUG=$VITE_COMPILEFLOW_DEBUG
 ENV VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES=$VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES
 RUN pnpm --filter @compileflow/workbench-web build
 
-FROM eclipse-temurin:17.0.20_8-jdk-noble@sha256:61a94244559f2e89e4edb02bae37eeb8762ecf5deaf237251fa630e5120a8798 AS server-build
+FROM eclipse-temurin:17-jdk-noble@sha256:bdd7eeee8f2259194d39a9525f09abfddcb97a7bdc6fcd97de6f83652e80f772 AS server-build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 COPY compileflow-bom/pom.xml compileflow-bom/pom.xml
 COPY LICENSE NOTICE ./
+COPY compileflow-common compileflow-common
 COPY compileflow-api compileflow-api
 COPY compileflow-core compileflow-core
+COPY compileflow-scripts/compileflow-script-qlexpress compileflow-scripts/compileflow-script-qlexpress
+COPY compileflow-scripts/compileflow-script-mvel compileflow-scripts/compileflow-script-mvel
 COPY compileflow-tbbpm compileflow-tbbpm
 COPY compileflow-bpmn compileflow-bpmn
 COPY compileflow-durable compileflow-durable
-COPY compileflow-spring-boot-autoconfigure compileflow-spring-boot-autoconfigure
-COPY compileflow-spring-boot-starter/pom.xml compileflow-spring-boot-starter/pom.xml
-COPY compileflow-spring-boot-starter-tbbpm/pom.xml compileflow-spring-boot-starter-tbbpm/pom.xml
-COPY compileflow-spring-boot-starter-bpmn/pom.xml compileflow-spring-boot-starter-bpmn/pom.xml
+COPY compileflow-spring-boot/compileflow-spring-boot-autoconfigure compileflow-spring-boot/compileflow-spring-boot-autoconfigure
+COPY compileflow-spring-boot/compileflow-spring-boot-starter/pom.xml compileflow-spring-boot/compileflow-spring-boot-starter/pom.xml
+COPY compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/pom.xml compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/pom.xml
+COPY compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/pom.xml compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/pom.xml
 COPY compileflow-deploy compileflow-deploy
 COPY compileflow-integration-tests/pom.xml compileflow-integration-tests/pom.xml
-COPY compileflow-workbench-server compileflow-workbench-server
-COPY --from=web-build /workbench/apps/web/dist compileflow-workbench/apps/web/dist
-RUN chmod +x ./mvnw && ./mvnw package -pl compileflow-workbench-server -am \
+COPY compileflow-workbench/server compileflow-workbench/server
+COPY --from=web-build /workbench/web/dist compileflow-workbench/web/dist
+RUN chmod +x ./mvnw && ./mvnw package -pl :compileflow-workbench-server -am \
     -Pworkbench-bundled -DskipTests -B -V --no-transfer-progress
 
 # The bundled distribution remains one Java process. PostgreSQL and the
 # production authentication gateway are external deployment dependencies.
-FROM eclipse-temurin:17.0.20_8-jdk-noble@sha256:61a94244559f2e89e4edb02bae37eeb8762ecf5deaf237251fa630e5120a8798
+FROM eclipse-temurin:17-jdk-noble@sha256:bdd7eeee8f2259194d39a9525f09abfddcb97a7bdc6fcd97de6f83652e80f772
 WORKDIR /app
 RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin compileflow
-COPY --from=server-build /src/compileflow-workbench-server/target/compileflow-workbench-all-in-one-*.jar app.jar
-RUN chown compileflow:compileflow app.jar
+COPY --from=server-build --chown=compileflow:compileflow /src/compileflow-workbench/server/target/compileflow-workbench-all-in-one-*.jar app.jar
 USER compileflow
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

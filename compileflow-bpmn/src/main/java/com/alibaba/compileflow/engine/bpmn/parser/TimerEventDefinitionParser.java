@@ -27,7 +27,7 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public final class TimerEventDefinitionParser extends AbstractBpmnElementParser<TimerEventDefinition> {
+final class TimerEventDefinitionParser extends AbstractBpmnElementParser<TimerEventDefinition> {
     @Override
     protected TimerEventDefinition doParse(XmlSource source, ParseContext context) {
         TimerEventDefinition definition = new TimerEventDefinition();

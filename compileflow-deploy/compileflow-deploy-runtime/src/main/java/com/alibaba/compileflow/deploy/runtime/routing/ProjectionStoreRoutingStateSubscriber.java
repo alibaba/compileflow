@@ -13,8 +13,9 @@
  */
 package com.alibaba.compileflow.deploy.runtime.routing;
 
-import com.alibaba.compileflow.engine.ProcessText;
-import com.alibaba.compileflow.engine.core.lifecycle.OperationGate;
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
+import com.alibaba.compileflow.common.text.UnicodeText;
+import com.alibaba.compileflow.common.lifecycle.OperationGate;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateKeys;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateCodec;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateUpdate;
@@ -38,6 +39,9 @@ import org.slf4j.LoggerFactory;
 /**
  * Routing-state subscriber backed by a deployment projection store.
  *
+ * <p>Restart requires callbacks from the previous subscription to finish. Delayed notifications
+ * remain bound to the subscription that received them.
+ *
  * @author yusu
  */
 public final class ProjectionStoreRoutingStateSubscriber implements DesiredRoutingStateSubscriber {
@@ -46,7 +50,7 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
     private final List<String> stateKeys;
     private final Duration operationTimeout;
     private final ProjectionStoreSubscriptionManager subscriptions;
-    private final Map<String, Long> lastAcceptedRevision = new ConcurrentHashMap<>();
+    private final Map<String, ValidatedUpdate> lastAcceptedRevision = new ConcurrentHashMap<>();
     private final Map<String, Object> keyLocks = new ConcurrentHashMap<>();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final ReentrantReadWriteLock lifecycleLock = new ReentrantReadWriteLock();
@@ -65,7 +69,7 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
         for (String key : configuredKeys) {
             String validatedKey = Objects.requireNonNull(key, "state key");
             if (validatedKey.isBlank()
-                    || !validatedKey.equals(ProcessText.strip(ProcessText.requireUnicode(validatedKey, "state key")))) {
+                    || !validatedKey.equals(UnicodeText.strip(UnicodeText.requireUnicode(validatedKey, "state key")))) {
                 throw new IllegalArgumentException("state keys must be non-blank and trimmed");
             }
             validatedKeys.add(validatedKey);
@@ -88,14 +92,21 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
             if (closed) {
                 throw new IllegalStateException("DesiredRoutingStateSubscriber is closed");
             }
-            if (!started.compareAndSet(false, true)) {
+            if (started.get()) {
                 return;
             }
-            callbackGate = new OperationGate("DesiredRoutingStateSubscriber callbacks");
+            if (callbackGate.activeOperations() != 0L) {
+                throw new IllegalStateException("Previous routing state callbacks are still draining");
+            }
+            lastAcceptedRevision.clear();
+            keyLocks.clear();
+            OperationGate callbacks = new OperationGate("DesiredRoutingStateSubscriber callbacks");
+            callbackGate = callbacks;
             this.onDesiredState = callback;
+            started.set(true);
 
             try {
-                StartupUpdateBuffer startupUpdates = new StartupUpdateBuffer();
+                StartupUpdateBuffer startupUpdates = new StartupUpdateBuffer(callbacks);
                 List<ValidatedUpdate> initialUpdates = new ArrayList<>();
                 for (String key : stateKeys) {
                     if (!started.get()) {
@@ -103,8 +114,8 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
                     }
                     subscriptions.ensureSubscribed(key, (updatedKey, content) -> {
                         if (!key.equals(updatedKey)) {
-                            LOGGER.warn("Ignoring routing state callback for an unexpected key: "
-                                    + "subscribedKey={} updatedKey={}", key, updatedKey);
+                            BestEffortLogging.run(() -> LOGGER.warn("Ignoring routing state callback for an "
+                                    + "unexpected key: subscribedKey={}", key));
                         } else if (started.get()) {
                             startupUpdates.accept(updatedKey, content);
                         }
@@ -115,25 +126,36 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
                         initialUpdates.add(initialUpdate);
                     }
                 }
-                List<BufferedUpdate> bufferedUpdates = startupUpdates.activate();
+                List<ValidatedUpdate> bufferedUpdates = startupUpdates.activate();
                 for (ValidatedUpdate initialUpdate : initialUpdates) {
-                    emit(initialUpdate, UpdatePhase.INITIAL_SNAPSHOT);
+                    emit(initialUpdate, UpdatePhase.INITIAL_SNAPSHOT, callbacks);
                 }
-                for (BufferedUpdate bufferedUpdate : bufferedUpdates) {
-                    emitIfPresent(bufferedUpdate.key(), bufferedUpdate.content(), UpdatePhase.INITIAL_SNAPSHOT);
+                for (ValidatedUpdate bufferedUpdate : bufferedUpdates) {
+                    emit(bufferedUpdate, UpdatePhase.INITIAL_SNAPSHOT, callbacks);
                 }
-            } catch (Exception failure) {
+            } catch (Exception | Error failure) {
                 started.set(false);
-                closeCallbackGate(callbackGate, operationTimeout);
-                subscriptions.closeAll();
-                lastAcceptedRevision.clear();
-                keyLocks.clear();
+                try {
+                    closeSubscriptions(callbackGate, false);
+                } catch (RuntimeException | Error cleanupFailure) {
+                    if (failure != cleanupFailure) {
+                        failure.addSuppressed(cleanupFailure);
+                    }
+                }
+                if (failure instanceof Error error) {
+                    throw error;
+                }
                 throw new IllegalStateException("Failed to initialize routing state subscriptions", failure);
             }
-            LOGGER.info("DesiredRoutingStateSubscriber started: keys={}", stateKeys.size());
+            BestEffortLogging.run(() -> LOGGER.info("DesiredRoutingStateSubscriber started: keys={}", stateKeys.size()));
         } finally {
             startLock.unlock();
         }
+    }
+
+    @Override
+    public void requireLifecycleTransitionAllowed() {
+        rejectCallbackLifecycle(callbackGate, "changed");
     }
 
     @Override
@@ -146,11 +168,8 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
             if (!started.compareAndSet(true, false)) {
                 return;
             }
-            closeCallbackGate(callbacks, operationTimeout);
-            subscriptions.closeAll();
-            lastAcceptedRevision.clear();
-            keyLocks.clear();
-            LOGGER.info("DesiredRoutingStateSubscriber stopped.");
+            closeSubscriptions(callbacks, false);
+            BestEffortLogging.run(() -> LOGGER.info("DesiredRoutingStateSubscriber stopped."));
         } finally {
             stopLock.unlock();
         }
@@ -168,34 +187,51 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
             }
             closed = true;
             started.set(false);
-            closeCallbackGate(callbacks, operationTimeout);
-            subscriptions.close();
-            lastAcceptedRevision.clear();
-            keyLocks.clear();
-            LOGGER.info("DesiredRoutingStateSubscriber closed.");
+            closeSubscriptions(callbacks, true);
+            BestEffortLogging.run(() -> LOGGER.info("DesiredRoutingStateSubscriber closed."));
         } finally {
             closeLock.unlock();
         }
     }
 
-    private void emitIfPresent(String key, String json) {
-        emitIfPresent(key, json, UpdatePhase.LIVE_UPDATE);
-    }
-
-    private void emitIfPresent(String key, String json, UpdatePhase phase) {
-        ValidatedUpdate update = validate(key, json, phase);
-        if (update != null) {
-            emit(update, phase);
+    private void closeSubscriptions(OperationGate callbacks, boolean terminate) {
+        Throwable failure = null;
+        try {
+            closeCallbackGate(callbacks, operationTimeout);
+        } catch (RuntimeException | Error closeFailure) {
+            failure = closeFailure;
+        }
+        try {
+            if (terminate) {
+                subscriptions.close();
+            } else {
+                subscriptions.closeAll();
+            }
+        } catch (RuntimeException | Error closeFailure) {
+            if (failure == null) {
+                failure = closeFailure;
+            } else if (failure != closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+        } finally {
+            lastAcceptedRevision.clear();
+            keyLocks.clear();
+        }
+        if (failure instanceof RuntimeException runtimeFailure) {
+            throw runtimeFailure;
+        }
+        if (failure instanceof Error fatalFailure) {
+            throw fatalFailure;
         }
     }
 
     private ValidatedUpdate validate(String key, String json, UpdatePhase phase) {
-        if (json == null || json.isBlank()) {
+        if (json == null) {
             return null;
         }
         String stateKey = key;
         if (stateKey == null || stateKey.isBlank()) {
-            LOGGER.warn("Ignoring routing state payload with a blank key");
+            BestEffortLogging.run(() -> LOGGER.warn("Ignoring routing state payload with a blank key"));
             return null;
         }
         RoutingStateUpdate routingStateUpdate;
@@ -205,11 +241,8 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
             if (phase.failFast()) {
                 throw new IllegalStateException("Initial routing state payload is invalid: key=" + stateKey, failure);
             }
-            LOGGER.warn("Ignoring invalid routing state update and retaining the last valid route: key={}", stateKey,
-                    failure);
-            return null;
-        }
-        if (routingStateUpdate == null) {
+            BestEffortLogging.run(() -> LOGGER.warn("Ignoring invalid routing state update and retaining the last valid route: key={} "
+                    + "failureType={}", stateKey, failure.getClass().getName()));
             return null;
         }
         if (!RoutingStateKeys.matchesAliasState(stateKey, routingStateUpdate.getNamespace(),
@@ -220,14 +253,14 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
                 throw new IllegalStateException("Initial routing state payload identity is invalid: key=" + stateKey,
                         mismatch);
             }
-            LOGGER.warn("Ignoring routing state update whose payload identity does not match its key: key={}", stateKey);
+            BestEffortLogging.run(() -> LOGGER.warn("Ignoring routing state update whose payload identity does not "
+                    + "match its key: key={}", stateKey));
             return null;
         }
         return new ValidatedUpdate(stateKey, routingStateUpdate);
     }
 
-    private void emit(ValidatedUpdate update, UpdatePhase phase) {
-        OperationGate callbacks = callbackGate;
+    private void emit(ValidatedUpdate update, UpdatePhase phase, OperationGate callbacks) {
         try {
             callbacks.enter();
         } catch (IllegalStateException closing) {
@@ -245,19 +278,20 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
                     if (!started.get()) {
                         return;
                     }
-                    if (shouldIgnoreAsStale(stateKey, routingStateUpdate.getAliasRevision())) {
+                    if (shouldIgnoreAsStale(update)) {
                         return;
                     }
 
                     onDesiredState.accept(DesiredRoutingState.from(routingStateUpdate));
-                    lastAcceptedRevision.put(stateKey, routingStateUpdate.getAliasRevision());
+                    lastAcceptedRevision.put(stateKey, update);
                 } catch (Exception failure) {
                     if (phase.failFast()) {
                         throw new IllegalStateException("Failed to apply routing state during startup: key=" + stateKey
                                 + " revision=" + routingStateUpdate.getAliasRevision(), failure);
                     }
-                    LOGGER.warn("Failed to apply routing state update: key={} revision={}", stateKey,
-                            routingStateUpdate.getAliasRevision(), failure);
+                    BestEffortLogging.run(() -> LOGGER.warn("Failed to apply routing state update: key={} revision={}"
+                            + " failureType={}", stateKey, routingStateUpdate.getAliasRevision(),
+                            failure.getClass().getName()));
                 }
             }
         } finally {
@@ -272,8 +306,8 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
         }
         try {
             if (drain != OperationGate.DrainResult.DRAINED) {
-                LOGGER.warn("Routing state callbacks did not drain before cleanup: result={}, active={}", drain,
-                        callbacks.activeOperations());
+                BestEffortLogging.run(() -> LOGGER.warn("Routing state callbacks did not drain before cleanup: "
+                        + "result={}, active={}", drain, callbacks.activeOperations()));
             }
         } finally {
             callbacks.finishClose();
@@ -287,20 +321,38 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
         }
     }
 
-    private boolean shouldIgnoreAsStale(String key, long revision) {
-        if (key == null || key.isBlank()) {
+    private boolean shouldIgnoreAsStale(ValidatedUpdate update) {
+        ValidatedUpdate accepted = lastAcceptedRevision.get(update.key());
+        if (accepted == null) {
             return false;
         }
-        if (revision <= 0) {
-            LOGGER.warn("Ignoring routing state message with invalid revision: key={} revision={}", key, revision);
-            return true;
+        rejectConflictingRevision(accepted, update);
+        // Admission does not certify convergence; an identical revision may need to retry a failed installation.
+        return update.state().getAliasRevision() < accepted.state().getAliasRevision();
+    }
+
+    private static void rejectConflictingRevision(ValidatedUpdate previous, ValidatedUpdate next) {
+        if (previous.state().getAliasRevision() == next.state().getAliasRevision()
+                && !sameState(previous.state(), next.state())) {
+            throw new IllegalArgumentException(
+                    "Conflicting routing payloads for the same revision: key=" + next.key() + " revision="
+                    + next.state().getAliasRevision());
         }
-        return revision <= lastAcceptedRevision.getOrDefault(key, 0L);
+    }
+
+    private static boolean sameState(RoutingStateUpdate first, RoutingStateUpdate second) {
+        // JSON object member order does not change the targeting configuration.
+        return first.getNamespace().equals(second.getNamespace()) && first.getCode().equals(second.getCode())
+                && first.getAlias().equals(second.getAlias())
+                && Objects.equals(first.getStableVersion(), second.getStableVersion())
+                && Objects.equals(first.getCandidateVersion(), second.getCandidateVersion())
+                && first.getCandidateWeightBps() == second.getCandidateWeightBps()
+                && Objects.equals(first.getTargeting(), second.getTargeting())
+                && first.isDeleted() == second.isDeleted() && first.getAliasRevision() == second.getAliasRevision()
+                && first.getActor().equals(second.getActor()) && first.getUpdatedAt() == second.getUpdatedAt();
     }
 
     private record ValidatedUpdate(String key, RoutingStateUpdate state) {}
-
-    private record BufferedUpdate(String key, String content) {}
 
     private enum UpdatePhase {
         INITIAL_SNAPSHOT,
@@ -311,33 +363,47 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
     }
 
     private final class StartupUpdateBuffer {
-        private final Map<String, String> updates = new LinkedHashMap<>();
+        private final Map<String, ValidatedUpdate> updates = new LinkedHashMap<>();
+        private final OperationGate callbacks;
         private boolean buffering = true;
 
+        private StartupUpdateBuffer(OperationGate callbacks) {
+            this.callbacks = callbacks;
+        }
+
         void accept(String key, String content) {
+            ValidatedUpdate update = validate(key, content, UpdatePhase.LIVE_UPDATE);
+            if (update == null) {
+                return;
+            }
             synchronized (this) {
                 if (buffering) {
-                    updates.put(key, content);
+                    ValidatedUpdate previous = updates.get(key);
+                    if (previous != null) {
+                        try {
+                            rejectConflictingRevision(previous, update);
+                        } catch (IllegalArgumentException conflict) {
+                            BestEffortLogging.run(() -> LOGGER.warn("Ignoring conflicting routing state callback: "
+                                    + "failureType={}", conflict.getClass().getName()));
+                            return;
+                        }
+                    }
+                    if (previous == null || update.state().getAliasRevision() > previous.state().getAliasRevision()) {
+                        updates.put(key, update);
+                    }
                     return;
                 }
             }
             if (started.get()) {
-                emitIfPresent(key, content);
+                emit(update, UpdatePhase.LIVE_UPDATE, callbacks);
             }
         }
 
-        List<BufferedUpdate> activate() {
-            synchronized (this) {
-                buffering = false;
-                List<BufferedUpdate> buffered =
-                        updates
-                    .entrySet()
-                    .stream()
-                    .map(entry -> new BufferedUpdate(entry.getKey(), entry.getValue()))
-                    .toList();
-                updates.clear();
-                return buffered;
-            }
+        synchronized List<ValidatedUpdate> activate() {
+            buffering = false;
+            List<ValidatedUpdate> buffered = List.copyOf(updates.values());
+            updates.clear();
+            return buffered;
         }
     }
 }

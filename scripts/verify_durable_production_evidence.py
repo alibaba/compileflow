@@ -226,7 +226,7 @@ def require_text(
     """Require bounded, non-blank, single-line text."""
     if (
         not isinstance(value, str)
-        or not value
+        or not value.strip()
         or len(value) > maximum
         or any(character in value for character in "\r\n\0")
     ):
@@ -333,7 +333,13 @@ def load_document(path: Path) -> tuple[dict[str, object], str]:
             f"{path}: drill manifest must be a real file"
         )
     try:
-        content = path.read_bytes()
+        size = path.stat().st_size
+        if size <= 0 or size > MAXIMUM_MANIFEST_BYTES:
+            raise ProductionEvidenceError(
+                f"{path}: drill manifest must contain 1..1000000 bytes"
+            )
+        with path.open("rb") as stream:
+            content = stream.read(MAXIMUM_MANIFEST_BYTES + 1)
     except OSError as failure:
         raise ProductionEvidenceError(
             f"{path}: cannot read drill evidence: {failure}"
@@ -524,14 +530,22 @@ def validate_artifacts(
             raise ProductionEvidenceError(
                 f"{manifest_path}: artifact {relative!r} size does not match"
             )
+        hasher = hashlib.sha256()
+        consumed = 0
         try:
-            content = candidate.read_bytes()
+            with candidate.open("rb") as stream:
+                while consumed <= size:
+                    chunk = stream.read(min(64 * 1024, size + 1 - consumed))
+                    if not chunk:
+                        break
+                    consumed += len(chunk)
+                    hasher.update(chunk)
         except OSError as failure:
             raise ProductionEvidenceError(
                 f"{manifest_path}: cannot read artifact {relative!r}: "
                 f"{failure}"
             ) from failure
-        if len(content) != size:
+        if consumed != size:
             raise ProductionEvidenceError(
                 f"{manifest_path}: artifact {relative!r} size changed "
                 "while reading"
@@ -541,7 +555,7 @@ def validate_artifacts(
             f"artifacts[{index}].sha256",
             manifest_path,
         )
-        if hashlib.sha256(content).hexdigest() != digest:
+        if hasher.hexdigest() != digest:
             raise ProductionEvidenceError(
                 f"{manifest_path}: artifact {relative!r} digest does not match"
             )

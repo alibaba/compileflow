@@ -7,14 +7,14 @@
     </start>
 
     <autoTask id="noRetryTask" name="No Retry Task" g="150,40,120,48">
-        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
                           method="deterministicFailure">
                 <output dataType="java.lang.String" target="result"/>
 
 
             <invocationPolicy
                 attemptTimeout="PT1S"
-                maxAttempts="1" initialBackoff="PT0S"
+                maxAttempts="3" initialBackoff="PT0S"
                 retryOn="never"
                 onFailure="propagate"/>
         </action>

@@ -33,12 +33,15 @@ import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwner
 import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 
 class ProcessArtifactRuntimeLoaderOwnershipTest {
     private static ProcessEngine engineWithOwnership() {
@@ -46,7 +49,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
                 withSettings()
                     .extraInterfaces(ProcessRuntimeOwnership.class, ProcessCallInspector.class,
                             ProcessExecutionGraphPreparer.class));
-        when(((ProcessCallInspector) engine).inspectProcessCalls(any())).thenReturn(java.util.List.of());
+        when(((ProcessCallInspector) engine).inspectProcessCalls(any())).thenReturn(List.of());
         return engine;
     }
 
@@ -56,9 +59,9 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         ProcessRef.Version ref = ProcessRef.version("default", "order.owner", "v1");
         ProcessDefinition.Inline definition =
                 ProcessDefinition.inline(ProcessModelType.BPMN, "order.owner", "<definitions/>");
-        ProcessArtifactRuntimeLoader loader = new ProcessArtifactRuntimeLoader(ownership, ignored -> java.util.List.of(),
-                ignored -> null, new com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics());
-        when(ownership.releaseOwned(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq(ref)))
+        ProcessArtifactRuntimeLoader loader = new ProcessArtifactRuntimeLoader(ownership, ignored -> List.of(),
+                mock(ProcessExecutionGraphPreparer.class), new DeploymentRuntimeMetrics());
+        when(ownership.releaseOwned(ArgumentMatchers.anyString(), ArgumentMatchers.eq(ref)))
             .thenReturn(ProcessRuntimeOwnership.ReleaseOutcome.RETAINED);
 
         ProcessArtifact artifact =
@@ -68,7 +71,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         assertThat(loader.release("default", "order.owner", "v1"))
             .isEqualTo(ProcessArtifactRuntimeLoader.ReleaseResult.RETAINED);
 
-        org.mockito.ArgumentCaptor<String> owner = org.mockito.ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> owner = ArgumentCaptor.forClass(String.class);
         verify(ownership, times(2)).loadOwned(owner.capture(), eq(ref), eq(definition));
         assertThat(owner.getAllValues()).hasSize(2).containsOnly(owner.getValue());
         assertThat(owner.getValue()).isNotBlank();
@@ -83,8 +86,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         ProcessDefinition.Inline definition =
                 ProcessDefinition.inline(ProcessModelType.BPMN, "order.multi-frontend", "<definitions/>");
         ProcessArtifactRuntimeLoader loader = new ProcessArtifactRuntimeLoader(engine, new DeploymentRuntimeMetrics());
-        when(runtimeOwnership.releaseOwned(org.mockito.ArgumentMatchers.anyString(),
-                org.mockito.ArgumentMatchers.eq(ref)))
+        when(runtimeOwnership.releaseOwned(ArgumentMatchers.anyString(), ArgumentMatchers.eq(ref)))
             .thenReturn(ProcessRuntimeOwnership.ReleaseOutcome.RETAINED);
         ProcessArtifact artifact =
                 new ProcessArtifact(ref, definition, ProcessArtifactDigest.compute(definition, Map.of()));
@@ -95,7 +97,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         loader.load(artifact);
         loader.prepare(ref);
 
-        org.mockito.ArgumentCaptor<String> owner = org.mockito.ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> owner = ArgumentCaptor.forClass(String.class);
         verify(runtimeOwnership, times(2)).loadOwned(owner.capture(), eq(ref), eq(definition));
         assertThat(owner.getAllValues()).containsOnly(owner.getValue());
         verify(runtimeOwnership).releaseOwned(owner.getValue(), ref);
@@ -122,14 +124,14 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
             return null;
         })
             .when(runtimeOwnership)
-            .loadOwned(anyString(), org.mockito.ArgumentMatchers.eq(ref), org.mockito.ArgumentMatchers.eq(definition));
+            .loadOwned(anyString(), ArgumentMatchers.eq(ref), ArgumentMatchers.eq(definition));
         CountDownLatch releaseEntered = new CountDownLatch(1);
         CountDownLatch finishRelease = new CountDownLatch(1);
         doAnswer(invocation -> {
             releaseEntered.countDown();
             assertThat(finishRelease.await(2, TimeUnit.SECONDS)).isTrue();
             return ProcessRuntimeOwnership.ReleaseOutcome.REMOVED;
-        }).when(runtimeOwnership).releaseOwned(anyString(), org.mockito.ArgumentMatchers.eq(ref));
+        }).when(runtimeOwnership).releaseOwned(anyString(), ArgumentMatchers.eq(ref));
         loader.load(artifact);
 
         CompletableFuture<ProcessArtifactRuntimeLoader.ReleaseResult> release =
@@ -167,12 +169,12 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
             return null;
         })
             .when(runtimeOwnership)
-            .loadOwned(anyString(), org.mockito.ArgumentMatchers.eq(ref), org.mockito.ArgumentMatchers.eq(definition));
+            .loadOwned(anyString(), ArgumentMatchers.eq(ref), ArgumentMatchers.eq(definition));
         CountDownLatch releaseEntered = new CountDownLatch(1);
         doAnswer(invocation -> {
             releaseEntered.countDown();
             return ProcessRuntimeOwnership.ReleaseOutcome.REMOVED;
-        }).when(runtimeOwnership).releaseOwned(anyString(), org.mockito.ArgumentMatchers.eq(ref));
+        }).when(runtimeOwnership).releaseOwned(anyString(), ArgumentMatchers.eq(ref));
 
         CompletableFuture<Void> load = CompletableFuture.runAsync(() -> loader.load(artifact));
         assertThat(loadEntered.await(2, TimeUnit.SECONDS)).isTrue();

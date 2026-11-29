@@ -71,14 +71,23 @@ public final class SemanticActionNormalizer {
     }
 
     private static ActionPlan.Input input(InputMapping mapping) {
-        if (mapping.getDefaultValue() != null) {
-            return ActionPlan.Input.literal(mapping.getDefaultValue(), mapping.getTarget(), mapping.getDataType());
+        int sources = (mapping.getSource() != null ? 1 : 0) + (mapping.getValue() != null ? 1 : 0)
+                + (mapping.getMetadata() != null ? 1 : 0);
+        if (sources != 1) {
+            throw new IllegalArgumentException("Action input must declare exactly one of source or value or metadata");
         }
-        if (EffectMetadata.isSource(mapping.getSource())) {
+        if (mapping.getMetadata() != null) {
+            if (!EffectMetadata.isId(mapping.getMetadata())) {
+                throw new IllegalArgumentException("Unsupported Effect metadata '" + mapping.getMetadata() + "'");
+            }
             return ActionPlan.Input.effectId(mapping.getTarget(), mapping.getDataType());
         }
-        if (EffectMetadata.isReservedSource(mapping.getSource())) {
-            throw new IllegalArgumentException("Unsupported Effect metadata input source '" + mapping.getSource() + "'");
+        if (mapping.getValue() != null) {
+            return ActionPlan.Input.literal(mapping.getValue(), mapping.getTarget(), mapping.getDataType());
+        }
+        if (ProcessNames.isReserved(mapping.getSource())) {
+            throw new IllegalArgumentException(
+                    "Action input source uses an engine-reserved name: " + mapping.getSource());
         }
         return ActionPlan.Input.expression(mapping.getSource(), mapping.getTarget(), mapping.getDataType());
     }
@@ -120,34 +129,36 @@ public final class SemanticActionNormalizer {
             .collect(Collectors.toUnmodifiableSet());
         List<ReconcilePlan.Input> inputs = action.getInputs().stream().map(input -> {
             String source = input.getSource();
-            if (EffectMetadata.isReservedSource(source) && !EffectMetadata.isSource(source)) {
-                throw new IllegalArgumentException("Unsupported Effect metadata input source '" + source + "'");
+            if (input.getMetadata() != null) {
+                if (source != null) {
+                    throw new IllegalArgumentException("Reconcile input metadata cannot be combined with source");
+                }
+                if (!EffectMetadata.isId(input.getMetadata())) {
+                    throw new IllegalArgumentException("Unsupported Effect metadata '" + input.getMetadata() + "'");
+                }
+                return ReconcilePlan.Input.effectId(input.getTarget(), input.getDataType());
             }
-            if (!EffectMetadata.isSource(source) && !requestFields.contains(source)) {
+            if (source == null || !requestFields.contains(source)) {
                 throw new IllegalArgumentException(
                         "Reconcile input references unknown Effect request field '" + source + "'");
             }
-            return EffectMetadata.isSource(source)
-                    ? ReconcilePlan.Input.effectId(input.getTarget(), input.getDataType())
-                    : ReconcilePlan.Input.requestField(source, input.getTarget(), input.getDataType());
+            return ReconcilePlan.Input.requestField(source, input.getTarget(), input.getDataType());
         }).toList();
         return new ReconcilePlan(invocation(action), inputs);
     }
 
     private static ActionInvocation invocation(Action action) {
         return switch (Objects.requireNonNull(action.getType(), "action.type")) {
-            case JAVA -> new ActionInvocation.Java(action.getClassName(), action.effectiveMethod());
-            case SPRING_BEAN -> new ActionInvocation.SpringBean(action.getBean(), action.getClassName(),
-                    action.effectiveMethod());
+            case CLASS -> new ActionInvocation.ClassMethod(action.getClassName(), action.effectiveMethod());
+            case BEAN -> new ActionInvocation.Bean(action.getBean(), action.getClassName(), action.effectiveMethod());
             case SCRIPT -> new ActionInvocation.Script(action.getLanguage(), action.getSource());
         };
     }
 
     private static ActionInvocation invocation(ReconcileAction action) {
         return switch (Objects.requireNonNull(action.getType(), "reconcileAction.type")) {
-            case JAVA -> new ActionInvocation.Java(action.getClassName(), action.effectiveMethod());
-            case SPRING_BEAN -> new ActionInvocation.SpringBean(action.getBean(), action.getClassName(),
-                    action.effectiveMethod());
+            case CLASS -> new ActionInvocation.ClassMethod(action.getClassName(), action.effectiveMethod());
+            case BEAN -> new ActionInvocation.Bean(action.getBean(), action.getClassName(), action.effectiveMethod());
             case SCRIPT -> new ActionInvocation.Script(action.getLanguage(), action.getSource());
         };
     }

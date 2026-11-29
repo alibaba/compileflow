@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public class ConditionExpressionParser extends AbstractBpmnElementParser<Expression> {
+class ConditionExpressionParser extends AbstractBpmnElementParser<Expression> {
     @Override
     protected Expression doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         Expression expression = new Expression();

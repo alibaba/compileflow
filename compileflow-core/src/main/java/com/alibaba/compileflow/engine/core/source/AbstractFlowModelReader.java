@@ -16,7 +16,6 @@ package com.alibaba.compileflow.engine.core.source;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessModelType;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
 import com.alibaba.compileflow.engine.core.model.AbruptCompletionElement;
 import com.alibaba.compileflow.engine.core.model.EndElement;
 import com.alibaba.compileflow.engine.core.model.FlowModel;

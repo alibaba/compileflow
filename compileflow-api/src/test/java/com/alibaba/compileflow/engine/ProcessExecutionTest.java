@@ -49,6 +49,16 @@ class ProcessExecutionTest {
     }
 
     @Test
+    void recordsReachedTriggerWithoutInventingAContinuation() {
+        assertThat(execution().build().getReachedTrigger()).isEmpty();
+        ProcessTrigger reached = ProcessTrigger.on("approval", "accepted");
+        ProcessExecution invocation = execution().reachedTrigger(reached).build();
+        assertThat(invocation.getReachedTrigger()).contains(reached);
+        assertThat(invocation.getProcessVersion()).isNull();
+        assertThat(invocation.getCompletedAt()).isEqualTo(NOW);
+    }
+
+    @Test
     void rejectsAVersionFromAnotherProcessCode() {
         assertThatThrownBy(() -> execution().processVersion(ProcessRef.version("default", "payment", "v1")).build())
             .isInstanceOf(IllegalArgumentException.class)

@@ -16,7 +16,7 @@ package com.alibaba.compileflow.engine.tbbpm.model;
 /**
  * Invokes application-owned actions without user intervention.
  *
- * <p>Invokes application-owned Java methods or Spring beans. Workflow-owned code belongs on
+ * <p>Invokes Java methods or named application components. Workflow-owned code belongs on
  * {@link ScriptTaskNode}.
  * Supports invocation policy configuration (timeout, retry, failure handling).
  *

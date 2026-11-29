@@ -18,6 +18,15 @@ REQUIRED_METHODS: dict[str, frozenset[str]] = {
     "ProcessDraftServicePersistenceTest": frozenset(
         {"roundTripsStructuredTagsAndEnforcesDraftRevision"}
     ),
+    "ProcessDraftSnapshotContractTest": frozenset(
+        {
+            "everySuccessfulSnapshotReceivesAFreshOpaqueToken",
+            "staleUpdateCannotMutateARecreatedDraft",
+            "staleDeleteCannotMutateARecreatedDraft",
+            "sqlUpdateRejectsReplacementAfterTheApplicationRead",
+            "sqlDeleteRejectsReplacementAfterTheApplicationRead",
+        }
+    ),
     "ProcessOptimisticLockPersistenceTest": frozenset(
         {"exactlyOneConcurrentWriterCanCommitTheSameRevision"}
     ),
@@ -34,7 +43,6 @@ REQUIRED_METHODS: dict[str, frozenset[str]] = {
             "queuedInvocationCannotBeClaimedBeforeItsDurableAvailabilityTime",
             "concurrentClaimsProduceExactlyOneOwner",
             "expiredOwnerCannotRenewOrCommitEvenBeforeRecoveryRuns",
-            "onlyTheCurrentUnexpiredOwnerCanPinInvocationRouting",
             "recoveredAndReclaimedInvocationRejectsLateResultFromPreviousOwner",
             "expiredInvocationCanBeRecoveredOnlyOnce",
             "concurrentExpiredRecoveryProducesExactlyOneWinner",
@@ -45,8 +53,28 @@ REQUIRED_METHODS: dict[str, frozenset[str]] = {
             "missingAttemptRollsBackInvocationCompletion",
         }
     ),
+    "AsyncInvocationReadProjectionTest": frozenset(
+        {
+            "readyDispatchReadsOnlyInvocationIdentities",
+            "expiredRecoveryReadsOnlyAuthorityFields",
+            "healthReadsOnlyAggregates",
+            "listOmitsBusinessPayloadWhileDetailStillReturnsIt(String, String)[1]",
+            "listOmitsBusinessPayloadWhileDetailStillReturnsIt(String, String)[2]",
+            "listOmitsBusinessPayloadWhileDetailStillReturnsIt(String, String)[3]",
+            "listOmitsBusinessPayloadWhileDetailStillReturnsIt(String, String)[4]",
+        }
+    ),
     "WorkbenchExternalSchemaAdmissionTest": frozenset(
         {"startsAfterExternalMigrationWithoutApplicationDdl"}
+    ),
+    "PostgresWorkbenchPersistenceAdmissionTest": frozenset(
+        {
+            "admitsMigratedPermanentTablesThroughTheRuntimeSearchPath",
+            "rejectsUnloggedTablesEvenWhenMigrationHistoryStillValidates(String)[1]",
+            "rejectsUnloggedTablesEvenWhenMigrationHistoryStillValidates(String)[2]",
+            "rejectsUnloggedTablesEvenWhenMigrationHistoryStillValidates(String)[3]",
+            "rejectsUnloggedTablesEvenWhenMigrationHistoryStillValidates(String)[4]",
+        }
     ),
     "EmbeddedDeploymentExecutionIntegrationTest": frozenset(
         {

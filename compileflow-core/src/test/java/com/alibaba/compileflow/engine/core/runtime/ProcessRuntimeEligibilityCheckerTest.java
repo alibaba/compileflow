@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.runtime;
 
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
@@ -24,12 +25,14 @@ import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolic
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
 import com.alibaba.compileflow.engine.core.semantic.plan.EffectPolicyPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.OperationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.ReconcilePlan;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -53,7 +56,7 @@ class ProcessRuntimeEligibilityCheckerTest {
         assertThatThrownBy(() -> validate(conflicting)).hasMessageContaining(
                 "conflicting process-variable access: shared");
 
-        ProcessSemanticPlan suspending = parallel(new AwaitPlan("approved", null), null);
+        ProcessSemanticPlan suspending = parallel(new AwaitPlan("approved"), null);
         assertThatThrownBy(() -> validate(suspending)).hasMessageContaining("Durable token correlation is required");
     }
 
@@ -73,13 +76,13 @@ class ProcessRuntimeEligibilityCheckerTest {
 
         ProcessCallPlan call = new ProcessCallPlan("child", new ProcessCallTarget.Classpath("child.bpm"),
                 List.of(new ProcessCallPlan.Input("input", "input", null)),
-                List.of(new ProcessCallPlan.Output("result", "leftResult", Object.class.getName())));
+                List.of(new StateOutputBinding("result", "leftResult", Object.class.getName())));
         assertThatCode(() -> validate(parallel(call, action("rightResult")))).doesNotThrowAnyException();
     }
 
     @Test
     void rejectsNestedSuspensionAndConcurrentNestedScopes() {
-        ProcessSemanticPlan nestedWait = nested(new AwaitPlan("approved", null), false);
+        ProcessSemanticPlan nestedWait = nested(new AwaitPlan("approved"), false);
         assertThatThrownBy(() -> validate(nestedWait))
             .hasMessageContaining("Nested scope 'scope' contains a suspending node 'work'");
 
@@ -117,8 +120,7 @@ class ProcessRuntimeEligibilityCheckerTest {
         Map<String, ProcessSemanticPlan.NodePlan> nodes = new LinkedHashMap<>();
         nodes.put("start", node("start", ProcessSemanticPlan.NodeKind.START, List.of(flow("wait")), null, null));
         nodes.put("wait",
-                node("wait", ProcessSemanticPlan.NodeKind.ACTIVITY, List.of(flow("end")),
-                        new AwaitPlan("approved", null),
+                node("wait", ProcessSemanticPlan.NodeKind.ACTIVITY, List.of(flow("end")), new AwaitPlan("approved"),
                         new IterationPlan.While("true", IterationPlan.ConditionTiming.AFTER, 2,
                                 IterationPlan.LimitBehavior.STOP, null)));
         nodes.put("end", node("end", ProcessSemanticPlan.NodeKind.END, List.of(), null, null));
@@ -128,36 +130,80 @@ class ProcessRuntimeEligibilityCheckerTest {
     }
 
     @Test
-    void acceptsEffectActionsAsOneShotLocalInvocations() {
+    void rejectsManualEffectsInsteadOfDowngradingTheirExecutionContract() {
         ActionPlan effect = new ActionPlan(ActionExecution.EFFECT,
-                new ActionInvocation.Java(Object.class.getName(), "toString"),
+                new ActionInvocation.ClassMethod(Object.class.getName(), "toString"),
                 List.of(ActionPlan.Input.expression("input", "input", Object.class.getName())),
                 new ActionPlan.Output("leftResult", Object.class.getName(), Object.class.getName()),
                 EffectiveInvocationPolicy.defaults(),
                 new EffectPolicyPlan(null, EffectRecovery.MANUAL, 1, 0, null, null, null));
 
-        assertThatCode(() -> validate(parallel(effect, action("rightResult")))).doesNotThrowAnyException();
+        assertThatThrownBy(() -> validate(parallel(effect, action("rightResult"))))
+            .hasMessageContaining("Effect Action at node 'left' requires Durable execution");
+    }
+
+    @Test
+    void rejectsAutomaticEffectRetryOutsideDurableExecution() {
+        assertEffectRecoveryRequiresDurable(
+                new EffectPolicyPlan(null, EffectRecovery.RETRY, 2, 0, Duration.ofSeconds(1), null, null));
+    }
+
+    @Test
+    void rejectsEffectReconciliationOutsideDurableExecution() {
+        ReconcilePlan reconcile =
+                new ReconcilePlan(new ActionInvocation.ClassMethod(Object.class.getName(), "toString"), List.of());
+        assertEffectRecoveryRequiresDurable(
+                new EffectPolicyPlan(null, EffectRecovery.RECONCILE, 1, 1, Duration.ofSeconds(1), null, reconcile));
+    }
+
+    @Test
+    void rejectsDynamicEffectRecoveryOutsideDurableExecution() {
+        assertEffectRecoveryRequiresDurable(new EffectPolicyPlan("recoveryPlan", null, 0, 0, null, null, null));
     }
 
     @Test
     void rejectsKernelEffectMetadataOutsideDurableExecution() {
         ActionPlan effect = new ActionPlan(ActionExecution.EFFECT,
-                new ActionInvocation.Java(Object.class.getName(), "toString"),
+                new ActionInvocation.ClassMethod(Object.class.getName(), "toString"),
                 List.of(ActionPlan.Input.effectId("effectId", String.class.getName())), null,
                 EffectiveInvocationPolicy.defaults(),
                 new EffectPolicyPlan(null, EffectRecovery.MANUAL, 1, 0, null, null, null));
 
         assertThatThrownBy(() -> validate(linear(effect)))
-            .hasMessageContaining("Effect metadata input at node 'work' requires Durable execution");
+            .hasMessageContaining("Effect Action at node 'work' requires Durable execution");
     }
 
     @Test
     void acceptsTriggerEntriesAndRejectsTimedWaits() {
-        assertThatCode(() -> validate(linear(new AwaitPlan("approved", null)))).doesNotThrowAnyException();
+        assertThatCode(() -> validate(linear(new AwaitPlan("approved")))).doesNotThrowAnyException();
 
-        assertThatThrownBy(() -> validate(linear(new AwaitPlan("approved", Duration.ofMinutes(30)))))
+        assertThatThrownBy(() -> validate(
+                linear(new AwaitPlan("approved", new WaitDeadline.After(Duration.ofMinutes(30))))))
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("Timed Wait at node 'work' requires Durable execution");
+    }
+
+    @Test
+    void rejectsWaitOutputsAndNativeProjectionsOutsideDurableExecution() {
+        for (AwaitPlan await :
+                List.of(new AwaitPlan("approved", WaitDeadline.None.INSTANCE, "waitOutcome", null, List.of()),
+                        new AwaitPlan("approved", WaitDeadline.None.INSTANCE, null, "resolvedAt", List.of()),
+                        new AwaitPlan("approved", WaitDeadline.None.INSTANCE, null, null,
+                                List.of(new StateOutputBinding("reply", "shared", Object.class.getName()))))) {
+            assertThatThrownBy(() -> validate(linear(await)))
+                .isInstanceOf(CompileFlowException.class)
+                .hasMessageContaining("Wait outputs or result projection at node 'work' requires Durable execution");
+        }
+    }
+
+    private void assertEffectRecoveryRequiresDurable(EffectPolicyPlan policy) {
+        ActionPlan effect = new ActionPlan(ActionExecution.EFFECT,
+                new ActionInvocation.ClassMethod(Object.class.getName(), "toString"), List.of(), null,
+                EffectiveInvocationPolicy.defaults(), policy);
+
+        assertThatThrownBy(() -> validate(linear(effect)))
+            .isInstanceOf(CompileFlowException.class)
+            .hasMessageContaining("Effect Action at node 'work' requires Durable execution");
     }
 
     private void validate(ProcessSemanticPlan semantics) {
@@ -230,7 +276,7 @@ class ProcessRuntimeEligibilityCheckerTest {
     }
 
     private static ActionPlan action(String output) {
-        return new ActionPlan(null, new ActionInvocation.Java(Object.class.getName(), "toString"),
+        return new ActionPlan(null, new ActionInvocation.ClassMethod(Object.class.getName(), "toString"),
                 List.of(ActionPlan.Input.expression("input", "input", Object.class.getName())),
                 new ActionPlan.Output(output, Object.class.getName(), Object.class.getName()),
                 EffectiveInvocationPolicy.defaults(), null);

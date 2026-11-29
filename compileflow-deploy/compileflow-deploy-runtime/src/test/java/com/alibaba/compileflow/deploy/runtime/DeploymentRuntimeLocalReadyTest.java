@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.deploy.runtime;
 
+import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,6 +38,7 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -62,8 +65,7 @@ class DeploymentRuntimeLocalReadyTest {
         VersionRuntimeManager manager = VersionRuntimeManager.withOwnedRetryScheduler(resolver, loader, executor,
                 localRoutingState, Duration.ofMinutes(1), 1_000);
         return new DeploymentRuntime(new ProjectionStoreRoutingStateSubscriber(projectionStore,
-                        Collections.singletonList(stateKey()), OPERATION_TIMEOUT), manager, localRoutingState,
-                java.util.Set.of());
+                        Collections.singletonList(stateKey()), OPERATION_TIMEOUT), manager, localRoutingState, Set.of());
     }
 
     private static LocalRoutingState snapshotsWithLocalRoute(String version, long revision) {
@@ -110,6 +112,7 @@ class DeploymentRuntimeLocalReadyTest {
         InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
         LocalRoutingState localRoutingState = snapshotsWithLocalRoute("v1", 1L);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         CountDownLatch loadStarted = new CountDownLatch(1);
         CountDownLatch releaseLoad = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -145,6 +148,7 @@ class DeploymentRuntimeLocalReadyTest {
         InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
         LocalRoutingState localRoutingState = snapshotsWithLocalRoute("v1", 1L);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         doThrow(new IllegalStateException("compile failed")).when(loader).load(any(ProcessArtifact.class));
 
         DeploymentRuntime runtime = runtime(projectionStore, localRoutingState, loader, Runnable::run);

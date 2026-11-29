@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.runtime;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessExecutionException;
@@ -54,7 +55,7 @@ final class CompiledProcessRuntime implements ProcessRuntime {
 
     @Override
     @SuppressWarnings("try")
-    public Map<String, Object> execute(Map<String, Object> variables) {
+    public Outcome execute(Map<String, ?> variables) {
         Objects.requireNonNull(variables, "variables");
         return invoke("execute", () -> {
             try (EngineExecutionContext.ScriptProgramsScope ignored =
@@ -66,7 +67,7 @@ final class CompiledProcessRuntime implements ProcessRuntime {
 
     @Override
     @SuppressWarnings("try")
-    public Map<String, Object> trigger(ProcessTrigger trigger, Map<String, Object> variables) {
+    public Outcome trigger(ProcessTrigger trigger, Map<String, ?> variables) {
         ProcessTrigger requested = Objects.requireNonNull(trigger, "trigger");
         Objects.requireNonNull(variables, "variables");
         if (!TriggerableProcess.class.isAssignableFrom(executableClass)) {
@@ -95,7 +96,7 @@ final class CompiledProcessRuntime implements ProcessRuntime {
         }
     }
 
-    private Map<String, Object> invoke(String operation, Invocation invocation) {
+    private Outcome invoke(String operation, Invocation invocation) {
         Thread thread = Thread.currentThread();
         ClassLoader previous = thread.getContextClassLoader();
         try {
@@ -104,9 +105,11 @@ final class CompiledProcessRuntime implements ProcessRuntime {
         } catch (ProcessExecutionException | CompileFlowException classified) {
             throw classified;
         } catch (Exception failure) {
-            LOGGER.debug("Generated Process invocation failed: operation={}, processCode={}, failureType={}", operation,
-                    semanticPlan.getProcessCode(), failure.getClass().getName());
-            throw new CompileFlowException(ErrorCode.CF_EXEC_001, "Failed to " + operation + " process", failure)
+            BestEffortLogging.run(() -> LOGGER.debug("Generated Process invocation failed: operation={}, "
+                    + "processCode={}, failureType={}", operation, semanticPlan.getProcessCode(),
+                    failure.getClass().getName()));
+            throw ProcessFailureClassifier
+                .classify(failure)
                 .withContext("processCode", semanticPlan.getProcessCode())
                 .withContext("actionName", operation)
                 .withContext("processClass", executableClass.getName());
@@ -117,6 +120,6 @@ final class CompiledProcessRuntime implements ProcessRuntime {
 
     @FunctionalInterface
     private interface Invocation {
-        Map<String, Object> run() throws Exception;
+        Outcome run() throws Exception;
     }
 }

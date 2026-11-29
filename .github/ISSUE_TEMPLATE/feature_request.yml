@@ -7,6 +7,8 @@ body:
     attributes:
       value: |
         Describe the user problem, expected behavior, and affected product area.
+        This issue is public; remove credentials, personal data, and private business details from all fields and attachments.
+        Report suspected vulnerabilities privately through the [security policy](https://github.com/alibaba/compileflow/security/policy).
 
   - type: checkboxes
     id: prerequisites
@@ -68,11 +70,12 @@ body:
       render: java
       placeholder: |
         // Example of how you'd like to use this feature
-        ProcessEngine engine = ProcessEngineFactory.create(ProcessEngineConfig.defaults());
-        ProcessResult<Map<String, Object>> result =
-            engine.execute(
-                ProcessDefinition.classpath(ProcessModelType.BPMN, "example.flow", "flows/example.bpmn"),
-                variables);
+        try (ProcessEngine engine = ProcessEngineFactory.create(ProcessEngineConfig.defaults())) {
+            ProcessResult<Map<String, Object>> result =
+                engine.execute(
+                    ProcessDefinition.classpath(ProcessModelType.BPMN, "example.flow", "flows/example.bpmn"),
+                    variables);
+        }
 
   - type: dropdown
     id: category
@@ -85,6 +88,7 @@ body:
         - TBBPM Support
         - Performance Optimization
         - Deployment & Hot Deploy
+        - Durable Execution
         - Monitoring & Observability
         - Spring Boot Integration
         - Documentation
@@ -99,11 +103,15 @@ body:
       label: Target Module
       description: Which repository area would likely change?
       options:
+        - compileflow-common
         - compileflow-api
         - compileflow-core
         - compileflow-bpmn
         - compileflow-tbbpm
+        - compileflow-script-qlexpress
+        - compileflow-script-mvel
         - compileflow-deploy
+        - compileflow-durable
         - compileflow-spring-boot-starter
         - compileflow-spring-boot-starter-tbbpm
         - compileflow-spring-boot-starter-bpmn

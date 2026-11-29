@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.routing;
 
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.deploy.spi.projection.DeploymentProjectionStore;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -21,8 +21,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Owns a deduplicated set of deployment-projection-store subscriptions.
@@ -34,7 +32,6 @@ import org.slf4j.LoggerFactory;
  * @author yusu
  */
 final class ProjectionStoreSubscriptionManager implements AutoCloseable {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ProjectionStoreSubscriptionManager.class);
     private final DeploymentProjectionStore projectionStore;
     private final Duration operationTimeout;
     private final Object lifecycleMonitor = new Object();
@@ -56,13 +53,23 @@ final class ProjectionStoreSubscriptionManager implements AutoCloseable {
     }
 
     private static void closeSubscriptions(List<DeploymentProjectionStore.Subscription> subscriptions) {
+        Throwable failure = null;
         for (DeploymentProjectionStore.Subscription subscription : subscriptions) {
             try {
                 subscription.close();
-            } catch (Exception failure) {
-                LOGGER.warn("Failed to close subscription; possible listener leak: failureType={}",
-                        failure.getClass().getName());
+            } catch (RuntimeException | Error closeFailure) {
+                if (failure == null) {
+                    failure = closeFailure;
+                } else if (failure != closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
             }
+        }
+        if (failure instanceof RuntimeException runtimeFailure) {
+            throw runtimeFailure;
+        }
+        if (failure instanceof Error fatalFailure) {
+            throw fatalFailure;
         }
     }
 
@@ -77,7 +84,7 @@ final class ProjectionStoreSubscriptionManager implements AutoCloseable {
     boolean ensureSubscribed(String key, DeploymentProjectionStore.UpdateCallback callback) {
         String subscriptionKey = Objects.requireNonNull(key, "key");
         if (subscriptionKey.isBlank()
-                || !subscriptionKey.equals(ProcessText.strip(ProcessText.requireUnicode(subscriptionKey, "key")))) {
+                || !subscriptionKey.equals(UnicodeText.strip(UnicodeText.requireUnicode(subscriptionKey, "key")))) {
             throw new IllegalArgumentException("key must be non-blank and trimmed");
         }
         Objects.requireNonNull(callback, "callback");

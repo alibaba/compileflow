@@ -12,7 +12,6 @@
       "parallel",
       "scriptTask",
       "timerTask",
-      "waitEventTask",
       "waitTask"
     ],
     "callSiteId": "child",
@@ -22,7 +21,7 @@
     ]
   },
   "bpmn": {
-    "fixture": "compileflow-integration-tests/src/test/resources/bpmn20/compat/call_activity.bpmn",
+    "fixture": "compileflow-integration-tests/src/test/resources/bpmn20/features/call_activity.bpmn",
     "callSiteId": "callActivity1",
     "callMappings": [
       "input:inputValue:a",

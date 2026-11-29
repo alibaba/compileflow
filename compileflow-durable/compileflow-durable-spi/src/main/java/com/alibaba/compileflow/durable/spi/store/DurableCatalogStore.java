@@ -17,7 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Immutable stored-Process catalog and local process-runtime demand projection.
+ * Immutable stored-Process catalog and authority availability.
  *
  * @author yusu
  */
@@ -39,10 +39,9 @@ public interface DurableCatalogStore {
     Optional<DurableStore.StoredProcess> findProcess(UUID processId);
 
     /**
-     * Lists committed process-runtime demand using bounded keyset pagination.
+     * Checks that the authority connection and catalog schema are accessible.
      *
-     * @param query bounded process-runtime demand query
-     * @return immutable demand page
+     * <p>This probe is bounded and must not load definition or Run payloads.</p>
      */
-    DurableStore.ProcessRuntimeDemandPage listProcessRuntimeDemand(DurableStore.ProcessRuntimeDemandQuery query);
+    void checkAvailability();
 }

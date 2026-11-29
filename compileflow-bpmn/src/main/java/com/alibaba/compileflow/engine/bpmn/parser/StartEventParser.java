@@ -25,7 +25,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class StartEventParser extends AbstractBpmnElementParser<StartEvent> {
+class StartEventParser extends AbstractBpmnElementParser<StartEvent> {
     @Override
     protected StartEvent doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         StartEvent startEvent = new StartEvent();

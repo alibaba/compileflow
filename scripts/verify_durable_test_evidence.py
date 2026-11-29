@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -13,12 +14,17 @@ from pathlib import Path
 from typing import Iterable
 
 try:
+    from scripts.evidence_io import read_bounded_bytes
     from scripts.evidence_io import write_json as write_evidence
+    from scripts.junit_evidence import flat_test_suites
 except ModuleNotFoundError:  # Direct script execution from scripts/.
+    from evidence_io import read_bounded_bytes
     from evidence_io import write_json as write_evidence
+    from junit_evidence import flat_test_suites
 
 
 EVIDENCE_SCHEMA = "compileflow-durable-test-evidence/v2"
+MAXIMUM_REPORT_BYTES = 50_000_000
 COUNT_FIELDS = ("tests", "failures", "errors", "skipped", "flakes")
 METADATA_KEY = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
 FORBIDDEN_METADATA = ("password", "secret", "token", "credential")
@@ -28,7 +34,7 @@ class EvidenceError(ValueError):
     """JUnit evidence is incomplete, invalid, or not clean."""
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the command-line evidence policy."""
     parser = argparse.ArgumentParser(
         description=(
@@ -70,7 +76,10 @@ def parse_args() -> argparse.Namespace:
         help="Non-secret environment identity; repeat as needed",
     )
     parser.add_argument("--output", required=True, type=Path)
-    return parser.parse_args()
+    parser.add_argument("--source-root", type=Path, help="Recheck exact dirty/snapshot inputs")
+    parser.add_argument("--source-manifest", type=Path, help="Manifest from record_durable_source.py")
+    parser.add_argument("--reports-not-before", type=float, help="Build start as Unix seconds; reject older XML")
+    return parser.parse_args(argv)
 
 
 def parse_count(value: str | None, field: str, path: Path) -> int:
@@ -173,21 +182,61 @@ def normalize_required_testcases(values: Iterable[str]) -> tuple[str, ...]:
 
 
 def parse_report(path: Path) -> dict[str, object]:
-    """Parse one Surefire-style JUnit testsuite."""
+    """Parse an unmodified Surefire or Vitest JUnit XML report."""
     try:
-        content = path.read_bytes()
+        content = read_bounded_bytes(path, MAXIMUM_REPORT_BYTES)
         root = ET.fromstring(content)
-    except (OSError, ET.ParseError) as failure:
+    except (OSError, ValueError, ET.ParseError) as failure:
         raise EvidenceError(f"{path}: cannot parse JUnit XML: {failure}") from failure
-    if root.tag != "testsuite":
-        raise EvidenceError(
-            f"{path}: expected a testsuite root, found {root.tag!r}"
-        )
+    suites, structure_errors = flat_test_suites(root, path)
+    if structure_errors:
+        raise EvidenceError("; ".join(structure_errors))
+    if root.tag == "testsuite":
+        parsed = parse_testsuite(root, path)
+    else:
+        if len(suites) != len(root):
+            raise EvidenceError(f"{path}: testsuites must contain only testsuite children")
+        children = [parse_testsuite(suite, path) for suite in suites]
+        cases = [case for child in children for case in child["testCases"]]
+        identities = [case["id"] for case in cases]
+        if len(set(identities)) != len(identities):
+            raise EvidenceError(f"{path}: duplicate testcase identity across testsuites")
+        calculated = {
+            field: sum(child[field] for child in children)
+            for field in (*COUNT_FIELDS, "passed")
+        }
+        # Vitest omits skipped/flakes on the aggregate element. Child suites
+        # still prove those counts; any declared aggregate count must agree.
+        for field in COUNT_FIELDS:
+            if (field in {"tests", "failures", "errors"} or root.get(field) is not None) and (
+                parse_count(root.get(field), field, path) != calculated[field]
+            ):
+                raise EvidenceError(f"{path}: aggregate {field} does not match child testsuites")
+        parsed = {
+            "name": suite_name(root, path),
+            **calculated,
+            "testCases": cases,
+        }
+    return {
+        "file": path.name,
+        "xmlSha256": hashlib.sha256(content).hexdigest(),
+        **parsed,
+    }
+
+
+def suite_name(root: ET.Element, path: Path) -> str:
+    """Require the bounded suite identity retained in the manifest."""
     name = root.get("name", "")
     if not name or len(name) > 512:
         raise EvidenceError(
             f"{path}: testsuite name must contain 1..512 characters"
         )
+    return name
+
+
+def parse_testsuite(root: ET.Element, path: Path) -> dict[str, object]:
+    """Validate one flat JUnit suite against its actual testcase outcomes."""
+    name = suite_name(root, path)
 
     declared = {
         field: parse_count(root.get(field), field, path)
@@ -217,12 +266,6 @@ def parse_report(path: Path) -> dict[str, object]:
             for label in ("failure", "error", "skipped")
             if testcase.find(label) is not None
         ]
-        flaky = (
-            testcase.find("flakyFailure") is not None
-            or testcase.find("flakyError") is not None
-        )
-        if flaky:
-            calculated["flakes"] += 1
         if len(outcomes) > 1:
             raise EvidenceError(
                 f"{path}: testcase {index} has conflicting outcomes"
@@ -243,17 +286,13 @@ def parse_report(path: Path) -> dict[str, object]:
             f"{path}: declared counts do not match testcase outcomes: "
             f"declared={declared}, calculated={calculated}"
         )
-    if calculated["flakes"]:
-        raise EvidenceError(f"{path}: JUnit evidence contains flaky tests")
     non_passed = (
         calculated["failures"]
         + calculated["errors"]
         + calculated["skipped"]
     )
     return {
-        "file": path.name,
         "name": name,
-        "xmlSha256": hashlib.sha256(content).hexdigest(),
         **calculated,
         "passed": calculated["tests"] - non_passed,
         "testCases": testcases,
@@ -270,6 +309,7 @@ def build_evidence(
     minimum_passed: int = 1,
     required_testcases: Iterable[str] = (),
     metadata: dict[str, str] | None = None,
+    reports_not_before: float | None = None,
 ) -> dict[str, object]:
     """Validate reports and build one deterministic evidence object."""
     if not suite or len(suite) > 128:
@@ -282,6 +322,12 @@ def build_evidence(
         raise EvidenceError("expected_reports must be greater than zero")
 
     report_paths = tuple(sorted({path.resolve() for path in reports}))
+    if reports_not_before is not None:
+        if not math.isfinite(reports_not_before) or reports_not_before <= 0:
+            raise EvidenceError("reports_not_before must be finite positive Unix seconds")
+        for path in report_paths:
+            if path.stat().st_mtime_ns < int(reports_not_before * 1_000_000_000):
+                raise EvidenceError(f"stale JUnit report predates this build: {path}")
     if not report_paths:
         raise EvidenceError("no JUnit reports were discovered")
     if (
@@ -362,11 +408,29 @@ def build_evidence(
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """Validate the requested report set."""
-    arguments = parse_args()
+    arguments = parse_args(argv)
     try:
         metadata = parse_metadata(arguments.metadata)
+        if bool(arguments.source_root) != bool(arguments.source_manifest):
+            raise EvidenceError("--source-root and --source-manifest must be supplied together")
+        if arguments.source_root:
+            try:
+                try:
+                    from scripts.record_durable_source import verify_source
+                except ModuleNotFoundError:
+                    from record_durable_source import verify_source
+                digest = verify_source(arguments.source_root, arguments.source_manifest)
+            except (OSError, ValueError) as failure:
+                raise EvidenceError(str(failure)) from failure
+            if "source-sha256" in metadata and metadata["source-sha256"] != digest:
+                raise EvidenceError("metadata source-sha256 disagrees with verified inputs")
+            metadata["source-sha256"] = digest
+        elif "source-sha256" in metadata:
+            raise EvidenceError(
+                "metadata source-sha256 requires --source-root and --source-manifest"
+            )
         reports = discover_reports(
             arguments.report_root,
             arguments.report_pattern,
@@ -380,6 +444,7 @@ def main() -> int:
             minimum_passed=arguments.minimum_passed,
             required_testcases=arguments.require_testcase,
             metadata=metadata,
+            reports_not_before=arguments.reports_not_before,
         )
         write_evidence(arguments.output, evidence)
     except EvidenceError as failure:

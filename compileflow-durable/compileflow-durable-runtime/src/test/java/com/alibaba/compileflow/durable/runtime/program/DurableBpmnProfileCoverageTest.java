@@ -16,6 +16,8 @@ package com.alibaba.compileflow.durable.runtime.program;
 import static com.alibaba.compileflow.durable.runtime.kernel.DurableProgramTestSupport.advanceAfter;
 import static com.alibaba.compileflow.durable.runtime.kernel.DurableProgramTestSupport.advanceStart;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.alibaba.compileflow.durable.api.effect.EffectReconcileOutcome;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
 import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryCompletion;
@@ -27,6 +29,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnResult;
 import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceKey;
 import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceResult;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
+import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibilityException;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.runtime.kernel.ResumeDescriptor;
 import com.alibaba.compileflow.durable.runtime.kernel.ResumePoint;
@@ -38,7 +41,8 @@ import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
 import com.alibaba.compileflow.engine.bpmn.validation.BpmnModelValidator;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptProgramCatalog;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
 import com.alibaba.compileflow.engine.core.model.action.EffectRecovery;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
@@ -49,17 +53,22 @@ import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * End-to-end contract for the BPMN subset promoted to Durable execution.
  *
  * @author yusu
  */
-class DurableBpmnProfileCoverageTest {
+public class DurableBpmnProfileCoverageTest {
     private final ScriptExecutorRegistry scripts = ScriptExecutorRegistry.from(List.of(new TestScriptExecutor()));
 
     @Test
@@ -68,7 +77,7 @@ class DurableBpmnProfileCoverageTest {
         DurableMachinePlan script = compilePlan(
                 singleActivity(
                         """
-            <bpmn:scriptTask id="activity" scriptFormat="test-script">
+            <bpmn:scriptTask id="activity" scriptFormat="test-script" cf:execution="replayable">
               <bpmn:script>meaning + 1</bpmn:script>
             </bpmn:scriptTask>
             """));
@@ -76,9 +85,21 @@ class DurableBpmnProfileCoverageTest {
         assertThat(service.requireStep("activity")).isInstanceOf(DurableMachinePlan.Step.Replayable.class);
         assertThat(script.requireStep("activity")).isInstanceOf(DurableMachinePlan.Step.Replayable.class);
         assertThat(((ActionPlan) script.semanticPlan().requireNode("activity").operation()).invocation())
-            .isEqualTo(
-                    new com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation.Script("test-script",
-                            "meaning + 1"));
+            .isEqualTo(new ActionInvocation.Script("test-script", "meaning + 1"));
+    }
+
+    @Test
+    void rejectsNativeScriptTaskWithoutExecutionDeclaration() {
+        String xml = singleActivity(
+                """
+            <bpmn:scriptTask id="activity" scriptFormat="test-script">
+              <bpmn:script>meaning + 1</bpmn:script>
+            </bpmn:scriptTask>
+            """);
+
+        assertThatThrownBy(() -> compilePlan(xml))
+            .isInstanceOf(DurableModelEligibilityException.class)
+            .hasMessageContaining("must explicitly declare execution");
     }
 
     @Test
@@ -185,13 +206,15 @@ class DurableBpmnProfileCoverageTest {
             """)));
         DurableMachinePlan reconcile = compilePlan(
                 singleActivity(
-                        effectTask(
-                                """
+                        effectTask("""
             <cf:effectPolicy recovery="reconcile" maxAttempts="3" maxReconcileAttempts="2"
                              recoveryDelay="PT1S" maxRecoveryDuration="PT10M">
-              <cf:reconcileAction type="java" class="java.lang.System" method="currentTimeMillis"/>
+              <cf:reconcileAction type="bean" bean="query" class="%s" method="lookup">
+                <cf:input metadata="effectId" target="id" dataType="String"/>
+              </cf:reconcileAction>
             </cf:effectPolicy>
-            """)));
+            """
+                            .formatted(OrderLookup.class.getName()))));
 
         assertEffect(manual, EffectRecovery.MANUAL);
         assertEffect(retry, EffectRecovery.RETRY);
@@ -233,7 +256,8 @@ class DurableBpmnProfileCoverageTest {
         assertThat(waiting.checkpoint().scopeFrames()).isEmpty();
         assertThat(
                 advanceAfter(compiled.program(), waiting.checkpoint(), waiting.state(),
-                        new BoundaryCompletion.WaitCompleted(1, "nested_wait", "order-received", Map.of()), context))
+                        new BoundaryCompletion.WaitCompleted(1, "nested_wait", "order-received", Map.of(), Instant.EPOCH),
+                        context))
             .isInstanceOf(FrontierStepResult.Completed.class);
     }
 
@@ -281,13 +305,152 @@ class DurableBpmnProfileCoverageTest {
 
         FrontierStepResult.Waiting second = (FrontierStepResult.Waiting) advanceAfter(compiled.program(),
                 first.checkpoint(), first.state(),
-                new BoundaryCompletion.WaitCompleted(1, "activity", "order-received", Map.of()), context);
+                new BoundaryCompletion.WaitCompleted(1, "activity", "order-received", Map.of(), Instant.EPOCH), context);
         assertThat(second.checkpoint().scopeFrames()).containsExactly(new WhileFrame("activity", 1));
 
         assertThat(
                 advanceAfter(compiled.program(), second.checkpoint(), second.state(),
-                        new BoundaryCompletion.WaitCompleted(2, "activity", "order-received", Map.of()), context))
+                        new BoundaryCompletion.WaitCompleted(2, "activity", "order-received", Map.of(), Instant.EPOCH),
+                        context))
             .isInstanceOf(FrontierStepResult.Completed.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,1", "false,2", "false,1000", "true,1", "true,2", "true,1000"})
+    void stopLimitSkipsConditionAfterRecoveringTheFinalWait(boolean interpreted, int steps) throws Exception {
+        String xml = loopedReceiveProcess()
+            .replace("<bpmn:startEvent",
+                    """
+                        <bpmn:extensionElements>
+                          <cf:var name="divisor" dataType="int" inOutType="param"/>
+                        </bpmn:extensionElements>
+                        <bpmn:startEvent""")
+            .replace("<bpmn:standardLoopCharacteristics testBefore=\"false\" loopMaximum=\"2\"/>",
+                    """
+                        <bpmn:standardLoopCharacteristics testBefore="false" loopMaximum="1">
+                          <bpmn:loopCondition xsi:type="bpmn:tFormalExpression" language="java">
+                            10 / divisor > 0
+                          </bpmn:loopCondition>
+                        </bpmn:standardLoopCharacteristics>
+                        """);
+        DurableMachinePlan machine = compilePlan(xml);
+        DurableProgram program = (interpreted
+                ? new DurableInterpretedProgramCompiler()
+                : new DurableJavaProgramCompiler())
+            .compile(machine, getClass().getClassLoader());
+        DurableValueSerializer serializer = new DurableValueSerializer(machine);
+        DurableExecutionContext context = DurableCompilerTestSupport.context(machine, DurableActionInvoker.unavailable(),
+                DurableWaitDescriptionProvider.defaults(), serializer);
+        ContinuationSnapshot continuation = ContinuationSnapshot.start(Map.of("divisor", 0));
+        List<OccurrenceResult> occurrences = List.of();
+        int waits = 0;
+        MachineTurnResult completed = null;
+        for (int turnIndex = 0; turnIndex < 16; turnIndex++) {
+            continuation = serializer.decode(serializer.encode(continuation));
+            MachineTurnResult turn = program.advance(continuation, occurrences, new TurnBudget(steps, 2), context);
+            occurrences = List.of();
+            if (turn.outcome() instanceof FrontierStepResult.Completed) {
+                completed = turn;
+                break;
+            }
+            if (turn.outcome() instanceof FrontierStepResult.Waiting) {
+                FrontierSnapshot waiting = frontierAt(turn.continuation(), "activity");
+                assertThat(waiting.scopeFrames()).containsExactly(new WhileFrame("activity", 0));
+                assertThat(++waits).isEqualTo(1);
+                occurrences = List.of(waitResult(waiting, 1, "activity", "order-received"));
+                program = (interpreted ? new DurableInterpretedProgramCompiler() : new DurableJavaProgramCompiler())
+                    .compile(machine, getClass().getClassLoader());
+            } else {
+                assertThat(turn.outcome()).isInstanceOf(FrontierStepResult.Yielded.class);
+            }
+            continuation = turn.continuation();
+        }
+        assertThat(completed).isNotNull();
+        assertThat(waits).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,1", "false,2", "false,3", "false,1000", "true,1", "true,2", "true,3", "true,1000"})
+    void operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean interpreted, int steps) throws Exception {
+        String sequential = multiInstanceProcess(true)
+            .replace("</cf:action>", "<cf:output dataType=\"java.lang.String\" target=\"result\"/></cf:action>")
+            .replace("cf:index=\"index\"", "cf:index=\"index\" cf:target=\"results\" cf:source=\"result\"");
+        for (String xml :
+                List.of(sequential, loopedReceiveProcess(),
+                        loopedReceiveProcess().replace("testBefore=\"false\"", "testBefore=\"true\""))) {
+            DurableMachinePlan machine = compilePlan(xml);
+            DurableProgram program = (interpreted
+                    ? new DurableInterpretedProgramCompiler()
+                    : new DurableJavaProgramCompiler())
+                .compile(machine, getClass().getClassLoader());
+            DurableValueSerializer serializer = new DurableValueSerializer(machine);
+            DurableExecutionContext context = DurableCompilerTestSupport.context(machine,
+                    DurableActionInvoker.unavailable(), DurableWaitDescriptionProvider.defaults(), serializer);
+            boolean foreach = machine.requireIteration("activity") instanceof DurableMachinePlan.Iteration.ForEach;
+            ContinuationSnapshot continuation =
+                    ContinuationSnapshot.start(foreach ? Map.of("items", List.of("A", "B", "C")) : Map.of());
+            List<OccurrenceResult> occurrences = List.of();
+            int waits = 0;
+            boolean yieldedInsideBody = false;
+            FrontierStepResult.Completed completed = null;
+            for (int turnIndex = 0; turnIndex < 32; turnIndex++) {
+                continuation = serializer.decode(serializer.encode(continuation));
+                MachineTurnResult turn = program.advance(continuation, occurrences, new TurnBudget(steps, 2), context);
+                occurrences = List.of();
+                if (turn.outcome() instanceof FrontierStepResult.Completed result) {
+                    completed = result;
+                    break;
+                }
+                if (turn.outcome() instanceof FrontierStepResult.Waiting) {
+                    FrontierSnapshot waiting = frontierAt(turn.continuation(), "activity");
+                    assertThat(waiting.scopeFrames()).containsExactly(new WhileFrame("activity", waits));
+                    occurrences = List.of(waitResult(waiting, ++waits, "activity", "order-received"));
+                }
+                if (turn.outcome() instanceof FrontierStepResult.Yielded yielded) {
+                    yieldedInsideBody |= yielded.checkpoint().resumePoint().isBeforeIterationBody();
+                }
+                continuation = turn.continuation();
+            }
+            assertThat(completed).as("backend=%s, budget=%s, foreach=%s", interpreted, steps, foreach).isNotNull();
+            if (foreach) {
+                assertThat(completed.output()).containsEntry("results", List.of("A", "B", "C"));
+            } else {
+                assertThat(waits).isEqualTo(2);
+            }
+            if (steps <= 2) {
+                assertThat(yieldedInsideBody).isTrue();
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PT1S", "(PT1S)"})
+    void explicitJavaTimerUsesTheVariableValueInBothBackends(String expression) throws Exception {
+        String xml = catchEvent("""
+                <bpmn:timerEventDefinition>
+                  <bpmn:timeDuration xsi:type="bpmn:tFormalExpression" language="java">%s</bpmn:timeDuration>
+                </bpmn:timerEventDefinition>
+                """
+                    .formatted(expression), "")
+            .replace("<bpmn:startEvent",
+                    """
+                    <bpmn:extensionElements>
+                      <cf:var name="PT1S" dataType="java.time.Duration" inOutType="param"/>
+                    </bpmn:extensionElements>
+                    <bpmn:startEvent
+                    """);
+        Duration expected = Duration.ofSeconds(17);
+        DurableMachinePlan machine = compilePlan(xml);
+        DurableExecutionContext context = DurableCompilerTestSupport.context(machine, DurableActionInvoker.unavailable(),
+                DurableWaitDescriptionProvider.defaults(), new DurableValueSerializer(machine));
+        for (DurableProgram program :
+                List.of(new DurableJavaProgramCompiler().compile(machine, getClass().getClassLoader()),
+                        new DurableInterpretedProgramCompiler().compile(machine, getClass().getClassLoader()))) {
+            MachineTurnResult turn = program.advance(ContinuationSnapshot.start(Map.of("PT1S", expected)), List.of(),
+                    TurnBudget.defaults(), context);
+            assertThat(turn.outcome()).isInstanceOf(FrontierStepResult.TimerWaiting.class);
+            assertThat(((FrontierStepResult.TimerWaiting) turn.outcome()).timerRequest().duration()).isEqualTo(expected);
+        }
     }
 
     private DurableMachinePlan compilePlan(String xml) {
@@ -310,7 +473,7 @@ class DurableBpmnProfileCoverageTest {
     }
 
     private DurableExecutionContext context(CompiledMachineProgram compiled) {
-        return new DurableExecutionContext(compiled.machinePlan(), DurableActionInvoker.unavailable(),
+        return DurableCompilerTestSupport.context(compiled.machinePlan(), DurableActionInvoker.unavailable(),
                 DurableWaitDescriptionProvider.defaults(), new DurableValueSerializer(compiled.machinePlan()));
     }
 
@@ -326,7 +489,7 @@ class DurableBpmnProfileCoverageTest {
     private static OccurrenceResult waitResult(FrontierSnapshot frontier, long identity, String boundaryId,
             String event) {
         return new OccurrenceResult(new OccurrenceKey(BoundaryKind.WAIT, new UUID(0L, identity)), frontier.frontierId(),
-                new BoundaryCompletion.WaitCompleted(identity, boundaryId, event, Map.of()));
+                new BoundaryCompletion.WaitCompleted(identity, boundaryId, event, Map.of(), Instant.EPOCH));
     }
 
     private static void assertEffect(DurableMachinePlan machine, EffectRecovery recovery) {
@@ -351,7 +514,7 @@ class DurableBpmnProfileCoverageTest {
         return """
             <bpmn:serviceTask id="activity">
               <bpmn:extensionElements>
-                <cf:action type="java" execution="%s" class="java.lang.System" method="currentTimeMillis"/>
+                <cf:action type="class" execution="%s" class="java.lang.String" method="isEmpty"/>
               </bpmn:extensionElements>
             </bpmn:serviceTask>
             """
@@ -362,7 +525,7 @@ class DurableBpmnProfileCoverageTest {
         return """
             <bpmn:serviceTask id="activity">
               <bpmn:extensionElements>
-                <cf:action type="java" execution="replayable" class="java.lang.System" method="currentTimeMillis"/>
+                <cf:action type="class" execution="replayable" class="java.lang.String" method="isEmpty"/>
               </bpmn:extensionElements>
               %s
             </bpmn:serviceTask>
@@ -374,9 +537,9 @@ class DurableBpmnProfileCoverageTest {
         return """
             <bpmn:serviceTask id="activity">
               <bpmn:extensionElements>
-                <cf:action type="java" execution="effect" class="java.lang.System" method="getProperty">
-                    <cf:input target="effectId" dataType="java.lang.String"
-                            source="__cf_effect_id"/>
+                <cf:action type="class" execution="effect" class="com.alibaba.compileflow.durable.runtime.program.TbbpmDifferentialActions" method="identity">
+                    <cf:input target="value" dataType="java.lang.String"
+                            metadata="effectId"/>
 
                   %s
                 </cf:action>
@@ -394,10 +557,10 @@ class DurableBpmnProfileCoverageTest {
             </bpmn:extensionElements>
             <bpmn:startEvent id="start"/>
             <bpmn:exclusiveGateway id="fork" default="to_right"/>
-            <bpmn:scriptTask id="left" scriptFormat="test-script">
+            <bpmn:scriptTask id="left" scriptFormat="test-script" cf:execution="replayable">
               <bpmn:script>1</bpmn:script>
             </bpmn:scriptTask>
-            <bpmn:scriptTask id="right" scriptFormat="test-script">
+            <bpmn:scriptTask id="right" scriptFormat="test-script" cf:execution="replayable">
               <bpmn:script>2</bpmn:script>
             </bpmn:scriptTask>
             <bpmn:exclusiveGateway id="join"/>
@@ -434,10 +597,10 @@ class DurableBpmnProfileCoverageTest {
             %4$s
             <bpmn:startEvent id="start"/>
             <bpmn:%1$s id="fork"%2$s/>
-            <bpmn:scriptTask id="left" scriptFormat="test-script">
+            <bpmn:scriptTask id="left" scriptFormat="test-script" cf:execution="replayable">
               <bpmn:script>1</bpmn:script>
             </bpmn:scriptTask>
-            <bpmn:scriptTask id="right" scriptFormat="test-script">
+            <bpmn:scriptTask id="right" scriptFormat="test-script" cf:execution="replayable">
               <bpmn:script>2</bpmn:script>
             </bpmn:scriptTask>
             <bpmn:%1$s id="join"/>
@@ -458,7 +621,7 @@ class DurableBpmnProfileCoverageTest {
             <bpmn:startEvent id="start"/>
             <bpmn:subProcess id="activity">
               <bpmn:startEvent id="nested_start"/>
-              <bpmn:scriptTask id="nested_task" scriptFormat="test-script">
+              <bpmn:scriptTask id="nested_task" scriptFormat="test-script" cf:execution="replayable">
                 <bpmn:script>1</bpmn:script>
               </bpmn:scriptTask>
               <bpmn:endEvent id="nested_end"/>
@@ -551,9 +714,9 @@ class DurableBpmnProfileCoverageTest {
             <bpmn:startEvent id="start"/>
             <bpmn:serviceTask id="activity">
               <bpmn:extensionElements>
-                <cf:action type="java" execution="replayable" class="com.alibaba.compileflow.durable.runtime.program.TbbpmDifferentialActions"
+                <cf:action type="class" execution="replayable" class="com.alibaba.compileflow.durable.runtime.program.TbbpmDifferentialActions"
                                    method="identity">
-                    <cf:input target="item" dataType="java.lang.String" source="item"/>
+                    <cf:input target="value" dataType="java.lang.String" source="item"/>
 
                 </cf:action>
               </bpmn:extensionElements>
@@ -597,9 +760,13 @@ class DurableBpmnProfileCoverageTest {
             .formatted(definitionsBody, processBody);
     }
 
+    public interface OrderLookup {
+        EffectReconcileOutcome<?> lookup(String id);
+    }
+
     private static final class TestScriptExecutor implements ScriptExecutor {
         @Override
-        public String name() {
+        public String language() {
             return "test-script";
         }
 
@@ -614,7 +781,7 @@ class DurableBpmnProfileCoverageTest {
         }
 
         @Override
-        public Object evaluate(ScriptProgram script, Map<String, Object> context) {
+        public Object evaluate(ScriptProgram script, Map<String, ?> context) {
             return null;
         }
     }

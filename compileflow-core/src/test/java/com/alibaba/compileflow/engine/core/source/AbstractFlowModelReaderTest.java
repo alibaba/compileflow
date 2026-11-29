@@ -18,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessModelType;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
 import com.alibaba.compileflow.engine.core.model.FlowModel;
 import com.alibaba.compileflow.engine.core.model.TransitionNode;
 import java.nio.charset.StandardCharsets;

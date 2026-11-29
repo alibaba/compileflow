@@ -6,6 +6,8 @@
     <extensionElements>
       <cf:var name="pList" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="param"/>
       <cf:var name="subList" dataType="java.util.List&lt;java.lang.Integer&gt;" inOutType="param"/>
+      <cf:var name="branch1Visited" dataType="java.lang.String" defaultValue="" inOutType="return"/>
+      <cf:var name="branch2Visited" dataType="java.lang.String" defaultValue="" inOutType="return"/>
     </extensionElements>
     <startEvent id="start" name="Start"/>
     <sequenceFlow id="flow1" sourceRef="start" targetRef="parallelGateway"/>
@@ -19,9 +21,11 @@
       <sequenceFlow id="b1f1" sourceRef="branch1Start" targetRef="echoTask1"/>
       <serviceTask id="echoTask1" name="Echo Task 1">
         <extensionElements>
-          <cf:action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
-                             method="echo">
-              <cf:input target="p1" dataType="java.lang.String" source="p"/>
+          <cf:action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                             method="appendStep">
+              <cf:input target="path" dataType="java.lang.String" source="branch1Visited"/>
+              <cf:input target="step" dataType="java.lang.String" source="p"/>
+              <cf:output dataType="java.lang.String" target="branch1Visited"/>
 
           </cf:action>
         </extensionElements>
@@ -36,9 +40,11 @@
       <sequenceFlow id="b2f1" sourceRef="branch2Start" targetRef="echoTask2"/>
       <serviceTask id="echoTask2" name="Echo Task 2">
         <extensionElements>
-          <cf:action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
-                             method="echo">
-              <cf:input target="p1" dataType="java.lang.Integer" source="q"/>
+          <cf:action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                             method="appendStep">
+              <cf:input target="path" dataType="java.lang.String" source="branch2Visited"/>
+              <cf:input target="step" dataType="java.lang.String" source="&quot;&quot; + q"/>
+              <cf:output dataType="java.lang.String" target="branch2Visited"/>
 
           </cf:action>
         </extensionElements>

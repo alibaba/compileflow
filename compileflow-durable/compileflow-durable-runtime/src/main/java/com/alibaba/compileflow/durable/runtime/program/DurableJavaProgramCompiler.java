@@ -28,7 +28,7 @@ public final class DurableJavaProgramCompiler implements DurableProgramCompiler 
     /**
      * Runtime-only generator label used for diagnostics and cache eviction.
      */
-    public static final String GENERATOR_VERSION = "compileflow.durable-java/v1";
+    public static final String GENERATOR_VERSION = "compileflow.durable-java/v3";
     private final GeneratedClassCompiler classCompiler;
 
     public DurableJavaProgramCompiler() {

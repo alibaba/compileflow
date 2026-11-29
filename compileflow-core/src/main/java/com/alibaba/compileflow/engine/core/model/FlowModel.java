@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.model;
 
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
+
 /**
  * In-memory process flow model.
  *

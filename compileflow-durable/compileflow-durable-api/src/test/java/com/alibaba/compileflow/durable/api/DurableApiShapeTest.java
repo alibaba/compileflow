@@ -14,7 +14,12 @@
 package com.alibaba.compileflow.durable.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import com.alibaba.compileflow.durable.api.work.ActiveWorkCursor;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventCursor;
+import com.alibaba.compileflow.durable.api.run.ProcessRunCursor;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineCursor;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.RecordComponent;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,25 +32,56 @@ import org.junit.jupiter.api.Test;
 
 class DurableApiShapeTest {
     private static final String API_PACKAGE = "com.alibaba.compileflow.durable.api";
-    private static final Map<String, Set<String>> SUPPORTED_TOP_LEVEL_TYPES = Map.of(API_PACKAGE,
-            Set.of("DurableOperatorService", "DurableProcessEngine"), API_PACKAGE + ".command",
-            Set.of("EffectResolutionDecision", "OutboxResolutionDecision", "PauseRunCommand", "ResolveEffectCommand",
-                    "ResolveOutboxEventCommand", "ResumeRunCommand"), API_PACKAGE + ".effect",
-            Set.of("EffectReconcileOutcome", "EffectRecoveryPlan"), API_PACKAGE + ".error",
-            Set.of("DurableErrorCode", "DurableProcessException"), API_PACKAGE + ".model",
-            Set.of("ActiveEffect", "ActiveTimer", "ActiveWait", "ActiveWorkCursor", "ActiveWorkPage", "ActiveWorkQuery",
-                    "ActiveWorkSummary", "ActiveWork", "EffectReadinessCode", "EffectExecutionStatus",
-                    "OutboxEventCursor", "OutboxEventPage", "OutboxEventQuery", "OutboxEventStatus", "OutboxEvent",
-                    "AuditPrincipal", "ProcessRunControlState", "ProcessRunControl", "ProcessRunCursor", "ProcessRunId",
-                    "ProcessRunPage", "ProcessRunQuery", "ProcessRunResult", "ProcessRunRetryState", "ProcessRunStatus",
-                    "ProcessRun", "ProcessTimelineCursor", "ProcessTimelineEventCode", "ProcessTimelineEvent",
-                    "ProcessTimelinePage", "ProcessTimelineQuery", "RunRetryCode", "WaitToken"),
-            API_PACKAGE + ".validation",
-            Set.of("DurableEnumSets", "DurableIdentifiers", "DurableNumbers", "DurablePayload"));
+    private static final Map<String, Set<String>> SUPPORTED_TOP_LEVEL_TYPES = Map.ofEntries(Map.entry(API_PACKAGE,
+                    Set.of("DurableOperatorService", "DurableProcessEngine", "DurableProcessTooling")),
+            Map.entry(API_PACKAGE + ".audit", Set.of("AuditPrincipal")),
+            Map.entry(API_PACKAGE + ".command",
+                    Set.of("EffectResolutionDecision", "OutboxResolutionDecision", "PauseRunCommand",
+                            "ResolveEffectCommand", "ResolveOutboxEventCommand", "ResumeRunCommand")),
+            Map.entry(API_PACKAGE + ".control",
+                    Set.of("ExecutionHoldPolicy", "ExternalControlRef", "RunHoldAuthority", "RunHoldCommand",
+                            "RunHoldRef", "RunHoldResult", "RunHoldState")),
+            Map.entry(API_PACKAGE + ".effect",
+                    Set.of("EffectExecutionStatus", "EffectReadinessCode", "EffectReconcileOutcome",
+                            "EffectRecoveryPlan")),
+            Map.entry(API_PACKAGE + ".error", Set.of("DurableErrorCode", "DurableProcessException")),
+            Map.entry(API_PACKAGE + ".outbox",
+                    Set.of("OutboxEvent", "OutboxEventCursor", "OutboxEventPage", "OutboxEventQuery",
+                            "OutboxEventStatus")),
+            Map.entry(API_PACKAGE + ".run",
+                    Set.of("ActiveWorkSummary", "ProcessRun", "ProcessRunControl", "ProcessRunControlState",
+                            "ProcessRunCursor", "ProcessRunDefinition", "ProcessRunId", "ProcessRunPage",
+                            "ProcessRunQuery", "ProcessRunResult", "ProcessRunRetryState", "ProcessRunStatus",
+                            "ProcessRunTermination", "ProcessStopPolicy", "RunRetryCode")),
+            Map.entry(API_PACKAGE + ".timeline",
+                    Set.of("ProcessTimelineCursor", "ProcessTimelineEvent", "ProcessTimelineEventCode",
+                            "ProcessTimelinePage", "ProcessTimelineQuery")),
+            Map.entry(API_PACKAGE + ".wait", Set.of("WaitOutcome", "WaitToken")),
+            Map.entry(API_PACKAGE + ".work",
+                    Set.of("ActiveEffect", "ActiveTimer", "ActiveWait", "ActiveWork", "ActiveWorkCursor",
+                            "ActiveWorkPage", "ActiveWorkQuery")),
+            Map.entry(API_PACKAGE + ".validation",
+                    Set.of("DurableIdentifiers", "DurableNumbers", "DurablePayload", "DurableScheduleTime")));
 
     @Test
     void keepsSupportedTypesExplicitlyAllowlisted() throws Exception {
         assertThat(publicTopLevelTypes()).as("complete Durable API allowlist").isEqualTo(SUPPORTED_TOP_LEVEL_TYPES);
+    }
+
+    @Test
+    void keepsOpaqueCursorValueShapeStable() {
+        for (Class<?> cursorType :
+                Set.of(ActiveWorkCursor.class, ProcessRunCursor.class, ProcessTimelineCursor.class,
+                        OutboxEventCursor.class)) {
+            assertThat(cursorType.isRecord()).as("%s is a cursor record", cursorType.getSimpleName()).isTrue();
+            RecordComponent[] components = cursorType.getRecordComponents();
+            assertThat(components)
+                .as("%s record components", cursorType.getSimpleName())
+                .extracting(RecordComponent::getName)
+                .containsExactly("value");
+            assertThat(components[0].getType()).as("%s cursor value type", cursorType.getSimpleName()).isEqualTo(
+                    String.class);
+        }
     }
 
     private static Map<String, Set<String>> publicTopLevelTypes() throws Exception {

@@ -13,6 +13,10 @@
  */
 package com.alibaba.compileflow.durable.runtime.program;
 
+import com.alibaba.compileflow.durable.runtime.mapping.DurableValueMappings;
+import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
+import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
+import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibility;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
@@ -42,6 +46,18 @@ public final class DurableCompilerTestSupport {
         return new CompiledMachineProgram(new DurableJavaProgramCompiler(JavaDiagnosticsConfig.defaults())
                     .compile(machinePlan, classLoader), machinePlan,
                 ScriptProgramCatalog.compile(machinePlan.semanticPlan(), scripts));
+    }
+
+    public static DurableExecutionContext context(DurableMachinePlan plan, DurableActionInvoker actions,
+            DurableWaitDescriptionProvider waits, DurableValueSerializer serializer) {
+        return context(plan, actions, waits, serializer, DurableCompilerTestSupport.class.getClassLoader());
+    }
+
+    public static DurableExecutionContext context(DurableMachinePlan plan, DurableActionInvoker actions,
+            DurableWaitDescriptionProvider waits, DurableValueSerializer serializer, ClassLoader classLoader) {
+        DurableValueMappings mappings =
+                DurableValueMappings.compile(plan, classLoader, JavaDiagnosticsConfig.defaults());
+        return new DurableExecutionContext(plan, mappings, actions, waits, serializer);
     }
 
     public static DurableMachinePlan lower(TbbpmModel model) {

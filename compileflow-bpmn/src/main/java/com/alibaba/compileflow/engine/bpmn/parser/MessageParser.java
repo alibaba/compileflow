@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class MessageParser extends AbstractBpmnElementParser<Message> {
+class MessageParser extends AbstractBpmnElementParser<Message> {
     @Override
     protected Message doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         Message message = new Message();

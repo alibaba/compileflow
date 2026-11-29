@@ -20,11 +20,18 @@ See [SUPPORT.md](SUPPORT.md) for support channels and response expectations.
 
 ## Development Environment
 
-Java artifacts target Java 17. Use the checked-in Maven Wrapper so local builds use the repository's Maven version.
+Java artifacts target Java 17. Use a supported JDK (17, 21, or 25) and the checked-in Maven Wrapper.
+First check which JDK Maven will use:
 
 ```bash
 git clone https://github.com/alibaba/compileflow.git
 cd compileflow
+./mvnw -version
+```
+
+Confirm that the reported Java version is 17, 21, or 25. If necessary, configure `JAVA_HOME` and `PATH` with your JDK manager and check again. Then compile the core engine and its dependencies:
+
+```bash
 ./mvnw compile -pl compileflow-core -am
 ```
 
@@ -33,8 +40,9 @@ workspace commands.
 
 ## Repository Boundaries
 
-- `compileflow-api` contains the supported engine API and SPI. Public implementation classes in other modules are not
-  automatically supported application APIs.
+- `compileflow-api` contains the supported process API and SPI and depends on `compileflow-common`.
+  Common provides the public `common.extension` framework and shared technical facilities without depending on an engine.
+  Other public implementation classes are not automatically supported application APIs.
 - Keep deployment control-plane state separate from node-local runtime state.
 - Keep browser credentials out of `VITE_*` variables and browser storage.
 - Parse external configuration at module boundaries and pass immutable values into runtime code.
@@ -43,6 +51,20 @@ workspace commands.
 
 See the [module map](docs/en/architecture/module-map.md) and
 [Supported Surfaces](docs/en/architecture/supported-surfaces.md) for the complete boundaries.
+
+## Package and Naming Changes
+
+Choose package boundaries by responsibility, dependencies, and lifecycle. A child package should own a distinct
+contract or cohesive implementation; an extra level used only to group a few fragments is not a boundary by itself.
+Keep implementation types package-private when all callers are in the same package, and expose the actual entry point.
+
+Keep low-level rules below their consumers. Java naming belongs to the shared Java support layer; process naming adds
+process-specific constraints. Definition loading accepts definitions and optional version bindings, without depending
+on runtime orchestration.
+
+Keep focused tests with the module and package that own the behavior. Cross-module scenarios belong in integration
+tests. A move or rename must update imports, source paths, CI filters, release-evidence selectors, and both language
+versions of the affected documentation together.
 
 ## Code and Documentation
 
@@ -57,12 +79,16 @@ For Java changes:
 - keep compiler warnings at zero rather than suppressing broad categories;
 - make concurrency tests deterministic with latches, barriers, or controlled executors instead of timing assumptions.
 
-Apply or verify Java formatting with a supported JDK:
+Apply or verify Java formatting with a supported JDK. Spotless uses Prince of Space 2.3.1 with
+4-space indentation, a 120-column target, and WIDE wrapping:
 
 ```bash
-./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:3.9.0:apply
-./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:3.9.0:check
+./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:3.10.4:apply
+./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:3.10.4:check
 ```
+
+Formatting must preserve string values, expression grouping, and comments. When changing the formatter or its
+configuration, compare the formatted result with the source and verify that these properties are preserved.
 
 For documentation changes:
 
@@ -70,32 +96,39 @@ For documentation changes:
 - verify commands, configuration names, defaults, versions, API signatures, and links against the implementation;
 - distinguish supported behavior from unsupported behavior;
 - keep examples aligned with supported APIs;
-- use direct, task-oriented language and relative repository links;
+- explain what the reader should do and what will happen before introducing implementation terms;
+- use a concrete example when a rule is hard to understand on its own, and remove repeated explanations;
+- write natural Chinese and English for their readers; name the subject, action, condition, and outcome instead of translating abstract phrases word for word;
+- use relative repository links;
 - use the [English](docs/en/glossary.md) and [Chinese](docs/zh/glossary.md) glossaries consistently; translate prose
   naturally while preserving API names, configuration keys, and protocol fields;
 - check claims such as "never stored," "always succeeds," and "only once" against failure, retry, and recovery paths;
-- keep compatibility commitments in specifications, the compatibility policy, or Supported Surfaces.
+- describe current contracts in specifications or Supported Surfaces.
 
-Keep credentials, editor state, generated build output, and local planning notes out of the repository.
+Keep credentials, editor state, generated build output, and local planning notes out of the repository. Use synthetic or redacted business inputs and logs in issues, tests, and pull requests. Follow the private reporting process in `SECURITY.md` for security vulnerabilities.
 
 ## Verification
 
-Run the narrowest test that proves the change, then expand to the affected modules.
+Run the narrowest test that proves the change, then expand to the affected modules. Choose the checks for the work you changed:
+
+| Change | Start with |
+| --- | --- |
+| Java behavior | The affected test class, then module checks below |
+| Persistence or recovery | [Persistence tests](docs/en/testing.md#persistence-tests) and the relevant real database suites |
+| Documentation | The repository checks below; verify commands and technical claims against their implementation |
+| Workbench | The pnpm checks below and browser tests for affected workflows |
+| Dependency management or BOM | The independent consumer verification described below |
+
+For a targeted Maven run, inspect the target module's test report to confirm that the selected tests actually ran.
+
+Use JDK 21 or 25 for Checkstyle and `release-artifacts` builds: Checkstyle 14 requires Java 21 or newer.
+Compilation and runtime tests support JDK 17, 21, and 25. Check the JDK Maven will use with `./mvnw -version`.
 
 ```bash
 # One Java test class
 ./mvnw test -pl compileflow-core -am \
   -Dtest=ProcessEventPublisherTest \
   -Dsurefire.failIfNoSpecifiedTests=false
-
-# Module checks
-./mvnw checkstyle:check -pl compileflow-core -am
-./mvnw spotbugs:check -pl compileflow-core -am
-
-# Documentation contracts
-python3 scripts/check_architecture_boundaries.py
-python3 scripts/check_bilingual_parity.py
-python3 scripts/check_internal_links.py
 ```
 
 Build current reactor artifacts before running SpotBugs if local Maven artifacts may be stale:
@@ -104,6 +137,36 @@ Build current reactor artifacts before running SpotBugs if local Maven artifacts
 ./mvnw install -pl compileflow-core,compileflow-tbbpm,compileflow-bpmn \
   -am -DskipTests
 ```
+
+Run the module checks:
+
+```bash
+./mvnw checkstyle:check -pl compileflow-core -am
+./mvnw spotbugs:check -pl compileflow-core -am
+```
+
+Run repository checks with Python 3.12:
+
+```bash
+python3.12 -m venv target/docs-venv
+target/docs-venv/bin/python -m pip --isolated install \
+  --index-url https://pypi.org/simple --only-binary=:all: --require-hashes \
+  -r scripts/requirements-docs.txt
+. target/docs-venv/bin/activate
+python3 scripts/check_architecture_boundaries.py
+python3 scripts/check_bilingual_parity.py
+python3 scripts/check_repository_hygiene.py
+python3 scripts/check_spec_impl_parity.py
+```
+
+For dependency or BOM changes, verify applications that do not inherit this repository's build configuration. The following command installs the current BOM and relevant artifacts, then resolves dependencies for Engine, Durable, Deploy, combined-provider, and Spring Boot applications. It checks that Jackson and Tomcat patch versions match the root build and saves the results in `target/bom-consumers/`:
+
+```bash
+python3 scripts/verify_bom_consumers.py
+```
+
+Use `--skip-install` only immediately after installing the same checkout's required reactor artifacts, as in the release
+build. `--local-repository PATH`, `--settings PATH`, and `--offline` support isolated local verification.
 
 Run Workbench checks from `compileflow-workbench/`:
 
@@ -115,8 +178,8 @@ pnpm --filter @compileflow/workbench-dev-gateway test
 pnpm verify:delivery
 ```
 
-CI runs the complete test matrix. Do not claim coverage, performance, security, or compatibility guarantees that are
-not enforced by a repository check.
+Use the CI workflows and [testing guide](docs/en/testing.md) to identify the checks required for a change or release.
+Confirm which suites ran and whether any required tests were skipped. Record the tested commit or source snapshot, commands, and results. A local or partial test run is evidence only for its actual scope; release qualification requires the checks for the tagged release. Claims about coverage, performance, security, or reliability must be supported by the relevant results.
 
 ## Pull Requests
 

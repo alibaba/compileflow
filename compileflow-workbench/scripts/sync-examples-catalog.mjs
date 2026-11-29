@@ -12,11 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const WB_ROOT = join(__dirname, '..')
-const CATALOG_PATH = join(
-  WB_ROOT,
-  '../compileflow-workbench-server/src/main/resources/learn/examples-catalog.json'
-)
-const MOCK_DATA_MODULE = join(WB_ROOT, 'apps/web/src/shared/api/exampleMockData.ts')
+const CATALOG_PATH = join(WB_ROOT, 'server/src/main/resources/learn/examples-catalog.json')
+const MOCK_DATA_MODULE = join(WB_ROOT, 'web/src/shared/api/exampleMockData.ts')
 
 function normalizeJson(data) {
   return `${JSON.stringify(data, null, 2)}\n`
@@ -42,7 +39,7 @@ if (checkOnly) {
   }
   if (currentContent !== nextContent) {
     console.error(
-      'examples-catalog.json is out of sync with apps/web/src/shared/api/exampleMockData.ts.\n' +
+      'examples-catalog.json is out of sync with web/src/shared/api/exampleMockData.ts.\n' +
         'Run: pnpm sync:examples-catalog'
     )
     process.exit(1)

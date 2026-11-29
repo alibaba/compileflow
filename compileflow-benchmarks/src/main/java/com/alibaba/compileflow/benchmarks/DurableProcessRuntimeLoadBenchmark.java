@@ -17,7 +17,7 @@ import com.alibaba.compileflow.durable.runtime.program.DurableProgram;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.runtime.program.DurableJavaProgramCompiler;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.tbbpm.semantic.TbbpmSemanticFrontend;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
@@ -36,11 +36,13 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 
 /**
- * Cold-cache load cost for one exact Durable Process semantic program.
+ * Uncached parsing and compilation cost for one Durable Process semantic program.
  *
- * <p>The measured operation includes UTF-8 parsing, validation, semantic-plan lowering,
- * generated Java, javac, class loading, and program construction. It excludes Store I/O,
- * JVM startup, compiler construction, Run admission, and PostgreSQL boundaries.</p>
+ * <p>The measured operation includes UTF-8 parsing and XML Schema validation, semantic normalization,
+ * Machine lowering, generated Java, javac, class loading, and program construction. The direct
+ * frontend call excludes TBBPM model and format-specific semantic validation and the production
+ * runtime manager's dependency preparation. It also excludes Store I/O, JVM startup, compiler
+ * construction, Run admission, and PostgreSQL.</p>
  *
  * @author yusu
  */
@@ -68,7 +70,7 @@ public class DurableProcessRuntimeLoadBenchmark {
     }
 
     /**
-     * Loads one uncached process runtime from its exact definition.
+     * Compiles one uncached Durable program from its definition.
      *
      * @return compiled program, retained by JMH
      */
@@ -92,7 +94,7 @@ public class DurableProcessRuntimeLoadBenchmark {
                 .append(index)
                 .append("\" g=\"0,0,80,40\">\n")
                 .append(
-                        "    <action type=\"java\" execution=\"replayable\" " + "class=\"java.util.Collections\" method=\"emptyList\"/>\n")
+                        "    <action type=\"class\" execution=\"replayable\" " + "class=\"java.util.ArrayList\" method=\"size\"/>\n")
                 .append("    <transition to=\"")
                 .append(target)
                 .append("\"/>\n")

@@ -2,11 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are provided for the current `2.x` line:
-
-| Line | Supported |
-| ---- | --------- |
-| 2.x  | Yes       |
+Security fixes are provided for the current `2.x` line.
 
 ## Reporting a Vulnerability
 
@@ -32,5 +28,4 @@ We aim to:
 
 ## Release Integrity
 
-Release artifacts include CycloneDX SBOMs, checksums, and provenance. A dependency vulnerability determined to be
-non-exploitable is documented with a CycloneDX VEX statement tied to the affected SBOM.
+The GitHub Release workflow publishes CycloneDX SBOMs for the Maven artifacts, Workbench Server, and Workbench Web. Its checksum manifest and GitHub artifact attestations cover the JARs, source archive, and all three SBOMs. Follow the verification instructions in the release notes before using downloaded artifacts. For a dependency finding assessed as non-exploitable, record the justification in a CycloneDX VEX statement tied to the affected SBOM. A successful snapshot build is not a verified release.

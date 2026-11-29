@@ -21,6 +21,10 @@ import java.util.Objects;
  * @author yusu
  */
 public record ValidationFailure(String message) {
+    public ValidationFailure {
+        Objects.requireNonNull(message, "message");
+    }
+
     /**
      * Creates a validation failure.
      *
@@ -28,6 +32,6 @@ public record ValidationFailure(String message) {
      * @return immutable validation failure
      */
     public static ValidationFailure of(String message) {
-        return new ValidationFailure(Objects.requireNonNull(message, "message"));
+        return new ValidationFailure(message);
     }
 }

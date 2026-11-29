@@ -23,6 +23,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Mutable node-local state of installed process runtimes.
@@ -31,32 +34,40 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class InstalledVersionState {
     /*
-     * Installation changes are control-plane operations while contains() is on the execution
-     * path. Immutable copy-on-write sets keep reads lock-free and make every returned value a
-     * real snapshot rather than a live view of a concurrently mutating set.
+     * Immutable copy-on-write sets keep diagnostic reads lock-free and make returned values
+     * stable snapshots. Admission captures its runtime inside getIfInstalled(), sharing the
+     * same update boundary as installation and release.
      */
     private final ConcurrentHashMap<Key, Set<String>> installedVersions = new ConcurrentHashMap<>();
-    private final boolean localInstallationRequired;
-
-    public InstalledVersionState() {
-        this(false);
-    }
-
-    public InstalledVersionState(boolean localInstallationRequired) {
-        this.localInstallationRequired = localInstallationRequired;
-    }
-
-    public boolean hasAny(String namespace, String code) {
-        Set<String> set = installedVersions.get(new Key(namespace, code));
-        return set != null && !set.isEmpty();
-    }
 
     public boolean isEmpty() {
         return installedVersions.isEmpty();
     }
 
-    public boolean isLocalInstallationRequired() {
-        return localInstallationRequired;
+    /**
+     * Captures an installed runtime before its readiness can be withdrawn.
+     *
+     * <p>The lookup must only acquire an immutable runtime reference. Compilation, graph binding,
+     * and execution must run after this method returns.
+     *
+     * @param namespace process namespace
+     * @param code process code
+     * @param version exact process version
+     * @param runtimeLookup bounded runtime lookup
+     * @param <T> immutable runtime reference type
+     * @return the captured reference, or null when readiness or the runtime is absent
+     */
+    public <T> T getIfInstalled(String namespace, String code, String version, Supplier<T> runtimeLookup) {
+        ProcessRef.Version ref = ProcessRef.version(namespace, code, version);
+        Supplier<T> lookup = Objects.requireNonNull(runtimeLookup, "runtimeLookup");
+        AtomicReference<T> captured = new AtomicReference<>();
+        installedVersions.computeIfPresent(new Key(ref.namespace(), ref.code()), (ignored, current) -> {
+            if (current.contains(ref.version())) {
+                captured.set(lookup.get());
+            }
+            return current;
+        });
+        return captured.get();
     }
 
     public boolean contains(String namespace, String code, String version) {
@@ -83,14 +94,26 @@ public final class InstalledVersionState {
     }
 
     public void markInstalled(String namespace, String code, String version) {
+        markInstalledIf(namespace, code, version, () -> true);
+    }
+
+    /**
+     * Publishes readiness only while the supplied runtime condition holds.
+     *
+     * <p>The condition shares the same update boundary as conditional withdrawal and is checked
+     * even when the version is already ready. It must be bounded and must not mutate this state.
+     *
+     * @param namespace process namespace
+     * @param code process code
+     * @param version exact process version
+     * @param condition condition checked before publishing readiness
+     */
+    public void markInstalledIf(String namespace, String code, String version, BooleanSupplier condition) {
         ProcessRef.Version ref = ProcessRef.version(namespace, code, version);
+        BooleanSupplier shouldInstall = Objects.requireNonNull(condition, "condition");
         Key key = new Key(ref.namespace(), ref.code());
-        Set<String> observed = installedVersions.get(key);
-        if (observed != null && observed.contains(ref.version())) {
-            return;
-        }
         installedVersions.compute(key, (ignored, current) -> {
-            if (current != null && current.contains(ref.version())) {
+            if (!shouldInstall.getAsBoolean() || current != null && current.contains(ref.version())) {
                 return current;
             }
             Set<String> updated = current == null ? new LinkedHashSet<>() : new LinkedHashSet<>(current);
@@ -100,10 +123,28 @@ public final class InstalledVersionState {
     }
 
     public boolean markUninstalled(String namespace, String code, String version) {
+        return markUninstalledIf(namespace, code, version, () -> true);
+    }
+
+    /**
+     * Withdraws readiness only while the supplied condition still holds.
+     *
+     * <p>The condition and removal share the same update boundary as {@link #markInstalled(String,
+     * String, String)}. The condition runs even when readiness is absent, allowing a runtime release
+     * to participate in that boundary. It must be bounded and must not mutate this installation state.
+     *
+     * @param namespace process namespace
+     * @param code process code
+     * @param version exact process version
+     * @param condition runtime operation whose result determines whether to withdraw readiness
+     * @return whether readiness was withdrawn
+     */
+    public boolean markUninstalledIf(String namespace, String code, String version, BooleanSupplier condition) {
         ProcessRef.Version ref = ProcessRef.version(namespace, code, version);
+        BooleanSupplier shouldRemove = Objects.requireNonNull(condition, "condition");
         boolean[] removed = {false};
-        installedVersions.computeIfPresent(new Key(ref.namespace(), ref.code()), (ignored, current) -> {
-            if (!current.contains(ref.version())) {
+        installedVersions.compute(new Key(ref.namespace(), ref.code()), (ignored, current) -> {
+            if (!shouldRemove.getAsBoolean() || current == null || !current.contains(ref.version())) {
                 return current;
             }
             removed[0] = true;
@@ -115,11 +156,6 @@ public final class InstalledVersionState {
             return Set.copyOf(updated);
         });
         return removed[0];
-    }
-
-    public Set<String> removeAll(String namespace, String code) {
-        Set<String> removed = installedVersions.remove(new Key(namespace, code));
-        return removed == null ? Collections.emptySet() : removed;
     }
 
     private record Key(String namespace, String code) {

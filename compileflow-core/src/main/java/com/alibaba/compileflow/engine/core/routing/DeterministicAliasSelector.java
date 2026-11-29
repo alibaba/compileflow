@@ -13,12 +13,13 @@
  */
 package com.alibaba.compileflow.engine.core.routing;
 
+import com.alibaba.compileflow.common.codec.CanonicalEncoding;
+import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasRoute;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
 
 /**
@@ -63,7 +64,7 @@ public final class DeterministicAliasSelector {
             throw new IllegalArgumentException("candidateVersion is required to compute an alias routing hash");
         }
         String cohort = Objects.requireNonNull(routingKey, "routingKey is required to compute an alias routing hash");
-        MessageDigest digest = sha256();
+        MessageDigest digest = Sha256.newDigest();
         digest.update(MAGIC);
         updateField(digest, authoritative.alias().namespace());
         updateField(digest, authoritative.alias().code());
@@ -74,20 +75,6 @@ public final class DeterministicAliasSelector {
     }
 
     private static void updateField(MessageDigest digest, String value) {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        int length = bytes.length;
-        digest.update((byte) (length >>> 24));
-        digest.update((byte) (length >>> 16));
-        digest.update((byte) (length >>> 8));
-        digest.update((byte) length);
-        digest.update(bytes);
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException("SHA-256 is required by the Java platform", failure);
-        }
+        CanonicalEncoding.updateLengthPrefixedBytes(digest, value.getBytes(StandardCharsets.UTF_8));
     }
 }

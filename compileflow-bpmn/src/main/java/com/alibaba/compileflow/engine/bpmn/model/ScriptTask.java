@@ -16,12 +16,13 @@ package com.alibaba.compileflow.engine.bpmn.model;
 import com.alibaba.compileflow.engine.core.model.mapping.InputMapping;
 import com.alibaba.compileflow.engine.core.model.mapping.MappingModel;
 import com.alibaba.compileflow.engine.core.model.mapping.OutputMapping;
+import com.alibaba.compileflow.engine.core.model.action.Action;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
+import com.alibaba.compileflow.engine.core.model.action.ActionType;
 import com.alibaba.compileflow.engine.core.model.action.EffectPolicy;
 import com.alibaba.compileflow.engine.core.model.action.InvocationPolicy;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * Executes a script expression as a BPMN task.
@@ -33,9 +34,27 @@ public class ScriptTask extends Activity implements MappingModel {
     private final List<OutputMapping> outputMappings = new ArrayList<>();
     private String script;
     private String scriptFormat;
-    private ActionExecution execution = ActionExecution.REPLAYABLE;
+    private ActionExecution execution;
     private InvocationPolicy invocationPolicy;
     private EffectPolicy effectPolicy;
+
+    /**
+     * Builds the action used to validate and execute this BPMN script task.
+     *
+     * @return the action with its declared bindings and execution policies
+     */
+    public Action toScriptAction() {
+        Action action = new Action();
+        action.setType(ActionType.SCRIPT);
+        action.setLanguage(getScriptFormat());
+        action.setSource(getScript());
+        action.setInputMappings(getInputMappings());
+        action.setOutputMappings(getOutputMappings());
+        action.setExecution(getExecution());
+        action.setInvocationPolicy(getInvocationPolicy());
+        action.setEffectPolicy(getEffectPolicy());
+        return action;
+    }
 
     public String getScript() {
         return script;
@@ -58,7 +77,7 @@ public class ScriptTask extends Activity implements MappingModel {
     }
 
     public void setExecution(ActionExecution execution) {
-        this.execution = Objects.requireNonNull(execution, "execution");
+        this.execution = execution;
     }
 
     public InvocationPolicy getInvocationPolicy() {

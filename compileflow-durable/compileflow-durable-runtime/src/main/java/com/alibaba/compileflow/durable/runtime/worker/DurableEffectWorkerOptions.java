@@ -15,15 +15,22 @@ package com.alibaba.compileflow.durable.runtime.worker;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
+import com.alibaba.compileflow.durable.spi.store.ClaimSelector;
 import java.time.Duration;
+import java.util.Objects;
 
 /**
  * Operational Effect readiness backoff; lease policy belongs to the shared coordinator.
  *
  * @author yusu
  */
-public record DurableEffectWorkerOptions(String workerId, Duration readinessBackoff) {
+public record DurableEffectWorkerOptions(String workerId, Duration readinessBackoff, ClaimSelector claimSelector) {
+    public DurableEffectWorkerOptions(String workerId, Duration readinessBackoff) {
+        this(workerId, readinessBackoff, ClaimSelector.untagged());
+    }
+
     public DurableEffectWorkerOptions {
+        Objects.requireNonNull(claimSelector, "claimSelector");
         workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
         readinessBackoff = DurableNumbers.requirePositiveDurationMillis(readinessBackoff, Duration.ofHours(1),
                 "readinessBackoff");

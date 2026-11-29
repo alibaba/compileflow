@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowEnginePropertiesAutoConfiguration;
 import com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowEngineAutoConfiguration;
 import com.alibaba.compileflow.engine.spring.boot.autoconfigure.properties.ProcessEngineProperties;
@@ -36,12 +37,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 @ExtendWith(SpringExtension.class)
-@SpringBootTest(classes = {ConfigurationPropertiesAutoConfiguration.class,
-        CompileFlowEnginePropertiesAutoConfiguration.class,
-        CompileFlowEngineAutoConfiguration.class, ProcessEngineTestConfiguration.class}, properties = {"compileflow."
-        + "engine.executor.runtime-load.max-concurrency=4",
-        "compileflow.engine.executor.action-timeout.max-concurrency=8",
-        "compileflow.engine.components.allowed-beans[0]=ktvService"})
+@SpringBootTest(
+        classes = {ConfigurationPropertiesAutoConfiguration.class, CompileFlowEnginePropertiesAutoConfiguration.class,
+        CompileFlowEngineAutoConfiguration.class, ProcessEngineTestConfiguration.class},
+        properties = {"compileflow." + "engine.executor.runtime-load.max-concurrency=4",
+        "compileflow.engine.executor.action-timeout.max-concurrency=8"})
 @ActiveProfiles("test")
 public class BootAutoConfigTest {
     @Autowired
@@ -58,8 +58,7 @@ public class BootAutoConfigTest {
         assertThat(applicationContext).as("Application context should be initialized").isNotNull();
         assertThat(properties).as("Properties should be bound").isNotNull();
 
-        assertThat(properties.getRuntimeMode()).isEqualTo(
-                com.alibaba.compileflow.engine.config.ProcessRuntimeMode.COMPILED);
+        assertThat(properties.getRuntimeMode()).isEqualTo(ProcessRuntimeMode.COMPILED);
         assertThat(properties.getExecutor().getRuntimeLoad().getMaxConcurrency())
             .as("Runtime-load concurrency should be 4")
             .isEqualTo(4);
@@ -80,7 +79,7 @@ public class BootAutoConfigTest {
     }
 
     @Test
-    void shouldExecuteSimpleKtvProcess() {
+    void shouldInvokeSpringBusinessBeanWithoutAdditionalConfiguration() {
         String code = "bpm.ktv.ktvExample";
         Map<String, Object> context = new HashMap<>();
         context.put("pList", Lists.newArrayList("yusu"));

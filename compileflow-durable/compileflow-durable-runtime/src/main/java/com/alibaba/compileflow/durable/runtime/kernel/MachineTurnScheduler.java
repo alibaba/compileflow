@@ -40,8 +40,10 @@ public final class MachineTurnScheduler {
         ContinuationSnapshot snapshot = Objects.requireNonNull(continuation, "continuation");
         Map<FrontierId, OccurrenceResult> results = indexResults(availableResults);
         FrontierSnapshot selected = null;
+        int selectedPosition = -1;
         OccurrenceResult selectedResult = null;
-        for (FrontierSnapshot candidate : snapshot.frontiers()) {
+        for (int position = 0; position < snapshot.frontiers().size(); position++) {
+            FrontierSnapshot candidate = snapshot.frontiers().get(position);
             OccurrenceResult result = results.remove(candidate.frontierId());
             if (result != null && !candidate.resumePoint().isAfterElement()) {
                 throw new IllegalArgumentException("Occurrence result targets a non-waiting frontier");
@@ -49,6 +51,7 @@ public final class MachineTurnScheduler {
             boolean controllerReady = MultiInstanceFrontierOperations.canIssue(snapshot, candidate, maxActiveIterations);
             if (selected == null && (candidate.runnable() || controllerReady || result != null)) {
                 selected = candidate;
+                selectedPosition = position;
                 selectedResult = result;
             }
         }
@@ -59,9 +62,8 @@ public final class MachineTurnScheduler {
             throw new IllegalArgumentException("Continuation has no executable frontier");
         }
         ArrayList<FrontierSnapshot> remaining = new ArrayList<>(snapshot.frontiers());
-        if (!remaining.remove(selected)) {
-            throw new IllegalStateException("Selected frontier is absent from continuation");
-        }
+        // Selection already owns this position; business state must not participate in control equality.
+        remaining.remove(selectedPosition);
         return new Selection(selected, selectedResult, remaining);
     }
 

@@ -23,7 +23,13 @@ import com.alibaba.compileflow.examples.order.api.OrderRequest;
 import com.alibaba.compileflow.examples.order.api.OrderResponse;
 import com.alibaba.compileflow.examples.order.workflow.OrderFulfillmentWorkflow;
 import com.alibaba.compileflow.examples.order.workflow.OrderOperations;
+import java.net.ConnectException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -185,6 +191,53 @@ class OrderFulfillmentApplicationTest {
         assertThatThrownBy(() -> operations.authorizePayment("order-idempotent", 9_700, 1))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("idempotency key");
+    }
+
+    @Test
+    void rejectsMissingTierAsAnExplicitBusinessValidationFailure() {
+        OrderRequest invalid = request("missing-tier", null, "CN", 12_000, 1, false, false);
+        assertThatThrownBy(() -> operations.validate(invalid))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("customerTier must be BASIC, GOLD, or PLATINUM");
+        assertThat(operations.paymentAttemptsFor("missing-tier")).isZero();
+    }
+
+    @Test
+    void concurrentPaymentAttemptsRetainOneAtomicAuthorizationAndAttemptCount() throws Exception {
+        String order = "order-concurrent-idempotent";
+        int callers = 16;
+        var executor = Executors.newFixedThreadPool(callers);
+        var start = new CountDownLatch(1);
+        List<Future<Boolean>> results = new ArrayList<>();
+        try {
+            for (int i = 0; i < callers; i++) {
+                results.add(executor.submit(() -> {
+                    start.await();
+                    try {
+                        assertThat(operations.authorizePayment(order, 9_600, 3)).isEqualTo("PAY-" + order + "-9600");
+                        return true;
+                    } catch (ConnectException failure) {
+                        return false;
+                    }
+                }));
+            }
+            start.countDown();
+            int succeeded = 0;
+            for (var result : results) {
+                if (result.get(5, TimeUnit.SECONDS)) {
+                    succeeded++;
+                }
+            }
+            assertThat(succeeded).isEqualTo(callers - 2);
+            assertThat(operations.paymentAttemptsFor(order)).isEqualTo(3);
+            assertThatThrownBy(() -> operations.authorizePayment(order, 9_700, 1))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("idempotency key");
+            assertThat(operations.paymentAttemptsFor(order)).isEqualTo(3);
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
     }
 
     private static OrderRequest request(String orderId, String customerTier, String country, int subtotalCents,

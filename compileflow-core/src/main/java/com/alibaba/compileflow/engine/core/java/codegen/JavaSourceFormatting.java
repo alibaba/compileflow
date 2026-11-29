@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.java.codegen;
 
-import com.alibaba.compileflow.engine.core.type.JavaSourceLiteral;
+import com.alibaba.compileflow.engine.core.java.JavaSourceLiteral;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -58,63 +58,41 @@ final class JavaSourceFormatting {
         return expression.append('\n').append(padding).append(".toString()").toString();
     }
 
-    static List<String> logicalExpressionLines(String expression) {
-        List<String> lines = new ArrayList<>();
-        int segmentStart = 0;
-        char quote = 0;
-        boolean escaped = false;
-        String operator = null;
-        for (int index = 0; index + 1 < expression.length(); index++) {
-            char current = expression.charAt(index);
-            if (quote != 0) {
-                if (escaped) {
-                    escaped = false;
-                } else if (current == '\\') {
-                    escaped = true;
-                } else if (current == quote) {
-                    quote = 0;
-                }
-                continue;
-            }
-            if (current == '"' || current == '\'') {
-                quote = current;
-                continue;
-            }
-            char next = expression.charAt(index + 1);
-            if (!((current == '&' && next == '&') || (current == '|' && next == '|'))) {
-                continue;
-            }
-            String segment = expression.substring(segmentStart, index).trim();
-            lines.add(operator == null ? segment : operator + " " + segment);
-            operator = expression.substring(index, index + 2);
-            segmentStart = index + 2;
-            index++;
+    static void methodDeclaration(StringBuilder code, int indent, String modifiersAndReturnType, String name,
+            List<String> parameters, String throwsClause) {
+        String head = modifiersAndReturnType + " " + name;
+        String tail = ")" + throwsClause + " {";
+        String parameterList = String.join(", ", parameters);
+        if (head.length() + parameterList.length() + tail.length() + 1 + indent * 4 <= 120) {
+            line(code, indent, head + "(" + parameterList + tail);
+            return;
         }
-        String tail = expression.substring(segmentStart).trim();
-        lines.add(operator == null ? tail : operator + " " + tail);
-        return List.copyOf(lines);
+        if (parameters.isEmpty() || head.length() + 1 + indent * 4 > 120) {
+            line(code, indent, modifiersAndReturnType);
+            head = name;
+            indent++;
+        }
+        if (head.length() + parameterList.length() + tail.length() + 1 + indent * 4 <= 120) {
+            line(code, indent, head + "(" + parameterList + tail);
+            return;
+        }
+        line(code, indent, head + "(");
+        for (int index = 0; index < parameters.size(); index++) {
+            line(code, indent + 1, parameters.get(index) + (index + 1 < parameters.size() ? "," : ""));
+        }
+        line(code, indent, tail);
     }
 
-    static String safeComment(String value) {
-        StringBuilder safe = new StringBuilder(value.length());
-        for (int offset = 0; offset < value.length(); ) {
-            int codePoint = value.codePointAt(offset);
-            offset += Character.charCount(codePoint);
-            if (codePoint == '\\') {
-                safe.append("\\\\");
-            } else if (codePoint == '\r') {
-                safe.append("\\r");
-            } else if (codePoint == '\n') {
-                safe.append("\\n");
-            } else if (Character.isISOControl(codePoint) || Character.getType(codePoint) == Character.FORMAT
-                    || Character.getType(codePoint) == Character.LINE_SEPARATOR
-                    || Character.getType(codePoint) == Character.PARAGRAPH_SEPARATOR) {
-                safe.append("\\x{").append(Integer.toHexString(codePoint)).append('}');
-            } else {
-                safe.appendCodePoint(codePoint);
-            }
+    static void assignment(StringBuilder code, int indent, String target, String value) {
+        String statement = target + " = " + value + ";";
+        int firstLineEnd = statement.indexOf('\n');
+        int firstLineLength = firstLineEnd < 0 ? statement.length() : firstLineEnd;
+        if (firstLineLength + indent * 4 <= 120) {
+            line(code, indent, statement);
+        } else {
+            line(code, indent, target + " =");
+            line(code, indent + 1, value + ";");
         }
-        return safe.toString().replace("*/", "* /");
     }
 
     static void line(StringBuilder code, int indent, String line) {

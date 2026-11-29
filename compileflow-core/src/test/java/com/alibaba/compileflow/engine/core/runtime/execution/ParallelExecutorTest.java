@@ -17,6 +17,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.rejectingProcessCallInvoker;
 import static org.assertj.core.groups.Tuple.tuple;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessModelType;
@@ -41,6 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
 
 class ParallelExecutorTest {
     private ProcessEngineExecutors executors;
@@ -170,6 +177,43 @@ class ParallelExecutorTest {
             releaseSibling.set(true);
             assertThat(siblingStopped.await(1, TimeUnit.SECONDS)).isTrue();
         }
+    }
+
+    @Test
+    void loggingFailureDoesNotReplaceCancellationDrainFailure() throws Exception {
+        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        AtomicInteger failedLogs = new AtomicInteger();
+        TurboFilter filter = new TurboFilter() {
+            @Override
+            public FilterReply decide(Marker marker, Logger logger, Level level, String format, Object[] arguments,
+                    Throwable failure) {
+                if (logger.getName().equals(ParallelExecutor.class.getName())) {
+                    failedLogs.incrementAndGet();
+                    throw new IllegalStateException("logging unavailable");
+                }
+                return FilterReply.NEUTRAL;
+            }
+        };
+        filter.start();
+        context.addTurboFilter(filter);
+        try {
+            reportsBranchesThatIgnoreCancellation();
+            assertThat(failedLogs).hasValue(1);
+        } finally {
+            context.getTurboFilterList().remove(filter);
+            filter.stop();
+        }
+    }
+
+    @Test
+    void rejectedBranchRegistrationDoesNotReserveItsOrdinal() throws Exception {
+        GatewayExecutor.ParallelBranches<String> branches = GatewayExecutor.parallel("parallel");
+        assertThatThrownBy(() -> branches.branch(0, "first", null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> branches.branch(0, " ", () -> "invalid")).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(branches.branch(0, "first", () -> "valid").run())
+            .extracting(GatewayExecutor.BranchResult::value)
+            .containsExactly("valid");
     }
 
     @Test
@@ -323,6 +367,21 @@ class ParallelExecutorTest {
         assertThatThrownBy(() -> ParallelExecutor.execute(List.of(ParallelTask.run("fatal", () -> {
             throw fatal;
         })))).isSameAs(fatal);
+    }
+
+    @Test
+    void cancellationClosesAQueuedRunnerBeforeLateExecutorDelivery() {
+        installContext();
+        AtomicInteger stops = new AtomicInteger();
+        AtomicInteger calls = new AtomicInteger();
+        ParallelExecutor.TrackedFuture<Integer> future = new ParallelExecutor.TrackedFuture<>("delayed",
+                calls::incrementAndGet, executors.parallel(), ignored -> {}, stops::incrementAndGet);
+
+        assertThat(future.cancel(true)).isTrue();
+        assertThat(stops).hasValue(1);
+        future.run();
+        assertThat(stops).hasValue(1);
+        assertThat(calls).hasValue(0);
     }
 
     @Test

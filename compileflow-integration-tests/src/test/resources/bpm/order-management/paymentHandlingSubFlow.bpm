@@ -2,6 +2,7 @@
 <bpm code="bpm.order-management.paymentHandlingSubFlow" name="支付处理子流程" description="支付处理子流程">
 
     <var name="BUSINESS_CONTEXT" dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" inOutType="param"/>
+    <var name="updatedContext" dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" inOutType="return"/>
     <var name="paymentType" dataType="java.lang.String" inOutType="return"/>
 
 
@@ -12,11 +13,12 @@
 
     <autoTask id="createPaymentOrder" name="创建收单" g="200,100,88,48">
         <transition to="resolvePaymentType"/>
-        <action type="spring-bean" bean="paymentOrderCreateActivity"
+        <action type="bean" bean="paymentOrderCreateActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.PaymentOrderCreateActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
+                <input target="businessContext"
                      dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
@@ -24,11 +26,11 @@
 
     <autoTask id="resolvePaymentType" name="获取支付方式" g="300,45,110,48">
         <transition to="paymentMethodDecision"/>
-        <action type="spring-bean" bean="workflowRouter"
+        <action type="bean" bean="workflowRouter"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.router.WorkflowRouter"
                           method="getPaymentType">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
                 <output dataType="java.lang.String" target="paymentType"/>
 
         </action>
@@ -44,11 +46,12 @@
 
     <autoTask id="autoChargeTask" name="自动续费" g="500,50,88,48">
         <transition to="printWaitPaymentTask"/>
-        <action type="spring-bean" bean="autoChargeActivity"
+        <action type="bean" bean="autoChargeActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.AutoChargeActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>
@@ -61,7 +64,7 @@
 
     <autoTask id="printWaitPaymentTask" name="打印等待支付状态" g="650,100,88,48">
         <transition to="waitPaymentTask"/>
-        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                           method="logWaitPaymentTask">
 
         </action>
@@ -75,11 +78,12 @@
 
     <autoTask id="paymentSuccessCallback" name="支付成功回调处理" g="800,100,98,51">
         <transition to="end_payment"/>
-        <action type="spring-bean" bean="paymentSuccessCallbackActivity"
+        <action type="bean" bean="paymentSuccessCallbackActivity"
                           class="com.alibaba.compileflow.engine.test.support.fixtures.om.activity.PaymentSuccessCallbackActivity"
                           method="execute">
-                <input target="BUSINESS_CONTEXT"
-                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="BUSINESS_CONTEXT"/>
+                <input target="businessContext"
+                     dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" source="updatedContext"/>
+                <output dataType="com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext" target="updatedContext"/>
 
         </action>
     </autoTask>

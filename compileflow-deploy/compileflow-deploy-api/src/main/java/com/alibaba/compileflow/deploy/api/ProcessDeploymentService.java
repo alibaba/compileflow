@@ -19,16 +19,19 @@ import com.alibaba.compileflow.deploy.api.command.CreateRolloutCommand;
 import com.alibaba.compileflow.deploy.api.command.PromoteRolloutCommand;
 import com.alibaba.compileflow.deploy.api.command.PublishProcessVersionCommand;
 import com.alibaba.compileflow.deploy.api.command.RollbackRolloutCommand;
+import com.alibaba.compileflow.deploy.api.command.RetireAliasCommand;
 import com.alibaba.compileflow.deploy.api.command.UpdateCanaryWeightCommand;
+import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.api.rollout.ProcessRollout;
-import com.alibaba.compileflow.deploy.api.rollout.RolloutEvent;
+import com.alibaba.compileflow.deploy.api.rollout.RolloutEventPage;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutPage;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutQuery;
+import com.alibaba.compileflow.deploy.api.version.PublishedProcessPage;
+import com.alibaba.compileflow.deploy.api.version.PublishedProcessQuery;
 import com.alibaba.compileflow.deploy.api.routing.ProcessAliasState;
 import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionPage;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionQuery;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -36,21 +39,29 @@ import java.util.Optional;
  *
  * <h2>Operation Semantics</h2>
  * <p>The service persists authoritative state in the deployment repositories.
- * Runtime projection starts only after the Alias transaction commits. An embedded
- * composition may wait for process-local readiness before a route-changing method
- * returns; a distributed composition dispatches the committed outbox asynchronously.
- * Repository state remains the source of truth in both cases.
+ * An authority-only composition commits state for direct readers without routing delivery.
+ * When configured, runtime projection starts only after the Alias transaction commits. An embedded
+ * composition waits for process-local readiness of the committed Alias revision or a newer one
+ * before a route-changing method returns successfully. A distributed composition dispatches the
+ * committed outbox asynchronously; rollout completion does not establish readiness on every node.
+ * Repository state remains the source of truth in every composition.
  *
  * <p>A local activation failure can be reported after the authoritative transaction
  * has committed and cannot roll that transaction back. Callers must retain rollout
  * idempotency keys, re-read the Alias and rollout after an ambiguous failure, and use
  * deployment diagnostics to distinguish committed intent from runtime convergence.
+ * {@link DeploymentException#getCommitOutcome()} reports whether the requested authoritative
+ * state was observed as committed, this attempt did not commit, or commit is unknown.
+ * A NOT_COMMITTED result does not rule out an earlier attempt. UNKNOWN is not evidence of
+ * rollback. Retry publication with the same Version and content, create/rollback/retire with the
+ * same command and idempotency key, and reconcile revision-checked commands before resubmission.
  *
  * <p>{@link #publish(PublishProcessVersionCommand)} validates the immutable source identity,
  * stores its exact content and digest, and projects that persisted winner to the configured
- * artifact transport. It neither compiles a node-local runtime nor changes an Alias. Every
- * production Alias mutation is represented by a rollout with a scoped idempotency key,
- * revision precondition, captured baseline, authenticated actor, and append-only audit history.
+ * artifact transport. It neither compiles a node-local runtime nor changes an Alias.
+ * Creating a rollout, rollback or retirement uses a scoped idempotency key and Alias revision precondition.
+ * Updating, promoting or aborting an existing rollout checks its expected revision. Every
+ * mutation records the caller-supplied actor in the audit history; the host authenticates the actor.
  *
  * @author yusu
  */
@@ -72,21 +83,30 @@ public interface ProcessDeploymentService {
     PublishedVersionPage listVersions(PublishedVersionQuery query);
 
     /**
-     * Counts distinct process identities that have at least one committed Alias.
+     * Lists distinct codes with an immutable published version, independently of drafts and Aliases.
+     * New publications behind a cursor are visible on a new traversal; pages are not a snapshot.
+     *
+     * @param query namespace, optional literal code prefix, and bounded keyset pagination
+     * @return distinct codes in ascending, case-sensitive order
+     */
+    PublishedProcessPage listPublishedProcesses(PublishedProcessQuery query);
+
+    /**
+     * Counts distinct process identities that have at least one live committed Alias.
      *
      * <p>A published version is not considered active until an Alias routes to it.
      * Multiple Aliases for the same process are counted once.
      *
      * @param namespace process namespace
-     * @return number of process identities with at least one Alias in the namespace
+     * @return number of process identities with at least one live Alias in the namespace
      */
-    long countProcessesWithAliases(String namespace);
+    long countProcessesWithLiveAliases(String namespace);
 
     /**
      * Finds the authoritative state of one published Alias.
      *
      * @param ref exact Alias reference
-     * @return Alias state when present
+     * @return live or retired Alias state, empty only if never created
      */
     Optional<ProcessAliasState> getAlias(ProcessRef.Alias ref);
 
@@ -97,6 +117,18 @@ public interface ProcessDeploymentService {
      * @return authoritative rollout snapshot
      */
     ProcessRollout createRollout(CreateRolloutCommand command);
+
+    /**
+     * Retires the authoritative route. Admissions observing the retired revision are rejected;
+     * Core runtimes converge according to the configured deployment topology. This operation
+     * neither deletes published Versions nor cancels already admitted executions. Promote or
+     * abort an active canary first.
+     * The retired Alias retains its revision; an all-at-once rollout can reactivate it.
+     *
+     * @param command retirement request with expected revision and idempotency key
+     * @return completed retirement rollout
+     */
+    ProcessRollout retireAlias(RetireAliasCommand command);
 
     /**
      * Finds a rollout by its stable operation id.
@@ -115,12 +147,17 @@ public interface ProcessDeploymentService {
     RolloutPage listRollouts(RolloutQuery query);
 
     /**
-     * Returns append-only audit events for one rollout.
+     * Returns one bounded page of append-only audit events for a rollout.
+     *
+     * <p>Events are ordered by increasing sequence. Later inserts remain eligible for subsequent
+     * pages; an empty or final page has no continuation.</p>
      *
      * @param rolloutId rollout id
-     * @return events ordered by sequence
+     * @param afterSequence exclusive lower bound, zero for the first page
+     * @param limit maximum returned events, between 1 and {@link RolloutEventPage#MAX_PAGE_SIZE}
+     * @return events and an exact continuation sequence when more events exist
      */
-    List<RolloutEvent> listRolloutEvents(String rolloutId);
+    RolloutEventPage listRolloutEvents(String rolloutId, long afterSequence, int limit);
 
     /**
      * Changes the candidate traffic weight using revision-based concurrency control.

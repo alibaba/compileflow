@@ -17,13 +17,17 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessEngine;
+import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessResult;
+import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessContextBuilder;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -44,11 +48,22 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 @Tag("slow")
 @DisplayName("Concurrent Execution Tests")
 class ConcurrentExecutionTest {
+    private static final List<String> COMPILATION_FLOWS = List.of("bpmn20.features.simple_service",
+            "bpmn20.gateway.exclusive_gateway", "bpmn20.gateway.parallel_gateway", "bpmn20.features.standard_loop");
+    private static final int CALLS_PER_FLOW = 5;
     private ProcessEngine engine;
 
     @BeforeEach
     void setUp() {
-        engine = ProcessEngineTestFactory.create();
+        // Each cold definition can load concurrently, and each parallel-gateway caller can run its outer group.
+        engine = ProcessEngineFactory.create(ProcessEngineTestFactory
+            .builder()
+            .executors(ProcessExecutorConfig
+                .builder()
+                .runtimeLoadMaxConcurrency(COMPILATION_FLOWS.size())
+                .parallelCoordinatorMaxConcurrency(CALLS_PER_FLOW)
+                .build())
+            .build());
     }
 
     @AfterEach
@@ -82,10 +97,13 @@ class ConcurrentExecutionTest {
                         .build();
 
                     ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                                    "bpmn20." + "compat.simple_service",
-                                    "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"), context);
+                                    "bpmn20.features.simple_service",
+                                    "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"), context);
 
                     if (result.isSuccess()) {
+                        assertThat(result.getOutput())
+                            .as("Output belongs to invocation %s", executionId)
+                            .containsEntry("serviceTask1Result", executionId % 100 + (executionId + 1) % 100);
                         successCount.incrementAndGet();
                     } else {
                         failures.add(new AssertionError("Execution failed: " + result.getError()));
@@ -126,10 +144,11 @@ class ConcurrentExecutionTest {
                         ProcessContextBuilder.newContext().withCalculation(i % 100, (i + 1) % 100).build();
 
                 ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                                "bpmn20." + "compat.simple_service",
-                                "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"), context);
+                                "bpmn20.features.simple_service",
+                                "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"), context);
 
                 if (result.isSuccess()) {
+                    assertThat(result.getOutput()).containsEntry("serviceTask1Result", i % 100 + (i + 1) % 100);
                     successCount.incrementAndGet();
                 }
             } catch (OutOfMemoryError failure) {
@@ -143,26 +162,24 @@ class ConcurrentExecutionTest {
     @Test
     @DisplayName("should handle concurrent compilations safely")
     void shouldHandleConcurrentCompilations() throws InterruptedException {
-        // Select multiple different structured processes as compilation/execution entry points.
-        String[] flowCodes = {"bpmn20.compat.simple_service", "bpmn20.gateway.exclusive_gateway",
-                "bpmn20.gateway.parallel_gateway", "bpmn20.compat.standard_loop"};
-
-        int threadsPerFlow = 5;
-        int totalThreads = flowCodes.length * threadsPerFlow;
+        int totalThreads = COMPILATION_FLOWS.size() * CALLS_PER_FLOW;
 
         ExecutorService executor = Executors.newFixedThreadPool(totalThreads);
+        CyclicBarrier start = new CyclicBarrier(totalThreads);
         CountDownLatch latch = new CountDownLatch(totalThreads);
         AtomicInteger successCount = new AtomicInteger(0);
         ConcurrentLinkedQueue<Throwable> failures = new ConcurrentLinkedQueue<>();
         // Concurrent compilation triggering (indirectly via execute).
-        for (String flowCode : flowCodes) {
-            for (int i = 0; i < threadsPerFlow; i++) {
+        for (String flowCode : COMPILATION_FLOWS) {
+            for (int i = 0; i < CALLS_PER_FLOW; i++) {
                 executor.submit(() -> {
                     try {
+                        start.await();
                         ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
                                         flowCode, flowCode.replace(".", "/") + ".bpmn"), compilationInput(flowCode));
 
                         if (result.isSuccess()) {
+                            assertThat(result.getOutput()).containsAllEntriesOf(compilationOutput(flowCode));
                             successCount.incrementAndGet();
                         } else {
                             failures.add(
@@ -188,16 +205,25 @@ class ConcurrentExecutionTest {
 
         assertThat(completed).as("All compilations should complete").isTrue();
 
-        assertThat(successCount.get()).as("Every concurrent compilation should succeed").isEqualTo(totalThreads);
-
         assertThat(failures).as("Concurrent compilation should not fail").isEmpty();
+        assertThat(successCount.get()).as("Every concurrent compilation should succeed").isEqualTo(totalThreads);
+    }
+
+    private static Map<String, Object> compilationOutput(String flowCode) {
+        return switch (flowCode) {
+            case "bpmn20.features.simple_service" -> Map.of("serviceTask1Result", 8);
+            case "bpmn20.gateway.parallel_gateway" -> Map.of("serviceTask1Result", 8, "serviceTask2Result", 15);
+            case "bpmn20.gateway.exclusive_gateway" -> Map.of("result", "task1");
+            case "bpmn20.features.standard_loop" -> Map.of("processedMessage", "processed_hello");
+            default -> throw new IllegalArgumentException("Unsupported test process: " + flowCode);
+        };
     }
 
     private static Map<String, Object> compilationInput(String flowCode) {
         return switch (flowCode) {
-            case "bpmn20.compat.simple_service", "bpmn20.gateway.parallel_gateway" -> Map.of("a", 5, "b", 3);
+            case "bpmn20.features.simple_service", "bpmn20.gateway.parallel_gateway" -> Map.of("a", 5, "b", 3);
             case "bpmn20.gateway.exclusive_gateway" -> Map.of("flag", true);
-            case "bpmn20.compat.standard_loop" -> Map.of();
+            case "bpmn20.features.standard_loop" -> Map.of();
             default -> throw new IllegalArgumentException("Unsupported test process: " + flowCode);
         };
     }
@@ -220,11 +246,12 @@ class ConcurrentExecutionTest {
                 try {
                     // Add some execution pressure.
                     ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                                    "bpmn20." + "compat.simple_service",
-                                    "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"),
+                                    "bpmn20.features.simple_service",
+                                    "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"),
                             ProcessContextBuilder.newContext().withCalculation(taskId, taskId + 1).build());
 
                     if (result.isSuccess()) {
+                        assertThat(result.getOutput()).containsEntry("serviceTask1Result", taskId * 2 + 1);
                         completedCount.incrementAndGet();
                     } else {
                         failures.add(new AssertionError("Saturated execution failed: " + result.getError()));

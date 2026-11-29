@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.bpmn.parser;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.core.model.Element;
 import com.alibaba.compileflow.engine.core.xml.parser.FlowElementParser;
 import com.alibaba.compileflow.engine.core.xml.parser.ParseContext;
 import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
@@ -25,7 +26,7 @@ import java.util.Objects;
  *
  * @author yusu
  */
-final class SkippedMetadataElementParser implements FlowElementParser<IgnoredTextElementParser.IgnoredTextElement> {
+final class SkippedMetadataElementParser implements FlowElementParser<SkippedMetadataElementParser.Metadata> {
     private final String name;
     private final String namespace;
 
@@ -35,18 +36,19 @@ final class SkippedMetadataElementParser implements FlowElementParser<IgnoredTex
     }
 
     @Override
-    public IgnoredTextElementParser.IgnoredTextElement parse(XmlSource xmlSource, ParseContext parseContext)
-            throws Exception {
+    public Metadata parse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         if (!name.equals(xmlSource.getLocalName()) || !namespace.equals(xmlSource.getNamespaceURI())) {
             throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
                     "Unsupported namespace for BPMN metadata " + name + ": " + xmlSource.getNamespaceURI(), null);
         }
         xmlSource.skipCurrentElement();
-        return new IgnoredTextElementParser.IgnoredTextElement();
+        return new Metadata();
     }
 
     @Override
     public String getName() {
         return name;
     }
+
+    record Metadata() implements Element {}
 }

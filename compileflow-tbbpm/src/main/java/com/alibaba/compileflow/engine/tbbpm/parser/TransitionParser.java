@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.Transition;
  * @author wuxiang
  * @author yusu
  */
-public class TransitionParser extends AbstractTbbpmElementParser<Transition> {
+class TransitionParser extends AbstractTbbpmElementParser<Transition> {
     @Override
     protected Transition doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         Transition transitionNode = new Transition();

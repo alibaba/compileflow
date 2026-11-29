@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalIdentity;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireExpression;
+import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireReadOnlyExpression;
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
 import java.util.Objects;
 
@@ -30,7 +30,7 @@ public sealed interface IterationPlan permits IterationPlan.While, IterationPlan
     record While(String condition, ConditionTiming timing, Integer maxIterations, LimitBehavior limitBehavior,
             String indexVariable) implements IterationPlan {
         public While {
-            condition = requireExpression(condition, "condition");
+            condition = requireReadOnlyExpression(condition, "condition");
             timing = Objects.requireNonNull(timing, "timing");
             if (maxIterations != null && maxIterations <= 0) {
                 throw new IllegalArgumentException("maxIterations must be positive when declared");
@@ -69,10 +69,16 @@ public sealed interface IterationPlan permits IterationPlan.While, IterationPlan
     }
 
     /**
-     * Meaning of reaching {@link While#maxIterations()} while its condition still holds.
+     * Behavior when the declared maximum number of iterations has completed.
      */
     enum LimitBehavior {
+        /**
+         * Ends the loop without evaluating another condition after reaching the maximum.
+         */
         STOP,
+        /**
+         * Evaluates the condition and fails only if it requests another iteration beyond the maximum.
+         */
         FAIL
     }
 

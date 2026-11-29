@@ -14,6 +14,8 @@
 package com.alibaba.compileflow.durable.runtime.kernel;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
+import com.alibaba.compileflow.durable.runtime.state.ProcessStateField;
+import com.alibaba.compileflow.engine.core.semantic.SemanticText;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
@@ -34,12 +36,9 @@ public final class MultiInstanceFrontierOperations {
 
     public static List<FrontierSnapshot> start(List<FrontierSnapshot> otherFrontiers, FrontierSnapshot parent,
             String loopId, String bodyStartId, String collectionVariable, String collectionOwnerIterationId,
-            String outputSourceVariable, Supplier<?> outputSourceInitializer, List<?> snapshot, int maxActive) {
+            String outputSourceVariable, Supplier<?> outputSourceInitializer, int maxActive) {
         FrontierSnapshot source = requireNonController(parent);
         List<?> frozen = collection(source, collectionVariable, collectionOwnerIterationId);
-        if (!frozen.equals(Objects.requireNonNull(snapshot, "snapshot"))) {
-            throw new IllegalArgumentException("Parallel foreach input differs from its frozen Process state");
-        }
         MultiInstanceState controller = new MultiInstanceState(loopId, frozen.size(), outputSourceVariable != null);
         FrontierSnapshot parked = new FrontierSnapshot(source.frontierId(), ResumePoint.beforeElement(loopId),
                 source.variables(), source.scopeFrames(), source.branchFrames(), controller);
@@ -56,13 +55,25 @@ public final class MultiInstanceFrontierOperations {
                 && continuation.frontiers().size() < ContinuationSnapshot.MAX_FRONTIERS;
     }
 
+    /**
+     * Issues the next bounded iterations for one current controller.
+     *
+     * <p>The caller passes the exact controller instance already present in {@code frontiers}.</p>
+     */
     public static List<FrontierSnapshot> issueAvailable(List<FrontierSnapshot> frontiers,
             FrontierSnapshot controllerFrontier, String bodyStartId, String collectionVariable,
             String collectionOwnerIterationId, String outputSourceVariable, Supplier<?> outputSourceInitializer,
             int maxActive) {
         List<FrontierSnapshot> result = new ArrayList<>(Objects.requireNonNull(frontiers, "frontiers"));
         FrontierSnapshot parked = requireController(controllerFrontier);
-        int controllerPosition = result.indexOf(parked);
+        int controllerPosition = -1;
+        // Every caller passes the current list owner; collected business values do not identify it.
+        for (int index = 0; index < result.size(); index++) {
+            if (result.get(index) == parked) {
+                controllerPosition = index;
+                break;
+            }
+        }
         if (controllerPosition < 0) {
             throw new IllegalArgumentException("Parallel foreach controller is absent from the continuation");
         }
@@ -92,7 +103,6 @@ public final class MultiInstanceFrontierOperations {
         FrontierSnapshot child = Objects.requireNonNull(iteration, "iteration");
         String loop = requireText(loopId, "loopId");
         MultiInstanceBranchFrame branch = iterationBranch(child, loop);
-        ParallelForEachFrame itemFrame = iterationFrame(child, loop);
         List<FrontierSnapshot> result =
                 new ArrayList<>(Objects.requireNonNull(remainingFrontiers, "remainingFrontiers"));
         int controllerPosition = -1;
@@ -112,11 +122,13 @@ public final class MultiInstanceFrontierOperations {
         if (parked == null) {
             throw new IllegalArgumentException("Parallel foreach controller is missing");
         }
+        if (!ContinuationSnapshot.matchesIterationScopes(child, parked, branch.index())) {
+            throw new IllegalArgumentException("Parallel iteration scope does not match its controller");
+        }
         Map<String, Object> completedState = Objects.requireNonNull(iterationState, "iterationState");
         MultiInstanceState updated = parked
             .multiInstanceController()
-            .recordResult(itemFrame.position(),
-                    outputSourceVariable == null ? null : completedState.get(outputSourceVariable));
+            .recordResult(branch.index(), outputSourceVariable == null ? null : completedState.get(outputSourceVariable));
         FrontierSnapshot updatedController = new FrontierSnapshot(parked.frontierId(), parked.resumePoint(),
                 parked.variables(), parked.scopeFrames(), parked.branchFrames(), updated);
         result.set(controllerPosition, updatedController);
@@ -174,15 +186,6 @@ public final class MultiInstanceFrontierOperations {
         return branch;
     }
 
-    private static ParallelForEachFrame iterationFrame(FrontierSnapshot iteration, String loopId) {
-        if (iteration.scopeFrames().isEmpty()
-                || !(iteration.scopeFrames().get(iteration.scopeFrames().size() - 1) instanceof ParallelForEachFrame frame)
-                || !frame.loopId().equals(loopId)) {
-            throw new IllegalArgumentException("Parallel iteration scope does not match its loop");
-        }
-        return frame;
-    }
-
     private static FrontierSnapshot requireNonController(FrontierSnapshot frontier) {
         Objects.requireNonNull(frontier, "frontier");
         if (frontier.multiInstanceController() != null) {
@@ -205,7 +208,10 @@ public final class MultiInstanceFrontierOperations {
 
     private static List<?> collection(FrontierSnapshot controller, String variableName,
             String collectionOwnerIterationId) {
-        String name = requireText(variableName, "collectionVariable");
+        String name = collectionOwnerIterationId == null
+                ? DurableIdentifiers.requireIdentity(variableName, "collectionVariable",
+                        ProcessStateField.MAX_NAME_CHARACTERS)
+                : SemanticText.requireIdentity(variableName, "collectionVariable");
         Object value = collectionOwnerIterationId == null
                 ? controller.variables().get(name)
                 : ownerCollection(controller, collectionOwnerIterationId);

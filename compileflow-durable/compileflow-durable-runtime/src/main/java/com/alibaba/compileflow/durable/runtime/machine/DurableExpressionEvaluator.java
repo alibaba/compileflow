@@ -39,6 +39,9 @@ public interface DurableExpressionEvaluator {
 
     default Duration evaluateDuration(BoundExpression expression, Map<String, Object> state, Map<String, Object> frames) {
         Object value = evaluate(expression, state, frames);
+        if (value == null) {
+            return null;
+        }
         if (!(value instanceof Duration result)) {
             throw new IllegalStateException("Durable expression did not return Duration: " + expression.source());
         }
@@ -47,6 +50,9 @@ public interface DurableExpressionEvaluator {
 
     default Instant evaluateInstant(BoundExpression expression, Map<String, Object> state, Map<String, Object> frames) {
         Object value = evaluate(expression, state, frames);
+        if (value == null) {
+            return null;
+        }
         if (!(value instanceof Instant result)) {
             throw new IllegalStateException("Durable expression did not return Instant: " + expression.source());
         }

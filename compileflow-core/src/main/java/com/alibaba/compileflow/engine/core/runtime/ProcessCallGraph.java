@@ -13,9 +13,12 @@
  */
 package com.alibaba.compileflow.engine.core.runtime;
 
+import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
@@ -41,6 +44,21 @@ public final class ProcessCallGraph {
     public ProcessCallGraph(ProcessNode root, Map<CallSite, ProcessNode> calls) {
         this.root = Objects.requireNonNull(root, "root");
         this.targetsByCallSite = Map.copyOf(Objects.requireNonNull(calls, "calls"));
+        // A synchronous child call must finish, not return partial outputs from a trigger entry.
+        targetsByCallSite.forEach((site, target) -> {
+            if (target
+                .runtimeEntry()
+                .getRuntime()
+                .getSemanticPlan()
+                .getNodes()
+                .values()
+                .stream()
+                .anyMatch(node -> node.operation() instanceof AwaitPlan)) {
+                throw new CompileFlowException(ErrorCode.CF_EXEC_014,
+                        "Synchronous Process call '" + site.callSiteId() + "' targets a Process with a trigger entry: "
+                        + target.code() + ". Use a root trigger entry or Durable execution");
+            }
+        });
     }
 
     public ProcessNode root() {
@@ -81,11 +99,11 @@ public final class ProcessCallGraph {
         call
             .inputs()
             .stream()
-            .filter(input -> input.defaultValue() != null)
+            .filter(input -> input.value() != null)
             .forEach(input -> {
                 ProcessSemanticPlan.VariablePlan parameter = targetPlan.requireVariable(input.target());
                 Class<?> parameterType = DataTypes.getJavaClass(parameter.dataType(), targetClassLoader);
-                boundInput.put(input.target(), DataTypes.parseDefaultValue(parameterType, input.defaultValue()));
+                boundInput.put(input.target(), DataTypes.parseInputLiteral(parameterType, input.value()));
             });
         return new BoundCall(target, Collections.unmodifiableMap(boundInput));
     }

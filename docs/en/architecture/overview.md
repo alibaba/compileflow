@@ -1,61 +1,12 @@
 # CompileFlow architecture overview
 
-CompileFlow supports TBBPM and BPMN, with compiled execution enabled by default. Optional modules add hot deployment, persisted
-Durable execution, and the browser-based Workbench. This page provides the high-level map; the linked documents define
-each contract in detail.
+CompileFlow runs the steps described in TBBPM or the supported subset of BPMN inside a Java application. The application supplies business methods;
+the definition determines their order, conditions, and branches. This page starts with one invocation, then explains
+how version deployment and persisted execution work.
 
-## Product Shape
+## One process invocation
 
-```mermaid
-flowchart TB
-    App["Application"]
-    API["compileflow-api<br/>ProcessRef, ProcessDefinition, ProcessEngine"]
-    Core["compileflow-core<br/>resolve, prepare, cache, execute"]
-    Formats["TBBPM or BPMN format module"]
-    DeployAPI["compileflow-deploy-api<br/>commands and domain contracts"]
-    DeployProtocol["compileflow-deploy-protocol<br/>wire payloads, codecs, projection keys"]
-    Control["deploy control plane<br/>immutable publication, rollouts, outbox"]
-    Runtime["deploy-runtime<br/>desired to local-ready convergence"]
-    DurableAPI["compileflow-durable-api<br/>commands, administration, lifecycle models"]
-    DurableRuntime["durable-runtime<br/>prepare, Turn, Effect, Outbox"]
-    DurableStore[("Selected Durable Store")]
-    Spring["Spring Boot composition root"]
-    Server["compileflow-workbench-server"]
-    Workbench["Workbench Web"]
-    DevGateway["Loopback dev-gateway"]
-
-    App --> API
-    API --> Core
-    Formats --> Core
-    App -. optional .-> DeployAPI
-    DeployProtocol --> DeployAPI
-    Control --> DeployProtocol
-    Runtime --> DeployProtocol
-    DeployAPI --> Control
-    DeployAPI --> Runtime
-    App -. explicit choice .-> DurableAPI
-    DurableAPI --> DurableRuntime
-    DurableRuntime --> DurableStore
-    Spring --> Core
-    Spring --> Control
-    Spring --> Runtime
-    Spring -. optional admission composition .-> DeployAPI
-    Spring --> DurableRuntime
-    Server --> Spring
-    Workbench --> Server
-    DevGateway -. frontend development only .-> Workbench
-```
-
-The reusable engine path is `compileflow-api` plus one format module. Deployment, Server, and Workbench are optional
-product layers, not prerequisites for in-process execution.
-
-## Core Execution
-
-The public boundary separates definition sources from published references:
-
-- `ProcessDefinition` supplies or locates a definition through `Inline` or `Classpath`.
-- `ProcessRef.Version` selects one exact immutable version.
-- `ProcessRef.Alias` selects one published route.
+The application gives `ProcessEngine` a definition and input, then waits for the result:
 
 ```java
 ProcessDefinition definition =
@@ -64,94 +15,139 @@ ProcessResult<Map<String, Object>> result =
         engine.execute(definition, Map.of("orderId", "A-42"));
 ```
 
-The default `COMPILED` execution pipeline is:
+`ProcessDefinition` specifies the format, process code, and source. `Inline` supplies text directly; `Classpath`
+reads a file from the application's classpath. Input variables use `Map<String, ?>`; the returned variables use `Map<String, Object>`.
+DTO overloads convert the input before the invocation and the output after successful execution.
 
-```text
-request
-  -> resolve one bounded byte snapshot
-  -> validate and parse
-  -> generate Java
-  -> compile once per exact local ProcessRuntimeIdentity
-  -> cache and retain
-  -> execute
-  -> return typed outcome and execution details
+The default `COMPILED` mode turns the definition into an executable Java object, called a **runtime** in these documents.
+For a direct definition, the engine reads the source within its size limit and looks for matching content in the cache.
+First use usually requires parsing, validation, Java generation, and compilation. Later calls can reuse the matching
+runtime. A shared file name is therefore not enough to identify the same definition.
+
+Concurrent requests for the same missing runtime share one preparation task. The engine retains the runtime until
+the invocation ends, so eviction cannot replace it during execution. Cache capacity is limited; using an evicted
+definition again may require recompilation. `INTERPRETED` mode executes the same process plan without generating a
+process class. It still compiles Java expressions and action adapters as needed and prepares scripts through their
+registered executors.
+
+The internal cache key, `ProcessRuntimeIdentity`, also includes model type, process code, compilation pipeline, and
+class loader. It is local to the engine, is not stored in a database, and does not identify portable compiled artifacts.
+See [Execution flow](execution-flow.md) for the complete invocation.
+
+## Add components as needed
+
+For execution inside the application process, add the required format module, such as `compileflow-tbbpm`; it brings in the engine and public API transitively. Choose optional
+components according to the work the application needs to do:
+
+| Need | Component | Responsibility |
+| --- | --- | --- |
+| Call a process and obtain its result | Engine | Parse, prepare, cache, and execute definitions |
+| Release versions and move traffic gradually | Deploy | Store immutable versions, change Alias routes, and prepare versions on runtime nodes |
+| Wait for an external event or continue after restart | Durable | Save progress and let background Workers continue the execution |
+| Edit and manage processes in a browser | Workbench | Provide the editor and operations UI, using backend APIs through Server |
+
+`ProcessEngine` and `DurableProcessEngine` have separate entry points. `ProcessEngine` needs no deployment database;
+Durable needs a Store for saved state. Workbench, Server, and Deploy are not prerequisites for embedding the engine.
+
+```mermaid
+flowchart TB
+    App["Java application"] --> Engine["ProcessEngine"]
+    App --> Durable["DurableProcessEngine"]
+    Engine --> Actions["Actions"]
+    Durable --> Actions
+    Actions -->|class| NewInstance["Construct class and call method"]
+    Actions -->|bean| HostInstance["Resolve host object and call method"]
+    Actions -->|script| Executor["Run inline source with script executor"]
+    Durable --> Store[("Durable Store")]
+    Deploy["Deploy"] -->|Prepare versions and routes| Engine
+    Deploy -->|Select a version for new Runs| Durable
+    Workbench["Workbench and Server"] --> Deploy
 ```
 
-`INTERPRETED` realizes the same semantic plan without generating a process class; registered scripts still have their
-own preparation requirements.
+The diagram shows what the components do during execution. For Maven modules, source directories, and Spring
+configuration, see the [Module map](module-map.md).
 
-`ProcessRuntimeIdentity` is engine-local and includes exact source digest, model type, compilation-pipeline identity, and
-class-loader identity. It is not a portable compiled-artifact ID and is never persisted.
+## Release a new process version
 
-## Routing And Deployment
+Supply a definition directly when the application manages its process files. Use Deploy when flows need independent
+releases, exact-version execution, or gradual traffic changes:
 
-A published version is immutable. An Alias contains one stable version and at most one candidate with a basis-point
-weight. Alias revision is the sole ordering field.
+1. Publish a definition as an immutable `ProcessRef.Version`.
+2. Create a rollout that points a `ProcessRef.Alias` to that version. For a new Alias, use an all-at-once rollout with an expected route revision of `0`.
+3. Call a Version to use it explicitly, or call an Alias to let the route choose.
 
-The control plane commits route, rollout history, and outbox state atomically. Publication is a separate operation and
-never changes traffic or installs a local runtime.
+Publishing stores the immutable definition and related information; it neither compiles runtimes on execution nodes nor moves traffic. A live Alias has one stable version. A canary adds one candidate and a weight in basis points (1,000 means 10%). The default selector
+uses this weight; a named targeting policy can select the stable or candidate version directly. The routing key groups
+requests for selection and never becomes a process variable. The Alias revision orders route updates.
 
-Each runtime node keeps two facts:
+The control plane saves the route, rollout history, and audit in one transaction. `EMBEDDED` and `DISTRIBUTED` also
+write a routing Outbox record so delivery can continue after a failure. `AUTHORITY` does not push routes to execution nodes:
+Core workers poll their assigned Aliases, and new Durable Runs read the committed route when they start.
 
-- **desired**: newest authoritative Alias state received from storage or transport;
-- **local-ready**: newest route whose stable and candidate runtimes are all retained locally.
+Receiving a route does not make a node ready to execute it. The node prepares every required version, checks that the
+revision has not changed, and only then enables that route. These documents call the newest received route **desired**
+and the route available for execution **local-ready**.
 
-The node publishes a local-ready route only after all required runtimes are installed and the desired revision is
-rechecked. Installation failure keeps the previous local-ready route. Execution fails closed when no valid local-ready
-route exists; it never falls back to an older version behind the committed route.
+A preparation failure leaves the previous local-ready route in use. A node that has never prepared a usable route
+rejects the request. Before running business code, the engine binds the root runtime and its complete static call graph. A `CF_EXEC_012` acquisition failure permits one retry of that whole step only if the observed Alias route has changed or disappeared. A fixed Version is not rerouted. After successful binding, the invocation keeps its call graph even if the Alias changes.
 
-## Durable Execution
+Retiring an Alias records a higher revision without route targets. Core stops new Alias admissions after local convergence; Durable rejects new admissions that observe the retired authority. Already bound executions keep their runtimes. An explicit Version call does not consult the retired Alias, but it still requires its runtime to be installed. Retirement can release the installation demand previously held by the Alias; use an independent [runtime lease](../hot-deploy.md#execute-an-exact-published-version) when that version must remain available. A later all-at-once rollout can reactivate the Alias using its retired revision.
 
-Durable is an explicit product surface, separate from the `ProcessEngine` and the Workbench whole-invocation
-asynchronous queue. Start accepts an explicit Definition, exact Version, or Alias. An outer composition resolves Alias
-exactly once during admission; all three paths materialize immutable stored Process semantics and bind the Run to its
-exact Process ID. Version may remain admission attribution, but recovery never routes through Version or Alias. The
-Kernel persists the Process Definition, portable continuation snapshots, and committed execution facts. Generated
-programs, bytecode, derived schemas, and configured application providers are disposable runtime material. Each bounded
-Machine Turn commits the complete next continuation, exact occurrence consumption, new occurrence requests, and
-disposition atomically to the selected Store.
+Rollback creates a new all-at-once rollout and preserves the previous records. See [Hot deployment](../hot-deploy.md)
+for commands and [Version routing](version-routing.md) for selection and delivery.
 
-The execution plane claims Run, Effect, and Outbox work through revisioned token leases. Maintenance handles expired
-leases, Timers, cancellation, and bounded Outbox recovery. Application/provider/runtime compatibility and
-infrastructure automation remain outside the kernel.
+## Continue after a restart
 
-See the [Durable Architecture](durable-architecture.md) for the complete component, state, transaction, security,
-and maintenance model.
+Consider an order process that waits for payment and then creates a shipment. The wait may be long, and the application
+may restart while it is waiting. Starting it through `DurableProcessEngine` creates a **Run** whose progress is saved
+in the Store.
 
-## Extension Model
+A Worker claims a Run that has work to do, reads its last committed position and variables, executes the next steps,
+and commits the state needed to resume later. When payment arrives, the application saves the Wait result;
+a Worker continues the process afterward. External operations such as creating a shipment use an Effect to record
+the request and its outcome. If the call is interrupted, recovery must determine whether the external operation happened.
 
-Providers and plugins are resolved while building `ProcessEngineConfig`. The validated result is immutable for the
-lifetime of every engine created from that configuration. Registration and precedence rules are documented in
-the [Extension Guide](../extension-guide.md).
+A Run can start from a definition, Version, or Alias. The Alias is resolved once, and the selected exact definition is
+saved. Recovery reads that definition and committed execution state; a later Alias change does not replace the process
+being recovered. Generated code, bytecode, and derived schemas can be rebuilt. The application still has to supply
+the business implementations the saved process uses.
 
-## Configuration
+Workers need a valid lease to update a Run's execution state. One Store transaction saves the execution positions
+of active branches and subprocess calls, markers for processed results, new requests, and Run state. Maintenance handles expired leases,
+Timers, cancellation, and Outbox recovery. These mechanisms are separate from `ProcessEngine` invocations
+and the Workbench queue for asynchronous whole-process calls.
 
-Each product parses configuration at its own boundary and passes immutable values to runtime components. The complete
-application and Spring property reference, including Provider-specific and Durable settings, is in the
-[configuration guide](../configuration.md). Spring's datasource, server, management, and logging settings remain under
-their standard prefixes.
+[Durable architecture](durable-architecture.md) follows a complete example through saving state, waiting,
+external operations, and recovery.
 
-## Supported Runtime Baseline
+## Configuration and extensions
 
-CompileFlow publishes Java 17 bytecode and supports patched Java 17, 21, and 25 LTS runtimes. Generated-flow source and
-bytecode also target Java 17. Java 21 and 25 can use virtual threads through the internal executor strategy; the public
-API is identical on every supported JDK.
+`ProcessEngineConfig` holds immutable runtime settings and selects the Alias route source.
+`compileflow-common` provides the extension framework, and `compileflow-api` defines process extension interfaces.
+Implement an interface, annotate the class with `@ExtensionRealization`, and list it in
+`META-INF/services/com.alibaba.compileflow.common.extension.Extension`.
+Each engine's `ExtensionManager` discovers these declarations and creates instances through public no-argument constructors.
+Each extension point defines whether to use the highest-priority implementation, select by name or context, or invoke multiple implementations in order.
 
-## Design Properties
+Spring Boot integration starts the engine and looks up business objects in the application's `ApplicationContext`.
+Plain Java applications can supply a `ProcessComponentResolver` through `ProcessEngineFactory.create(config, resolver)`.
+The application owns these business objects; the engine creates and manages its declared extension instances.
+See the [Extension guide](../extension-guide.md) for examples, selection rules, and resource ownership.
 
-- One canonical `Map<String, Object>` execution pipeline; typed DTO methods are adapters.
-- Exact bytes determine source identity.
-- Runtime caches are bounded, single-flight, retain-aware, and owned by an Engine.
-- Routing keys stay on the request-to-policy path.
-- Control-plane commit and node convergence are different observable milestones.
-- Rollback creates a new rollout; history is never rewritten.
-- Defaults use bounded-cardinality metrics; detailed business identity belongs in diagnostics, structured logs, and
-  traces.
+Each module reads its configuration and passes immutable settings to runtime components.
+The [configuration guide](../configuration.md) lists application and Spring properties.
+Datasource, server, management, and logging keep Spring's standard prefixes.
 
-## Continue Reading
+Default metrics limit the number of label values. Use diagnostics, structured logs, and traces to investigate individual
+invocations; keep business payloads and sensitive values out of metric labels.
 
-- [Module Map](module-map.md)
-- [Durable Architecture](durable-architecture.md)
-- [Supported Surfaces](supported-surfaces.md)
-- [Hot Deployment](../hot-deploy.md)
-- [Extension Guide](../extension-guide.md)
+## Runtime and scope
+
+CompileFlow publishes Java 17 bytecode and requires a supported full JDK (17, 21, or 25) with `jdk.compiler`, including when using interpreted execution.
+Generated source and bytecode also target Java 17. Java 21 and 25 can use virtual threads through the internal executor
+strategy; the public API stays the same.
+
+Definitions call application code, so run only trusted definitions. BPMN support is limited to the documented subset;
+the application manages human-task lifecycles. When evaluating performance, include initial preparation, definition
+reuse, and the work performed by application methods. See [When to use CompileFlow](../when-to-use.md) for scenario
+selection and [Supported surfaces](supported-surfaces.md) for the full API and platform scope.

@@ -13,10 +13,12 @@
  */
 package com.alibaba.compileflow.deploy.protocol;
 
+import com.alibaba.compileflow.common.codec.CanonicalEncoding;
+import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Objects;
 
 /**
@@ -38,30 +40,14 @@ final class ProtocolKeyCodec {
      */
     static String digestIdentity(String... segments) {
         Objects.requireNonNull(segments, "segments");
-        MessageDigest digest;
-        try {
-            digest = MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException failure) {
-            throw new IllegalStateException("SHA-256 is unavailable", failure);
-        }
+        MessageDigest digest = Sha256.newDigest();
         for (String segment : segments) {
             byte[] bytes = ProcessIdentifiers
                 .requireExactIdentity(segment, "identity segment", Integer.MAX_VALUE)
                 .getBytes(StandardCharsets.UTF_8);
-            int length = bytes.length;
-            digest.update((byte) (length >>> 24));
-            digest.update((byte) (length >>> 16));
-            digest.update((byte) (length >>> 8));
-            digest.update((byte) length);
-            digest.update(bytes);
+            CanonicalEncoding.updateLengthPrefixedBytes(digest, bytes);
         }
-        byte[] hash = digest.digest();
-        StringBuilder hexadecimal = new StringBuilder(hash.length * 2);
-        for (byte value : hash) {
-            hexadecimal.append(Character.forDigit((value >>> 4) & 0x0f, 16));
-            hexadecimal.append(Character.forDigit(value & 0x0f, 16));
-        }
-        return hexadecimal.toString();
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     /**

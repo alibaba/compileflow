@@ -20,6 +20,8 @@ import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolic
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.OperationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
@@ -55,7 +57,7 @@ class StructuredControlFlowAnalyzerTest {
     }
 
     @Test
-    void derivesBranchesConvergenceAndSingleOwnedContinuation() {
+    void derivesBranchesAndMatchingJoin() {
         Graph graph = parallelGraph(action("leftResult"), action("rightResult"));
         graph.node("after", ProcessSemanticPlan.NodeKind.ACTIVITY);
         graph.replaceFlow("join", "end", "after");
@@ -68,9 +70,8 @@ class StructuredControlFlowAnalyzerTest {
         assertThat(split.getBranches().values())
             .extracting(GatewayBranchPlan::getNodeIds)
             .containsExactly(List.of("left"), List.of("right"));
-        assertThat(split.getContinuationNodeIds()).containsExactly("after");
         assertThat(plan.requireGatewayPlan("join").isJoin()).isTrue();
-        assertThat(occurrences(plan, "after")).isEqualTo(1);
+        assertThat(plan.getEntryNodeId()).isEqualTo("start");
     }
 
     @Test
@@ -89,10 +90,10 @@ class StructuredControlFlowAnalyzerTest {
         graph.node("after", ProcessSemanticPlan.NodeKind.ACTIVITY);
         graph.node("end", ProcessSemanticPlan.NodeKind.END);
         graph.flow("start", "outerSplit");
-        graph.flow("outerSplit", "prefix");
+        graph.flow("outerSplit", "prefix", "true");
         graph.flow("outerSplit", "outerRight");
         graph.flow("prefix", "innerSplit");
-        graph.flow("innerSplit", "innerLeft");
+        graph.flow("innerSplit", "innerLeft", "true");
         graph.flow("innerSplit", "innerRight");
         graph.flow("innerLeft", "innerJoin");
         graph.flow("innerRight", "innerJoin");
@@ -104,13 +105,17 @@ class StructuredControlFlowAnalyzerTest {
 
         StructuredControlFlowPlan plan = analyzer.analyze(graph.plan());
 
-        assertThat(plan.requireGatewayPlan("innerSplit").getContinuationNodeIds()).containsExactly("suffix");
-        assertThat(plan.requireGatewayPlan("outerSplit").getContinuationNodeIds()).containsExactly("after");
-        assertThat(occurrences(plan, "suffix")).isEqualTo(1);
+        assertThat(plan.requireGatewayPlan("innerSplit").getConvergenceNodeId()).isEqualTo("innerJoin");
+        assertThat(plan.requireGatewayPlan("outerSplit").getConvergenceNodeId()).isEqualTo("outerJoin");
+        assertThat(plan
+            .requireGatewayPlan("outerSplit")
+            .requireBranch(GatewayBranchKey.of("outerSplit", "prefix"))
+            .getNodeIds())
+            .containsExactly("prefix", "innerSplit");
     }
 
     @Test
-    void rejectsPartialJoinAndMixedGatewayTopologies() {
+    void rejectsPartialSynchronousJoins() {
         Graph partial = new Graph("partial.join");
         partial.node("start", ProcessSemanticPlan.NodeKind.START);
         partial.node("split", ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY);
@@ -135,7 +140,10 @@ class StructuredControlFlowAnalyzerTest {
         assertThatThrownBy(() -> analyzer.analyze(partial.plan()))
             .isInstanceOf(CompileFlowException.class)
             .hasMessageContaining("reconverge before the declared convergence");
+    }
 
+    @Test
+    void allowsExclusiveMergeAndSplitAtTheSameGateway() {
         Graph mixed = new Graph("mixed.gateway");
         mixed.node("start", ProcessSemanticPlan.NodeKind.START);
         mixed.node("split", ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY);
@@ -146,18 +154,20 @@ class StructuredControlFlowAnalyzerTest {
         mixed.node("right", ProcessSemanticPlan.NodeKind.ACTIVITY);
         mixed.node("end", ProcessSemanticPlan.NodeKind.END);
         mixed.flow("start", "split");
-        mixed.flow("split", "a");
+        mixed.flow("split", "a", "true");
         mixed.flow("split", "b");
         mixed.flow("a", "mixed");
         mixed.flow("b", "mixed");
-        mixed.flow("mixed", "left");
+        mixed.flow("mixed", "left", "true");
         mixed.flow("mixed", "right");
         mixed.flow("left", "end");
         mixed.flow("right", "end");
 
-        assertThatThrownBy(() -> analyzer.analyze(mixed.plan()))
-            .isInstanceOf(CompileFlowException.class)
-            .hasMessageContaining("use separate join and split gateways");
+        StructuredControlFlowPlan plan = analyzer.analyze(mixed.plan());
+
+        assertThat(plan.requireGatewayPlan("split").getConvergenceNodeId()).isEqualTo("mixed");
+        assertThat(plan.requireGatewayPlan("mixed").isSplit()).isTrue();
+        assertThat(plan.requireGatewayPlan("mixed").getConvergenceNodeId()).isEqualTo("end");
     }
 
     @Test
@@ -204,7 +214,7 @@ class StructuredControlFlowAnalyzerTest {
     }
 
     @Test
-    void rejectsConditionalJoinExitAndAbruptJoinBypass() {
+    void rejectsConditionalJoinExitButAllowsExclusiveAbruptExit() {
         Graph conditionalJoin = decisionGraph();
         conditionalJoin.replaceFlow("join", "end", "end", "ignored");
         assertThatThrownBy(() -> analyzer.analyze(conditionalJoin.plan()))
@@ -223,8 +233,13 @@ class StructuredControlFlowAnalyzerTest {
         abrupt.flow("stop", "join");
         abrupt.flow("normal", "join");
         abrupt.flow("join", "end");
-        assertThatThrownBy(() -> analyzer.analyze(abrupt.plan()))
-            .hasMessageContaining("reconverge before the declared convergence node at 'join'");
+        StructuredControlFlowPlan plan = analyzer.analyze(abrupt.plan());
+        assertThat(plan.requireGatewayPlan("split").getConvergenceNodeId()).isEqualTo("end");
+        assertThat(plan
+            .requireGatewayPlan("split")
+            .requireBranch(GatewayBranchKey.of("split", "normal"))
+            .getNodeIds())
+            .containsExactly("normal", "join");
     }
 
     @Test
@@ -255,7 +270,7 @@ class StructuredControlFlowAnalyzerTest {
 
     @Test
     void recordsSuspensionAndBranchAccessWithoutApplyingTargetRules() {
-        Graph graph = parallelGraph(new AwaitPlan("approved", null), action("shared"));
+        Graph graph = parallelGraph(new AwaitPlan("approved"), action("shared"));
         graph.variable("shared");
 
         StructuredControlFlowPlan plan = analyzer.analyze(graph.plan());
@@ -266,8 +281,31 @@ class StructuredControlFlowAnalyzerTest {
     }
 
     @Test
+    void recordsWaitOutcomeProjectionAsABranchWrite() {
+        Graph graph = parallelGraph(new AwaitPlan("approved", WaitDeadline.None.INSTANCE, "leftResult", null, List.of()),
+                new AwaitPlan("reviewed", WaitDeadline.None.INSTANCE, "rightResult", null, List.of()));
+
+        GatewayPlan split = analyzer.analyze(graph.plan()).requireGatewayPlan("split");
+
+        assertThat(split.requireBranch(GatewayBranchKey.of("split", "left")).getWrites()).containsExactly("leftResult");
+        assertThat(split.requireBranch(GatewayBranchKey.of("split", "right")).getWrites()).containsExactly(
+                "rightResult");
+    }
+
+    @Test
+    void recordsWaitPayloadAndDecisionTimeAsOrdinaryBranchWrites() {
+        Graph graph = parallelGraph(new AwaitPlan("approved", WaitDeadline.None.INSTANCE, "outcome", "resolvedAt",
+                        List.of(new StateOutputBinding("response", "decision", "java.lang.String"))),
+                new AwaitPlan("reviewed"));
+        GatewayPlan split = analyzer.analyze(graph.plan()).requireGatewayPlan("split");
+        assertThat(split.requireBranch(GatewayBranchKey.of("split", "left")).getWrites())
+            .containsExactlyInAnyOrder("outcome", "resolvedAt", "decision");
+        assertThat(split.requireBranch(GatewayBranchKey.of("split", "right")).getWrites()).isEmpty();
+    }
+
+    @Test
     @Timeout(5)
-    void analyzesTenThousandNodeContinuationIteratively() {
+    void analyzesTenThousandNodesIteratively() {
         Graph graph = decisionGraph();
         graph.removeFlow("join", "end");
         String previous = "join";
@@ -279,7 +317,142 @@ class StructuredControlFlowAnalyzerTest {
         }
         graph.flow(previous, "end");
 
-        assertThat(analyzer.analyze(graph.plan()).requireGatewayPlan("split").getContinuationNodeIds()).hasSize(10_000);
+        assertThat(analyzer.analyze(graph.plan()).requireGatewayPlan("split").getConvergenceNodeId()).isEqualTo("join");
+    }
+
+    @Test
+    void exclusiveAlternativesMaySharePartialPathsWithoutSharingBranchIdentity() {
+        Graph graph = partialMergeGraph(ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY);
+        StructuredControlFlowPlan plan = analyzer.analyze(graph.plan());
+        GatewayPlan split = plan.requireGatewayPlan("split");
+
+        assertThat(split.getConvergenceNodeId()).isEqualTo("end");
+        assertThat(split.requireBranch(GatewayBranchKey.of("split", "left")).getNodeIds())
+            .containsExactly("left", "partial", "shared");
+        assertThat(split.requireBranch(GatewayBranchKey.of("split", "right")).getNodeIds())
+            .containsExactly("right", "partial", "shared");
+        assertThat(split.requireBranch(GatewayBranchKey.of("split", "other")).getNodeIds()).containsExactly("other");
+        assertThat(plan.requireGatewayPlan("partial").isJoin()).isTrue();
+    }
+
+    @Test
+    void concurrentAlternativesCannotShareTheSamePartialPath() {
+        for (ProcessSemanticPlan.NodeKind kind :
+                List.of(ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY, ProcessSemanticPlan.NodeKind.INCLUSIVE_GATEWAY)) {
+            Graph graph = partialMergeGraph(kind);
+            assertThatThrownBy(() -> analyzer.analyze(graph.plan()))
+                .isInstanceOf(CompileFlowException.class)
+                .hasMessageContaining("reconverge before the declared convergence");
+        }
+    }
+
+    @Test
+    void exclusiveRoutesInsideConcurrentBranchMayConvergeAtItsSynchronizingJoin() {
+        Graph graph = parallelGraph(null, action("rightResult"));
+        graph.node("choose", ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY);
+        graph.node("alternate", ProcessSemanticPlan.NodeKind.ACTIVITY).operation = action("leftResult");
+        graph.nodes.get("left").operation = action("leftResult");
+        graph.replaceFlow("split", "left", "choose");
+        graph.flow("choose", "left", "input != null");
+        graph.flow("choose", "alternate");
+        graph.flow("alternate", "join");
+
+        StructuredControlFlowPlan plan = analyzer.analyze(graph.plan());
+
+        assertThat(plan.requireGatewayPlan("choose").getConvergenceNodeId()).isEqualTo("join");
+        assertThat(plan.requireGatewayPlan("split").requireBranch(GatewayBranchKey.of("split", "choose")).getWrites())
+            .containsExactly("leftResult");
+        assertThat(plan.requireGatewayPlan("split").requireBranch(GatewayBranchKey.of("split", "right")).getWrites())
+            .containsExactly("rightResult");
+    }
+
+    @Test
+    void rejectsConcurrentMixedGatewaysAndRawBackEdges() {
+        for (ProcessSemanticPlan.NodeKind kind :
+                List.of(ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY, ProcessSemanticPlan.NodeKind.INCLUSIVE_GATEWAY)) {
+            Graph mixed = partialMergeGraph(kind);
+            mixed.flow("partial", "other", kind == ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY ? null : "true");
+            assertThatThrownBy(() -> analyzer.analyze(mixed.plan())).hasMessageContaining(
+                    "use separate join and split gateways");
+        }
+
+        Graph cycle = decisionGraph();
+        cycle.replaceFlow("left", "join", "split");
+        assertThatThrownBy(() -> analyzer.analyze(cycle.plan())).hasMessageContaining("Cycle detected");
+    }
+
+    @Test
+    void rejectsAnExternalExclusiveEntryIntoAConcurrentBranch() {
+        Graph graph = parallelGraph(null, null);
+        graph.node("route", ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY);
+        graph.replaceFlow("start", "split", "route");
+        graph.flow("route", "split", "input != null");
+        graph.flow("route", "left");
+
+        assertThatThrownBy(() -> analyzer.analyze(graph.plan())).hasMessageContaining("external entry at node");
+    }
+
+    @Test
+    void rejectsAnExclusiveRouteThatBypassesItsEnclosingConcurrentJoin() {
+        Graph graph = parallelGraph(null, null);
+        graph.node("route", ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY);
+        graph.node("after", ProcessSemanticPlan.NodeKind.ACTIVITY);
+        graph.replaceFlow("split", "left", "route");
+        graph.flow("route", "left", "input != null");
+        graph.flow("route", "after");
+        graph.replaceFlow("join", "end", "after");
+        graph.flow("after", "end");
+
+        assertThatThrownBy(() -> analyzer.analyze(graph.plan())).hasMessageContaining("matching join");
+    }
+
+    @Test
+    void rejectsAnExclusiveEntryIntoASynchronizingJoinWithoutItsFork() {
+        for (ProcessSemanticPlan.NodeKind kind :
+                List.of(ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY, ProcessSemanticPlan.NodeKind.INCLUSIVE_GATEWAY)) {
+            Graph graph = new Graph("external.join.entry");
+            graph.node("start", ProcessSemanticPlan.NodeKind.START);
+            graph.node("route", ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY);
+            graph.node("split", kind);
+            graph.node("left", ProcessSemanticPlan.NodeKind.ACTIVITY);
+            graph.node("right", ProcessSemanticPlan.NodeKind.ACTIVITY);
+            graph.node("join", kind);
+            graph.node("end", ProcessSemanticPlan.NodeKind.END);
+            graph.flow("start", "route");
+            graph.flow("route", "split", "true");
+            graph.flow("route", "join");
+            graph.flow("split", "left", kind == ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY ? null : "true");
+            graph.flow("split", "right");
+            graph.flow("left", "join");
+            graph.flow("right", "join");
+            graph.flow("join", "end");
+
+            assertThatThrownBy(() -> analyzer.analyze(graph.plan())).hasMessageContaining(
+                    "external entry at its join 'join'");
+        }
+    }
+
+    private static Graph partialMergeGraph(ProcessSemanticPlan.NodeKind kind) {
+        Graph graph = new Graph("partial.merge");
+        graph.node("start", ProcessSemanticPlan.NodeKind.START);
+        graph.node("split", kind);
+        graph.node("left", ProcessSemanticPlan.NodeKind.ACTIVITY);
+        graph.node("right", ProcessSemanticPlan.NodeKind.ACTIVITY);
+        graph.node("other", ProcessSemanticPlan.NodeKind.ACTIVITY);
+        graph.node("partial", kind);
+        graph.node("shared", ProcessSemanticPlan.NodeKind.ACTIVITY);
+        graph.node("end", ProcessSemanticPlan.NodeKind.END);
+        graph.flow("start", "split");
+        boolean parallel = kind == ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY;
+        graph.flow("split", "left", parallel ? null : "route == 1");
+        graph.flow("split", "right", parallel ? null : "route == 2");
+        graph.flow("split", "other");
+        graph.flow("left", "partial");
+        graph.flow("right", "partial");
+        graph.flow("partial", "shared");
+        graph.flow("shared", "end");
+        graph.flow("other", "end");
+        return graph;
     }
 
     private static Graph parallelGraph(OperationPlan left, OperationPlan right) {
@@ -311,7 +484,7 @@ class StructuredControlFlowAnalyzerTest {
         graph.node("join", ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY);
         graph.node("end", ProcessSemanticPlan.NodeKind.END);
         graph.flow("start", "split");
-        graph.flow("split", "left");
+        graph.flow("split", "left", "true");
         graph.flow("split", "right");
         graph.flow("left", "join");
         graph.flow("right", "join");
@@ -320,21 +493,10 @@ class StructuredControlFlowAnalyzerTest {
     }
 
     private static ActionPlan action(String output) {
-        return new ActionPlan(null, new ActionInvocation.Java(Object.class.getName(), "toString"),
+        return new ActionPlan(null, new ActionInvocation.ClassMethod(Object.class.getName(), "toString"),
                 List.of(ActionPlan.Input.expression("input", "input", Object.class.getName())),
                 new ActionPlan.Output(output, Object.class.getName(), Object.class.getName()),
                 EffectiveInvocationPolicy.defaults(), null);
-    }
-
-    private static int occurrences(StructuredControlFlowPlan plan, String nodeId) {
-        int result = 0;
-        for (GatewayPlan gateway : plan.getGatewayPlans().values()) {
-            for (GatewayBranchPlan branch : gateway.getBranches().values()) {
-                result += java.util.Collections.frequency(branch.getNodeIds(), nodeId);
-            }
-            result += java.util.Collections.frequency(gateway.getContinuationNodeIds(), nodeId);
-        }
-        return result;
     }
 
     private static final class Graph {

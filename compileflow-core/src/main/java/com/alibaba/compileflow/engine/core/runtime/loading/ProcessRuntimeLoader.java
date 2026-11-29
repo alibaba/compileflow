@@ -16,7 +16,7 @@ package com.alibaba.compileflow.engine.core.runtime.loading;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
-import java.util.concurrent.CompletableFuture;
+import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 
 /**
  * Loads exact process definitions into engine-local executable runtimes.
@@ -24,16 +24,18 @@ import java.util.concurrent.CompletableFuture;
  * @author yusu
  */
 public interface ProcessRuntimeLoader extends AutoCloseable {
-    CompletableFuture<ProcessRuntimeEntry> loadAsync(ProcessRuntimeRequest request, ClassLoader classLoader,
-            ProcessRuntimeEntry expectedEntry);
-
-    ProcessRuntimeEntry loadSync(ProcessRuntimeRequest request, ClassLoader classLoader);
-
     ProcessRuntimeEntry loadExactSync(ProcessRuntimeRequest request, ClassLoader classLoader);
 
     ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader classLoader);
 
-    ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader);
+    /**
+     * Checks runtime preparation without installing or retaining a runtime.
+     *
+     * @param preparedCompilation successful compilation of this exact snapshot under the requested
+     *                            ClassLoader by this loader's semantic compiler, or null to compile normally
+     */
+    ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+            ProcessSemanticCompilation preparedCompilation);
 
     void loadBatch(String ownerId, ClassLoader classLoader, ProcessRuntimeRequest... requests);
 

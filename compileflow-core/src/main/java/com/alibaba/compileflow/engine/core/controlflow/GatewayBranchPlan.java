@@ -20,11 +20,13 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Immutable code-generation plan for one reusable gateway branch body.
+ * Immutable graph facts for one reusable gateway branch entry.
  *
  * <p>Concurrent branch writes are committed to the parent process only after
  * every active branch completes successfully. Nodes are stored by stable ID so
- * the analyzed plan does not retain mutable definition objects.
+ * the analyzed plan does not retain mutable definition objects. The node list is the linear
+ * entry segment, ending at a nested split or the branch boundary; reads and writes cover
+ * the complete reachable branch region.
  *
  * @author yusu
  */

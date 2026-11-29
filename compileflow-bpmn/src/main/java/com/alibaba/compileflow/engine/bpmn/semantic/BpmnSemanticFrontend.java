@@ -35,11 +35,9 @@ import com.alibaba.compileflow.engine.core.model.InclusiveGatewayElement;
 import com.alibaba.compileflow.engine.core.model.ParallelGatewayElement;
 import com.alibaba.compileflow.engine.core.model.ProcessCallModel;
 import com.alibaba.compileflow.engine.core.model.StartElement;
-import com.alibaba.compileflow.engine.core.model.action.Action;
-import com.alibaba.compileflow.engine.core.model.action.ActionType;
 import com.alibaba.compileflow.engine.core.model.action.HasAction;
-import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.OperationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
@@ -128,17 +126,25 @@ public final class BpmnSemanticFrontend {
     private OperationPlan operation(BpmnModel model, FlowNode node,
             Map<String, ProcessSemanticPlan.VariablePlan> variables) {
         if (node instanceof ScriptTask scriptTask) {
-            return scriptAction(scriptTask, variables);
+            return SemanticActionNormalizer.normalize(scriptTask.toScriptAction(), variables);
         }
         if (node instanceof HasAction actionOwner && actionOwner.getAction() != null) {
             return SemanticActionNormalizer.normalize(actionOwner.getAction(), variables);
         }
         if (node instanceof ReceiveTask receiveTask) {
-            return new AwaitPlan(messageName(model, receiveTask.getMessageRef()), null);
+            return new AwaitPlan(messageName(model, receiveTask.getMessageRef()),
+                    WaitDeadline.from(receiveTask.getTimeout(), receiveTask.getTimeoutExpression(),
+                            receiveTask.getDeadlineAt(), receiveTask.getDeadlineAtExpression()),
+                    receiveTask.getOutcomeVariable(), receiveTask.getResolvedAtVariable(),
+                    SemanticProcessNormalizer.waitOutputs(receiveTask.getOutputMappings(), variables));
         }
         if (node instanceof IntermediateCatchEvent catchEvent) {
             if (catchEvent.getMessageEventDefinition() != null) {
-                return new AwaitPlan(messageName(model, catchEvent.getMessageEventDefinition().getMessageRef()), null);
+                return new AwaitPlan(messageName(model, catchEvent.getMessageEventDefinition().getMessageRef()),
+                        WaitDeadline.from(catchEvent.getTimeout(), catchEvent.getTimeoutExpression(),
+                                catchEvent.getDeadlineAt(), catchEvent.getDeadlineAtExpression()),
+                        catchEvent.getOutcomeVariable(), catchEvent.getResolvedAtVariable(),
+                        SemanticProcessNormalizer.waitOutputs(catchEvent.getOutputMappings(), variables));
             }
             TimerValue timer = catchEvent.getTimerEventDefinition().getValue();
             return switch (timer.kind()) {
@@ -162,19 +168,6 @@ public final class BpmnSemanticFrontend {
         return null;
     }
 
-    private ActionPlan scriptAction(ScriptTask scriptTask, Map<String, ProcessSemanticPlan.VariablePlan> variables) {
-        Action action = new Action();
-        action.setType(ActionType.SCRIPT);
-        action.setLanguage(scriptTask.getScriptFormat());
-        action.setSource(scriptTask.getScript());
-        action.setInputMappings(scriptTask.getInputMappings());
-        action.setOutputMappings(scriptTask.getOutputMappings());
-        action.setExecution(scriptTask.getExecution());
-        action.setInvocationPolicy(scriptTask.getInvocationPolicy());
-        action.setEffectPolicy(scriptTask.getEffectPolicy());
-        return SemanticActionNormalizer.normalize(action, variables);
-    }
-
     private String messageName(BpmnModel model, String messageRef) {
         if (messageRef == null || messageRef.isBlank()) {
             return null;
@@ -190,9 +183,7 @@ public final class BpmnSemanticFrontend {
         if (loop instanceof StandardLoopCharacteristics standard) {
             Integer maxIterations =
                     standard.getLoopMaximum() == null ? null : Math.toIntExact(standard.getLoopMaximum());
-            String condition = standard.getLoopCondition() == null || standard.getLoopCondition().isBlank()
-                    ? "true"
-                    : standard.getLoopCondition();
+            String condition = standard.getLoopCondition() == null ? "true" : standard.getLoopCondition();
             return new IterationPlan.While(condition,
                     Boolean.TRUE.equals(standard.getTestBefore())
                     ? IterationPlan.ConditionTiming.BEFORE
@@ -200,8 +191,7 @@ public final class BpmnSemanticFrontend {
         }
         if (loop instanceof MultiInstanceLoopCharacteristics multiInstance) {
             return new IterationPlan.ForEach(multiInstance.getCollection(), multiInstance.getItem(),
-                    multiInstance.getItemType() == null ? Object.class.getName() : multiInstance.getItemType(),
-                    multiInstance.getIndex(),
+                    multiInstance.getItemType(), multiInstance.getIndex(),
                     multiInstance.isSequential() ? IterationPlan.Execution.SEQUENTIAL : IterationPlan.Execution.PARALLEL,
                     multiInstance.getSource(), multiInstance.getTarget());
         }

@@ -16,7 +16,6 @@ package com.alibaba.compileflow.engine.core.java.compiler;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
-import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -29,10 +28,8 @@ class DataTypeGeneratedSourceTest {
                 + "public class DataTypeBoundaryProbe {\n    char delimiter = " + characterLiteral + ";\n}\n";
         JavaCompileOptions options =
                 new JavaCompileOptions(JavaDiagnosticsConfig.DebugSymbols.LINES, getClass().getClassLoader());
-        Map<String, byte[]> classes = new HashMap<>();
-
-        new JdkJavaCompiler()
-            .compile(JavaSource.of(source, className), (name, bytes) -> classes.put(name, bytes.clone()), options);
+        Map<String, byte[]> classes =
+                new JdkJavaCompiler().compile(JavaSource.of(source, className), options).copyClassBytes();
 
         assertThat(classes).containsKey(className);
     }

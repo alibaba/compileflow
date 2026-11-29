@@ -13,40 +13,72 @@
  */
 package com.alibaba.compileflow.deploy.spi.store;
 
-import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.command.CreateRolloutCommand;
+import com.alibaba.compileflow.deploy.api.command.RetireAliasCommand;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutOperationKind;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutStrategy;
+import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
-import java.util.Objects;
 
 /**
- * Internal persistence request that adds an authoritative operation kind to validated rollout
- * creation values.
- *
- * @author yusu
+ * Validated persistence request for an Alias rollout, rollback or retirement.
  */
 public final class RolloutCreateRequest {
-    private final CreateRolloutCommand command;
+    private final ProcessRef.Alias alias;
+    private final ProcessRef.Version target;
+    private final long expectedAliasRevision;
+    private final RolloutStrategy strategy;
+    private final Integer canaryWeightBps;
+    private final AliasTargeting targeting;
+    private final String idempotencyKey;
+    private final String actor;
+    private final String notes;
     private final RolloutOperationKind operationKind;
 
-    private RolloutCreateRequest(CreateRolloutCommand command, RolloutOperationKind operationKind) {
-        this.command = Objects.requireNonNull(command, "command");
-        this.operationKind = Objects.requireNonNull(operationKind, "operationKind");
+    private RolloutCreateRequest(ProcessRef.Alias alias, ProcessRef.Version target, long expectedAliasRevision,
+            RolloutStrategy strategy, Integer canaryWeightBps, AliasTargeting targeting, String idempotencyKey,
+            String actor, String notes, RolloutOperationKind operationKind) {
+        this.alias = alias;
+        this.target = target;
+        this.expectedAliasRevision = expectedAliasRevision;
+        this.strategy = strategy;
+        this.canaryWeightBps = canaryWeightBps;
+        this.targeting = targeting;
+        this.idempotencyKey = idempotencyKey;
+        this.actor = actor;
+        this.notes = notes;
+        this.operationKind = operationKind;
+    }
+
+    private static RolloutCreateRequest from(CreateRolloutCommand command, RolloutOperationKind operationKind) {
+        return new RolloutCreateRequest(command.getAlias(), command.getTargetVersion(),
+                command.getExpectedAliasRevision(), command.getStrategy(), command.getCanaryWeightBps(),
+                command.getTargeting(), command.getIdempotencyKey(), command.getActor(), command.getNotes(),
+                operationKind);
     }
 
     public static RolloutCreateRequest deploy(CreateRolloutCommand command) {
-        return new RolloutCreateRequest(command, RolloutOperationKind.DEPLOY);
+        return from(command, RolloutOperationKind.DEPLOY);
     }
 
     public static RolloutCreateRequest rollback(String idempotencyKey, ProcessRef.Alias alias,
             ProcessRef.Version targetVersion, long expectedRouteRevision, String actor, String notes) {
-        return new RolloutCreateRequest(CreateRolloutCommand.allAtOnce(idempotencyKey, alias, targetVersion,
-                        expectedRouteRevision, actor, notes), RolloutOperationKind.ROLLBACK);
+        return from(CreateRolloutCommand
+                    .allAtOnce(alias, targetVersion, expectedRouteRevision)
+                    .idempotencyKey(idempotencyKey)
+                    .actor(actor)
+                    .notes(notes)
+                    .build(), RolloutOperationKind.ROLLBACK);
+    }
+
+    public static RolloutCreateRequest retire(RetireAliasCommand command) {
+        return new RolloutCreateRequest(command.getAlias(), null, command.getExpectedAliasRevision(),
+                RolloutStrategy.ALL_AT_ONCE, null, null, command.getIdempotencyKey(), command.getActor(),
+                command.getReason(), RolloutOperationKind.RETIRE);
     }
 
     public String getIdempotencyKey() {
-        return command.getIdempotencyKey();
+        return idempotencyKey;
     }
 
     public RolloutOperationKind getOperationKind() {
@@ -54,42 +86,42 @@ public final class RolloutCreateRequest {
     }
 
     public String getNamespace() {
-        return command.getAlias().namespace();
+        return alias.namespace();
     }
 
     public String getCode() {
-        return command.getAlias().code();
+        return alias.code();
     }
 
     public String getAlias() {
-        return command.getAlias().alias();
+        return alias.alias();
     }
 
     public String getTargetVersion() {
-        return command.getTargetVersion().version();
+        return target == null ? null : target.version();
     }
 
     public long getExpectedAliasRevision() {
-        return command.getExpectedAliasRevision();
+        return expectedAliasRevision;
     }
 
     public RolloutStrategy getStrategy() {
-        return command.getStrategy();
+        return strategy;
     }
 
     public Integer getCanaryWeightBps() {
-        return command.getCanaryWeightBps();
+        return canaryWeightBps;
     }
 
     public AliasTargeting getTargeting() {
-        return command.getTargeting();
+        return targeting;
     }
 
     public String getActor() {
-        return command.getActor();
+        return actor;
     }
 
     public String getNotes() {
-        return command.getNotes();
+        return notes;
     }
 }

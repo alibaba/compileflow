@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.core.runtime;
 
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
+import com.alibaba.compileflow.engine.core.java.compiler.GeneratedClassCompiler;
 import com.alibaba.compileflow.engine.core.java.compiler.JavaCompiler;
 import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 import com.alibaba.compileflow.engine.core.runtime.action.ProcessActionInvoker;
@@ -34,12 +35,14 @@ import java.util.Objects;
  */
 public final class InterpretedProcessRuntimeFactory implements ProcessRuntimeFactory {
     private final RuntimeExpressionCompiler expressionCompiler;
+    private final GeneratedClassCompiler actionCompiler;
     private final ProcessComponentResolver components;
     private final ScriptExecutorRegistry scripts;
 
     public InterpretedProcessRuntimeFactory(JavaCompiler javaCompiler, JavaDiagnosticsConfig compilationConfig,
             ProcessComponentResolver components, ScriptExecutorRegistry scripts) {
         this.expressionCompiler = new RuntimeExpressionCompiler(javaCompiler, compilationConfig);
+        this.actionCompiler = new GeneratedClassCompiler(compilationConfig, javaCompiler);
         this.components = Objects.requireNonNull(components, "components");
         this.scripts = Objects.requireNonNull(scripts, "scripts");
     }
@@ -51,7 +54,8 @@ public final class InterpretedProcessRuntimeFactory implements ProcessRuntimeFac
         ProcessRuntimeEligibilityChecker.validate(compilation.semanticPlan(), compilation.structuredPlan());
         Map<ScriptProgramSpec, ScriptProgram> scriptPrograms =
                 ScriptProgramCatalog.compile(compilation.semanticPlan(), scripts);
-        ProcessActionInvoker actions = new ProcessActionInvoker(components, scripts, loader, scriptPrograms);
+        ProcessActionInvoker actions =
+                new ProcessActionInvoker(components, scripts, loader, scriptPrograms, actionCompiler);
         InterpretedProcessRuntimeEligibilityChecker.validate(compilation.semanticPlan(), actions);
         InterpretedExpressionCatalog catalog = new InterpretedExpressionCatalog(compilation.semanticPlan());
         CompiledExpressionEvaluator evaluator =

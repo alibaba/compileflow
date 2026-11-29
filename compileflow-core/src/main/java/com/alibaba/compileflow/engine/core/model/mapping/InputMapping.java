@@ -14,18 +14,18 @@
 package com.alibaba.compileflow.engine.core.model.mapping;
 
 import com.alibaba.compileflow.engine.core.model.AbstractElement;
-import com.alibaba.compileflow.engine.core.type.DataTypes;
 
 /**
- * Maps a source expression or literal default into a boundary target.
+ * Maps a source expression or literal value into a boundary target.
  *
  * @author yusu
  */
 public final class InputMapping extends AbstractElement {
     private String source;
+    private String metadata;
     private String target;
     private String dataType;
-    private String defaultValue;
+    private String value;
 
     public String getSource() {
         return source;
@@ -33,6 +33,14 @@ public final class InputMapping extends AbstractElement {
 
     public void setSource(String source) {
         this.source = source;
+    }
+
+    public String getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(String metadata) {
+        this.metadata = metadata;
     }
 
     public String getTarget() {
@@ -44,18 +52,18 @@ public final class InputMapping extends AbstractElement {
     }
 
     public String getDataType() {
-        return DataTypes.normalizeToObjectTypeName(dataType);
+        return dataType;
     }
 
     public void setDataType(String dataType) {
         this.dataType = dataType;
     }
 
-    public String getDefaultValue() {
-        return defaultValue;
+    public String getValue() {
+        return value;
     }
 
-    public void setDefaultValue(String defaultValue) {
-        this.defaultValue = defaultValue;
+    public void setValue(String value) {
+        this.value = value;
     }
 }

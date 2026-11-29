@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.routing;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.AliasRoutingOptions;
 import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
@@ -22,6 +23,7 @@ import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,6 +38,10 @@ public final class AliasTargetSelector {
 
     public AliasTargetSelector(Map<String, ProcessAliasTargetingPolicy> policies) {
         this.policies = validatePolicies(policies);
+    }
+
+    Set<String> targetingPolicyNames() {
+        return policies.keySet();
     }
 
     /**
@@ -64,10 +70,10 @@ public final class AliasTargetSelector {
                     return new Selection(override.orElseThrow(), Reason.TARGETING, targeting.policy());
                 }
             } catch (RuntimeException | LinkageError failure) {
-                LOGGER.error("Alias targeting failed; selecting stable: ns={} code={} alias={} revision={} policy={} "
-                        + "failureType={}", authoritative.alias().namespace(), authoritative.alias().code(),
-                        authoritative.alias().alias(), authoritative.revision(), targeting.policy(),
-                        failure.getClass().getName());
+                BestEffortLogging.run(() -> LOGGER.error("Alias targeting failed; selecting stable: reason={} ns={} code={} alias={} revision={} policy={} "
+                        + "failureType={}", Reason.TARGETING_ERROR, authoritative.alias().namespace(),
+                        authoritative.alias().code(), authoritative.alias().alias(), authoritative.revision(),
+                        targeting.policy(), failure.getClass().getName()));
                 return new Selection(ProcessAliasTarget.STABLE, Reason.TARGETING_ERROR, targeting.policy());
             }
         }

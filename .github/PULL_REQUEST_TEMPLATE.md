@@ -4,7 +4,7 @@
 
 ## Design
 
-<!-- Describe the chosen behavior, important alternatives, and affected invariants. -->
+<!-- Explain what changes for the user and why this design fits the problem. Include important alternatives or constraints. -->
 
 ## Validation
 
@@ -19,7 +19,7 @@
 <!--
 Describe public API, configuration, persistence, protocol, security,
 performance, and operational impact. Write "None" where appropriate.
-Describe required schema transitions and rollback constraints when persistence changes.
+For persistence changes, describe schema initialization, validation, and restart recovery.
 -->
 
 ## Checklist

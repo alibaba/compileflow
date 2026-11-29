@@ -1,14 +1,6 @@
 server:
   address: 127.0.0.1
 
-compileflow:
-  engine:
-    components:
-      allowed-beans:
-        - orderOperations
-  deploy:
-    enabled: false
-
 management:
   endpoints:
     web:

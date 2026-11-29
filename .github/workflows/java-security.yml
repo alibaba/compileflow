@@ -23,11 +23,11 @@ jobs:
       NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
 
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -51,14 +51,38 @@ jobs:
 
       - name: Scan Java runtime dependencies
         run: |
+          set -eo pipefail
           nvd_options=()
-          if [[ -z "${NVD_API_KEY}" ]]; then
-            # Anonymous NVD access is slower and subject to a lower rate limit.
-            nvd_options=(-DnvdApiDelay=10000 -DnvdMaxRetryCount=20)
+          if [[ -z "${NVD_API_KEY:-}" ]]; then
+            # Dependency-Check 13.0.0 sends an empty API key (upstream issue #8715).
+            # Use the supported official NVD JSON feed instead, and reject stale data.
+            feed='https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-'
+            curl --fail --silent --show-error --retry 3 --max-time 60 "${feed}modified.meta" |
+              python3 -c '
+          import datetime
+          import sys
+
+          stamp = next(line.split(":", 1)[1].strip() for line in sys.stdin
+                       if line.startswith("lastModifiedDate:"))
+          modified = datetime.datetime.fromisoformat(stamp)
+          age = datetime.datetime.now(datetime.timezone.utc) - modified
+          if not -datetime.timedelta(minutes=5) <= age <= datetime.timedelta(hours=48):
+              raise SystemExit("NVD modified feed is stale or has an invalid timestamp")
+          print("NVD modified feed updated:", modified.isoformat())
+          '
+            nvd_options=("-DnvdDatafeedUrl=${feed}{0}.json.gz")
           fi
-          ./mvnw verify -Psecurity-scan \
+          ./mvnw install -Psecurity-scan \
             -DskipTests \
             -Dcheckstyle.skip=true \
+            "${nvd_options[@]}" \
+            -B -V --no-transfer-progress
+
+          # The application metadata profile includes its embedded loader and jarmode tools.
+          ./mvnw -pl :compileflow-workbench-server \
+            -Psecurity-scan,workbench-sbom \
+            org.owasp:dependency-check-maven:check \
+            -Dodc.outputDirectory="${GITHUB_WORKSPACE}/compileflow-workbench/server/target/application-security" \
             "${nvd_options[@]}" \
             -B -V --no-transfer-progress
 
@@ -79,9 +103,11 @@ jobs:
 
       - name: Upload dependency reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: compileflow-java-dependency-reports
-          path: '**/target/dependency-check-report.*'
+          path: |
+            **/target/dependency-check-report.*
+            **/target/application-security/dependency-check-report.*
           if-no-files-found: warn
           retention-days: 14

@@ -21,7 +21,6 @@ public class PaymentFundApportionActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Apportion payment funds
-        // Double amount = businessContext.getOrderAmount();
         Double amount = businessContext.getOrderAmount();
         if (amount != null && amount > 0) {
             businessContext.put("fundApportioned", true);

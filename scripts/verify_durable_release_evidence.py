@@ -13,14 +13,25 @@ from pathlib import Path
 from typing import Iterable
 
 try:
+    from scripts.evidence_io import read_bounded_bytes
     from scripts.evidence_io import write_json as write_evidence
     from scripts.verify_durable_test_evidence import (
         EvidenceError,
+        MAXIMUM_REPORT_BYTES,
+        main as verify_test_evidence_main,
+        parse_metadata,
         parse_report,
     )
 except ModuleNotFoundError:  # Direct script execution from scripts/.
+    from evidence_io import read_bounded_bytes
     from evidence_io import write_json as write_evidence
-    from verify_durable_test_evidence import EvidenceError, parse_report
+    from verify_durable_test_evidence import (
+        EvidenceError,
+        MAXIMUM_REPORT_BYTES,
+        main as verify_test_evidence_main,
+        parse_metadata,
+        parse_report,
+    )
 
 
 TEST_EVIDENCE_SCHEMA = "compileflow-durable-test-evidence/v2"
@@ -31,41 +42,218 @@ MYSQL_VERSION_PATTERN = re.compile(r"8[.]4[.][0-9]+")
 COUNT_FIELDS = (
     "tests", "failures", "errors", "skipped", "flakes", "passed"
 )
+FRONTEND_REQUIRED_TEST_CASES = frozenset(
+    {
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'start' Axios request > preserves the original -0.0 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'start' Axios request > preserves the original 1.00 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'start' Axios request > preserves the original 9007199254740993 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'start' Axios request > preserves the original 0.12345678901234567890123456789 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'preview' Axios request > preserves the original -0.0 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'preview' Axios request > preserves the original 1.00 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'preview' Axios request > preserves the original 9007199254740993 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'preview' Axios request > preserves the original 0.12345678901234567890123456789 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'effect result' Axios request > preserves the original -0.0 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'effect result' Axios request > preserves the original 1.00 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'effect result' Axios request > preserves the original 9007199254740993 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'effect result' Axios request > preserves the original 0.12345678901234567890123456789 token through the actual request transform",
+        "src/shared/api/__tests__/durable.transport.test.ts#Durable 'start' Axios request > rejects invalid object JSON null before transport",
+        'src/shared/api/__tests__/durable.transport.test.ts#preserves duplicate properties for server validation rather than silently choosing the last',
+        'src/shared/api/__tests__/durable.transport.test.ts#still rejects an invalid server response after a raw JSON submission',
+        'src/operate/pages/__tests__/DurableRuns.test.tsx#Durable Run JSON input > submits the original JSON and retains the reserved identity after an ambiguous response',
+        'src/shared/components/__tests__/DurablePreviewSection.test.tsx#Durable preview identity > preserves raw JSON while retaining an ambiguous Run ID and blocking duplicate starts',
+        "src/operate/components/__tests__/DurableRunDetails.test.tsx#sends the exact Effect identity, review revision and raw result for 'CONFIRM_SUCCEEDED'",
+    }
+)
+WORKBENCH_REQUIRED_TEST_CASES = frozenset(
+    {
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#rawVersionAdmissionPreservesDeclaredNumericValues',
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#rawPreviewAdmissionPreservesDeclaredNumericValues',
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#invalidNumbersNeverSubmitARun',
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#strictMetadataAndJsonShapeRejectBeforeAdmission',
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#effectResolutionForwardsOriginalResultAndTrustedAuditMetadata',
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#bodyLimitAndJsonMediaTypeRemainEnforced',
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#admissionBudgetRejectsBeforeJsonAdmission',
+        'com.alibaba.compileflow.workbench.server.durable.DurableHttpJsonContractTest#metadataReaderDoesNotMaterializeBusinessValues',
+        'com.alibaba.compileflow.workbench.server.durable.DurableActiveWorkResponseTest#pendingEffectOmitsUnknownEpisodeAndOtherAbsentOptionalFields',
+        'com.alibaba.compileflow.workbench.server.durable.DurableActiveWorkResponseTest#pendingRetryRetainsItsUnresolvedUnknownEpisode',
+        'com.alibaba.compileflow.workbench.server.durable.DurableActiveWorkResponseTest#uncertainEffectRetainsUnknownEpisodeAndReadinessBackoff',
+        'com.alibaba.compileflow.workbench.server.durable.DurableActiveWorkResponseTest#reviewEffectRetainsReviewAuthorityWithoutAnAutomaticAttempt',
+        'com.alibaba.compileflow.workbench.server.durable.DurableActiveWorkResponseTest#waitWithoutEventOrDeadlineOmitsBothOptionalFields',
+        'com.alibaba.compileflow.workbench.server.durable.DurableActiveWorkResponseTest#waitRetainsEventAndDeadlineWhenPresent',
+        'com.alibaba.compileflow.workbench.server.durable.DurableActiveWorkResponseTest#timerRetainsItsRequiredDeadline',
+        'com.alibaba.compileflow.workbench.server.durable.DurableLongIdentityHttpContractTest#runControlPreservesTheLargestNativeRevision',
+        'com.alibaba.compileflow.workbench.server.durable.DurableLongIdentityHttpContractTest#activeOccurrencesPreserveSequenceAndAuthorityWithoutStringifyingCounts',
+        'com.alibaba.compileflow.workbench.server.durable.DurableLongIdentityHttpContractTest#timelineUsesExactSequencesAndPrimitiveMetadata',
+        'com.alibaba.compileflow.workbench.server.durable.DurableLongIdentityHttpContractTest#definitionRetainsTheExactAdmissionRevisionAndNullablePolicy',
+        'com.alibaba.compileflow.workbench.server.durable.DurableLongIdentityHttpContractTest#outboxUsesAnExactRevisionAndPrimitiveRunIdentity',
+        'com.alibaba.compileflow.workbench.server.durable.DurableLongIdentityHttpContractTest#canonicalZeroAndLargestRevisionReachTheNativeCommandsExactly',
+        'com.alibaba.compileflow.workbench.server.durable.DurableLongIdentityHttpContractTest#invalidRevisionTokensRejectBeforeAnyRunLookupOrOperatorCall',
+        'com.alibaba.compileflow.workbench.server.contract.OpenApiContractTest#durableActiveWorkSchemasRequireMetadataAndOmitAbsentOptionalFields',
+    }
+)
 KERNEL_REQUIRED_TEST_CASES = frozenset(
     {
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability.DurableRuntimeMetricsBinderTest#independentSourcesRemainDistinctAndDuplicateDomainIsRejected",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability.DurableRuntimeMetricsBinderTest#filtersCannotCollapseMetricIdentity",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability.DurableRuntimeMetricsBinderTest#denyingTheGaugeDoesNotHideAnExistingCounterSource",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability.DurableRuntimeMetricsBinderTest#commonTagsAndExplicitMetricDenialRemainSupported",
+        "com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowOptionalObservabilityAutoConfigurationTest#independentEngineConfigurationsUseExplicitResourceDomains",
+        "com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowOptionalObservabilityAutoConfigurationTest#filtersCannotCollapseEngineMetricIdentity",
+        "com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowOptionalObservabilityAutoConfigurationTest#denyingOneConfigurationGaugeDoesNotHideTheExistingEngine",
+        "com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowOptionalObservabilityAutoConfigurationTest#commonTagsAndExplicitMetricDenialRemainSupported",
+        "com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowOptionalObservabilityAutoConfigurationTest#globalEventMeterDoesNotReserveAnEngineDomain",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypedSnapshotBoundaryTest#typedOwnershipSurvivesActionWaitResumeAndResultView(boolean)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypedSnapshotBoundaryTest#typedOwnershipSurvivesActionWaitResumeAndResultView(boolean)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypedSnapshotBoundaryTest#waitDescriptionCannotMutateTypedForEachItem(boolean)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypedSnapshotBoundaryTest#waitDescriptionCannotMutateTypedForEachItem(boolean)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypedSnapshotBoundaryTest#mutableActionInputsAndOutputsCannotChangeSiblingOrForkBaseline(boolean)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypedSnapshotBoundaryTest#mutableActionInputsAndOutputsCannotChangeSiblingOrForkBaseline(boolean)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#businessTypeNamedMapCompilesAndRestoresAcrossBackends",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#sameSimpleNamesFromDifferentPackagesRemainDistinct",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#businessBindingNamesDoNotShadowGeneratedConditionHandling(String)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#businessBindingNamesDoNotShadowGeneratedConditionHandling(String)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#businessBindingNamesDoNotShadowGeneratedConditionHandling(String)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#businessBindingNamesDoNotShadowGeneratedConditionHandling(String)[4]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#businessBindingNamesDoNotShadowGeneratedConditionHandling(String)[5]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableTypeNameDifferentialTest#businessBindingNamesDoNotShadowGeneratedConditionHandling(String)[6]",
+        "com.alibaba.compileflow.durable.runtime.program.AbsoluteWaitDifferentialTest#waitFormsShareCurrentCanonicalFormatAndHaveDistinctDigests",
+        "com.alibaba.compileflow.durable.runtime.program.AbsoluteWaitDifferentialTest#noneAfterAndAbsoluteFormsAgreeAcrossBackends(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.AbsoluteWaitDifferentialTest#noneAfterAndAbsoluteFormsAgreeAcrossBackends(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.AbsoluteWaitDifferentialTest#noneAfterAndAbsoluteFormsAgreeAcrossBackends(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.ConcurrentWaitWriteCapacityTest#acceptedWaitPayloadAndOutcomeRecoverAndJoinBeyond256Writes(boolean)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.ConcurrentWaitWriteCapacityTest#acceptedWaitPayloadAndOutcomeRecoverAndJoinBeyond256Writes(boolean)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#completionAndTimeoutPersistWithBusinessValuesBeforeBudgetYieldAndReachOrdinaryAction(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#completionAndTimeoutPersistWithBusinessValuesBeforeBudgetYieldAndReachOrdinaryAction(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#completionAndTimeoutPersistWithBusinessValuesBeforeBudgetYieldAndReachOrdinaryAction(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#payloadFreeWaitCannotWriteAnyProcessVariableIncludingOtherWaitTargets",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#completedWaitRequiresAuthorityTimeAndClosedTypedBusinessPayload(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#completedWaitRequiresAuthorityTimeAndClosedTypedBusinessPayload(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#completedWaitRequiresAuthorityTimeAndClosedTypedBusinessPayload(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#outcomeVariableRequiresDeclaredVisibleExactType(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#outcomeVariableRequiresDeclaredVisibleExactType(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#outcomeVariableRequiresDeclaredVisibleExactType(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#outcomeVariablesUseOrdinaryVariableRolesAndEmptyDefaultsAndOverwriteInitialValues(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#outcomeVariablesUseOrdinaryVariableRolesAndEmptyDefaultsAndOverwriteInitialValues(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#outcomeVariablesUseOrdinaryVariableRolesAndEmptyDefaultsAndOverwriteInitialValues(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#ordinaryActionCanOverwriteAResolvedOutcomeVariable(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#ordinaryActionCanOverwriteAResolvedOutcomeVariable(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#ordinaryActionCanOverwriteAResolvedOutcomeVariable(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#concurrentWaitOutcomeWritersAreRejectedBeforeRuntimePreparation(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#concurrentWaitOutcomeWritersAreRejectedBeforeRuntimePreparation(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#concurrentWaitOutcomeWritersAreRejectedBeforeRuntimePreparation(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#distinctConcurrentWaitOutcomesSurviveBothArrivalOrdersAndBackends(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#distinctConcurrentWaitOutcomesSurviveBothArrivalOrdersAndBackends(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#distinctConcurrentWaitOutcomesSurviveBothArrivalOrdersAndBackends(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#inclusiveDefaultAndConditionalWaitMayShareOneOutcomeVariable(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#inclusiveDefaultAndConditionalWaitMayShareOneOutcomeVariable(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#inclusiveDefaultAndConditionalWaitMayShareOneOutcomeVariable(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#externalPayloadCannotReachConcurrentOutcomeVariables(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#externalPayloadCannotReachConcurrentOutcomeVariables(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#externalPayloadCannotReachConcurrentOutcomeVariables(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#effectOutcomeValuesSurviveBudgetRestartAndFreezeAsOrdinaryInputs(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#effectOutcomeValuesSurviveBudgetRestartAndFreezeAsOrdinaryInputs(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#effectOutcomeValuesSurviveBudgetRestartAndFreezeAsOrdinaryInputs(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#repeatedWaitEffectsFreezeEachResolvedOutcomeAcrossFreshRuntimes",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#frozenWaitOutcomeInputSurvivesEffectRetries",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#timerCatchCannotDeclareWaitOutcome",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#emptyCompletionAndBusinessRejectionRemainCompleted(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#emptyCompletionAndBusinessRejectionRemainCompleted(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#emptyCompletionAndBusinessRejectionRemainCompleted(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#unboundWaitOutcomesContinueWithoutChangingBusinessValues(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#unboundWaitOutcomesContinueWithoutChangingBusinessValues(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#unboundWaitOutcomesContinueWithoutChangingBusinessValues(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#timedWaitWithBusinessOutputMayIntentionallyUsePreviousValueAsFallback(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#timedWaitWithBusinessOutputMayIntentionallyUsePreviousValueAsFallback(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#timedWaitWithBusinessOutputMayIntentionallyUsePreviousValueAsFallback(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#returnOutcomeVariableIsProjectedWithoutCopyAction(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#returnOutcomeVariableIsProjectedWithoutCopyAction(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#returnOutcomeVariableIsProjectedWithoutCopyAction(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#exclusiveGatewayDistinguishesTimeoutFromBusinessDecision(Format)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#exclusiveGatewayDistinguishesTimeoutFromBusinessDecision(Format)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#exclusiveGatewayDistinguishesTimeoutFromBusinessDecision(Format)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.WaitOutcomeDifferentialTest#repeatedWaitOverwritesOutcomeWhilePreservingBusinessValuesOnTimeout",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#committedWaitOutcomeSurvivesWorkerRecovery",
+        "com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEligibilityCheckerTest#rejectsWaitOutputsAndNativeProjectionsOutsideDurableExecution",
         "com.alibaba.compileflow.durable.api.DurableApiShapeTest#keepsSupportedTypesExplicitlyAllowlisted",
         "com.alibaba.compileflow.durable.api.DurableApiContractTest#aliasRoutingOptionsContainOnlyBoundedAdmissionInputs",
         "com.alibaba.compileflow.durable.api.DurableApiContractTest#engineApiUsesExplicitAdmissionInputs",
         "com.alibaba.compileflow.durable.api.DurableApiContractTest#runLifecycleAndControlAreIndependentAxes",
         "com.alibaba.compileflow.durable.api.DurableApiContractTest#waitTokenStringRepresentationNeverExposesTheBearerCapability",
-        "com.alibaba.compileflow.durable.api.model.ProcessRunResultTest#succeededResultDeeplyOwnsAndRedactsOutput",
+        "com.alibaba.compileflow.durable.api.run.ProcessRunResultTest#succeededResultPreservesTypedValuesAndOwnsItsOuterMap",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#enumValuesUseNamesAcrossTypedRecovery",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#resultViewPreservesAllDeclaredFieldsWithinTheCodecBudget",
         "com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProviderTest#defaultsProvideNoApplicationWaitAttributes",
         "com.alibaba.compileflow.durable.spi.outbox.DurableOutboxSinkTest#outboundEventOwnsAnImmutableLogicalPayloadAndRedactsIt",
         "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#roundTripsDeclaredVariablesAndDefinitionTypedScopeState",
         "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#startPreservesOmittedFieldsAndExplicitNullAsDifferentInputs",
-        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#startRejectsInternalAndReturnVariablesOnEncodeAndRecovery",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableStateContractTest#startRejectsInternalAndReturnVariablesOnEncodeAndRecovery",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableStateContractTest#materializedStateRejectsMissingFieldsInsteadOfInventingNulls",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableStateContractTest#concurrentWriteNamesRecoverAtTheProcessStateBoundary",
         "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsAmbiguousOrHostileJson",
         "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#effectOutputRejectsIllTypedProcessStateBeforeCommitAndOnRecovery",
-        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#processCallDefaultsUseTheExactChildParameterType",
-        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#waitPayloadRoundTripsOnlyTypedDeclaredPartialState",
-        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#waitPayloadRejectsUndeclaredOrIllTypedValuesBeforeCommit",
-        "com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#runtimeSnapshotsBoundEntireGraphsBeforeApplyingUpdates",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#processCallLiteralsUseTheExactChildParameterType",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableOutputContractTest#processResultRequiresAllAndOnlyDeclaredReturnFields",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableOutputContractTest#replayableOutputCanUpdateOnlyItsDeclaredStateTarget",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableOutputContractTest#processResultRejectsUndeclaredOrIllTypedValuesBeforeCommit",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#processResultCanonicalizesMapsInsideConcreteProcessValues",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#processResultRejectsNumericCoercionInsideDeclaredContainers",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#processResultRejectsWrongValuesInsideNestedContainers",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsLossyPojoMaterializationBeforeAnyValueIsPersisted",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#ordinaryPojoAndRecordValuesRemainStableAcrossRepeatedRecovery",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#canonicalProcessResultRejectsUnknownSubtypeFieldsInRootAndContainers",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#canonicalProcessResultPreservesFloatingPointEncodingAndPrecision",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#signedZeroSurvivesEffectPayloadRecovery",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#signedZeroSurvivesProcessResultsAndContinuationRecovery",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#signedZeroSurvivesContainersAndPojoProperties",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#preservesFiniteDecimalsOutsideTheDoubleRange",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsNonStandardJsonNodesAndEmbeddedObjectsBeforePersistence",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsNonStandardBigNumberValuesInsideStandardNodes",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#acceptsCustomSerializationThatProducesStandardNodes",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#acceptsPojoByteArraysAndStandardBinaryNodes",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableJsonRequestReaderTest#bindsMixedInputFromRawTokensUsingTheDeclaredTypes",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableJsonRequestReaderTest#bindsEffectResultAgainstTheActualOutputType",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableJsonRequestReaderTest#preservesFloatAndDoubleZeroWhileAllowingIeeeUnderflow",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableJsonRequestReaderTest#rejectsDuplicatesMalformedEnvelopesAndTrailingContent",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableJsonRequestReaderTest#validatesEmptyEffectResultsWithoutAnyDefinition",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#aliasRetryKeepsOriginalSelectionAfterDeletionAndNormalizesDefaultRouting",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#classpathRetryUsesItsNormalizedOriginalSelectorAfterTheResourceDisappears(Path)",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#concurrentWinnerOverridesFailedCurrentResolutionAndUnknownCommitIsReadFresh",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#corruptCreationEvidenceAndWrongStoredIdentityNeverBecomeIntentConflicts",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#preparedRunsWithoutCreationEvidenceRejectOrdinaryStartRetry",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#existingRunDistinguishesAbsentNullChangedAndIllTypedInputsUnderItsFirstSchema",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#inlineRetryRequiresTheExactOriginalDefinitionDigest",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#missingFirstInputCodecIsAnExplicitVerificationFailure",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#oneCanonicalInputSnapshotFeedsBothCreationIdentityAndInitialContinuation",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#ordinaryRetryUsesTheFirstBindingAfterTheVersionSourceAndEnginePolicyChange",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#retryLoadsOnlyTheFirstInputSchemaIncludingForJsonRequests",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#runBoundWaitPreservesTypedValidationAndEngineLifecycle",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#runBoundWaitRejectsForeignTokenBeforeLoadingItsSerializerOrMutatingStore",
+        "com.alibaba.compileflow.durable.runtime.DurableJsonCommandsTest#aliasJsonBindsTheSingleSelectedVersionAndRetainsAdmissionFacts",
+        "com.alibaba.compileflow.durable.runtime.DurableJsonCommandsTest#duplicateJsonRunIsRejectedBeforeAliasLookupOrBusinessBinding",
+        "com.alibaba.compileflow.durable.runtime.DurableJsonCommandsTest#jsonAliasUsesRunIdAsTheDefaultRoutingKey",
+        "com.alibaba.compileflow.durable.runtime.DurableJsonCommandsTest#effectJsonUsesTheChildOccurrenceContractAndPreservesTheReviewFence",
+        "com.alibaba.compileflow.durable.runtime.DurableJsonCommandsTest#inlineJsonPreservesNumbersAndRejectsInvalidValuesBeforeRunSubmission",
+        "com.alibaba.compileflow.durable.runtime.DurableJsonCommandsTest#nonSuccessJsonResolutionRejectsResultWithoutLookingUpAnEffect",
+        "com.alibaba.compileflow.durable.runtime.DurableJsonCommandsTest#jsonCompositionCannotBypassCustomEngineOrItsLifecycle",
+        "com.alibaba.compileflow.durable.runtime.DurableProcessEngineFactoryTest#borrowedViewsRemainStableAndCloseWithTheirOwner",
+        "com.alibaba.compileflow.durable.runtime.DurableProcessEngineFactoryTest#interruptedCloseStillDrainsAdmittedQueries",
+        "com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#structuralSnapshotsPreserveTypedRuntimeOwnedValues",
+        "com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#explicitTypedUpdatesRejectUndeclaredWritesBeforeChangingState",
+        "com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#iterationFramesOwnStructuralSlotsWithoutChangingTypedValues",
+        "com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#untypedWaitAttributesStillOwnADeepContainerSnapshot",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsRuntimeTypeMismatchAndSnapshotLimitOverflow",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsSixtyFiveLevelTypedGraphsDuringEncodingAndRecovery",
+        "com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#rejectsSharedContainerExpansionAtTheCodecTokenBoundary",
         "com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperationsTest#effectRequestOwnsTheDurableInputSnapshot",
         "com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#forkAndJoinUseStableIdentitySnapshotIsolationAndDisjointWriteMerge",
         "com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#branchCannotParkAtAJoinOutsideItsDeclaredConvergence",
         "com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#joinFailsClosedWhenTwoBranchesWriteTheSameProcessVariable",
         "com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperationsTest#nestedJoinRestoresItsParentFrontierAndPropagatesExactWritesToTheOuterJoin",
-        "com.alibaba.compileflow.durable.runtime.machine.DurableEvolutionContractTest#semanticPlanAndResumeCoordinatesAreStableWithoutProgramIdentity",
-        "com.alibaba.compileflow.durable.runtime.machine.DurableEvolutionContractTest#expressionAllowlistRejectsCallsAndMutation",
-        "com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#decodesTheFrozenStartContinuation",
-        "com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenWaitSnapshotAndCommittedResult",
-        "com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenTimerSnapshot",
-        "com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenEffectSnapshotAndCommittedResult",
-        "com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#resumesTheFrozenLoopSnapshotWithoutImplementationVersionRouting",
-        "com.alibaba.compileflow.durable.runtime.program.DurableCompatibilityCorpusTest#decodesTheFrozenKernelFactWithoutTreatingFormatAsIdentity",
+        "com.alibaba.compileflow.durable.runtime.machine.DurableSemanticContractTest#semanticPlanAndResumeCoordinatesAreStableWithoutProgramIdentity",
+        "com.alibaba.compileflow.durable.runtime.machine.DurableSemanticContractTest#expressionAllowlistRejectsCallsAndMutation",
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#parallelWaitsResolveIndependentlyAndMergeDisjointStateInArrivalOrder",
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#inclusiveForksEveryMatchingBranchAndUsesDefaultOnlyWhenNoneMatch",
-        "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#concurrentWaitResultsWritingTheSameVariableFailClosedAtJoin",
+        "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#concurrentWaitResultsWritingTheSameVariableFailBeforeRuntimePreparation",
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#persistedFrontierQueuePreventsALongBranchFromStarvingItsSibling",
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#nestedConcurrentJoinPropagatesWritesToItsOuterBranch",
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableConcurrentGatewayTest#concurrentBranchesMayConvergeDirectlyAtTheProcessEnd",
@@ -81,8 +269,19 @@ KERNEL_REQUIRED_TEST_CASES = frozenset(
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableScriptTaskTest#arbitraryScriptLanguageUsesTheSameProgramPath",
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableScriptTaskTest#providerIdentityIsRuntimeOnly",
         "com.alibaba.compileflow.durable.runtime.program.TbbpmDurableSemanticCheckpointTest#loopWaitRecoversOnlyFromProcessSemanticCoordinates",
-        "com.alibaba.compileflow.durable.runtime.program.InMemoryDurableProcessRuntimeCacheTest#evictsLeastRecentlyUsedDisposableProgramAtTheBound",
-        "com.alibaba.compileflow.durable.runtime.worker.DurableProcessRuntimeLoadWorkerTest#rebuildsAnEmptyNodeLocalCacheFromCommittedRunDemand",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[1]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[2]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[3]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[4]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[5]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[6]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[7]",
+        "com.alibaba.compileflow.durable.runtime.program.DurableBpmnProfileCoverageTest#operationLoopsPreserveResultsAcrossEveryBudgetAndRecovery(boolean, int)[8]",
+        "com.alibaba.compileflow.durable.runtime.process.InMemoryDurableProcessRuntimeCacheTest#evictsLeastRecentlyUsedDisposableRuntimeAtTheBound",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableOnDemandRuntimeTest#evictionWhilePreparingDoesNotInvalidateTheAdmittedRuntime",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableOnDemandRuntimeTest#slowCompilationDoesNotDelayMaintenanceOrHeartbeatAndLostLeaseDoesNotExecute",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#pinsEveryCalledProcessForTheTurnWhenTheSharedCacheIsSmallerThanTheCallGraph",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#lostLeaseAfterStructuralPreparationNeverInvokesBusinessCode",
         "com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#heartbeatsAllThreeKindsOfApplicationWork",
         "com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#slowRunRenewalCannotStarveEffectOrOutboxRenewal",
         "com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewerTest#retriesAfterTransientStoreFailure",
@@ -96,9 +295,15 @@ KERNEL_REQUIRED_TEST_CASES = frozenset(
         "com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#processCallAndChildShareOneTurnBudget",
         "com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#preservesAChildReturnWhenItExhaustsTheTurnBudget",
         "com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#cancellationCacheEvictionAndFaultUseDistinctFencedTransitions",
+        "com.alibaba.compileflow.durable.runtime.DurableEffectPreparationTest#opaqueJavaSignaturesAreRejectedForEffectsBeforeStoreAdmission(ProcessRuntimeMode)[1]",
+        "com.alibaba.compileflow.durable.runtime.DurableEffectPreparationTest#opaqueJavaSignaturesAreRejectedForEffectsBeforeStoreAdmission(ProcessRuntimeMode)[2]",
         "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#anyPostInvocationFailureBecomesUnknown",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#nullBoxedReturnForPrimitiveDeclarationRequiresReviewWithoutRedispatch",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#outputEncodingFailureAfterACompletedInvocationRequiresReview",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#completionRetryReusesFixedBytesAndInvokesBusinessCodeOnce",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#reconcileEvidenceMapsToCompletionRedispatchOrContinuedUnknown",
         "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#recoveryDeadlineAndAttemptLimitFailClosedToReview",
-        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#staleCompletionIsObservedAsLeaseLossInsteadOfSuccess",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#rejectedResultEvidenceIsObservedSeparatelyFromLeaseLoss",
         "com.alibaba.compileflow.durable.runtime.worker.DurableOutboxPublisherTest#deliveryFailureRetriesBeforeLimitAndAbandonsAtLimit",
         "com.alibaba.compileflow.durable.runtime.worker.DurableOutboxPublisherTest#acceptedDeliveryWithLostCompletionReplaysTheSameLogicalEvent",
         "com.alibaba.compileflow.durable.runtime.worker.DurableOutboxPublisherTest#staleCompletionIsObservedAsLeaseLossInsteadOfSuccess",
@@ -115,7 +320,11 @@ KERNEL_REQUIRED_TEST_CASES = frozenset(
         "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#startRejectsReturnInnerAndUndeclaredVariablesBeforeStoreMutation",
         "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#startRejectsMismatchedStoreIdentity",
         "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#completeWaitValidatesTypedProcessStateBeforeStoreMutation",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#completeWaitCanonicalizesPojoMapPropertiesBeforeStoreMutation",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#completeWaitRejectsWrongContainerValueTypesBeforeStoreMutation",
         "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#getRunResultDistinguishesMissingActiveAndSucceededRuns",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#committedResultUsesItsAtomicDefinitionSnapshotAfterRetentionDeletesTheDefinition",
+        "com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngineTest#completedResultCanBeReadWithoutItsScriptExecutionCapability",
         "com.alibaba.compileflow.durable.spring.boot.autoconfigure.DeployDurableAdaptersTest#aliasStateIsMappedOnlyForNewRunAdmission",
         "com.alibaba.compileflow.durable.spring.boot.autoconfigure.DeployDurableAdaptersTest#exactTbbpmArtifactIsVerifiedBeforeCrossingTheBoundary",
         "com.alibaba.compileflow.durable.spring.boot.autoconfigure.DeployDurableAdaptersTest#modelTypeIsPreservedAndDigestMismatchFailsClosed",
@@ -124,40 +333,286 @@ KERNEL_REQUIRED_TEST_CASES = frozenset(
         "com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurableOptionalObservabilityAutoConfigurationTest#startsWithoutOptionalDeployLibrary",
         "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresSchemaInitializerTest#rejectsPendingMigrationWhenDdlIsExternallyManaged",
         "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlSchemaInitializerTest#rejectsPendingMigrationWhenDdlIsExternallyManaged",
-        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.runtime.DurableHealthIndicatorTest#persistentLeaseRenewalFaultIsDegradedWithoutLeakingFailureDetails",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability.DurableHealthIndicatorTest#persistentLeaseRenewalFaultIsDegradedWithoutLeakingFailureDetails",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectCapacityTest#saturatedDispatchKeepsEveryRecoveryModeAvailable(Mode)[1]",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectCapacityTest#saturatedDispatchKeepsEveryRecoveryModeAvailable(Mode)[2]",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectCapacityTest#saturatedDispatchKeepsEveryRecoveryModeAvailable(Mode)[3]",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectCapacityTest#idleDispatchCapacityCannotBeBorrowedByBlockedRecovery",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectCapacityTest#bothEffectLanesKeepHardLimitsAndLeasesUntilActualStop",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#claimsOnlyTheRequestedOperationWithoutFallback",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.properties.CompileFlowDurablePropertiesTest#validatesEachIndependentEffectCapacity",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurablePropertiesBindingTest#rejectsUnknownWorkerPropertiesRegardlessOfRuntimeEnablement(boolean)[1]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurablePropertiesBindingTest#rejectsUnknownWorkerPropertiesRegardlessOfRuntimeEnablement(boolean)[2]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurableOptionalObservabilityAutoConfigurationTest#assemblesAndReportsIndependentEffectCapacity(boolean)[1]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurableOptionalObservabilityAutoConfigurationTest#assemblesAndReportsIndependentEffectCapacity(boolean)[2]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability.DurableHealthIndicatorTest#effectSaturationRemainsVisibleWithoutDeclaringAMachineryFault",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableWorkerCoordinatorTest#recoveryFaultsAreReportedInTheirOwnLane",
         "com.alibaba.compileflow.durable.runtime.worker.DurableWorkerCoordinatorTest#gracefulStopDrainsInFlightWorkWithoutInterruptingIt",
+        "com.alibaba.compileflow.durable.runtime.worker.DurableWorkerCoordinatorTest#spareCapacityKeepsPollingWhileAnEarlierBusinessCallRemainsBlocked",
+        "com.alibaba.compileflow.durable.runtime.DurableDeferredCloseTest#resourcesSurviveTimedOutCloseUntilNonCooperativeWorkerActuallyExits",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#currentSchemaPassesMigrationAndReadOnlyValidation",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[1]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[2]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[3]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[4]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[5]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[6]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[7]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#currentSchemaPassesMigrationAndReadOnlyValidation",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[1]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[2]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[3]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[4]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[5]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[6]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[7]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#runtimeWithoutDdlPrivilegesValidatesTriggersThroughTheMigrationDefiner",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresSpringLifecycleTest#coldStartUsesEveryEffectSlotBeforeAnyBusinessCallCompletes",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresSpringLifecycleTest#contextCloseRetainsThePoolUntilTheEffectPhysicallyExits(boolean)[1]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresSpringLifecycleTest#contextCloseRetainsThePoolUntilTheEffectPhysicallyExits(boolean)[2]",
+        "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresSpringLifecycleTest#losingTheHostPoolBeforeEffectExitLeavesRecoverableUncertainty",
         "com.alibaba.compileflow.durable.testkit.DurableTestCompilationTest#keepsDebugArtifactExportDisabledByDefault",
     }
-)
-POSTGRES_REQUIRED_TEST_CASES = frozenset(
+) | FRONTEND_REQUIRED_TEST_CASES | WORKBENCH_REQUIRED_TEST_CASES
+KERNEL_REQUIRED_TEST_CASES |= frozenset({
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#boundedTerminationValidatesRetainedContinuationBeforeSealing',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableWorkerClaimAdmissionTest#slowFirstDeliveryFillsOnlyReservedSlotsAndStopDrainsTrackedLeases(int)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableWorkerClaimAdmissionTest#slowFirstDeliveryFillsOnlyReservedSlotsAndStopDrainsTrackedLeases(int)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableOnDemandRuntimeTest#capacityPlusOneCompletesEveryRunAndIdleCatalogNeverCompiles(int, int, boolean)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableOnDemandRuntimeTest#capacityPlusOneCompletesEveryRunAndIdleCatalogNeverCompiles(int, int, boolean)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableOnDemandRuntimeTest#capacityPlusOneCompletesEveryRunAndIdleCatalogNeverCompiles(int, int, boolean)[3]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableEffectWorkerTest#returnedResultUsesOriginalEvidencePathAfterInvocationLosesLease',
+    'com.alibaba.compileflow.durable.runtime.codec.RunContinuationCodecTest#classifiesInvalidInvocationAndCallSiteIdentitiesAsStructuralFaults',
+    'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#classifiesPersistedCoordinatesAndJsonSyntaxAsStructuralFaults',
+    'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#classifiesPersistedForeachPositionOutsideItsSnapshotAsStructural',
+    'com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializerTest#applicationContainerMaterializationIsNotStructuralValidation',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredQueueServicesShortBranchesAndTheirResultsBesideALongBranch(int)[1]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredQueueServicesShortBranchesAndTheirResultsBesideALongBranch(int)[2]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredQueueServicesShortBranchesAndTheirResultsBesideALongBranch(int)[3]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[1]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[2]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[3]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[4]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[5]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[6]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[7]',
+    'com.alibaba.compileflow.durable.runtime.program.DurableTurnProgressConformanceTest#recoveredRollingWindowPreservesAllResultsAtSupportedCapacities(int, int)[8]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#lostClaimCannotParkAndTerminationDoesNotDecodeCorruptState',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#userCallbackAndTemporaryStoreFailuresDoNotParkTheRun',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#definitivePublicationRejectionParksWithoutAcceptingTheProposedTurn(RunRetryCode)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#definitivePublicationRejectionParksWithoutAcceptingTheProposedTurn(RunRetryCode)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#callbackCannotClassifyItsOwnFailureAsStoreRejection(ProcessRuntimeMode)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#callbackCannotClassifyItsOwnFailureAsStoreRejection(ProcessRuntimeMode)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#persistedCoordinateAndJsonCorruptionParkAtTheRealWorkerDecodeBoundary',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#temporaryApplicationRestorationFailureRetriesWithoutParking(RestorationFailure)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#temporaryApplicationRestorationFailureRetriesWithoutParking(RestorationFailure)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#temporaryApplicationRestorationFailureRetriesWithoutParking(RestorationFailure)[3]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#applicationContainerMaterializationDuringRecoveryDoesNotPark',
+    'com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[8]',
+    'com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#runtimeWithoutDdlPrivilegesRejectsMissingAttemptEvidenceGuard',
+    'com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[8]',
+})
+# Provider-independent critical methods are pinned once. Each real database gate
+# must prove these exact identities; count floors alone cannot detect a lost case.
+SHARED_STORE_REQUIRED_METHODS = frozenset(
     {
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#storedProcessIsImmutableAndIdempotent",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#everyStartCreatesANewExactVersionRun",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#waitCompletionResumeAndTerminalOutboxFormOneFencedChain",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#runReferencesProtectEveryProcessInTheRecoverySet",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#purgingATerminalRunReleasesItsRecoveryProcessReferences",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#pauseAndCancelWaitForEveryPossibleEffectDispatch",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#cancelAndDueTimerRaceCompletesWithoutDeadlock",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#pauseAndEffectClaimRaceHasOneSafeOutcomeWithoutDeadlock",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#timelinePaginationFreezesOneCommittedFactSnapshot",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#pauseResumeAndCancellationRemainOrthogonalToRunLifecycle",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#timerAndEffectBoundariesResumeFromCommittedFacts",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#outboxRetryUsesStableEventIdentityAndTokenFencing",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#effectReviewAndOutboxResolutionUseOccurrenceRevisions",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#committedRunDemandIsDiscoverableAfterRestart",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#terminalRunRetentionWaitsForRequiredOutboxAndPurgesTheWholeRun",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#consumedOccurrenceRetentionIsBoundedAndPreservesTheActiveRun",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#unusedProcessRetentionIsBoundedAndRunReferencesPreventDeletion",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#leasesCanBeRenewedAcrossLongApplicationWork",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#batchRenewalReturnsOnlyAuthoritiesThatRemainCurrent",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#batchRenewalRequiresWholeMillisecondLeaseDuration",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#expiredClaimsRecoverAfterWorkerCrashAndFenceEveryLateOwner",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#waitCommittedOutboxCannotBeAbandoned",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#waitAuthorityFulfillmentOrRevocationSettlesItsOutboxAndFencesLatePublishers",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#cancelLeaseRenewalAndOutboxCompletionShareRunFirstLockOrder",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#oneTurnIssuesAndConsumesMultipleExactOccurrences",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#oneFrontierOwnsAtMostOneOutstandingOccurrenceAndAdvancesAfterExactConsumption",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#activeWorkIsSummarizedPagedAndMayCoexistWithRunnableFrontier",
+        "storedProcessIsImmutableAndIdempotent",
+        "everyStartCreatesANewExactVersionRun",
+        "waitCompletionResumeAndTerminalOutboxFormOneFencedChain",
+        "runReferencesProtectEveryProcessInTheRecoverySet",
+        "purgingATerminalRunReleasesItsRecoveryProcessReferences",
+        "aSharedRecoveryProcessRemainsUntilItsLastRunReferenceIsPurged",
+        "concurrentStartAndUnusedProcessGcHaveOneReferentiallySafeOutcome",
+        "resolvedOccurrenceIsConsumedExactlyOnceByTheFencedTurn",
+        "startRejectsAMissingRecoveryProcessWithoutCreatingTheRun",
+        "waitingTurnWithoutOutstandingAuthorityIsRejectedAtomically",
+        "pauseAndCancelWaitForEveryPossibleEffectDispatch",
+        "confirmedNonExecutionAfterCancellationSettlesEvenWhenDispatchBudgetIsExhausted",
+        "confirmedNonExecutionBeforeCancellationLeavesAKnownSafeOperatorGate",
+        "staleOperatorEvidenceCannotResolveAConfirmedNonExecutionRedispatch",
+        "uncertainEffectCanBeResolvedBeforeAnAutomaticReviewGate",
+        "retryLeaseExpiryPreservesTheOriginalUncertaintyAndFencesItsOwner",
+        "repeatedReadinessReleasesPreserveAuthorityWithoutGrowingTheJournal",
+        "failureResolutionSettlesExactUnknownAfterCancellationAndReplaysOnce",
+        "cancelAndDueTimerRaceCompletesWithoutDeadlock",
+        "pauseAndEffectClaimRaceHasOneSafeOutcomeWithoutDeadlock",
+        "timelinePaginationFreezesOneCommittedFactSnapshot",
+        "pauseResumeAndCancellationRemainOrthogonalToRunLifecycle",
+        "timerAndEffectBoundariesResumeFromCommittedFacts",
+        "outboxRetryUsesStableEventIdentityAndTokenFencing",
+        "effectReviewAndOutboxResolutionUseOccurrenceRevisions",
+        "committedRunIsClaimableWithoutAnyLocalRuntimeSnapshot",
+        "passiveTimerRunStaysWaitingWhileAnotherRunEffectIsClaimable",
+        "authorityAvailabilityProbeWorksWithAnEmptyOrPopulatedCatalog",
+        "terminalRunRetentionWaitsForRequiredOutboxAndPurgesTheWholeRun",
+        "terminalPurgeBoundsEveryPhysicalRowAndResumesAfterStoreRestart",
+        "terminalPurgeAndOutboxRetryHaveOneAtomicWinner",
+        "consumedOccurrenceRetentionIsBoundedAndPreservesTheActiveRun",
+        "unusedProcessRetentionIsBoundedAndRunReferencesPreventDeletion",
+        "leasesCanBeRenewedAcrossLongApplicationWork",
+        "batchRenewalReturnsOnlyAuthoritiesThatRemainCurrent",
+        "batchRenewalRequiresWholeMillisecondLeaseDuration",
+        "expiredClaimsRecoverAfterWorkerCrashAndFenceEveryLateOwner",
+        "waitCommittedOutboxCannotBeAbandoned",
+        "waitAuthorityFulfillmentOrRevocationSettlesItsOutboxAndFencesLatePublishers",
+        "cancelLeaseRenewalAndOutboxCompletionShareRunFirstLockOrder",
+        "oneTurnIssuesAndConsumesMultipleExactOccurrences",
+        "oneFrontierOwnsAtMostOneOutstandingOccurrenceAndAdvancesAfterExactConsumption",
+        "activeWorkIsSummarizedPagedAndMayCoexistWithRunnableFrontier",
+    }
+)
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    'effectAttemptEvidenceSurvivesDiagnosticClockRegression(boolean)[1]',
+    'effectAttemptEvidenceSurvivesDiagnosticClockRegression(boolean)[2]',
+    'committedWaitAckLossKeepsItsHistoricalResultAfterDeadlineAndReopen',
+    'completionBlockedOnEitherAuthorityLockUsesTimeAfterTheLock(boolean)[1]',
+    'completionBlockedOnEitherAuthorityLockUsesTimeAfterTheLock(boolean)[2]',
+    'completionTimesOutWithoutSweeperAndCommitsItsFactBeforeReturningError',
+    'timedOutCompletionRacesPauseCancellationAndFailureWithoutResurrectingRun',
+    'invocationQualifiesFrontierInSameAndSeparateTurnsWithoutCrossPairCollisions',
+    'pastAbsoluteWaitTimesOutAtIssueWithoutPublishingAuthorityAndSurvivesReopen',
+    'pausedWaitDeadlineStillTimesOutWithoutRevivingCancelledOrFailedRun',
+})
+# Exact cases prevent missing attempt-evidence and fault regressions from passing a count floor.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    'attemptBindingAndCanonicalResultSurviveConsumptionAndRetainProtocolConflict',
+    'begunExpiredAttemptRetainsResultWithoutRegainingItsLease',
+    'committedTerminationWinsOverFaultParking(RunRetryCode)[1]',
+    'committedTerminationWinsOverFaultParking(RunRetryCode)[2]',
+    'committedTerminationWinsOverFaultParking(RunRetryCode)[3]',
+    'lateFirstResultSurvivesCanonicalConsumptionAndRunCompletion',
+    'lateResultCanPreventAnUnbegunReplacementFromInvoking',
+    'lateResultCannotForgetAReplacementDispatchAfterItsLeaseExpiresIntoQuery',
+    'lateResultCannotRevokeAStartedReplacementDispatch',
+    'operatorNotExecutedProofCoversOnlyExistingAttempts',
+    'readinessReleaseCannotLaterAcquireInvocationOrResultAuthority',
+    'repeatedReadinessReleaseDoesNotAccumulateAttemptHistory',
+    'strongNotExecutedProofStillAllowsCurrentRetryToConvergeAndRetainsContradictoryLateResult',
+    'parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode)[1]',
+    'parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode)[2]',
+    'parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode)[3]',
+    'parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode)[1]',
+    'parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode)[2]',
+    'parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode)[3]',
+})
+# Both databases must verify stop, drain, and publication semantics.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    'boundedStopMakesRunningTurnEligibleForValidationDespiteContinuedRenewal',
+    'boundedStopFencesRunningTurnButStillDrainsIssuedEffectsToOriginalDeadline',
+    'boundedStopOfRunningTurnStillParksInvalidOriginalContinuation',
+    'strictStopStillWaitsForTheAlreadyAdmittedRunningTurn',
+    'boundedStopCanValidatePausedRunWithoutResumingBusiness',
+    'boundedStopCanSettleARejectedPublicationWithoutResumingBusinessExecution',
+    'boundedStopDrainsIssuedEffectsDespitePauseBeforeOrDuringStop',
+    'boundedStopFreezesDeadlineAndSealsPendingWithoutReopeningOnLateEvidence',
+    'boundedStopKeepsFirstFailureAndNewResultWakesBeforeOriginalDeadline',
+    'trustedFailureStopUsesFirstStopAuthorityAndCannotChangeASealedRun',
+    'corruptBoundedStopMustRemainParkedAfterDeadlineUntilExplicitResume',
+    'emissionsShareAcceptanceFenceAndFinalCursorAcrossFreshStore',
+    'stopWinsOverUnacceptedEmissionCandidate',
+    'staleLeaseCannotCommitPublicationSeal',
+    'committedTerminationTakesPrecedenceOverPublicationSeal',
+    'publicationPagesBoundAggregateBytesWithoutDroppingTheNextFact',
+})
+# Original-creation evidence must remain atomically readable on both actual databases.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    'runCreationPreservesNullAdmissionFactAndAbsence',
+    'runCreationKeepsOriginalEvidenceAfterWaitAndCompletion',
+    'runCreationSnapshotRemainsDetachedAfterRetention',
+    'concurrentFirstRegistrationKeepsOneExactProcessIdentity',
+    'registrationCannotReuseADigestUnderAnotherProcessIdentity',
+    'runCreationUsesOneDatabaseSnapshot',
+    'runCreationRejectsMissingOriginalFactInsteadOfReportingAbsence',
+})
+# Parameterized backend combinations are explicit release obligations, not count proxies.
+SHARED_RUNTIME_REQUIRED_CASES = {
+    'CreationRetryTest': (
+        'concurrentIdenticalStartsReturnOneCommittedRun(ProcessRuntimeMode)[1]',
+        'concurrentIdenticalStartsReturnOneCommittedRun(ProcessRuntimeMode)[2]',
+        'concurrentDifferentInputsPreserveOneWinnerAndRejectTheOther(ProcessRuntimeMode)[1]',
+        'concurrentDifferentInputsPreserveOneWinnerAndRejectTheOther(ProcessRuntimeMode)[2]',
+        'lostCreationCommitAcknowledgementReadsBackWithoutCreatingAgain(ProcessRuntimeMode)[1]',
+        'lostCreationCommitAcknowledgementReadsBackWithoutCreatingAgain(ProcessRuntimeMode)[2]',
+        'retryAfterEngineRecreationDoesNotReloadRemovedVersionSource(ProcessRuntimeMode)[1]',
+        'retryAfterEngineRecreationDoesNotReloadRemovedVersionSource(ProcessRuntimeMode)[2]',
+    ),
+    'EffectFaultTest': (
+        'reservedRecoveryCapacityAdvancesAllPoliciesWhileDispatchIsSaturated(ProcessRuntimeMode)[1]',
+        'reservedRecoveryCapacityAdvancesAllPoliciesWhileDispatchIsSaturated(ProcessRuntimeMode)[2]',
+        'durableTerminalReceiptSurvivesAcknowledgementLossAndRunRetention(ProcessRuntimeMode)[1]',
+        'durableTerminalReceiptSurvivesAcknowledgementLossAndRunRetention(ProcessRuntimeMode)[2]',
+        'cancellationDuringReconcilePreservesExternalObligationUntilItSettles(ProcessRuntimeMode)[1]',
+        'cancellationDuringReconcilePreservesExternalObligationUntilItSettles(ProcessRuntimeMode)[2]',
+        'committedResultSurvivesRealCommitAckLossAndOldOwnerWrites(ProcessRuntimeMode)[1]',
+        'committedResultSurvivesRealCommitAckLossAndOldOwnerWrites(ProcessRuntimeMode)[2]',
+        'drainWaitsForTheActualInvocationAndDoesNotAcquireNewWork(ProcessRuntimeMode)[1]',
+        'drainWaitsForTheActualInvocationAndDoesNotAcquireNewWork(ProcessRuntimeMode)[2]',
+        'expiredClaimCannotOverwriteTheReclaimedOwnerResult(ProcessRuntimeMode)[1]',
+        'expiredClaimCannotOverwriteTheReclaimedOwnerResult(ProcessRuntimeMode)[2]',
+        'failedSiblingTurnWaitsForAnInFlightReconcile(ProcessRuntimeMode)[1]',
+        'failedSiblingTurnWaitsForAnInFlightReconcile(ProcessRuntimeMode)[2]',
+        'persistedMappingReviewGatePreventsAutomaticRedispatch(ProcessRuntimeMode)[1]',
+        'persistedMappingReviewGatePreventsAutomaticRedispatch(ProcessRuntimeMode)[2]',
+        'reviewCommitAckLossIsResolvedFromThePersistedGate(ProcessRuntimeMode)[1]',
+        'reviewCommitAckLossIsResolvedFromThePersistedGate(ProcessRuntimeMode)[2]',
+        'sigkillAfterExternalCommitRecoversByQueryWithoutRedispatch(ProcessRuntimeMode)[1]',
+        'sigkillAfterExternalCommitRecoversByQueryWithoutRedispatch(ProcessRuntimeMode)[2]',
+        'uncommittedReviewDoesNotInventARecoveryGate(ProcessRuntimeMode)[1]',
+        'uncommittedReviewDoesNotInventARecoveryGate(ProcessRuntimeMode)[2]',
+    ),
+    'WaitBackendTest': (
+        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[1]',
+        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[2]',
+        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[3]',
+        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[4]',
+        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[1]',
+        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[2]',
+        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[3]',
+        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[4]',
+        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[1]',
+        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[2]',
+        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[3]',
+        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[4]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[1]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[2]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[3]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[4]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[5]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[6]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[7]',
+        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[8]',
+        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[1]',
+        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[2]',
+        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[3]',
+        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[4]',
+        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[1]',
+        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[2]',
+        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[3]',
+        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[4]',
+        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[1]',
+        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[2]',
+        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[3]',
+        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[4]',
+        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[1]',
+        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[2]',
+        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[3]',
+        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[4]',
+    ),
+}
+
+
+def runtime_required_cases(package: str, prefix: str) -> frozenset[str]:
+    return frozenset(
+        f"com.alibaba.compileflow.durable.{package}.{prefix}Durable{suffix}#{method}"
+        for suffix, methods in SHARED_RUNTIME_REQUIRED_CASES.items() for method in methods
+    )
+
+
+POSTGRES_REQUIRED_TEST_CASES = frozenset(
+    f"com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#{method}"
+    for method in SHARED_STORE_REQUIRED_METHODS
+) | frozenset(
+    {
         "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableOutboxAckLossTest#sigkillAfterDurableAcceptanceReplaysTheSameCommittedEvent",
         "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#effectResponseLossBecomesUnknownThenReconcilesToOneContinuation",
         "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#messageCatchSurvivesRuntimeLossAndResumesExactlyOnce",
@@ -168,19 +623,161 @@ POSTGRES_REQUIRED_TEST_CASES = frozenset(
     }
 )
 MYSQL_REQUIRED_TEST_CASES = frozenset(
-    {
-        "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#storedProcessIsImmutableAndIdempotent",
-        "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#waitCompletionResumeAndTerminalOutboxFormOneFencedChain",
-        "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#expiredClaimsRecoverAfterWorkerCrashAndFenceEveryLateOwner",
-        "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#pauseAndEffectClaimRaceHasOneSafeOutcomeWithoutDeadlock",
-        "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#cancelAndDueTimerRaceCompletesWithoutDeadlock",
-        "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#terminalRunRetentionWaitsForRequiredOutboxAndPurgesTheWholeRun",
+    f"com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#{method}"
+    for method in SHARED_STORE_REQUIRED_METHODS | {
+        "authorityTimesMatchTheDatabaseUtcClockDespiteNonUtcSessions",
+        "schemaRejectsResolvedOccurrenceWithoutResolutionKind",
+        "schemaRejectsTimerResolutionBeforeDueTime",
+        "schemaRejectsPartialOrContradictoryTerminationIntent",
+        "rejectsUnsupportedPublicationSealUnderCurrentLeaseWithoutCommitting",
     }
 )
+POSTGRES_REQUIRED_TEST_CASES |= runtime_required_cases("postgres", "LocalPostgres")
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableAdmissionTest#" + method
+    for method in (
+        "bindsActualNativeStoreAndRejectsForeignPreparedBeforeJdbc",
+        "preparationCreatesNoRunAndStagingLeavesCommitAndRollbackToOwner",
+        "rejectsAutocommitAndReadOnlyWithoutChangingCallerConnection",
+        "closeDrainsEnteredStageRejectsNewCallsButDoesNotWaitForCallerCommit",
+        "garbageCollectedCandidateRequiresWholeCallerRollbackAndExactRepreparation",
+        "stagedDependencyLocksPreventGcFromLeavingDanglingRecoveryReferences",
+        "stagedAdmissionKeepsStrictDuplicateContractAcrossEntryPoints",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresDurablePublicationSealTest#" + method
+    for method in (
+        "publicationClosesOnceWhileOriginalEffectMustStillSettle",
+        "failedContinuationRollsBackEmissionAndSealUnderTheSameLease",
+        "lostLeaseCannotPublishOrSealAnotherWorkersRun",
+        "sealedRunRejectsStoreAndDirectSqlEmissionsAndSealRewrites",
+        "terminalizationSealsAnEmptyPrefixAndCancellationWinsBeforeCandidatePublication",
+        "rejectsPublicationInsertGuardDowngradedFromAlways",
+        "missingPublicationSealColumnFailsAdmission",
+        "concurrentInsertObservesCommittedPublicationSeal",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresRunHoldsTest#" + method
+    for method in (
+        "concurrentOriginalCommandsAndReleaseFirstKeepExactlyTwoImmutableSlots",
+        "originalAuditSurvivesRestartAndCannotBeReplacedByReplayOrConsistentResultTampering",
+        "terminalPurgeCountsReleasedAndReleaseFirstHoldsWithinEachSlice",
+        "issuedRunAndDispatchLeasesSettleWhileNewAdmissionStopsAndReconcileWaitRemainAvailable",
+        "expiredUnreclaimedLeaseStillRequestsPauseAndBoundedCleanupReportsStopping",
+        "missingHoldProtocolCannotBypassPolicyOrRewriteOriginalResults",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresExecutionRequirementsTest#" + method
+    for method in (
+        "originalRequirementsCommitWithRunAndSelectorsSkipAnOlderUnsupportedBacklog",
+        "effectsOutboxAndUnknownRecoveryUseTheSameOriginalRequirement",
+        "missingProtocolCannotClaimTaggedWorkAndPoolMarkersCannotEscapeTheirTransaction",
+        "exhaustedEffectRequiresItsExecutionSelectorBeforeReview",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresAdmissionTransactionTest#" + method
+    for method in (
+        "receiptAndExactRunBecomeVisibleOnlyAfterOneCommit(ProcessRuntimeMode)[1]",
+        "receiptAndExactRunBecomeVisibleOnlyAfterOneCommit(ProcessRuntimeMode)[2]",
+        "bodyFailureRollsBackReceiptAndExactRunTogether(ProcessRuntimeMode)[1]",
+        "bodyFailureRollsBackReceiptAndExactRunTogether(ProcessRuntimeMode)[2]",
+        "lostCommitAcknowledgmentStaysUnknownAndOriginalIdentityResolvesCommitted(ProcessRuntimeMode)[1]",
+        "lostCommitAcknowledgmentStaysUnknownAndOriginalIdentityResolvesCommitted(ProcessRuntimeMode)[2]",
+        "closeFailureAfterActualClosePreservesCommitAndDoesNotReuseHandle(ProcessRuntimeMode)[1]",
+        "closeFailureAfterActualClosePreservesCommitAndDoesNotReuseHandle(ProcessRuntimeMode)[2]",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresEmissionBudgetTest#" + method
+    for method in (
+        "retrievesOnlyTheByteBoundedOrderedPrefixBeforeDriverMaterialization(String)[1]",
+        "retrievesOnlyTheByteBoundedOrderedPrefixBeforeDriverMaterialization(String)[2]",
+        "acceptsExactByteBoundaryAndLeavesTheNextFactForItsOwnPage(String)[1]",
+        "acceptsExactByteBoundaryAndLeavesTheNextFactForItsOwnPage(String)[2]",
+        "borrowedReadPreservesTransactionConnectionAndRunWriteAuthority",
+        "emptyAndExhaustedPagesRetainOriginalBoundaryAndMissingRunsStayMissing",
+        "oneStatementSnapshotKeepsBoundaryAndPayloadAcrossConcurrentRetention",
+    )
+)
+MYSQL_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.mysql.MySqlDurableEmissionBudgetTest#" + method
+    for method in (
+        "retrievesOnlyTheByteBoundedOrderedPrefixBeforeReadingPayloads",
+        "acceptsExactByteBoundaryAndLeavesTheNextFactForItsOwnPage",
+        "emptyAndExhaustedPagesRetainOriginalBoundaryAndMissingRunsStayMissing",
+        "borrowedReadPreservesTransactionConnectionAndRunWriteAuthority",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreRegressionTest#" + method
+    for method in (
+        "drainsMoreThanOneTurnOfResolvedOccurrencesInBoundedBatches",
+        "rejectsRunCommitWhenLeaseExpiresWhileWaitingForAnUnchangedRowLock",
+        "schemaRejectsResolvedOccurrenceWithoutResolutionKind",
+        "cancellationWithUncertainEffectClearsRunLeaseAndFaultBackoff",
+        "schemaRejectsWeakenedAuthorityTriggerDefinitions",
+        "recoveryDeadlineRejectsInvocationAfterEitherAuthorityLock(EffectOperation, boolean)[1]",
+        "recoveryDeadlineRejectsInvocationAfterEitherAuthorityLock(EffectOperation, boolean)[2]",
+        "recoveryDeadlineRejectsInvocationAfterEitherAuthorityLock(EffectOperation, boolean)[3]",
+        "recoveryDeadlineRejectsInvocationAfterEitherAuthorityLock(EffectOperation, boolean)[4]",
+        "schemaValidatesRootProcessTriggerColumnSetIndependentlyOfOrder",
+        "schemaRejectsTimerResolutionBeforeDueTime",
+        "expiredEffectLeaseCannotBeginOrMoveToReviewAfterRowLock(EffectOperation, boolean)[1]",
+        "expiredEffectLeaseCannotBeginOrMoveToReviewAfterRowLock(EffectOperation, boolean)[2]",
+        "expiredEffectLeaseCannotBeginOrMoveToReviewAfterRowLock(EffectOperation, boolean)[3]",
+        "expiredEffectLeaseCannotBeginOrMoveToReviewAfterRowLock(EffectOperation, boolean)[4]",
+        "outboxTransitionsRecheckAuthorityAfterRowLock(String, boolean)[1]",
+        "outboxTransitionsRecheckAuthorityAfterRowLock(String, boolean)[2]",
+        "outboxTransitionsRecheckAuthorityAfterRowLock(String, boolean)[3]",
+        "outboxTransitionsRecheckAuthorityAfterRowLock(String, boolean)[4]",
+        "outboxTransitionsRecheckAuthorityAfterRowLock(String, boolean)[5]",
+        "outboxTransitionsRecheckAuthorityAfterRowLock(String, boolean)[6]",
+        "renewalCannotReviveLeaseAfterItsRowLockWait(String, boolean)[1]",
+        "renewalCannotReviveLeaseAfterItsRowLockWait(String, boolean)[2]",
+        "renewalCannotReviveLeaseAfterItsRowLockWait(String, boolean)[3]",
+        "renewalCannotReviveLeaseAfterItsRowLockWait(String, boolean)[4]",
+        "renewalCannotReviveLeaseAfterItsRowLockWait(String, boolean)[5]",
+        "renewalCannotReviveLeaseAfterItsRowLockWait(String, boolean)[6]",
+        "renewalRejectsWrongOwnerWithoutLockingAnotherRunOccurrence(String)[1]",
+        "renewalRejectsWrongOwnerWithoutLockingAnotherRunOccurrence(String)[2]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[1]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[2]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[3]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[4]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[5]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[6]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[7]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[8]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[9]",
+        "effectLeaseTransitionsRecheckAuthorityAfterRowLock(String, boolean)[10]",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresEffectObservationTest#" + method
+    for method in (
+        "aggregateInputBudgetRejectsInSqlBeforePayloadRowsAndAcceptsTheExactBoundary(String)[1]",
+        "aggregateInputBudgetRejectsInSqlBeforePayloadRowsAndAcceptsTheExactBoundary(String)[2]",
+        "missingAndPurgingRunsAreNotReportedAsAnEmptyEvidenceSet",
+        "consumedEffectCleanupLeavesAttemptEvidenceButNoRetainedEffectObservation",
+        "limitsRejectTheWholeObservationInsteadOfReturningAnIncompletePrefix",
+        "unbegunAndUnclaimedEffectsRemainDistinctAndExclusionsUseExactIdentity",
+        "includesNonExecutionProofForOriginalDispatchAndReconciliationAttempts",
+        "usesCallerTransactionWithoutEndingItChangingItOrTakingTheRunWriteLock",
+        "cursorKeepsEffectAndBegunResultFreeAttemptAtOneReadCommittedSnapshot",
+    )
+)
+MYSQL_REQUIRED_TEST_CASES |= runtime_required_cases("mysql", "MySql")
 EXAMPLE_REQUIRED_TEST_CASES = frozenset(
     {
         "com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#persistsTimerEffectWaitCompletionAndRunCompletion",
         "com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#validatesExternallyMigratedSchemaWithoutDdl",
+        "com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#recoversApprovalInANewDeploymentAndRetriesALostPublishReply",
+        "com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#rejectedDraftCompletesWithoutPublishing",
+        "com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#publicationIdempotencySurvivesAdapterRecreationAndRejectsChangedRequests",
     }
 )
 REQUIRED_TEST_CASES = {
@@ -191,9 +788,9 @@ REQUIRED_TEST_CASES = {
 }
 SUITE_POLICIES = {
     "durable-kernel": (None, 250, 165, False),
-    "postgres-contract": (4, 50, 50, True),
-    "mysql-contract": (1, 45, 45, True),
-    "durable-postgres-example": (1, 2, 2, True),
+    "postgres-contract": (15, 50, 50, True),
+    "mysql-contract": (5, 45, 45, True),
+    "durable-postgres-example": (1, 5, 5, True),
 }
 SUITE_METADATA_FIELDS = {
     "durable-kernel": frozenset({"commit", "java"}),
@@ -206,14 +803,62 @@ SUITE_METADATA_FIELDS = {
     "durable-postgres-example": frozenset({"commit", "java"}),
 }
 MAXIMUM_MANIFEST_BYTES = 1_000_000
-MAXIMUM_REPORT_BYTES = 50_000_000
 
 
 class ReleaseEvidenceError(ValueError):
     """The matrix is incomplete, inconsistent, or not clean."""
 
 
-def parse_args() -> argparse.Namespace:
+def verify_suite_evidence(argv: list[str]) -> int:
+    """Validate one suite using the reviewed policy also enforced at aggregation."""
+    parser = argparse.ArgumentParser(
+        prog="verify_durable_release_evidence.py suite",
+        description="Validate raw JUnit reports under the fixed Durable release policy.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--suite", choices=tuple(SUITE_POLICIES), required=True)
+    parser.add_argument("--report-root", action="append", required=True, type=Path)
+    parser.add_argument("--report-pattern", default="TEST-*.xml")
+    parser.add_argument("--metadata", action="append", default=[])
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--reports-not-before", type=float)
+    snapshot_options = ("--source-root", "--source-manifest")
+    if any(
+        argument == option or argument.startswith(option + "=")
+        for argument in argv
+        for option in snapshot_options
+    ):
+        parser.error(
+            "local snapshot options belong to scripts/verify_durable_test_evidence.py; "
+            "release suite accepts only release-matrix metadata"
+        )
+    arguments = parser.parse_args(argv)
+    try:
+        require_release_metadata(
+            arguments.suite, parse_metadata(arguments.metadata), arguments.output,
+        )
+    except (EvidenceError, ReleaseEvidenceError) as failure:
+        print(f"Durable release evidence failed: {failure}", file=sys.stderr)
+        return 1
+    expected_reports, minimum_tests, minimum_passed, reject_skips = (
+        SUITE_POLICIES[arguments.suite]
+    )
+    # Only report locations and provenance come from the caller. Policy never
+    # comes from report contents, a generated manifest, or command-line overrides.
+    policy_arguments = [
+        "--minimum-tests", str(minimum_tests),
+        "--minimum-passed", str(minimum_passed),
+    ]
+    if expected_reports is not None:
+        policy_arguments.extend(("--expected-reports", str(expected_reports)))
+    if reject_skips:
+        policy_arguments.append("--reject-skips")
+    for identity in sorted(REQUIRED_TEST_CASES[arguments.suite]):
+        policy_arguments.extend(("--require-testcase", identity))
+    return verify_test_evidence_main([*argv, *policy_arguments])
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse the required matrix and output path."""
     parser = argparse.ArgumentParser(
         description=(
@@ -242,7 +887,7 @@ def parse_args() -> argparse.Namespace:
         help="Required MySQL 8.4 patch version; repeat for the complete matrix",
     )
     parser.add_argument("--output", required=True, type=Path)
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def require_object(
@@ -270,6 +915,26 @@ def require_exact_fields(
         raise ReleaseEvidenceError(
             f"{path}: {name} fields must be exactly {sorted(expected)}"
         )
+
+
+def require_release_metadata(
+    suite: str,
+    value: object,
+    path: Path,
+) -> dict[str, object]:
+    """Use the same closed metadata contract for suite output and aggregation."""
+    metadata = require_object(value, "metadata", path)
+    fields = SUITE_METADATA_FIELDS.get(suite)
+    if fields is None:
+        raise ReleaseEvidenceError(f"{path}: unexpected evidence suite {suite!r}")
+    if "source-sha256" in metadata:
+        raise ReleaseEvidenceError(
+            f"{path}: source-sha256 describes local snapshot evidence; use "
+            "scripts/verify_durable_test_evidence.py with --source-root and "
+            "--source-manifest, and retain it separately from the release matrix"
+        )
+    require_exact_fields(metadata, fields, "metadata", path)
+    return metadata
 
 
 def reject_duplicate_json_pairs(
@@ -312,7 +977,7 @@ def require_text(
     """Require bounded non-blank text."""
     if (
         not isinstance(value, str)
-        or not value
+        or not value.strip()
         or len(value) > maximum
     ):
         raise ReleaseEvidenceError(
@@ -341,7 +1006,7 @@ def load_document(path: Path) -> tuple[dict[str, object], str]:
                 f"{path}: evidence manifest must contain "
                 "1..1000000 bytes"
             )
-        content = path.read_bytes()
+        content = read_bounded_bytes(path, size)
         if len(content) != size:
             raise ReleaseEvidenceError(
                 f"{path}: evidence manifest size changed while reading"
@@ -350,7 +1015,7 @@ def load_document(path: Path) -> tuple[dict[str, object], str]:
             content,
             object_pairs_hook=reject_duplicate_json_pairs,
         )
-    except (OSError, json.JSONDecodeError) as failure:
+    except (OSError, ValueError) as failure:
         raise ReleaseEvidenceError(
             f"{path}: cannot read evidence JSON: {failure}"
         ) from failure
@@ -396,14 +1061,14 @@ def recompute_raw_report(
                     f"{manifest_path}: raw XML report {candidate} must "
                     "contain 1..50000000 bytes"
                 )
-            content = candidate.read_bytes()
+            content = read_bounded_bytes(candidate, size)
             if len(content) != size:
                 raise ReleaseEvidenceError(
                     f"{manifest_path}: raw XML report {candidate} size "
                     "changed while reading"
                 )
             digest = hashlib.sha256(content).hexdigest()
-        except OSError as failure:
+        except (OSError, ValueError) as failure:
             raise ReleaseEvidenceError(
                 f"{manifest_path}: cannot read raw report {candidate}: "
                 f"{failure}"
@@ -443,11 +1108,7 @@ def validate_test_manifest(
             f"{document.get('schema')!r}"
         )
     suite = require_text(document.get("suite"), "suite", path, 128)
-    metadata = require_object(document.get("metadata"), "metadata", path)
-    metadata_fields = SUITE_METADATA_FIELDS.get(suite)
-    if metadata_fields is None:
-        raise ReleaseEvidenceError(f"{path}: unexpected evidence suite {suite!r}")
-    require_exact_fields(metadata, metadata_fields, "metadata", path)
+    metadata = require_release_metadata(suite, document.get("metadata"), path)
     commit = require_text(metadata.get("commit"), "metadata.commit", path)
     if commit != expected_commit:
         raise ReleaseEvidenceError(
@@ -877,8 +1538,8 @@ def load_environment(
             f"{manifest_path}: {label} environment evidence is missing or unsafe"
         )
     try:
-        content = environment_path.read_bytes()
-    except OSError as failure:
+        content = read_bounded_bytes(environment_path, 4_096)
+    except (OSError, ValueError) as failure:
         raise ReleaseEvidenceError(
             f"{manifest_path}: cannot read {label} environment evidence: {failure}"
         ) from failure
@@ -898,7 +1559,7 @@ def load_environment(
         if (
             not separator
             or re.fullmatch(r"[a-z][a-z0-9_]*", key) is None
-            or not value
+            or not value.strip()
             or len(value) > 2_048
             or key in values
             or any(character in value for character in "\r\n\0")
@@ -1165,9 +1826,12 @@ def discover_manifests(root: Path) -> tuple[Path, ...]:
     return tuple(sorted(result))
 
 
-def main() -> int:
-    """Validate downloaded inputs and emit one release Gate."""
-    arguments = parse_args()
+def main(argv: list[str] | None = None) -> int:
+    """Validate one fixed-policy suite or aggregate downloaded release inputs."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["suite"]:
+        return verify_suite_evidence(argv[1:])
+    arguments = parse_args(argv)
     try:
         evidence = build_release_evidence(
             paths=discover_manifests(arguments.evidence_root),

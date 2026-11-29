@@ -24,40 +24,48 @@ import java.util.Objects;
  */
 public record FrontierSnapshot(FrontierId frontierId, ResumePoint resumePoint, Map<String, Object> variables,
         List<ScopeFrame> scopeFrames, List<BranchFrame> branchFrames, MultiInstanceState multiInstanceController) {
+    /**
+     * Maximum persisted ancestry frames for one logical frontier.
+     */
+    public static final int MAX_BRANCH_FRAMES = 64;
+
     public FrontierSnapshot {
         frontierId = Objects.requireNonNull(frontierId, "frontierId");
         resumePoint = Objects.requireNonNull(resumePoint, "resumePoint");
         variables = DurableValueSnapshots.immutableMap(Objects.requireNonNull(variables, "variables"));
         scopeFrames = List.copyOf(Objects.requireNonNull(scopeFrames, "scopeFrames"));
         branchFrames = List.copyOf(Objects.requireNonNull(branchFrames, "branchFrames"));
+        if (branchFrames.size() > MAX_BRANCH_FRAMES) {
+            throw new InvalidDurableStateException("Continuation frontier branch ancestry exceeds the Durable limit");
+        }
         new SemanticCheckpoint(resumePoint, scopeFrames);
         FrontierId expected = FrontierId.ROOT;
         for (BranchFrame branch : branchFrames) {
             if (!branch.parentFrontierId().equals(expected)) {
-                throw new IllegalArgumentException("Concurrent branch ancestry is not contiguous");
+                throw new InvalidDurableStateException("Concurrent branch ancestry is not contiguous");
             }
             expected = branch.frontierId();
         }
         if (!frontierId.equals(expected)) {
-            throw new IllegalArgumentException("Frontier identity does not match its concurrent branch ancestry");
+            throw new InvalidDurableStateException("Frontier identity does not match its concurrent branch ancestry");
         }
         if (resumePoint.isAtJoin()) {
             if (branchFrames.isEmpty()) {
-                throw new IllegalArgumentException("Only a concurrent branch may be parked at a join");
+                throw new InvalidDurableStateException("Only a concurrent branch may be parked at a join");
             }
             BranchFrame top = branchFrames.get(branchFrames.size() - 1);
             if (!(top instanceof ConcurrentBranchFrame branch)) {
-                throw new IllegalArgumentException("Only a structured concurrent branch may park at a join");
+                throw new InvalidDurableStateException("Only a structured concurrent branch may park at a join");
             }
-            if (!branch.joinId().equals(resumePoint.elementId())) {
-                throw new IllegalArgumentException("Frontier join coordinate does not match its branch lineage");
+            if (!branch.fork().joinId().equals(resumePoint.elementId())) {
+                throw new InvalidDurableStateException("Frontier join coordinate does not match its branch lineage");
             }
         }
         if (multiInstanceController != null && !resumePoint.isBeforeElement()) {
-            throw new IllegalArgumentException("A parallel foreach controller must park before its loop element");
+            throw new InvalidDurableStateException("A parallel foreach controller must park before its loop element");
         }
         if (multiInstanceController != null && !multiInstanceController.loopId().equals(resumePoint.elementId())) {
-            throw new IllegalArgumentException("Parallel foreach controller does not match its loop coordinate");
+            throw new InvalidDurableStateException("Parallel foreach controller does not match its loop coordinate");
         }
     }
 

@@ -21,7 +21,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class ProcessDefinitionTest {
     @ParameterizedTest
-    @ValueSource(strings = {"", " ", "\u00a0", "///./", "flows/\u0000.bpm", "flows/\uD800.bpm"})
+    @ValueSource(strings = {"", " ", ("" + (char) 0x00a0), "///./", "flows/\u0000.bpm", "flows/\uD800.bpm"})
     void invalidResourceIdentitiesFailBeforeClasspathLookup(String resource) {
         assertThatThrownBy(() -> ProcessDefinition.classpath(ProcessModelType.TBBPM, "order.flow", resource))
             .isInstanceOf(IllegalArgumentException.class)
@@ -76,7 +76,7 @@ class ProcessDefinitionTest {
         assertThatThrownBy(() -> ProcessDefinition.inline(ProcessModelType.TBBPM, "order.flow", " "))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("content");
-        assertThatThrownBy(() -> ProcessDefinition.inline(ProcessModelType.TBBPM, "order.flow", "\u00a0"))
+        assertThatThrownBy(() -> ProcessDefinition.inline(ProcessModelType.TBBPM, "order.flow", ("" + (char) 0x00a0)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("content");
         assertThatThrownBy(() -> ProcessDefinition.inline(ProcessModelType.TBBPM, "order.flow", "<flow>\uD800</flow>"))

@@ -19,6 +19,7 @@ import com.alibaba.compileflow.engine.bpmn.model.BpmnElementContainer;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
 import com.alibaba.compileflow.engine.bpmn.model.CallActivity;
 import com.alibaba.compileflow.engine.bpmn.model.ConditionalGateway;
+import com.alibaba.compileflow.engine.bpmn.model.ExclusiveGateway;
 import com.alibaba.compileflow.engine.bpmn.model.FlowNode;
 import com.alibaba.compileflow.engine.bpmn.model.Gateway;
 import com.alibaba.compileflow.engine.bpmn.model.GatewayDirection;
@@ -33,6 +34,9 @@ import com.alibaba.compileflow.engine.bpmn.model.ServiceTask;
 import com.alibaba.compileflow.engine.bpmn.model.StandardLoopCharacteristics;
 import com.alibaba.compileflow.engine.bpmn.model.SubProcess;
 import com.alibaba.compileflow.engine.bpmn.model.TimerValue;
+import com.alibaba.compileflow.engine.core.controlflow.GatewayPlan;
+import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.validation.AbstractFlowModelValidator;
 import com.alibaba.compileflow.engine.core.validation.ExecutableModelValidation;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
@@ -42,16 +46,20 @@ import com.alibaba.compileflow.engine.core.model.EndElement;
 import com.alibaba.compileflow.engine.core.model.FlowModel;
 import com.alibaba.compileflow.engine.core.model.StartElement;
 import com.alibaba.compileflow.engine.core.model.TransitionNode;
-import com.alibaba.compileflow.engine.core.model.ProcessVariableContainer;
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
+import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import com.alibaba.compileflow.engine.core.model.action.Action;
 import com.alibaba.compileflow.engine.core.model.action.ActionType;
 import com.alibaba.compileflow.engine.core.model.action.HasAction;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.StringUtils;
@@ -70,17 +78,61 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
             return messages;
         }
 
-        Set<String> processVariableNames =
+        Map<String, Variable> processVariables =
                 ExecutableModelValidation.validateProcessVariables("BPMN", bpmnModel, messages);
         validateDocumentContract(bpmnModel, messages);
         validateElementIdentifiers(bpmnModel, messages);
         validateMessages(bpmnModel, messages);
-        validateContainer(bpmnModel, bpmnModel.getProcess(), false, processVariableNames, Set.of(), messages);
+        validateContainer(bpmnModel, bpmnModel.getProcess(), false, processVariables, Set.of(), messages);
         return messages;
     }
 
+    @Override
+    public List<ValidationFailure> validateSemantics(ProcessSemanticPlan semanticPlan,
+            StructuredControlFlowPlan structuredPlan) {
+        Map<String, Integer> incomingCounts = new LinkedHashMap<>();
+        semanticPlan
+            .getNodes()
+            .values()
+            .forEach(node -> node
+                .outgoingTransitions()
+                .forEach(transition -> incomingCounts.merge(transition.targetId(), 1, Integer::sum)));
+        List<ValidationFailure> failures = new ArrayList<>();
+        for (GatewayPlan gateway : structuredPlan.getGatewayPlans().values()) {
+            if (!gateway.isSplit()) {
+                continue;
+            }
+            ProcessSemanticPlan.NodePlan fork = semanticPlan.requireNode(gateway.getGatewayId());
+            if (fork.kind() != ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY
+                    || semanticPlan.requireNode(gateway.getConvergenceNodeId()).kind() != ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY) {
+                continue;
+            }
+            // Shared analysis proves distinct branch regions are disjoint, have no external entry,
+            // and reach this uniquely paired join. Each must contribute one distinct incoming flow.
+            // Repeated nonempty entries would reuse the same incoming flow; repeated direct
+            // fork-to-join flows are separate empty branches and each supplies its own join input.
+            Set<String> nonemptyTargets = new HashSet<>();
+            boolean repeatedNonemptyTarget = fork
+                .outgoingTransitions()
+                .stream()
+                .map(ProcessSemanticPlan.TransitionPlan::targetId)
+                .filter(target -> !target.equals(gateway.getConvergenceNodeId()))
+                .anyMatch(target -> !nonemptyTargets.add(target));
+            if (repeatedNonemptyTarget
+                    || incomingCounts.getOrDefault(gateway.getConvergenceNodeId(), 0) != fork
+                .outgoingTransitions()
+                .size()) {
+                failures.add(ValidationFailure.of(
+                        "BPMN parallel join '" + gateway.getConvergenceNodeId()
+                        + "' requires one incoming sequenceFlow per parallel branch of '" + fork.id()
+                        + "'; merge exclusive alternatives before the parallel join"));
+            }
+        }
+        return failures;
+    }
+
     private void validateContainer(BpmnModel model, BpmnElementContainer container, boolean nested,
-            Set<String> processVariableNames, Set<String> visibleLexicalVariableNames,
+            Map<String, Variable> processVariables, Set<String> visibleLexicalVariableNames,
             List<ValidationFailure> messages) {
         List<FlowNode> nodes = container.getAllNodes();
         String containerId = container.getId();
@@ -89,28 +141,83 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
             validateNestedBoundaries(containerId, nodes, messages);
         }
         validateReachability(containerId, nodes, messages);
+        validateDeclaredSequenceFlows(container, nodes, messages);
 
         for (FlowNode node : nodes) {
             if (node instanceof Activity activity) {
-                validateLoop(model, activity, processVariableNames, visibleLexicalVariableNames, messages);
+                validateLoop(model, activity, processVariables.keySet(), visibleLexicalVariableNames, messages);
             }
-            validateNodeContract(model, node, processVariableNames, messages);
+            validateNodeContract(model, node, processVariables, messages);
             if (node instanceof SubProcess subProcess) {
-                validateContainer(model, subProcess, true, processVariableNames,
+                validateContainer(model, subProcess, true, processVariables,
                         lexicalVariablesInside(subProcess, visibleLexicalVariableNames), messages);
             }
         }
     }
 
-    private void validateNodeContract(BpmnModel model, FlowNode node, Set<String> processVariableNames,
+    private void validateDeclaredSequenceFlows(BpmnElementContainer container, List<FlowNode> nodes,
             List<ValidationFailure> messages) {
+        Map<String, List<String>> incoming = new HashMap<>();
+        Map<String, List<String>> outgoing = new HashMap<>();
+        for (FlowNode node : nodes) {
+            if (!node.getDeclaredIncomingFlowIds().isEmpty()) {
+                incoming.put(node.getId(), new ArrayList<>());
+            }
+            if (!node.getDeclaredOutgoingFlowIds().isEmpty()) {
+                outgoing.put(node.getId(), new ArrayList<>());
+            }
+        }
+        if (incoming.isEmpty() && outgoing.isEmpty()) {
+            return;
+        }
+        for (AbstractFlowElement element : container.getAllElements()) {
+            if (element instanceof SequenceFlow flow) {
+                List<String> targetFlows = incoming.get(flow.getTarget());
+                if (targetFlows != null) {
+                    targetFlows.add(flow.getId());
+                }
+                List<String> sourceFlows = outgoing.get(flow.getSource());
+                if (sourceFlows != null) {
+                    sourceFlows.add(flow.getId());
+                }
+            }
+        }
+        for (FlowNode node : nodes) {
+            validateDeclaredSequenceFlows(node, "incoming", node.getDeclaredIncomingFlowIds(),
+                    incoming.get(node.getId()), messages);
+            validateDeclaredSequenceFlows(node, "outgoing", node.getDeclaredOutgoingFlowIds(),
+                    outgoing.get(node.getId()), messages);
+        }
+    }
+
+    private void validateDeclaredSequenceFlows(FlowNode node, String direction, List<String> declared,
+            List<String> actual, List<ValidationFailure> messages) {
+        if (declared.isEmpty()) {
+            return;
+        }
+        Set<String> unique = new HashSet<>(declared);
+        if (unique.size() != declared.size() || !unique.equals(new HashSet<>(actual))) {
+            messages.add(ValidationFailure.of(
+                    "BPMN " + direction
+                    + " references must match exactly the node's sequenceFlow endpoints without duplicates, id="
+                    + node.getId() + ", declared=" + declared + ", actual=" + actual));
+        } else if (node instanceof ExclusiveGateway && "outgoing".equals(direction) && !declared.equals(actual)) {
+            messages.add(ValidationFailure.of(
+                    "BPMN exclusiveGateway outgoing order must match sequenceFlow declaration order, id=" + node.getId()
+                    + ", outgoing=" + declared + ", sequenceFlow=" + actual));
+        }
+    }
+
+    private void validateNodeContract(BpmnModel model, FlowNode node, Map<String, Variable> processVariables,
+            List<ValidationFailure> messages) {
+        Set<String> processVariableNames = processVariables.keySet();
         if (node instanceof ServiceTask serviceTask && serviceTask.getAction() == null) {
             messages.add(ValidationFailure.of("BPMN serviceTask must declare one cf:action, id=" + node.getId()));
         }
         if (node instanceof ServiceTask serviceTask && serviceTask.getAction() != null
                 && serviceTask.getAction().getType() == ActionType.SCRIPT) {
             messages.add(ValidationFailure.of(
-                    "BPMN serviceTask action type must be java or spring-bean, id=" + node.getId() + ", actionType="
+                    "BPMN serviceTask action type must be class or bean, id=" + node.getId() + ", actionType="
                     + serviceTask.getAction().getType()));
         }
 
@@ -133,9 +240,9 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
         } else if (node instanceof CallActivity callActivity) {
             validateCallActivity(callActivity, processVariableNames, messages);
         } else if (node instanceof ReceiveTask receiveTask) {
-            validateReceiveTask(model, receiveTask, messages);
+            validateReceiveTask(model, receiveTask, processVariables, messages);
         } else if (node instanceof IntermediateCatchEvent catchEvent) {
-            validateIntermediateCatchEvent(model, catchEvent, messages);
+            validateIntermediateCatchEvent(model, catchEvent, processVariables, messages);
         }
     }
 
@@ -143,13 +250,9 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
         if (!(gateway instanceof ConditionalGateway conditionalGateway)) {
             return;
         }
-        if (gateway.getIncomingTransitions().size() != 1 || gateway.getOutgoingTransitions().size() <= 1) {
-            return;
-        }
-
         String defaultFlowId = conditionalGateway.getDefaultFlowId();
         SequenceFlow defaultFlow = null;
-        if (StringUtils.isNotBlank(defaultFlowId)) {
+        if (defaultFlowId != null) {
             List<SequenceFlow> matches =
                     gateway
                 .getOutgoingTransitions()
@@ -162,7 +265,7 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
                         + ", default=" + defaultFlowId));
             } else {
                 defaultFlow = matches.get(0);
-                if (StringUtils.isNotBlank(defaultFlow.getCondition())) {
+                if (defaultFlow.getCondition() != null) {
                     messages.add(ValidationFailure.of(
                             "BPMN default sequenceFlow must not declare a condition, gateway=" + gateway.getId()
                             + ", sequenceFlow=" + defaultFlow.getId()));
@@ -170,8 +273,12 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
             }
         }
 
+        if (gateway.getOutgoingTransitions().size() <= 1) {
+            return;
+        }
+
         for (SequenceFlow flow : gateway.getOutgoingTransitions()) {
-            if (flow != defaultFlow && StringUtils.isBlank(flow.getCondition())) {
+            if (flow != defaultFlow && flow.getCondition() == null) {
                 messages.add(ValidationFailure.of(
                         "BPMN non-default outgoing sequenceFlow must declare a Java condition, gateway="
                         + gateway.getId() + ", sequenceFlow=" + flow.getId()));
@@ -212,15 +319,7 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
             messages.add(ValidationFailure.of(
                     "BPMN scriptTask must contain a non-blank script, id=" + scriptTask.getId()));
         }
-        Action action = new Action();
-        action.setType(ActionType.SCRIPT);
-        action.setLanguage(scriptTask.getScriptFormat());
-        action.setSource(scriptTask.getScript());
-        action.setInputMappings(scriptTask.getInputMappings());
-        action.setOutputMappings(scriptTask.getOutputMappings());
-        action.setExecution(scriptTask.getExecution());
-        action.setInvocationPolicy(scriptTask.getInvocationPolicy());
-        action.setEffectPolicy(scriptTask.getEffectPolicy());
+        Action action = scriptTask.toScriptAction();
         String location = "scriptTask " + scriptTask.getId();
         ExecutableModelValidation.validateAction("BPMN", location, action, processVariableNames, messages);
         ExecutableModelValidation.validateInvocationPolicy("BPMN", "invocationPolicy on " + location,
@@ -236,21 +335,34 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
                 "mappings on callActivity " + callActivity.getId(), callActivity, processVariableNames, messages);
     }
 
-    private void validateReceiveTask(BpmnModel model, ReceiveTask receiveTask, List<ValidationFailure> messages) {
+    private void validateReceiveTask(BpmnModel model, ReceiveTask receiveTask, Map<String, Variable> processVariables,
+            List<ValidationFailure> messages) {
         validateMessageReference(model, "receiveTask", receiveTask.getId(), receiveTask.getMessageRef(), messages);
+        ExecutableModelValidation.validateWaitDeadline(receiveTask.getTimeout(), receiveTask.getTimeoutExpression(),
+                receiveTask.getDeadlineAt(), receiveTask.getDeadlineAtExpression(), receiveTask.getOutcomeVariable(),
+                receiveTask.getResolvedAtVariable(), receiveTask.getOutputMappings(), processVariables,
+                receiveTask.getId(), messages);
     }
 
     private void validateIntermediateCatchEvent(BpmnModel model, IntermediateCatchEvent event,
-            List<ValidationFailure> messages) {
+            Map<String, Variable> processVariables, List<ValidationFailure> messages) {
         if ((event.getMessageEventDefinition() == null) == (event.getTimerEventDefinition() == null)) {
             messages.add(ValidationFailure.of(
                     "BPMN intermediateCatchEvent must declare exactly one supported event definition, id=" + event.getId()));
             return;
         }
         if (event.getMessageEventDefinition() != null) {
+            ExecutableModelValidation.validateWaitDeadline(event.getTimeout(), event.getTimeoutExpression(),
+                    event.getDeadlineAt(), event.getDeadlineAtExpression(), event.getOutcomeVariable(),
+                    event.getResolvedAtVariable(), event.getOutputMappings(), processVariables, event.getId(), messages);
             validateMessageReference(model, "intermediateCatchEvent", event.getId(),
                     event.getMessageEventDefinition().getMessageRef(), messages);
             return;
+        }
+        if (event.getTimeout() != null || event.getTimeoutExpression() != null || event.getDeadlineAt() != null
+                || event.getDeadlineAtExpression() != null || event.getOutcomeVariable() != null
+                || event.getResolvedAtVariable() != null || !event.getOutputMappings().isEmpty()) {
+            messages.add(ValidationFailure.of("Wait attributes require a message catch event, id=" + event.getId()));
         }
         TimerValue timer = event.getTimerEventDefinition().getValue();
         if (timer == null) {

@@ -25,18 +25,26 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class ReceiveTaskParser extends AbstractBpmnElementParser<ReceiveTask> {
+class ReceiveTaskParser extends AbstractBpmnElementParser<ReceiveTask> {
     @Override
     protected ReceiveTask doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         ReceiveTask receiveTask = new ReceiveTask();
+        receiveTask.setTimeout(xmlSource.getCfString("timeout"));
+        receiveTask.setTimeoutExpression(xmlSource.getCfString("timeoutExpression"));
+        receiveTask.setOutcomeVariable(xmlSource.getCfString("outcomeVariable"));
+        receiveTask.setResolvedAtVariable(xmlSource.getCfString("resolvedAtVariable"));
+        receiveTask.setDeadlineAt(xmlSource.getCfString("deadlineAt"));
+        receiveTask.setDeadlineAtExpression(xmlSource.getCfString("deadlineAtExpression"));
+
         receiveTask.setId(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_ID));
-        receiveTask.setMessageRef(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_MESSAGE_REF));
+        receiveTask.setMessageRef(BpmnLocalReferenceParser.parse(xmlSource, parseContext,
+                xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_MESSAGE_REF), "receiveTask messageRef"));
         String implementation = xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_IMPLEMENTATION);
         String operationRef = xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_OPERATION_REF);
         if (implementation != null || operationRef != null) {
             throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
                     "BPMN receiveTask implementation and operationRef are not"
-                    + " supported; CompileFlow trigger entries route by messageRef", null);
+                    + " supported. ProcessTrigger.on takes the task id and the referenced message.name", null);
         }
         return receiveTask;
     }

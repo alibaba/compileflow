@@ -21,7 +21,6 @@ public class TimeoutCancelActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Cancel order due to timeout
-        // String orderId = businessContext.getOrderId();
         String orderId = businessContext.getOrderId();
         if (orderId != null) {
             businessContext.put("cancelReason", "timeout");

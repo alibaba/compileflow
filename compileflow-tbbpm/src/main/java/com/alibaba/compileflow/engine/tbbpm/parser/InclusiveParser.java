@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  *
  * @author yusu
  */
-public class InclusiveParser extends AbstractTbbpmElementParser<InclusiveNode> {
+class InclusiveParser extends AbstractTbbpmElementParser<InclusiveNode> {
     @Override
     protected InclusiveNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         InclusiveNode inclusiveNode = new InclusiveNode();

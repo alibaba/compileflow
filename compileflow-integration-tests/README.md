@@ -1,14 +1,12 @@
 # CompileFlow Integration Tests
 
-This module verifies behavior that crosses engine, parser, deployment, and Spring composition boundaries. It is test
-infrastructure only and is not published to Maven Central. Application code should not depend on its fixtures or test
-helpers.
+This module tests how the engine, parsers, deployment services, and Spring integration work together. It is used only for repository tests and is not published to Maven Central. Do not depend on its fixtures or helpers from application code.
 
 ## Scope
 
 Tests are organized by responsibility:
 
-- `core`: BPMN, TBBPM, Java action, and trigger-entry execution behavior
+- `core`: BPMN, TBBPM, `class` action, and trigger-entry execution behavior
 - `feature`: deployment, routing, invocation policy, Spring, and tooling integration
 - `quality`: boundary conditions, concurrency, and resource ownership
 - `system`: multi-component and restart scenarios
@@ -44,9 +42,7 @@ Run commands from the repository root and keep the Maven scope explicit.
 compileflow-integration-tests/target/site/jacoco-aggregate/index.html
 ```
 
-The module runs tests sequentially by default. Concurrency tests control ordering with latches, barriers, or controlled
-executors; do not add
-`Thread.sleep`-based timing assumptions.
+Tests run sequentially by default. To test concurrent behavior, control the order with latches, barriers, or controlled executors. Do not rely on `Thread.sleep` to make operations happen in the expected order.
 
 ## Add a Test
 

@@ -1,9 +1,17 @@
 """Bind CI analysis evidence to the actual selected Maven dependency closure."""
 
+import datetime
+import os
+import re
 import shlex
+import subprocess
+import textwrap
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scripts.verify_spotbugs_reports import verify_report
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +27,73 @@ def reactor_projects(directory: Path) -> dict[str, Path]:
 
 
 class WorkflowAnalysisEvidenceTest(unittest.TestCase):
+    def test_bom_consumers_have_their_own_checkout_and_required_release_result(self) -> None:
+        workflow = (ROOT / ".github/workflows/durable-ci.yml").read_text(encoding="utf-8")
+        events, jobs = workflow.split("\njobs:\n", 1)
+        sections = re.split(r"(?m)^  ([\w-]+):\s*\n", jobs)
+        jobs_by_id = dict(zip(sections[1::2], sections[2::2]))
+        consumers = jobs_by_id["bom-consumers"]
+        release = jobs_by_id["durable-release-profile"]
+        aggregate = jobs_by_id["durable-release-evidence"]
+
+        self.assertIn("uses: actions/checkout@", consumers)
+        command = re.search(r"(?m)^\s*run: (python3 scripts/verify_bom_consumers\.py[^\n]*)$", consumers)
+        self.assertIsNotNone(command)
+        self.assertNotIn("--skip-install", command[1])
+        self.assertNotIn("--case", command[1])
+        self.assertIn('--output "${RUNNER_TEMP}/bom-consumers"', command[1])
+        self.assertIn("uses: actions/upload-artifact@", consumers)
+        self.assertIn("path: ${{ runner.temp }}/bom-consumers/", consumers)
+        self.assertNotIn("scripts/verify_bom_consumers.py", release)
+        self.assertIn("scripts/verify_spotbugs_reports.py", release)
+        self.assertIn("scripts/verify_javadoc_artifacts.py", release)
+        needs = re.search(r"(?m)^    needs: \[([^\]]+)\]", aggregate)
+        self.assertIn("bom-consumers", [job.strip() for job in needs[1].split(",")])
+        self.assertIn("needs.bom-consumers.result", aggregate)
+        self.assertIn('"bom-consumers=$BOM_CONSUMERS_RESULT"', aggregate)
+        for event in ("push", "pull_request"):
+            with self.subTest(event=event):
+                body = events.split(f"\n  {event}:\n", 1)[1]
+                body = re.split(r"(?m)^  [\w-]+:", body, maxsplit=1)[0]
+                self.assertIn("'examples/standalone/**'", body)
+
+    def test_java_security_feed_fallback_requires_fresh_metadata(self) -> None:
+        workflow = (ROOT / ".github/workflows/java-security.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Scan Java runtime dependencies\n", 1)[1].split("\n      - ", 1)[0]
+        body = textwrap.dedent(step.split("run: |\n", 1)[1])
+        feed = "-DnvdDatafeedUrl=https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-{0}.json.gz"
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cases = (
+            ("configured-key", "test-key", "", 1, True, False),
+            ("fresh", "", f"lastModifiedDate:{now.isoformat()}\n", 0, True, True),
+            ("stale", "", f"lastModifiedDate:{(now - datetime.timedelta(hours=49)).isoformat()}\n", 0, False, False),
+            ("future", "", f"lastModifiedDate:{(now + datetime.timedelta(hours=1)).isoformat()}\n", 0, False, False),
+            ("missing", "", "size:123\n", 0, False, False),
+            ("network-error", "", "", 1, False, False),
+        )
+        for label, key, metadata, curl_status, succeeds, uses_feed in cases:
+            with self.subTest(label=label), TemporaryDirectory() as directory:
+                root = Path(directory)
+                wrapper = root / "mvnw"
+                wrapper.write_text('#!/bin/sh\nprintf "%s\\n" "CALL" "$@" >> "$GITHUB_WORKSPACE/calls"\n',
+                                   encoding="utf-8")
+                wrapper.chmod(0o755)
+                env = {**os.environ, "NVD_API_KEY": key, "GITHUB_WORKSPACE": directory,
+                       "TEST_NVD_META": metadata, "TEST_NVD_CURL_STATUS": str(curl_status)}
+                fake_curl = 'curl() { printf "%s" "$TEST_NVD_META"; return "$TEST_NVD_CURL_STATUS"; }\n'
+                completed = subprocess.run(["bash", "-c", fake_curl + body], cwd=root, env=env,
+                                           capture_output=True, text=True, timeout=20)
+                self.assertEqual(succeeds, completed.returncode == 0, completed.stderr)
+                calls = root / "calls"
+                if not succeeds:
+                    self.assertFalse(calls.exists(), "A stale or unavailable feed must block both scans")
+                    continue
+                args = calls.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(2, args.count("CALL"))
+                self.assertEqual(2 if uses_feed else 0, args.count(feed))
+                self.assertIn("-Psecurity-scan", args)
+                self.assertIn("-Psecurity-scan,workbench-sbom", args)
+
     def test_core_spotbugs_selects_every_required_report_module(self) -> None:
         workflow = (ROOT / ".github/workflows/java-core-ci.yml").read_text(encoding="utf-8")
         step = workflow.split("- name: Run core SpotBugs\n", 1)[1].split("\n      - ", 1)[0]
@@ -45,6 +120,88 @@ class WorkflowAnalysisEvidenceTest(unittest.TestCase):
         required = {(ROOT / module).resolve() for module in verifier[2:]}
         missing = sorted(path.relative_to(ROOT).as_posix() for path in required - analyzed)
         self.assertEqual([], missing, "SpotBugs report modules outside the selected reactor")
+
+
+class SpotBugsReportCompletenessTest(unittest.TestCase):
+    def report_errors(self, body: str) -> list[str]:
+        with TemporaryDirectory() as directory:
+            report = Path(directory) / "spotbugsXml.xml"
+            report.write_text("<BugCollection>" + body + "</BugCollection>", encoding="utf-8")
+            return verify_report(report)
+
+    def test_accepts_positive_analyzed_class_count(self) -> None:
+        self.assertEqual([], self.report_errors(
+            '<Errors missingClasses="0" errors="0"/><FindBugsSummary total_classes="1" total_bugs="0"/>'
+        ))
+
+    def test_rejects_missing_negative_or_invalid_declared_bug_count(self) -> None:
+        for count in (None, "-1", "1.5", "unknown"):
+            with self.subTest(count=count):
+                attribute = "" if count is None else f' total_bugs="{count}"'
+                errors = self.report_errors(
+                    '<Errors missingClasses="0" errors="0"/>'
+                    '<FindBugsSummary total_classes="1"' + attribute + '/>'
+                )
+                self.assertTrue(any("FindBugsSummary.total_bugs" in error for error in errors), errors)
+
+    def test_rejects_declared_bugs_when_the_report_lost_bug_details(self) -> None:
+        for count in (1, 2):
+            with self.subTest(count=count):
+                errors = self.report_errors(
+                    '<Errors missingClasses="0" errors="0"/>'
+                    f'<FindBugsSummary total_classes="1" total_bugs="{count}"/>'
+                )
+                self.assertTrue(any(f"total_bugs={count}" in error for error in errors), errors)
+
+    def test_rejects_missing_or_duplicate_analysis_summary(self) -> None:
+        summary = '<FindBugsSummary total_classes="1" total_bugs="0"/>'
+        for summaries in ("", summary + summary):
+            with self.subTest(summaries=summaries):
+                errors = self.report_errors('<Errors missingClasses="0" errors="0"/>' + summaries)
+                self.assertTrue(any("exactly one FindBugsSummary" in error for error in errors), errors)
+
+    def test_rejects_missing_zero_or_invalid_analyzed_class_count(self) -> None:
+        for count in (None, "0", "-1", "1.5", "unknown"):
+            with self.subTest(count=count):
+                attribute = "" if count is None else f' total_classes="{count}"'
+                errors = self.report_errors(
+                    '<Errors missingClasses="0" errors="0"/><FindBugsSummary total_bugs="0"' + attribute + '/>'
+                )
+                self.assertTrue(any("FindBugsSummary.total_classes" in error for error in errors), errors)
+
+    def test_rejects_error_details_hidden_by_zero_or_duplicate_summaries(self) -> None:
+        for body in (
+            '<Errors missingClasses="0" errors="0"><Error><ErrorMessage>analysis failed</ErrorMessage></Error></Errors>',
+            '<Errors missingClasses="0" errors="0"/><Errors missingClasses="0" errors="1"><Error/></Errors>',
+            '<Errors missingClasses="0" errors="0"><MissingClass> </MissingClass></Errors>',
+        ):
+            with self.subTest(body=body):
+                errors = self.report_errors(body + '<FindBugsSummary total_classes="1" total_bugs="0"/>')
+                self.assertTrue(errors, "analysis failures must not be hidden by their summary counters")
+
+    def test_rejects_analysis_outcomes_outside_their_canonical_locations(self) -> None:
+        for hidden in (
+            "<Unexpected><BugInstance/></Unexpected>",
+            "<Unexpected><Errors missingClasses=\"0\" errors=\"0\"/></Unexpected>",
+            "<Unexpected><FindBugsSummary total_classes=\"1\" total_bugs=\"0\"/></Unexpected>",
+            "<Unexpected><MissingClass>example.Missing</MissingClass></Unexpected>",
+            "<Unexpected><Error/></Unexpected>",
+        ):
+            with self.subTest(hidden=hidden):
+                body = (
+                    '<Errors missingClasses="0" errors="0"/>'
+                    '<FindBugsSummary total_classes="1" total_bugs="0"/>' + hidden
+                )
+                self.assertTrue(self.report_errors(body), "hidden analysis evidence must not pass")
+
+    def test_positive_analysis_does_not_hide_errors_or_violations(self) -> None:
+        for body in (
+            '<Errors missingClasses="1" errors="0"><MissingClass>example.Missing</MissingClass></Errors>',
+            '<Errors missingClasses="0" errors="1"/>',
+            '<Errors missingClasses="0" errors="0"/><BugInstance/>',
+        ):
+            with self.subTest(body=body):
+                self.assertTrue(self.report_errors(body + '<FindBugsSummary total_classes="1" total_bugs="0"/>'))
 
 
 if __name__ == "__main__":

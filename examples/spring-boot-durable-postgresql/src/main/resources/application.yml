@@ -1,6 +1,4 @@
 compileflow:
-  deploy:
-    enabled: false
   durable:
     enabled: true
     worker:

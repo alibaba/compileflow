@@ -13,8 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.runtime;
 
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
 import com.alibaba.compileflow.engine.CompileFlowException;
-import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessExecutionException;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.ProcessTrigger;
@@ -23,6 +23,7 @@ import com.alibaba.compileflow.engine.core.controlflow.GatewayBranchPlan;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayPlan;
 import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
+import com.alibaba.compileflow.engine.core.runtime.execution.ExecutionCancellation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
@@ -39,6 +40,8 @@ import com.alibaba.compileflow.engine.core.runtime.execution.ProcessCallOutputs;
 import com.alibaba.compileflow.engine.core.runtime.execution.TriggerValidation;
 import com.alibaba.compileflow.engine.core.runtime.expression.CompiledExpressionEvaluator;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
+import com.alibaba.compileflow.common.diagnostics.SafeFailureDiagnostics;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -81,16 +84,17 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
     }
 
     @Override
-    public Map<String, Object> execute(Map<String, Object> variables) {
+    public Outcome execute(Map<String, ?> variables) {
         return invoke("execute", () -> {
             Map<String, Object> state = loadParameters(variables);
-            executeUntil(entryNodeId, null, Invocation.execute(), state, Map.of());
-            return result(state);
+            Invocation invocation = Invocation.execute();
+            executeUntil(entryNodeId, null, invocation, state, Map.of());
+            return new Outcome(result(state), invocation.reachedTrigger);
         });
     }
 
     @Override
-    public Map<String, Object> trigger(ProcessTrigger trigger, Map<String, Object> variables) {
+    public Outcome trigger(ProcessTrigger trigger, Map<String, ?> variables) {
         ProcessTrigger requested = Objects.requireNonNull(trigger, "trigger");
         return invoke("trigger", () -> {
             ProcessSemanticPlan.NodePlan entry = semanticPlan.requireNode(requested.nodeId());
@@ -98,21 +102,22 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
                 throw TriggerValidation.unknownNodeId(requested.nodeId());
             }
             Map<String, Object> state = restoreState(variables);
-            executeUntil(entry.id(), null, Invocation.trigger(requested), state, Map.of());
-            return result(state);
+            Invocation invocation = Invocation.trigger(requested);
+            executeUntil(entry.id(), null, invocation, state, Map.of());
+            return new Outcome(result(state), invocation.reachedTrigger);
         });
     }
 
-    private Map<String, Object> loadParameters(Map<String, Object> supplied) {
+    private Map<String, Object> loadParameters(Map<String, ?> supplied) throws Exception {
         return initializeState(supplied, false);
     }
 
-    private Map<String, Object> restoreState(Map<String, Object> supplied) {
+    private Map<String, Object> restoreState(Map<String, ?> supplied) throws Exception {
         return initializeState(supplied, true);
     }
 
-    private Map<String, Object> initializeState(Map<String, Object> supplied, boolean includeStateVariables) {
-        Map<String, Object> input = Objects.requireNonNull(supplied, "variables");
+    private Map<String, Object> initializeState(Map<String, ?> supplied, boolean includeStateVariables) throws Exception {
+        Map<String, ?> input = Objects.requireNonNull(supplied, "variables");
         LinkedHashMap<String, Object> state = new LinkedHashMap<>();
         for (ProcessSemanticPlan.VariablePlan variable : semanticPlan.getVariables().values()) {
             state.put(variable.name(), initialValue(variable));
@@ -141,6 +146,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
             Invocation invocation, Map<String, Object> state, Map<String, Object> lexicalBindings) throws Exception {
         String current = startNodeId;
         while (current != null && (includeBoundary || !current.equals(boundaryNodeId))) {
+            ExecutionCancellation.checkpoint();
             ProcessSemanticPlan.NodePlan node = semanticPlan.requireNode(current);
             if (node.kind() == ProcessSemanticPlan.NodeKind.END) {
                 return Signal.NORMAL;
@@ -230,7 +236,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
     }
 
     private List<SelectedBranch> selectedBranches(ProcessSemanticPlan.NodePlan gateway, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
+            Map<String, Object> lexicalBindings) throws Exception {
         List<ProcessSemanticPlan.TransitionPlan> transitions = gateway.outgoingTransitions();
         if (gateway.kind() == ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY) {
             List<SelectedBranch> result = new ArrayList<>(transitions.size());
@@ -245,11 +251,9 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
         List<SelectedBranch> matched = new ArrayList<>();
         for (int ordinal = 0; ordinal < transitions.size(); ordinal++) {
             ProcessSemanticPlan.TransitionPlan transition = transitions.get(ordinal);
-            if (transition.defaultFlow() || transition.condition() == null) {
-                if (fallback == null) {
-                    fallback = transition;
-                    fallbackOrdinal = ordinal;
-                }
+            if (transition.condition() == null) {
+                fallback = transition;
+                fallbackOrdinal = ordinal;
                 continue;
             }
             if (evaluateCondition(gateway.id(), transition.condition(), state, lexicalBindings)) {
@@ -276,6 +280,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
                     TriggerValidation.requireEvent(node.id(), await.event(), invocation.event());
                 }
             } else {
+                invocation.reachedTrigger = new ProcessTrigger(node.id(), await.event());
                 return Signal.PAUSED;
             }
         }
@@ -300,6 +305,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
         }
         boolean first = true;
         while (true) {
+            ExecutionCancellation.checkpoint();
             if (loop.timing() == IterationPlan.ConditionTiming.BEFORE || !first) {
                 if (!shouldRunWhile(owner.id(), loop, completed, state, lexical)) {
                     return Signal.NORMAL;
@@ -323,7 +329,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
     }
 
     private boolean shouldRunWhile(String nodeId, IterationPlan.While loop, int completed, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
+            Map<String, Object> lexicalBindings) throws Exception {
         if (stopLimitReached(loop, completed)) {
             return false;
         }
@@ -346,12 +352,10 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
             Map<String, Object> state, Map<String, Object> parentLexical) throws Exception {
         Object collection = lookup(loop.collectionVariable(), state, parentLexical);
         Class<?> itemType = DataTypes.getJavaClass(loop.itemType());
-        if (itemType.isPrimitive()) {
-            itemType = DataTypes.getWrapperClass(itemType);
-        }
         List<?> snapshot = LoopSemantics.snapshot(collection, owner.id(), itemType);
         List<Object> outputs = loop.outputTargetVariable() == null ? null : new ArrayList<>(snapshot.size());
         for (int index = 0; index < snapshot.size(); index++) {
+            ExecutionCancellation.checkpoint();
             resetOutputElement(loop, state);
             LinkedHashMap<String, Object> lexical = new LinkedHashMap<>(parentLexical);
             lexical.put(loop.itemVariable(), snapshot.get(index));
@@ -370,12 +374,13 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
             }
         }
         if (outputs != null) {
+            ExecutionCancellation.checkpoint();
             state.put(loop.outputTargetVariable(), Collections.unmodifiableList(outputs));
         }
         return Signal.NORMAL;
     }
 
-    private void resetOutputElement(IterationPlan.ForEach loop, Map<String, Object> state) {
+    private void resetOutputElement(IterationPlan.ForEach loop, Map<String, Object> state) throws Exception {
         if (loop.outputSourceVariable() == null) {
             return;
         }
@@ -383,7 +388,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
         state.put(output.name(), initialValue(output));
     }
 
-    private Object initialValue(ProcessSemanticPlan.VariablePlan variable) {
+    private Object initialValue(ProcessSemanticPlan.VariablePlan variable) throws Exception {
         Object initial = expressions.evaluate(expressionCatalog.defaultValue(variable.dataType(),
                         variable.defaultValue()), Map.of(), Map.of());
         return convert(initial, variable.dataType());
@@ -412,36 +417,37 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
     private void executeAction(String nodeId, ActionPlan action, Map<String, Object> state,
             Map<String, Object> lexicalBindings) throws Exception {
         EffectiveInvocationPolicy policy = action.invocationPolicy();
-        ActionExecutor.callAndCommit(nodeId,
-                () -> actions.invoke(action, actionInputs(nodeId, action, state, lexicalBindings), null), policy,
-                state::putAll);
+        ActionExecutor.callAndCommit(nodeId, attempt -> {
+            Map<String, Object> inputs = actionInputs(nodeId, action, state, lexicalBindings);
+            attempt.checkpoint();
+            Object raw = actions.withInvocationBoundary(attempt).invokeRaw(action, inputs, null);
+            return actionResult(action, raw);
+        }, policy, state::putAll);
+    }
+
+    private Map<String, Object> actionResult(ActionPlan action, Object rawResult) throws Exception {
+        if (action.output() == null) {
+            return Map.of();
+        }
+        ActionPlan.Output output = action.output();
+        Object declaredResult = actions.convertValue(rawResult, output.resultType());
+        Object mapped = expressions.evaluate(expressionCatalog.actionOutput(output),
+                Collections.singletonMap(InterpretedExpressionCatalog.actionResultBinding(), declaredResult), Map.of());
+        return Collections.singletonMap(output.target(), mapped);
     }
 
     private Map<String, Object> actionInputs(String nodeId, ActionPlan action, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
+            Map<String, Object> lexicalBindings) throws Exception {
         LinkedHashMap<String, Object> input = new LinkedHashMap<>();
         for (ActionPlan.Input mapping : action.inputs()) {
-            Object value;
-            if (mapping.source() instanceof ActionPlan.InputSource.Expression expression) {
-                value = expressions.evaluate(expressionCatalog.value(nodeId, expression.value()), state, lexicalBindings);
-            } else if (mapping.source() instanceof ActionPlan.InputSource.Literal literal) {
-                value = expressions.evaluate(expressionCatalog.defaultValue(mapping.declaredType(), literal.value()),
-                        state, lexicalBindings);
-            } else {
-                throw new IllegalStateException(
-                        "ProcessRuntime cannot materialize Action input source " + mapping
-                            .source()
-                            .getClass()
-                            .getSimpleName());
-            }
-            input.put(mapping.target(), convert(value, mapping.declaredType()));
+            input.put(mapping.target(),
+                    expressions.evaluate(expressionCatalog.actionInput(nodeId, mapping), state, lexicalBindings));
         }
         return input;
     }
 
-    @SuppressWarnings("unchecked")
     private void executeProcessCall(String nodeId, ProcessCallPlan call, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
+            Map<String, Object> lexicalBindings) throws Exception {
         LinkedHashMap<String, Object> input = new LinkedHashMap<>();
         for (ProcessCallPlan.Input mapping : call.inputs()) {
             if (mapping.sourceExpression() != null) {
@@ -455,7 +461,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
         ProcessResult<Map<String, Object>> result = context.callProcess(nodeId, input);
         Map<String, Object> output = result.orElseThrow();
         LinkedHashMap<String, Object> staged = new LinkedHashMap<>();
-        for (ProcessCallPlan.Output mapping : call.outputs()) {
+        for (StateOutputBinding mapping : call.outputs()) {
             Object value = ProcessCallOutputs.requireOutput(output, call.code(), nodeId, mapping.source());
             staged.put(mapping.target(), convert(value, mapping.targetType()));
         }
@@ -463,12 +469,12 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
     }
 
     private boolean evaluateCondition(String nodeId, String source, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
+            Map<String, Object> lexicalBindings) throws Exception {
         return expressions.evaluateCondition(expressionCatalog.condition(nodeId, source), state, lexicalBindings);
     }
 
     private boolean evaluateLoopCondition(String nodeId, String source, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
+            Map<String, Object> lexicalBindings) throws Exception {
         return expressions.evaluateCondition(expressionCatalog.loopCondition(nodeId, source), state, lexicalBindings);
     }
 
@@ -504,7 +510,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
         return actions.convertValue(value, typeName);
     }
 
-    private Map<String, Object> invoke(String operation, InvocationCall call) {
+    private Outcome invoke(String operation, InvocationCall call) {
         Thread thread = Thread.currentThread();
         ClassLoader previous = thread.getContextClassLoader();
         try {
@@ -513,9 +519,15 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
         } catch (ProcessExecutionException | CompileFlowException classified) {
             throw classified;
         } catch (Exception failure) {
-            LOGGER.debug("Interpreted Process invocation failed: operation={}, processCode={}, failureType={}",
-                    operation, semanticPlan.getProcessCode(), failure.getClass().getName(), failure);
-            throw new CompileFlowException(ErrorCode.CF_EXEC_001, "Failed to " + operation + " process", failure)
+            BestEffortLogging.run(() -> {
+                if (LOGGER.isDebugEnabled()) {
+                    LOGGER.debug("Interpreted Process invocation failed: operation={}, processCode={}, failureType={}, "
+                            + "diagnostic={}", operation, semanticPlan.getProcessCode(), failure.getClass().getName(),
+                            SafeFailureDiagnostics.summarize(failure));
+                }
+            });
+            throw ProcessFailureClassifier
+                .classify(failure)
                 .withContext("processCode", semanticPlan.getProcessCode())
                 .withContext("actionName", operation);
         } finally {
@@ -538,6 +550,7 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
         private final String triggerNodeId;
         private final String event;
         private boolean pending;
+        private ProcessTrigger reachedTrigger;
 
         private Invocation(String triggerNodeId, String event, boolean pending) {
             this.triggerNodeId = triggerNodeId;
@@ -572,6 +585,6 @@ final class InterpretedProcessRuntime implements ProcessRuntime {
 
     @FunctionalInterface
     private interface InvocationCall {
-        Map<String, Object> run() throws Exception;
+        Outcome run() throws Exception;
     }
 }

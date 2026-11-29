@@ -7,7 +7,7 @@
     </start>
 
     <autoTask id="failFastTask" name="Fail Fast Task" g="150,40,120,48">
-        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
                           method="transientFailure">
                 <output dataType="java.lang.String" target="result"/>
 

@@ -17,8 +17,8 @@ import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.bpmn.model.MultiInstanceLoopCharacteristics;
 import com.alibaba.compileflow.engine.bpmn.model.StandardLoopCharacteristics;
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
+import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
 import java.util.Objects;
 import org.apache.commons.lang3.StringUtils;
 
@@ -37,13 +37,14 @@ public final class BpmnLoopContract {
         validateOptionalJavaIdentifier("cf:index", loop.getIndex());
         validateOptionalJavaIdentifier("cf:target", loop.getTarget());
         validateOptionalJavaIdentifier("cf:source", loop.getSource());
-        if (loop.getItemType() != null) {
-            if (StringUtils.isBlank(loop.getItemType())) {
-                throw invalid("cf:itemType must not be blank when declared");
-            }
-            if (!JavaNames.isClassName(loop.getItemType())) {
-                throw invalid("cf:itemType must be a valid Java class name: " + loop.getItemType());
-            }
+        if (loop.getItemType() == null) {
+            throw invalid("BPMN multi-instance execution requires cf:itemType");
+        }
+        if (StringUtils.isBlank(loop.getItemType())) {
+            throw invalid("cf:itemType must not be blank when declared");
+        }
+        if (!JavaNames.isClassName(loop.getItemType())) {
+            throw invalid("cf:itemType must be a valid Java class name: " + loop.getItemType());
         }
         if (loop.getIndex() != null && Objects.equals(loop.getItem(), loop.getIndex())) {
             throw invalid("cf:item and cf:index must use different names");

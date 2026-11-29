@@ -17,7 +17,9 @@ import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
 import com.alibaba.compileflow.durable.runtime.kernel.MultiInstanceState;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
+import com.alibaba.compileflow.durable.spi.store.ClaimSelector;
 import java.time.Duration;
+import java.util.Objects;
 
 /**
  * Operational Turn scheduling only; none of these values affect Process results.
@@ -25,8 +27,14 @@ import java.time.Duration;
  * @author yusu
  */
 public record DurableTurnWorkerOptions(String workerId, Duration turnFaultBackoff, int turnMaxSteps,
-        int maxActiveIterations) {
+        int maxActiveIterations, ClaimSelector claimSelector) {
+    public DurableTurnWorkerOptions(String workerId, Duration turnFaultBackoff, int turnMaxSteps,
+            int maxActiveIterations) {
+        this(workerId, turnFaultBackoff, turnMaxSteps, maxActiveIterations, ClaimSelector.untagged());
+    }
+
     public DurableTurnWorkerOptions {
+        Objects.requireNonNull(claimSelector, "claimSelector");
         workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
         turnFaultBackoff = DurableNumbers.requirePositiveDurationMillis(turnFaultBackoff, Duration.ofHours(1),
                 "turnFaultBackoff");

@@ -23,10 +23,36 @@ import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionRecord;
 import com.alibaba.compileflow.deploy.spi.store.PublishedVersionPageKey;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 final class InMemoryProcessVersionStoreTest {
+    @Test
+    void publishedCodeCatalogMatchesProviderOrderingAndLiteralPrefix() {
+        InMemoryProcessVersionStore repository = new InMemoryProcessVersionStore();
+        for (String code : List.of("A", "a-1", "a_1", "ab1")) {
+            for (String version : List.of("v1", "v2")) {
+                ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, code, "<flow/>");
+                repository.save(ProcessVersionRecord
+                    .builder()
+                    .namespace("tenant")
+                    .code(code)
+                    .version(version)
+                    .processDefinition(definition)
+                    .artifactDigest(ProcessArtifactDigest.compute(definition, Map.of()))
+                    .actor("test")
+                    .createdAt(1L)
+                    .build());
+            }
+        }
+        assertThat(repository.listProcessCodes("tenant", null, null, 2)).containsExactly("A", "a-1");
+        assertThat(repository.listProcessCodes("tenant", null, "a-1", 2)).containsExactly("a_1", "ab1");
+        assertThat(repository.listProcessCodes("tenant", "a_", null, 100)).containsExactly("a_1");
+        assertThat(repository.listProcessCodes("tenant", "A", null, 100)).containsExactly("A");
+        assertThat(repository.listProcessCodes("other", null, null, 100)).isEmpty();
+    }
+
     @Test
     void replayReturnsThePersistedWinnerWithoutRewritingAuditData() {
         InMemoryProcessVersionStore repository = new InMemoryProcessVersionStore();
@@ -69,7 +95,7 @@ final class InMemoryProcessVersionStoreTest {
 
         assertThat(repository.list(ProcessRef.DEFAULT_NAMESPACE, "flow", "release_",
                 new PublishedVersionPageKey(30L, "release_30"), 1))
-            .extracting(ProcessVersionRecord::getVersion)
+            .extracting(version -> version.getRef().version())
             .containsExactly("release_20");
     }
 

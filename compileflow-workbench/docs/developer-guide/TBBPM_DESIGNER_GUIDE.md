@@ -17,31 +17,33 @@ The designer is part of Build. Draft preview uses the loopback development mock 
 
 ## Code Entry Points
 
-| Area                  | Path                                                                  |
-| --------------------- | --------------------------------------------------------------------- |
-| Designer shell        | `apps/web/src/authoring/designer/components/TbbpmDesigner.tsx`        |
-| Canvas adapter        | `apps/web/src/authoring/designer/components/TbbpmCanvas.tsx`          |
-| Palette               | `apps/web/src/authoring/designer/components/NodePalette.tsx`          |
-| Property panel        | `apps/web/src/authoring/designer/components/TbbpmPropertiesPanel.tsx` |
-| Node types            | `apps/web/src/authoring/designer/types/tbbpm.ts`                      |
-| XML codec             | `apps/web/src/authoring/designer/serialization/tbbpmXmlCodec.ts`      |
-| Validation entry      | `apps/web/src/authoring/designer/validation/TbbpmValidator.ts`        |
-| Validation strategies | `apps/web/src/authoring/designer/validation/strategies/`              |
-| Shared designer state | `apps/web/src/authoring/designer/store/`                              |
+| Area                  | Path                                                             |
+| --------------------- | ---------------------------------------------------------------- |
+| Designer shell        | `web/src/authoring/designer/components/TbbpmDesigner.tsx`        |
+| Canvas adapter        | `web/src/authoring/designer/components/TbbpmCanvas.tsx`          |
+| Palette               | `web/src/authoring/designer/components/TbbpmNodePalette.tsx`     |
+| Property panel        | `web/src/authoring/designer/components/TbbpmPropertiesPanel.tsx` |
+| Node types            | `web/src/authoring/designer/types/tbbpm.ts`                      |
+| XML codec             | `web/src/authoring/designer/serialization/tbbpmXmlCodec.ts`      |
+| Validation entry      | `web/src/authoring/designer/validation/TbbpmValidator.ts`        |
+| Validation strategies | `web/src/authoring/designer/validation/strategies/`              |
+| Shared designer state | `web/src/authoring/designer/store/`                              |
 
 ## Supported Node Types
 
 The supported TBBPM node types are defined by `TbbpmNodeType`:
 
-| Category     | Types                                                              |
-| ------------ | ------------------------------------------------------------------ |
-| Flow control | `start`, `end`                                                     |
-| Tasks        | `autoTask`, `waitTask`, `waitEventTask`, `timerTask`, `scriptTask` |
-| Gateways     | `exclusive`, `parallel`, `inclusive`                               |
-| Subprocess   | `subBpm`, `bpmCall`                                                |
-| Loop         | `while`, `foreach`                                                 |
-| Loop control | `break`, `continue`                                                |
-| Annotation   | `note`                                                             |
+| Category     | Types                                             |
+| ------------ | ------------------------------------------------- |
+| Flow control | `start`, `end`                                    |
+| Tasks        | `autoTask`, `waitTask`, `timerTask`, `scriptTask` |
+| Gateways     | `exclusive`, `parallel`, `inclusive`              |
+| Subprocess   | `subBpm`, `bpmCall`                               |
+| Loop         | `while`, `foreach`                                |
+| Loop control | `break`, `continue`                               |
+| Annotation   | `note`                                            |
+
+An `autoTask` stores a `class` or `bean` action. A `scriptTask` stores a `script` action with its language and source in `code`. Java source selects `language="java"`. Workbench Server also includes `qlexpress` and `mvel`. The browser simulator is a separate interpreter, not an implementation of those script engines.
 
 When adding a node type, update the type definition, palette registration, X6 node registration, property configuration,
 XML parser/writer, validation strategy, i18n labels, and focused tests together.
@@ -49,14 +51,13 @@ XML parser/writer, validation strategy, i18n labels, and focused tests together.
 ## State And Persistence
 
 Workbench uses Redux Toolkit for shared designer state. The editor state lives under
-`apps/web/src/authoring/designer/store/`, while flow persistence uses IndexedDB through the storage APIs in
-`apps/web/src/authoring/designer/api/`.
+`web/src/authoring/designer/store/`, while flow persistence uses IndexedDB through the storage APIs in
+`web/src/authoring/designer/api/`.
 
-When opened from Operate, the editor instead retains a Server draft binding and saves through the process API with
-`expectedRevision`. That save does not create an IndexedDB copy or publish a Version.
+When a draft is opened from Operate, the editor keeps its Server process code and revision, then saves through the
+process API with `expectedRevision`. That save does not create an IndexedDB copy or publish a Version.
 
-The TBBPM designer should keep the in-memory graph model and generated XML synchronized through structured model
-updates. Avoid ad hoc XML string edits in UI components.
+Update the editor model when the user changes the canvas or properties, then generate XML from that model. Do not edit XML strings directly in UI components.
 
 ## Validation
 
@@ -65,7 +66,7 @@ Validation is split by responsibility:
 - `TbbpmValidator` checks TBBPM-specific structure, node rules, and connection rules.
 - `ProcessTopologyValidator` handles shared graph topology checks.
 - Node-level rules are implemented under
-  `apps/web/src/authoring/designer/validation/strategies/`.
+  `web/src/authoring/designer/validation/strategies/`.
 - User-facing validation text should come from i18n keys, not hard-coded component strings.
 
 Validation issues use `code`, `severity`, `category`, and optional `params`. New rules should include tests that assert
@@ -73,43 +74,24 @@ codes and severities rather than translated text.
 
 ## Expression Safety
 
-Designer simulation evaluates edge, breakpoint, and simple script-assignment expressions with
-`apps/web/src/authoring/designer/simulation/safeExpressionEvaluator.ts`. This evaluator is a small allowlisted
-expression interpreter; it does not execute user-provided JavaScript. Keep the supported grammar narrow:
-comparisons, boolean operators, arithmetic, parentheses, string literals, `null`/boolean literals, simple
-variable/member lookup, and the helper functions exposed by the expression builder.
+Designer simulation uses `web/src/authoring/designer/simulation/safeExpressionEvaluator.ts`, an allowlisted interpreter that does not execute user-provided JavaScript. Edge and breakpoint conditions use a small Java condition subset with declared variable types; unsupported or ambiguous operations fail rather than falling back to JavaScript coercion. Script preview uses a separate expression mode for one variable assignment. Its arithmetic and helper functions do not extend the Java condition language. Service tasks produce mock results. Use the appropriate engine's preflight and trusted Server preview to verify real behavior.
 
 Do not use `eval`, `new Function`, dynamic import, or DOM/global-object access for client-side simulation. If
 the expression builder gains new operators or functions, extend the interpreter and its unit tests in the same change.
 
 ## Keyboard Shortcuts
 
-The shortcut list shown in the UI is generated from
-`apps/web/src/authoring/designer/components/keyboardShortcutsData.ts`. Keep this guide aligned with that source.
-
-| Shortcut                                 | Action                   |
-| ---------------------------------------- | ------------------------ |
-| `Ctrl/Cmd + S`                           | Save                     |
-| `Ctrl/Cmd + Z`                           | Undo                     |
-| `Ctrl/Cmd + Y` or `Ctrl/Cmd + Shift + Z` | Redo                     |
-| `Ctrl/Cmd + C`                           | Copy selected nodes      |
-| `Ctrl/Cmd + V`                           | Paste nodes              |
-| `Delete`                                 | Delete selected elements |
-| `Ctrl/Cmd + Plus` or `Ctrl/Cmd + =`      | Zoom in                  |
-| `Ctrl/Cmd + Minus`                       | Zoom out                 |
-| `Ctrl/Cmd + 0`                           | Fit canvas               |
-| Double-click node                        | Open node properties     |
-| Drag port                                | Create connection        |
-| Drag node                                | Move node                |
-| `Ctrl/Cmd + F`                           | Search                   |
-| `Ctrl/Cmd + /`                           | Open shortcut help       |
+The shortcut dialog is generated from
+`web/src/authoring/designer/components/keyboardShortcutsData.ts`. Change that source when adding a binding, and verify
+the dialog and behavior on the supported platforms. The [designer user guide](../user-guide/BPMN_DESIGNER_USER_GUIDE.md#keyboard-shortcuts)
+summarizes the shared editing shortcuts.
 
 ## Development Commands
 
 Run commands from `compileflow-workbench/`.
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm --filter @compileflow/workbench-web dev
 pnpm type-check
 pnpm --filter @compileflow/workbench-web test
@@ -124,8 +106,4 @@ pnpm verify:delivery
 
 Production deployment is documented in [`../../DEPLOYMENT.md`](../../DEPLOYMENT.md).
 
-## Contribution Checklist
-
-- Keep `TbbpmNodeType`, palette entries, X6 registration, property tabs, XML mapping, validation, and tests consistent.
-- Do not introduce npm or yarn lockfiles; this is a pnpm workspace.
-- Keep examples and screenshots aligned with the current `/build` workflow.
+Use pnpm for this workspace; do not add npm or yarn lockfiles. Examples and screenshots should show the current `/build` workflow.

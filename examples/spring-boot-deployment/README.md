@@ -1,26 +1,12 @@
 # CompileFlow Deployment Lifecycle Example
 
-This Spring Boot service demonstrates the complete deployment lifecycle for a process stored in PostgreSQL. A single
+This Spring Boot service demonstrates publication, canary rollout, and rollback for a process stored in PostgreSQL. A single
 request publishes three immutable versions, creates a `production` alias, runs a deterministic canary rollout, promotes
 v2, aborts a simulated v3 regression, rolls back to v1, and executes v2 by its exact version.
 
 The server listens only on `127.0.0.1` and does not implement authentication or authorization. Do not expose it on a
 shared network. Applications that accept deployment commands must enforce authentication, authorization, approval,
 and audit controls.
-
-## What it demonstrates
-
-| Capability               | Behavior                                                                                            |
-| ------------------------ | --------------------------------------------------------------------------------------------------- |
-| Immutable publication    | Publishes v1, v2, and v3 under exact version identities                                             |
-| PostgreSQL `DeployStore` | Stores process versions, aliases, rollouts, audit events, and routing Outbox events                 |
-| Local readiness          | Makes an alias change visible only after the selected process is executable in the embedded runtime |
-| Deterministic canary     | Routes stable and candidate cohorts by persistent routing keys                                      |
-| Revision checks          | Supplies the current revision when widening, promoting, aborting, or rolling back a rollout         |
-| Promotion and abort      | Widens v2 from 10% to 50%, promotes it, then aborts a simulated v3 regression                       |
-| Rollback                 | Restores the original v1 target through an audited rollout                                          |
-| Exact-version execution  | Loads and executes v2 directly while the `production` alias points to v1                            |
-| Audit events             | Returns the audit-event count for each rollout operation                                            |
 
 ## Prerequisites
 
@@ -34,14 +20,14 @@ control.
 
 ## Run
 
-Create the database, then install and start the example from the repository root. The following values match the local
-defaults in `application.yml`; change them for your PostgreSQL installation.
+Create a dedicated database, then install and start the example from the repository root. Adjust the URL, username,
+and password below for your local test database.
 
 ```bash
 ./mvnw install -pl examples/spring-boot-deployment -Pexamples -am -DskipTests
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/compileflow \
 SPRING_DATASOURCE_USERNAME=compileflow \
-SPRING_DATASOURCE_PASSWORD=compileflow \
+SPRING_DATASOURCE_PASSWORD='your-test-password' \
 ./mvnw spring-boot:run -pl examples/spring-boot-deployment -Pexamples
 ```
 
@@ -58,19 +44,42 @@ rollout states, and the audit-event counts. The expected final state is:
 - the exact v2 execution still returns the v2 marker;
 - the v2 canary and rollback finish with `COMPLETED`, while the v3 rollout finishes with `ABORTED`.
 
-Each request uses a new process code, so it can run repeatedly without overwriting earlier results.
+Each request uses a new process code, so it can run repeatedly without overwriting earlier results. Retrying the HTTP
+request after a lost reply creates another lifecycle rather than returning the first result. The example uses the fixed
+actor `release-operator`; a production endpoint must derive the actor from authenticated identity and define its own
+request-level idempotency contract.
+
+Stop the application with `Ctrl+C` in the terminal running Maven. The example data remains in PostgreSQL.
+
+## What it demonstrates
+
+| Capability               | Behavior                                                                                            |
+| ------------------------ | --------------------------------------------------------------------------------------------------- |
+| Immutable publication    | Publishes v1, v2, and v3 under exact version identities                                             |
+| PostgreSQL `DeployStore` | Stores process versions, aliases, rollouts, audit events, and routing Outbox events                 |
+| Local readiness          | Returns success for an embedded route change after the selected process is locally executable |
+| Deterministic canary     | Routes stable and candidate cohorts by explicit request routing keys                                      |
+| Revision checks          | Supplies the expected Alias or rollout revision for each change         |
+| Promotion and abort      | Raises v2's candidate weight from 10% to 50%, promotes it, then aborts a simulated v3 regression                       |
+| Rollback                 | Restores the original v1 target through an audited rollout                                          |
+| Exact-version execution  | Loads and executes v2 directly while the `production` alias points to v1                            |
+| Audit events             | Returns the audit-event count for each rollout operation                                            |
 
 ## Verify
 
 ```bash
 SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/compileflow \
 SPRING_DATASOURCE_USERNAME=compileflow \
-SPRING_DATASOURCE_PASSWORD=compileflow \
+SPRING_DATASOURCE_PASSWORD='your-test-password' \
 ./mvnw test -pl examples/spring-boot-deployment -Pexamples -am \
   -Dtest=DeploymentExampleApplicationTest \
   -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-The test runs only when `SPRING_DATASOURCE_URL` begins with `jdbc:postgresql:`. It executes the lifecycle and verifies
-publication, deterministic routing, promotion, abort, rollback, exact-version execution, revision changes, and audit
-events.
+The test is skipped only when none of `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, or
+`SPRING_DATASOURCE_PASSWORD` is supplied. Any explicit database configuration requires a nonblank PostgreSQL
+`SPRING_DATASOURCE_URL`; missing or invalid URLs fail the test instead of skipping it. Credentials omitted alongside a
+valid URL use the application defaults. The test executes the lifecycle and verifies publication, deterministic routing,
+promotion, abort, rollback, exact-version execution, revision changes, and audit events.
+
+For application setup and the publication API, continue with [Hot Deployment](../../docs/en/hot-deploy.md). The example keeps the final Alias live; see [Retire and reactivate an Alias](../../docs/en/hot-deploy.md#retire-and-reactivate-an-alias) to stop new admissions without deleting published versions.

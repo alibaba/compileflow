@@ -24,8 +24,7 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class MultiInstanceLoopCharacteristicsParser
-        extends AbstractBpmnElementParser<MultiInstanceLoopCharacteristics> {
+class MultiInstanceLoopCharacteristicsParser extends AbstractBpmnElementParser<MultiInstanceLoopCharacteristics> {
     @Override
     protected MultiInstanceLoopCharacteristics doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         MultiInstanceLoopCharacteristics multiInstanceLoopCharacteristics = new MultiInstanceLoopCharacteristics();

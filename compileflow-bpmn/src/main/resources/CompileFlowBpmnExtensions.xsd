@@ -64,7 +64,7 @@
     <xsd:simpleType name="ExpressionString">
         <xsd:restriction base="xsd:string">
             <xsd:minLength value="1"/>
-            <xsd:pattern value=".*[^\s\p{Z}].*"/>
+            <xsd:pattern value="[\s\S]*[^\s\p{Z}][\s\S]*"/>
         </xsd:restriction>
     </xsd:simpleType>
 
@@ -108,8 +108,8 @@
 
     <xsd:simpleType name="ActionKind">
         <xsd:restriction base="xsd:string">
-            <xsd:enumeration value="java"/>
-            <xsd:enumeration value="spring-bean"/>
+            <xsd:enumeration value="class"/>
+            <xsd:enumeration value="bean"/>
             <xsd:enumeration value="script"/>
         </xsd:restriction>
     </xsd:simpleType>
@@ -123,12 +123,23 @@
         <xsd:attribute name="inOutType" type="cf:VariableDirection" use="required"/>
     </xsd:complexType>
 
+    <xsd:simpleType name="EffectInputMetadata">
+        <xsd:restriction base="xsd:string">
+            <xsd:enumeration value="effectId"/>
+        </xsd:restriction>
+    </xsd:simpleType>
+
     <xsd:element name="input" type="cf:InputMappingType"/>
     <xsd:complexType name="InputMappingType">
         <xsd:attribute name="source" type="cf:ExpressionString"/>
-        <xsd:attribute name="target" type="cf:NonBlankString" use="required"/>
+        <xsd:attribute name="metadata" type="cf:EffectInputMetadata"/>
+        <xsd:attribute name="target" type="cf:NonBlankString" use="required">
+            <xsd:annotation>
+                <xsd:documentation>For class and bean actions, this is the exact Java parameter name on the declared type. For scripts, this is the binding name. For process calls, it names a parameter of the called process.</xsd:documentation>
+            </xsd:annotation>
+        </xsd:attribute>
         <xsd:attribute name="dataType" type="cf:NonBlankString"/>
-        <xsd:attribute name="defaultValue" type="xsd:string"/>
+        <xsd:attribute name="value" type="xsd:string"/>
     </xsd:complexType>
 
     <xsd:element name="output" type="cf:OutputMappingType"/>
@@ -182,8 +193,13 @@
     </xsd:complexType>
 
     <xsd:complexType name="ReconcileInputType">
-        <xsd:attribute name="source" type="cf:NonBlankString" use="required"/>
-        <xsd:attribute name="target" type="cf:NonBlankString" use="required"/>
+        <xsd:attribute name="source" type="cf:NonBlankString"/>
+        <xsd:attribute name="metadata" type="cf:EffectInputMetadata"/>
+        <xsd:attribute name="target" type="cf:NonBlankString" use="required">
+            <xsd:annotation>
+                <xsd:documentation>For class and bean reconciliation, this is the exact Java parameter name on the declared type. For scripts, this is the binding name.</xsd:documentation>
+            </xsd:annotation>
+        </xsd:attribute>
         <xsd:attribute name="dataType" type="cf:NonBlankString" use="required"/>
     </xsd:complexType>
 
@@ -213,4 +229,10 @@
     <xsd:attribute name="target" type="cf:NonBlankString"/>
     <xsd:attribute name="source" type="cf:NonBlankString"/>
 
+    <xsd:attribute name="timeout" type="cf:NonNegativeDuration"/>
+    <xsd:attribute name="timeoutExpression" type="cf:ExpressionString"/>
+    <xsd:attribute name="outcomeVariable" type="cf:NonBlankString"/>
+    <xsd:attribute name="resolvedAtVariable" type="cf:NonBlankString"/>
+    <xsd:attribute name="deadlineAt" type="xsd:dateTime"/>
+    <xsd:attribute name="deadlineAtExpression" type="cf:ExpressionString"/>
 </xsd:schema>

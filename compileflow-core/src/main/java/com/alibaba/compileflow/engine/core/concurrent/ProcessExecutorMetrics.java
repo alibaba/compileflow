@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.LongSupplier;
 
 /**
  * Live observations for one engine-owned bounded executor.
@@ -24,11 +25,18 @@ import java.util.concurrent.atomic.LongAdder;
  * @author yusu
  */
 public final class ProcessExecutorMetrics {
-    private final ThreadPoolExecutor executor;
+    private final LongSupplier active;
+    private final LongSupplier pending;
     private final LongAdder rejected = new LongAdder();
 
     ProcessExecutorMetrics(ThreadPoolExecutor executor) {
-        this.executor = Objects.requireNonNull(executor, "executor");
+        this(executor, executor::getActiveCount, () -> executor.getQueue().size());
+    }
+
+    ProcessExecutorMetrics(ThreadPoolExecutor executor, LongSupplier active, LongSupplier pending) {
+        Objects.requireNonNull(executor, "executor");
+        this.active = Objects.requireNonNull(active, "active");
+        this.pending = Objects.requireNonNull(pending, "pending");
         RejectedExecutionHandler delegate = executor.getRejectedExecutionHandler();
         executor.setRejectedExecutionHandler((task, pool) -> {
             rejected.increment();
@@ -37,21 +45,22 @@ public final class ProcessExecutorMetrics {
     }
 
     /**
-     * Returns the approximate number of tasks currently executing.
+     * Returns the approximate number of occupied execution slots. A coordinator slot includes
+     * admitted work being handed to a worker after the preceding computation completed.
      *
      * @return active task count
      */
     public long activeCount() {
-        return executor.getActiveCount();
+        return active.getAsLong();
     }
 
     /**
-     * Returns the number of tasks currently waiting in the executor queue.
+     * Returns the number of tasks waiting beyond the executor's execution capacity.
      *
      * @return pending task count
      */
     public long pendingCount() {
-        return executor.getQueue().size();
+        return pending.getAsLong();
     }
 
     /**

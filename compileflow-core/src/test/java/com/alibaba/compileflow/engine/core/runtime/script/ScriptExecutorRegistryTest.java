@@ -18,7 +18,6 @@ import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
-import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.core.java.compiler.JavaCompileOptions;
 import com.alibaba.compileflow.engine.core.java.compiler.JavaSource;
 import com.alibaba.compileflow.engine.core.java.compiler.JdkJavaCompiler;
@@ -28,12 +27,13 @@ import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
+import com.alibaba.compileflow.engine.spi.script.ScriptException;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import org.junit.jupiter.api.Test;
 
 class ScriptExecutorRegistryTest {
@@ -82,9 +82,9 @@ class ScriptExecutorRegistryTest {
     }
 
     @Test
-    void configuredRegistryRejectsNullExecutorCollection() {
+    void fromExecutorsRejectsNullExecutorCollection() {
         assertThatNullPointerException()
-            .isThrownBy(() -> ScriptExecutorRegistry.configured(ProcessEngineConfig.defaults().getClassLoader(), null))
+            .isThrownBy(() -> ScriptExecutorRegistry.from(null))
             .withMessage("script executors must not be null");
     }
 
@@ -103,53 +103,46 @@ class ScriptExecutorRegistryTest {
                 + "}\n";
         JavaCompileOptions options =
                 new JavaCompileOptions(JavaDiagnosticsConfig.DebugSymbols.LINES, getClass().getClassLoader());
-        Map<String, byte[]> classes = new HashMap<>();
-
-        new JdkJavaCompiler()
-            .compile(JavaSource.of(source, className), (name, bytes) -> classes.put(name, bytes.clone()), options);
+        Map<String, byte[]> classes =
+                new JdkJavaCompiler().compile(JavaSource.of(source, className), options).copyClassBytes();
 
         assertThat(classes).containsKey(className);
     }
 
     @Test
-    void configuredRegistryRejectsSilentReplacementOfBundledLanguage() {
-        NamedExecutor duplicate = new NamedExecutor("qlexpress");
+    void fromExecutorsRejectsDuplicateSuppliedLanguages() {
+        NamedExecutor first = new NamedExecutor("mvel");
+        NamedExecutor second = new NamedExecutor("mvel");
 
-        assertThatThrownBy(() -> ScriptExecutorRegistry.configured(ProcessEngineConfig
-                    .builder()
-                    .discoverPlugins(false)
-                    .build()
-                    .getClassLoader(), List.of(duplicate)))
+        assertThatThrownBy(() -> ScriptExecutorRegistry.from(List.of(first, second)))
             .isInstanceOf(CompileFlowException.ConfigurationException.class)
-            .hasMessageContaining("Duplicate script executors for language 'qlexpress'");
-        assertThat(duplicate.closed).isFalse();
+            .hasMessageContaining("Duplicate script executors for language 'mvel'");
+        assertThat(first.closed).isFalse();
+        assertThat(second.closed).isFalse();
     }
 
     @Test
-    void configuredRegistryRejectsReplacementOfBuiltInJava() {
+    void fromExecutorsUsesBorrowedInstances() {
+        NamedExecutor borrowed = new NamedExecutor("mvel");
+        ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(borrowed));
+
+        assertThat(registry.getScriptExecutor("mvel")).isSameAs(borrowed);
+        assertThat(borrowed.closed).isFalse();
+    }
+
+    @Test
+    void fromExecutorsUsesTheSuppliedJavaInstance() {
         NamedExecutor java = new NamedExecutor("java");
+        ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(java));
 
-        assertThatThrownBy(() -> ScriptExecutorRegistry.configured(ProcessEngineConfig.defaults().getClassLoader(),
-                List.of(java)))
-            .isInstanceOf(CompileFlowException.ConfigurationException.class)
-            .hasMessageContaining("Duplicate script executors for language 'java'");
+        assertThat(registry.getScriptExecutor("java")).isSameAs(java);
+        assertThat(java.closed).isFalse();
     }
 
     @Test
-    void builtInRegistriesDoNotShareStatefulExecutors() {
-        ProcessEngineConfig config = ProcessEngineConfig.builder().build();
-
-        try (ScriptExecutorRegistry first = ScriptExecutorRegistry.builtIns(config.getClassLoader());
-                ScriptExecutorRegistry second = ScriptExecutorRegistry.builtIns(config.getClassLoader())) {
-            assertThat(first.getScriptExecutor("qlexpress")).isNotSameAs(second.getScriptExecutor("qlexpress"));
-        }
-    }
-
-    @Test
-    void builtInLanguagesAreAlwaysRegistered() {
-        try (ScriptExecutorRegistry registry = ScriptExecutorRegistry.builtIns(getClass().getClassLoader())) {
-            assertThat(registry.getLanguageNames()).containsExactly("qlexpress", "java");
-        }
+    void emptyRegistryDoesNotDiscoverOrCreateExecutors() {
+        ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of());
+        assertThat(registry.getLanguageNames()).isEmpty();
     }
 
     @Test
@@ -193,6 +186,32 @@ class ScriptExecutorRegistryTest {
         assertThat(programs).hasSize(1);
     }
 
+    @Test
+    void preservesRawAndClassifiedProviderCancellation() {
+        CancellationException raw = new CancellationException("cancel");
+        ScriptException classified = new ScriptException(ScriptException.Kind.CANCELLED, "cancel", raw);
+        for (RuntimeException cancellation : List.of(raw, classified)) {
+            ScriptExecutor provider = new NamedExecutor("cancel-test") {
+                @Override
+                public Object evaluate(ScriptProgram program, Map<String, ?> context) {
+                    throw cancellation;
+                }
+            };
+            ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(provider));
+            assertThatThrownBy(() -> registry.evaluate(provider.compile(
+                            new ScriptProgramSpec(provider.language(), "cancel", List.of(), null)), Map.of()))
+                .isInstanceOfSatisfying(ScriptException.class, failure -> {
+                    assertThat(failure.kind()).isEqualTo(ScriptException.Kind.CANCELLED);
+                    if (cancellation == classified) {
+                        assertThat(failure).isSameAs(classified);
+                    } else {
+                        assertThat(failure.getCause()).isSameAs(raw);
+                    }
+                });
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        }
+    }
+
     private static class NamedExecutor implements ScriptExecutor, AutoCloseable {
         private final String name;
         private boolean closed;
@@ -202,7 +221,7 @@ class ScriptExecutorRegistryTest {
         }
 
         @Override
-        public String name() {
+        public String language() {
             return name;
         }
 
@@ -211,11 +230,11 @@ class ScriptExecutorRegistryTest {
 
         @Override
         public ScriptProgram compile(ScriptProgramSpec spec) {
-            return new NamedProgram(ScriptExecutor.requireCanonicalName(name), spec.source());
+            return new NamedProgram(ScriptExecutor.requireCanonicalLanguage(name), spec.source());
         }
 
         @Override
-        public Object evaluate(ScriptProgram script, Map<String, Object> context) {
+        public Object evaluate(ScriptProgram script, Map<String, ?> context) {
             return ((NamedProgram) script).source();
         }
 

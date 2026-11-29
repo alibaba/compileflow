@@ -45,8 +45,10 @@ class RoutingStateKeysTest {
 
         assertThat(RoutingStateKeys.matchesAliasState(" " + key, "default", "order.flow", "production")).isFalse();
         assertThat(RoutingStateKeys.matchesAliasState(key + " ", "default", "order.flow", "production")).isFalse();
-        assertThat(RoutingStateKeys.matchesAliasState("\u00a0" + key, "default", "order.flow", "production")).isFalse();
-        assertThat(RoutingStateKeys.matchesAliasState(key + "\u2003", "default", "order.flow", "production")).isFalse();
+        assertThat(RoutingStateKeys.matchesAliasState(("" + (char) 0x00a0) + key, "default", "order.flow", "production"))
+            .isFalse();
+        assertThat(RoutingStateKeys.matchesAliasState(key + ("" + (char) 0x2003), "default", "order.flow", "production"))
+            .isFalse();
     }
 
     @Test
@@ -65,6 +67,10 @@ class RoutingStateKeysTest {
         String key = RoutingStateKeys.aliasState("tenant-specific.", "default", "order.flow", "production");
 
         assertThat(RoutingStateKeys.isAliasStateKey(key)).isTrue();
+        String suffix = key.substring("tenant-specific.".length());
+        for (String blankPrefix : new String[] {" ", "\t", ("" + (char) 0x2003), " ".repeat(129)}) {
+            assertThat(RoutingStateKeys.isAliasStateKey(blankPrefix + suffix)).isFalse();
+        }
         assertThat(RoutingStateKeys.isAliasStateKey("tenant-specific.alias.not-a-digest")).isFalse();
         assertThat(RoutingStateKeys.isAliasStateKey(
                 "tenant/specific.alias." + "3c1462a0e23eca935bc2908254c8b6980d99497fa76c01a6f31a88164f1219c7"))

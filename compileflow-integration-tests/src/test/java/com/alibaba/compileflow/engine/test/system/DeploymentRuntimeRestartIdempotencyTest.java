@@ -18,6 +18,7 @@ import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateKeys;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateCodec;
@@ -35,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -75,10 +77,10 @@ class DeploymentRuntimeRestartIdempotencyTest {
 
     @BeforeEach
     void setUp() {
-        engine = ProcessEngineTestFactory.create();
+        localRoutingState = new LocalRoutingState();
+        engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(), localRoutingState);
         versionRepo = new InMemoryProcessVersionStore();
         projectionStore = new InMemoryDeploymentProjectionStore();
-        localRoutingState = new LocalRoutingState();
         runtimeExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "test-deploy-runtime");
             t.setDaemon(true);
@@ -95,7 +97,7 @@ class DeploymentRuntimeRestartIdempotencyTest {
         } finally {
             if (runtimeExecutor != null) {
                 runtimeExecutor.shutdownNow();
-                assertThat(runtimeExecutor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(runtimeExecutor.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
             }
         }
     }
@@ -134,9 +136,12 @@ class DeploymentRuntimeRestartIdempotencyTest {
             Awaiter.await("runtime#1 installed demanded version", WAIT_TIMEOUT, POLL_INTERVAL, () -> localRoutingState
                 .getInstalledVersionState()
                 .contains(ns, code, version), () -> dumpSnapshots(ns, code));
+            assertAliasExecutable(ns, code, version);
         }
-        // A restarted node has new node-local state while the persisted control-plane signal remains.
+        // A restarted node has a new engine and node-local state while the persisted signal remains.
+        engine.close();
         localRoutingState = new LocalRoutingState();
+        engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(), localRoutingState);
         // Start runtime #2
         try (DeploymentRuntime rt2 = newRuntime(keys)) {
             rt2.start();
@@ -144,6 +149,7 @@ class DeploymentRuntimeRestartIdempotencyTest {
             Awaiter.await("runtime#2 re-ingested existing routing state and recovered deployed snapshot", WAIT_TIMEOUT, POLL_INTERVAL, () -> localRoutingState
                 .getInstalledVersionState()
                 .contains(ns, code, version), () -> dumpSnapshots(ns, code));
+            assertAliasExecutable(ns, code, version);
         }
     }
 
@@ -187,7 +193,19 @@ class DeploymentRuntimeRestartIdempotencyTest {
             assertThat(localRoutingState.getAliasRouteState().resolve(ns, code, "prod"))
                 .hasValueSatisfying(route -> assertThat(route.stableVersion().version()).isEqualTo(version));
             assertThat(localRoutingState.getInstalledVersionState().contains(ns, code, version)).isTrue();
+            assertAliasExecutable(ns, code, version);
         }
+    }
+
+    private void assertAliasExecutable(String namespace, String code, String version) {
+        Awaiter.await("alias is local-ready", WAIT_TIMEOUT, POLL_INTERVAL, () -> localRoutingState
+            .getAliasRouteState()
+            .resolve(namespace, code, "prod")
+            .filter(route -> route.revision() == 1L)
+            .isPresent(), () -> dumpSnapshots(namespace, code));
+        var result = engine.execute(ProcessRef.alias(namespace, code, "prod"), Map.of());
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(result.getExecution().getProcessVersion()).isEqualTo(ProcessRef.version(namespace, code, version));
     }
 
     private DeploymentRuntime newRuntime(List<String> routingStateKeys) {

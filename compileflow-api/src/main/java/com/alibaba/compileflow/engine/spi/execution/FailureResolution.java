@@ -24,7 +24,9 @@ public enum FailureResolution {
      */
     FAIL_PROCESS,
     /**
-     * Suppress the action failure and continue along the process graph.
+     * Continue along the process graph without committing an action result.
+     * Existing output variables are not changed. This does not assert that the
+     * action succeeded or that any external operation was rolled back.
      */
     CONTINUE_PROCESS
 }

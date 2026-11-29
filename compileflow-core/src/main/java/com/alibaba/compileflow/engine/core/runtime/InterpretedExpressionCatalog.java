@@ -15,7 +15,6 @@ package com.alibaba.compileflow.engine.core.runtime;
 
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireExpression;
 import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
-import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
@@ -27,7 +26,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Exact expression inventory shared by runtime construction and interpreted execution.
@@ -38,6 +36,9 @@ final class InterpretedExpressionCatalog {
     private final ProcessSemanticPlan semanticPlan;
     private final Map<ExpressionKey, RuntimeExpression> expressions = new LinkedHashMap<>();
     private final Map<DefaultKey, RuntimeExpression> defaults = new LinkedHashMap<>();
+    private final Map<ActionInputKey, RuntimeExpression> actionInputs = new LinkedHashMap<>();
+    private final Map<ActionPlan.Output, RuntimeExpression> actionOutputs = new LinkedHashMap<>();
+    private static final String ACTION_RESULT = "_cf$actionResult";
 
     InterpretedExpressionCatalog(ProcessSemanticPlan semanticPlan) {
         this.semanticPlan = Objects.requireNonNull(semanticPlan, "semanticPlan");
@@ -48,6 +49,8 @@ final class InterpretedExpressionCatalog {
         List<RuntimeExpression> result = new ArrayList<>(expressions.size() + defaults.size());
         result.addAll(expressions.values());
         result.addAll(defaults.values());
+        result.addAll(actionInputs.values());
+        result.addAll(actionOutputs.values());
         return List.copyOf(result);
     }
 
@@ -61,6 +64,18 @@ final class InterpretedExpressionCatalog {
 
     RuntimeExpression value(String nodeId, String source) {
         return require(new ExpressionKey(nodeId, source, RuntimeExpression.Kind.VALUE, false));
+    }
+
+    RuntimeExpression actionInput(String nodeId, ActionPlan.Input input) {
+        return Objects.requireNonNull(actionInputs.get(new ActionInputKey(nodeId, input)), "cataloged Action input");
+    }
+
+    RuntimeExpression actionOutput(ActionPlan.Output output) {
+        return Objects.requireNonNull(actionOutputs.get(output), "cataloged Action output");
+    }
+
+    static String actionResultBinding() {
+        return ACTION_RESULT;
     }
 
     RuntimeExpression defaultValue(String typeName, String sourceValue) {
@@ -98,11 +113,14 @@ final class InterpretedExpressionCatalog {
             }
             if (node.operation() instanceof ActionPlan action) {
                 for (ActionPlan.Input input : action.inputs()) {
-                    if (input.source() instanceof ActionPlan.InputSource.Expression expression) {
-                        add(node.id(), expression.value(), RuntimeExpression.Kind.VALUE, false);
-                    } else if (input.source() instanceof ActionPlan.InputSource.Literal literal) {
-                        addDefault(input.declaredType(), literal.value());
-                    }
+                    addActionInput(node.id(), input);
+                }
+                if (action.output() != null) {
+                    ActionPlan.Output output = action.output();
+                    actionOutputs.computeIfAbsent(output, ignored -> new RuntimeExpression(ACTION_RESULT,
+                            RuntimeExpression.Kind.VALUE,
+                            List.of(new RuntimeExpression.Binding(ACTION_RESULT, output.resultType())),
+                            output.targetType(), output.resultType()));
                 }
             } else if (node.operation() instanceof ProcessCallPlan call) {
                 for (ProcessCallPlan.Input input : call.inputs()) {
@@ -114,31 +132,36 @@ final class InterpretedExpressionCatalog {
         }
     }
 
-    private void add(String nodeId, String source, RuntimeExpression.Kind kind, boolean includeIterationBindings) {
-        ExpressionKey key = new ExpressionKey(nodeId, source, kind, includeIterationBindings);
-        expressions.computeIfAbsent(key, ignored -> new RuntimeExpression(source, kind,
-                bindings(nodeId, source, includeIterationBindings)));
+    private void addActionInput(String nodeId, ActionPlan.Input input) {
+        RuntimeExpression prepared;
+        if (input.source() instanceof ActionPlan.InputSource.Expression expression) {
+            prepared = RuntimeExpression.bind(expression.value(), RuntimeExpression.Kind.VALUE,
+                    semanticPlan.visibleVariables(nodeId), input.declaredType());
+        } else if (input.source() instanceof ActionPlan.InputSource.Literal literal) {
+            String source = DataTypes
+                .generateInputLiteralCode(DataTypes.getJavaClass(input.declaredType()), literal.value())
+                .expression();
+            prepared = new RuntimeExpression(source, RuntimeExpression.Kind.VALUE, List.of(), input.declaredType());
+        } else {
+            throw new IllegalArgumentException("Unsupported Process Action input source");
+        }
+        actionInputs.put(new ActionInputKey(nodeId, input), prepared);
     }
 
-    private List<RuntimeExpression.Binding> bindings(String nodeId, String source, boolean includeIterationBindings) {
-        Map<String, String> visibleTypes = new LinkedHashMap<>();
-        semanticPlan
-            .visibleVariables(nodeId)
-            .forEach((name, variable) -> visibleTypes.put(name, variable.typeName()));
-        if (includeIterationBindings) {
-            IterationPlan iteration = semanticPlan.requireNode(nodeId).iteration();
-            if (iteration instanceof IterationPlan.While loop && loop.indexVariable() != null) {
-                visibleTypes.put(loop.indexVariable(), "int");
+    private void add(String nodeId, String source, RuntimeExpression.Kind kind, boolean includeIterationBindings) {
+        ExpressionKey key = new ExpressionKey(nodeId, source, kind, includeIterationBindings);
+        expressions.computeIfAbsent(key, ignored -> {
+            Map<String, ProcessSemanticPlan.VisibleVariable> visible =
+                    new LinkedHashMap<>(semanticPlan.visibleVariables(nodeId));
+            if (includeIterationBindings && semanticPlan.requireNode(nodeId).iteration() instanceof IterationPlan.While loop
+                    && loop.indexVariable() != null) {
+                visible.put(loop.indexVariable(),
+                        new ProcessSemanticPlan.VisibleVariable(loop.indexVariable(), "int",
+                                ProcessSemanticPlan.VisibleVariable.Origin.ITERATION));
             }
-        }
-        Set<String> referenced = JavaExpressionInspector.referencedIdentifiers(source, visibleTypes.keySet());
-        List<RuntimeExpression.Binding> result = new ArrayList<>();
-        visibleTypes.forEach((name, type) -> {
-            if (referenced.contains(name)) {
-                result.add(new RuntimeExpression.Binding(name, type));
-            }
+            return RuntimeExpression.bind(source, kind, visible,
+                    kind == RuntimeExpression.Kind.CONDITION ? "java.lang.Boolean" : "java.lang.Object");
         });
-        return List.copyOf(result);
     }
 
     private void addDefault(String typeName, String sourceValue) {
@@ -146,7 +169,7 @@ final class InterpretedExpressionCatalog {
         defaults.computeIfAbsent(key, ignored -> {
             Class<?> type = DataTypes.getJavaClass(typeName);
             String source = DataTypes.generateDefaultValueCode(type, sourceValue).expression();
-            return new RuntimeExpression(source, RuntimeExpression.Kind.VALUE, List.of());
+            return new RuntimeExpression(source, RuntimeExpression.Kind.VALUE, List.of(), typeName);
         });
     }
 
@@ -158,6 +181,8 @@ final class InterpretedExpressionCatalog {
             kind = Objects.requireNonNull(kind, "kind");
         }
     }
+
+    private record ActionInputKey(String nodeId, ActionPlan.Input input) {}
 
     private record DefaultKey(String typeName, String sourceValue) {
         private DefaultKey {

@@ -13,7 +13,8 @@
  */
 package com.alibaba.compileflow.durable.runtime.worker;
 
-import com.alibaba.compileflow.durable.spi.store.DurableDigests;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Objects;
@@ -39,6 +40,6 @@ public final class SecureWaitTokenIssuer implements WaitTokenIssuer {
         byte[] entropy = new byte[32];
         random.nextBytes(entropy);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
-        return new IssuedWaitToken(token, DurableDigests.sha256(token));
+        return new IssuedWaitToken(token, Sha256.hexDigest(UnicodeText.encodeUtf8(token, "Digest text")));
     }
 }

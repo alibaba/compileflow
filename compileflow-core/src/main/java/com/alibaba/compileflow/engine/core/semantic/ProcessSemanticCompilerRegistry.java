@@ -16,6 +16,7 @@ package com.alibaba.compileflow.engine.core.semantic;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.core.model.FlowModel;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 import java.util.EnumMap;
@@ -58,6 +59,17 @@ public final class ProcessSemanticCompilerRegistry {
     }
 
     public ProcessSemanticCompilation compile(ProcessDefinitionSnapshot definition) {
+        return requireCompiler(definition).compile(definition);
+    }
+
+    /**
+     * Reads format-native metadata without requiring application types or executable capabilities.
+     */
+    public FlowModel<?> readModel(ProcessDefinitionSnapshot definition) {
+        return requireCompiler(definition).readModel(definition);
+    }
+
+    private ProcessSemanticCompiler<?> requireCompiler(ProcessDefinitionSnapshot definition) {
         ProcessDefinitionSnapshot source = Objects.requireNonNull(definition, "definition");
         ProcessSemanticCompiler<?> compiler = compilers.get(source.getModelType());
         if (compiler == null) {
@@ -65,6 +77,6 @@ public final class ProcessSemanticCompilerRegistry {
                     "No semantic compiler provider found for process model type: " + source.getModelType()
                     + ". Ensure the corresponding format module is on the classpath.");
         }
-        return compiler.compile(source);
+        return compiler;
     }
 }

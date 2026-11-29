@@ -17,12 +17,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,20 @@ class DataTypeConversionTest {
 
     private static String defaultExpression(Class<?> type, String value) {
         return DataTypes.generateDefaultValueCode(type, value).expression();
+    }
+
+    @Test
+    void explicitInputLiteralsPreserveStringAndCharacterRulesWithoutChangingVariableDefaults() {
+        assertThat(DataTypes.parseInputLiteral(String.class, "")).isEqualTo("");
+        assertThat(DataTypes.parseInputLiteral(char.class, " ")).isEqualTo(' ');
+        assertThatThrownBy(() -> DataTypes.parseInputLiteral(Character.class, "")).isInstanceOf(DataTypeException.class);
+        assertThat(DataTypes.parseDefaultValue(Integer.class, "")).isNull();
+        assertThat(DataTypes.parseDefaultValue(boolean.class, " ")).isEqualTo(false);
+        for (Class<?> type : java.util.List.of(int.class, Boolean.class, java.math.BigDecimal.class)) {
+            assertThatThrownBy(() -> DataTypes.generateInputLiteralCode(type, "")).hasMessageContaining(
+                    "Blank input literal");
+            assertThatThrownBy(() -> DataTypes.parseInputLiteral(type, " ")).hasMessageContaining("Blank input literal");
+        }
     }
 
     @Test
@@ -73,14 +89,14 @@ class DataTypeConversionTest {
                 "2026-07-14T12:34:56Z"));
         assertThat(DataTypes.transfer("2026-07-14T12:34:56Z", Timestamp.class))
             .isEqualTo(Timestamp.from(Instant.parse("2026-07-14T12:34:56Z")));
-        assertThat(DataTypes.transfer("2026-07-14T12:34:56.123Z", java.util.Date.class).toInstant())
+        assertThat(DataTypes.transfer("2026-07-14T12:34:56.123Z", Date.class).toInstant())
             .isEqualTo(Instant.parse("2026-07-14T12:34:56.123Z"));
 
         assertConversionFails("2026-02-30", LocalDate.class);
         assertConversionFails("2026-07-14 12:34:56", LocalDateTime.class);
-        assertConversionFails("2026-07-14T12:34:56", java.util.Date.class);
-        assertConversionFails(Instant.parse("2026-07-14T12:34:56.123456789Z"), java.util.Date.class);
-        assertConversionFails("12:34:56.123", java.sql.Time.class);
+        assertConversionFails("2026-07-14T12:34:56", Date.class);
+        assertConversionFails(Instant.parse("2026-07-14T12:34:56.123456789Z"), Date.class);
+        assertConversionFails("12:34:56.123", Time.class);
         assertThatThrownBy(() -> DataTypes.transfer(new Object(), LocalDate.class))
             .isInstanceOf(DataTypeException.ConversionException.class)
             .hasMessageContaining(LocalDate.class.getName());
@@ -88,6 +104,47 @@ class DataTypeConversionTest {
             .isInstanceOf(DataTypeException.ConversionException.class)
             .hasMessageContaining(java.sql.Date.class.getName())
             .hasMessageNotContaining(LocalDate.class.getName());
+    }
+
+    @Test
+    void rejectsLossyLegacyDateAndLocalTimestampConversions() {
+        for (LocalDate date : List.of(LocalDate.of(0, 1, 1), LocalDate.of(-1, 1, 1), LocalDate.MAX)) {
+            LocalDateTime timestamp = date.atTime(12, 34, 56, 123_456_789);
+            assertConversionFails(date, java.sql.Date.class);
+            assertConversionFails(date.toString(), java.sql.Date.class);
+            assertConversionFails(timestamp, Timestamp.class);
+            assertConversionFails(timestamp.toString(), Timestamp.class);
+            assertThatThrownBy(() -> DataTypes.parseDefaultValue(java.sql.Date.class, date.toString()))
+                .isInstanceOf(DataTypeException.ConversionException.class);
+            assertThatThrownBy(() -> DataTypes.generateDefaultValueCode(Timestamp.class, timestamp.toString()))
+                .isInstanceOf(DataTypeException.ConversionException.class);
+        }
+    }
+
+    @Test
+    void rejectsInstantOverflowWithoutLosingTimestampNanoseconds() {
+        for (Instant instant : List.of(Instant.MIN, Instant.MAX, Instant.ofEpochMilli(Long.MIN_VALUE))) {
+            assertConversionFails(instant, Timestamp.class);
+            assertConversionFails(instant.toString(), Timestamp.class);
+            assertThatThrownBy(() -> DataTypes.generateDefaultValueCode(Timestamp.class, instant.toString()))
+                .isInstanceOf(DataTypeException.ConversionException.class);
+        }
+        Instant exact = Instant.parse("2026-07-14T12:34:56.123456789Z");
+        assertThat(DataTypes.transfer(exact, Timestamp.class).toInstant()).isEqualTo(exact);
+        assertThat(((Timestamp) DataTypes.parseDefaultValue(Timestamp.class, exact.toString())).toInstant()).isEqualTo(
+                exact);
+    }
+
+    @Test
+    void preservesRepresentableSqlDatesBeyondFourDigitYears() {
+        LocalDate date = LocalDate.of(10_000, 1, 1);
+        LocalDateTime timestamp = date.atTime(12, 34, 56, 123_456_789);
+        assertThat(DataTypes.transfer(date, java.sql.Date.class).toLocalDate()).isEqualTo(date);
+        assertThat(DataTypes.transfer(timestamp, Timestamp.class).toLocalDateTime()).isEqualTo(timestamp);
+        assertThat(((java.sql.Date) DataTypes.parseDefaultValue(java.sql.Date.class, date.toString())).toLocalDate())
+            .isEqualTo(date);
+        assertThat(((Timestamp) DataTypes.parseDefaultValue(Timestamp.class, timestamp.toString())).toLocalDateTime())
+            .isEqualTo(timestamp);
     }
 
     @Test
@@ -102,12 +159,11 @@ class DataTypeConversionTest {
             .isEqualTo("java.sql.Timestamp.from(java.time.Instant.parse(\"2026-07-14T12:34:56.123456789Z\"))");
         assertThat(timestamp.referencedTypes()).containsExactly(Timestamp.class, Instant.class);
 
-        assertThatThrownBy(() -> DataTypes.generateDefaultValueCode(java.util.Date.class, "$now"))
+        assertThatThrownBy(() -> DataTypes.generateDefaultValueCode(Date.class, "$now"))
             .isInstanceOf(DataTypeException.ConversionException.class);
-        assertThatThrownBy(() -> DataTypes.generateDefaultValueCode(java.util.Date.class,
-                "2026-07-14T12:34:56.123456789Z"))
+        assertThatThrownBy(() -> DataTypes.generateDefaultValueCode(Date.class, "2026-07-14T12:34:56.123456789Z"))
             .isInstanceOf(DataTypeException.ConversionException.class)
-            .hasMessageContaining(java.util.Date.class.getName());
+            .hasMessageContaining(Date.class.getName());
         assertThatThrownBy(() -> DataTypes.generateDefaultValueCode(int.class, "@ "))
             .isInstanceOf(DataTypeException.ConversionException.class);
     }

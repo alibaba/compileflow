@@ -91,17 +91,16 @@ public final class JavaDiagnosticsConfig {
         return debugOutputDirectory != null;
     }
 
-    private ValidationResult validate() {
-        ValidationResult result = ValidationResult.success();
+    private void validate() {
+        ProcessConfigValidator validation = new ProcessConfigValidator();
         if (debugOutputDirectory != null && Files.exists(debugOutputDirectory)
                 && !Files.isDirectory(debugOutputDirectory)) {
-            result = result.addError("javaDiagnostics.debugOutputDirectory must reference a directory");
+            validation.addError("javaDiagnostics.debugOutputDirectory must reference a directory");
         }
         if (debugBytecodeEnabled && debugOutputDirectory == null) {
-            result = result.addError(
-                    "javaDiagnostics.debugOutputDirectory is required when debugBytecodeEnabled is true");
+            validation.addError("javaDiagnostics.debugOutputDirectory is required when debugBytecodeEnabled is true");
         }
-        return result;
+        validation.throwIfInvalid();
     }
 
     @Override
@@ -179,7 +178,7 @@ public final class JavaDiagnosticsConfig {
          */
         public JavaDiagnosticsConfig build() {
             JavaDiagnosticsConfig config = new JavaDiagnosticsConfig(this);
-            config.validate().throwIfInvalid();
+            config.validate();
             return config;
         }
     }

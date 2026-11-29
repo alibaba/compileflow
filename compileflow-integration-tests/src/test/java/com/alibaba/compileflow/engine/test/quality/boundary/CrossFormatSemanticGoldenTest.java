@@ -27,13 +27,14 @@ import com.alibaba.compileflow.engine.core.runtime.CompiledProcessRuntimeFactory
 import com.alibaba.compileflow.engine.core.runtime.InterpretedProcessRuntimeFactory;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeFactory;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
+import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompilerRegistry;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.bpmn.semantic.BpmnSemanticFrontend;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.TimerPlan;
 import com.alibaba.compileflow.engine.tbbpm.semantic.TbbpmSemanticFrontend;
@@ -47,6 +48,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import org.assertj.core.groups.Tuple;
 import org.junit.jupiter.api.Test;
 
 class CrossFormatSemanticGoldenTest {
@@ -61,8 +63,8 @@ class CrossFormatSemanticGoldenTest {
         for (ProcessRuntimeMode mode : ProcessRuntimeMode.values()) {
             ProcessEngineConfig config = ProcessEngineConfig.builder().runtimeMode(mode).build();
             try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
-                assertSuccessful(engine.execute(tbbpm, input));
-                assertSuccessful(engine.execute(bpmn, input));
+                assertSuccessful(engine.execute(tbbpm, input), "tbbpm");
+                assertSuccessful(engine.execute(bpmn, input), "bpmn");
 
                 ExecutorService callers = Executors.newFixedThreadPool(4);
                 try {
@@ -71,9 +73,10 @@ class CrossFormatSemanticGoldenTest {
                         ProcessDefinition definition = invocation % 2 == 0 ? tbbpm : bpmn;
                         tasks.add(() -> engine.execute(definition, input));
                     }
+                    int invocation = 0;
                     for (Future<ProcessResult<Map<String, Object>>> result : callers.invokeAll(tasks, 30,
                             TimeUnit.SECONDS)) {
-                        assertSuccessful(result.get(5, TimeUnit.SECONDS));
+                        assertSuccessful(result.get(5, TimeUnit.SECONDS), invocation++ % 2 == 0 ? "tbbpm" : "bpmn");
                     }
                 } finally {
                     callers.shutdownNow();
@@ -83,9 +86,9 @@ class CrossFormatSemanticGoldenTest {
         }
     }
 
-    private static void assertSuccessful(ProcessResult<Map<String, Object>> result) {
+    private static void assertSuccessful(ProcessResult<Map<String, Object>> result, String frontend) {
         assertThat(result.isSuccess()).as("execution failed: %s", result.getError()).isTrue();
-        assertThat(result.getOutput()).isEmpty();
+        assertThat(result.getOutput()).containsExactlyEntriesOf(Map.of("frontend", frontend));
     }
 
     @Test
@@ -93,7 +96,8 @@ class CrossFormatSemanticGoldenTest {
         ClassLoader loader = getClass().getClassLoader();
         Thread thread = Thread.currentThread();
         ClassLoader previous = thread.getContextClassLoader();
-        try (ScriptExecutorRegistry scripts = ScriptExecutorRegistry.from(List.of())) {
+        ScriptExecutorRegistry scripts = ScriptExecutorRegistry.from(List.of());
+        try {
             thread.setContextClassLoader(loader);
             JdkJavaCompiler compiler = new JdkJavaCompiler();
             List<ProcessRuntimeFactory> factories = List.of(new CompiledProcessRuntimeFactory(scripts, compiler,
@@ -121,9 +125,7 @@ class CrossFormatSemanticGoldenTest {
             for (var source : sources.entrySet()) {
                 var definition = ProcessDefinitionSnapshot.of(source.getKey(), "default", "runtime.cross-format", null,
                         source.getValue().getBytes(StandardCharsets.UTF_8), "cross-format test");
-                var compilation =
-                        new com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompilerRegistry(loader)
-                    .compile(definition);
+                var compilation = new ProcessSemanticCompilerRegistry(loader).compile(definition);
                 for (ProcessRuntimeFactory factory : factories) {
                     assertThat(factory.createRuntime(compilation, loader).getSemanticPlan()).isSameAs(compilation.semanticPlan());
                 }
@@ -135,22 +137,28 @@ class CrossFormatSemanticGoldenTest {
 
     @Test
     void equivalentTbbpmAndBpmnSourcesProduceOneCanonicalProcessMeaning() {
-        ProcessSemanticPlan tbbpm =
-                new TbbpmSemanticFrontend()
-            .compile(TbbpmXmlParser.getInstance().parse(source("cross-format.bpm", TBBPM)));
-        ProcessSemanticPlan bpmn =
-                new BpmnSemanticFrontend()
-            .compile(BpmnXmlParser.getInstance().parse(source("cross-format.bpmn", BPMN)));
+        ProcessSemanticPlan tbbpm = compileTbbpm(TBBPM);
+        ProcessSemanticPlan bpmn = compileBpmn(BPMN);
 
-        assertThat(bpmn.canonicalForm()).isEqualTo(tbbpm.canonicalForm());
-        assertThat(bpmn.getDigest())
-            .isEqualTo(tbbpm.getDigest())
-            .isEqualTo("4b0412b664b6f91d7d010a8d0bad7ac60ec3c3736c6dce35fde6d335a221c1f7");
+        assertThat(bpmn.canonicalForm()).startsWith("6:format=11:semantic-v1\n").isEqualTo(tbbpm.canonicalForm());
+        assertThat(bpmn.getDigest()).matches("[0-9a-f]{64}").isEqualTo(tbbpm.getDigest());
+        for (ProcessSemanticPlan recompiled : List.of(compileTbbpm(TBBPM), compileBpmn(BPMN))) {
+            assertThat(recompiled.canonicalForm()).isEqualTo(tbbpm.canonicalForm());
+            assertThat(recompiled.getDigest()).isEqualTo(tbbpm.getDigest());
+        }
         assertThat(bpmn.requireNode("choice").outgoingTransitions())
             .extracting(ProcessSemanticPlan.TransitionPlan::targetId, ProcessSemanticPlan.TransitionPlan::condition,
                     ProcessSemanticPlan.TransitionPlan::defaultFlow)
-            .containsExactly(org.assertj.core.groups.Tuple.tuple("accepted", "approved", false),
-                    org.assertj.core.groups.Tuple.tuple("rejected", null, true));
+            .containsExactly(Tuple.tuple("accepted", "approved", false), Tuple.tuple("rejected", null, true));
+
+        String changedTbbpmSource = TBBPM.replace("value=\"-7\"", "value=\"-8\"");
+        String changedBpmnSource = BPMN.replace("value=\"-7\"", "value=\"-8\"");
+        assertThat(changedTbbpmSource).isNotEqualTo(TBBPM);
+        assertThat(changedBpmnSource).isNotEqualTo(BPMN);
+        ProcessSemanticPlan changedTbbpm = compileTbbpm(changedTbbpmSource);
+        ProcessSemanticPlan changedBpmn = compileBpmn(changedBpmnSource);
+        assertThat(changedBpmn.canonicalForm()).isEqualTo(changedTbbpm.canonicalForm()).isNotEqualTo(bpmn.canonicalForm());
+        assertThat(changedBpmn.getDigest()).isEqualTo(changedTbbpm.getDigest()).isNotEqualTo(bpmn.getDigest());
     }
 
     @Test
@@ -281,8 +289,8 @@ class CrossFormatSemanticGoldenTest {
           <var name="result" dataType="java.lang.Integer" defaultValue="0" inOutType="return"/>
           <start id="start" g="0,0,32,32"><transition to="calculate"/></start>
           <autoTask id="calculate" g="80,0,100,40">
-            <action type="java" class="java.lang.Math" method="abs">
-                <input target="value" dataType="java.lang.Integer" defaultValue="-7"/>
+            <action type="class" class="java.lang.Math" method="abs">
+                <input target="value" dataType="java.lang.Integer" value="-7"/>
                 <output dataType="java.lang.Integer" target="result"/>
 
             </action>
@@ -299,6 +307,7 @@ class CrossFormatSemanticGoldenTest {
     private static final String EXECUTABLE_TBBPM =
             """
         <bpm code="engine.multi-frontend">
+          <var name="frontend" dataType="java.lang.String" defaultValue="tbbpm" inOutType="return"/>
           <start id="start"><transition to="end"/></start>
           <end id="end"/>
         </bpm>
@@ -306,8 +315,11 @@ class CrossFormatSemanticGoldenTest {
     private static final String EXECUTABLE_BPMN =
             """
         <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
-                     targetNamespace="urn:compileflow:test">
+                     xmlns:cf="http://www.compileflow.org" targetNamespace="urn:compileflow:test">
           <process id="engine.multi-frontend" isExecutable="true">
+            <extensionElements>
+              <cf:var name="frontend" dataType="java.lang.String" defaultValue="bpmn" inOutType="return"/>
+            </extensionElements>
             <startEvent id="start"/>
             <endEvent id="end"/>
             <sequenceFlow id="to_end" sourceRef="start" targetRef="end"/>
@@ -328,8 +340,8 @@ class CrossFormatSemanticGoldenTest {
             <startEvent id="start"/>
             <serviceTask id="calculate">
               <extensionElements>
-                <cf:action type="java" class="java.lang.Math" method="abs">
-                    <cf:input target="value" dataType="java.lang.Integer" defaultValue="-7"/>
+                <cf:action type="class" class="java.lang.Math" method="abs">
+                    <cf:input target="value" dataType="java.lang.Integer" value="-7"/>
                     <cf:output dataType="java.lang.Integer" target="result"/>
 
                 </cf:action>

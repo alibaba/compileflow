@@ -13,38 +13,58 @@
  */
 package com.alibaba.compileflow.engine.core.java.compiler;
 
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Immutable snapshot of compiled class bytes keyed by binary name.
  *
  * @author yusu
  */
-final class CompiledClasses {
+public final class CompiledClasses {
     private final Map<String, byte[]> classBytes;
 
     private CompiledClasses(Map<String, byte[]> classBytes) {
-        this.classBytes = deepCopy(classBytes);
+        this.classBytes = classBytes;
     }
 
-    static CompiledClasses copyOf(Map<String, byte[]> classBytes) {
+    /**
+     * Creates a snapshot that owns defensive copies of every class byte array.
+     */
+    public static CompiledClasses copyOf(Map<String, byte[]> classBytes) {
+        Objects.requireNonNull(classBytes, "classBytes");
         if (classBytes.isEmpty()) {
             throw new IllegalArgumentException("Compiled classes must not be empty");
         }
-        return new CompiledClasses(classBytes);
+        Map<String, byte[]> copy = new LinkedHashMap<>(classBytes.size());
+        for (Map.Entry<String, byte[]> entry : classBytes.entrySet()) {
+            String name = JavaNames.requireValidClassName(entry.getKey());
+            byte[] bytes = Objects.requireNonNull(entry.getValue(), "class bytes must not be null");
+            if (bytes.length == 0) {
+                throw new IllegalArgumentException("class bytes must not be empty");
+            }
+            copy.put(name, bytes.clone());
+        }
+        return new CompiledClasses(copy);
     }
 
-    private static Map<String, byte[]> deepCopy(Map<String, byte[]> source) {
-        Map<String, byte[]> copy = new LinkedHashMap<>(source.size());
-        for (Map.Entry<String, byte[]> entry : source.entrySet()) {
+    void requirePrimaryClass(String primaryClassName) {
+        if (!classBytes.containsKey(primaryClassName)) {
+            throw new IllegalStateException("Compiler did not emit primary class: " + primaryClassName);
+        }
+    }
+
+    /**
+     * Returns an unmodifiable map containing defensive copies of every class byte array.
+     */
+    public Map<String, byte[]> copyClassBytes() {
+        Map<String, byte[]> copy = new LinkedHashMap<>(classBytes.size());
+        for (Map.Entry<String, byte[]> entry : classBytes.entrySet()) {
             copy.put(entry.getKey(), entry.getValue().clone());
         }
-        return copy;
-    }
-
-    Map<String, byte[]> copyClassBytes() {
-        return Collections.unmodifiableMap(deepCopy(classBytes));
+        return Collections.unmodifiableMap(copy);
     }
 }

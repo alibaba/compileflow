@@ -13,9 +13,11 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
 import com.alibaba.compileflow.engine.ProcessRef;
+import com.alibaba.compileflow.engine.core.routing.InstalledVersionState;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector.DeclaredProcessCall;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
@@ -69,6 +71,22 @@ public final class ProcessArtifactRuntimeLoader {
         this.metrics = Objects.requireNonNull(metrics, "metrics");
     }
 
+    void requireInstalledVersionState(InstalledVersionState state) {
+        if (!ownership.usesInstalledVersionState(Objects.requireNonNull(state, "state"))) {
+            throw new IllegalStateException(
+                    "Runtime installation and execution must share the same installed-version state");
+        }
+    }
+
+    /**
+     * Returns the graph limits of the engine that installs and validates these artifacts.
+     *
+     * @return engine graph limits
+     */
+    public ProcessExecutionGraphPreparer.Limits graphLimits() {
+        return Objects.requireNonNull(graphPreparer.graphLimits(), "engine graphLimits");
+    }
+
     public void load(ProcessArtifact artifact) {
         ProcessArtifact resolved = Objects.requireNonNull(artifact, "artifact");
         ProcessRef.Version ref = resolved.getRef();
@@ -84,8 +102,8 @@ public final class ProcessArtifactRuntimeLoader {
                 slot.unlock();
                 releaseSlot(ref, slot);
             }
-            LOGGER.info("Process runtime loaded successfully: ns={} code={} version={}", ref.namespace(), ref.code(),
-                    ref.version());
+            BestEffortLogging.run(() -> LOGGER.info("Process runtime loaded successfully: ns={} code={} version={}",
+                    ref.namespace(), ref.code(), ref.version()));
         } catch (RuntimeException failure) {
             DeploymentException deploymentFailure = failure instanceof DeploymentException exception
                     ? exception
@@ -174,7 +192,7 @@ public final class ProcessArtifactRuntimeLoader {
                     case REMOVED -> ReleaseResult.REMOVED;
                 };
                 slot.installed = false;
-                LOGGER.info("Process runtime ownership released: result={}", result);
+                BestEffortLogging.run(() -> LOGGER.info("Process runtime ownership released: result={}", result));
                 return result;
             } finally {
                 slot.unlock();
@@ -190,8 +208,8 @@ public final class ProcessArtifactRuntimeLoader {
                 .version(ref.version())
                 .build();
             metrics.recordError(releaseFailure.getErrorCode());
-            LOGGER.error("Process runtime ownership release failed: errorCode={}, failureType={}",
-                    releaseFailure.getErrorCode().name(), failure.getClass().getName());
+            BestEffortLogging.run(() -> LOGGER.error("Process runtime ownership release failed: errorCode={}, "
+                    + "failureType={}", releaseFailure.getErrorCode().name(), failure.getClass().getName()));
             return ReleaseResult.FAILED;
         }
     }

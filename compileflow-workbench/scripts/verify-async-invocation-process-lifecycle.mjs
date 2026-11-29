@@ -10,12 +10,15 @@ import { fileURLToPath } from 'node:url'
 const workbenchRoot = dirname(dirname(fileURLToPath(import.meta.url)))
 const repositoryRoot = dirname(workbenchRoot)
 const resultDirectory =
-  process.env.COMPILEFLOW_E2E_RESULT_DIRECTORY ?? join(workbenchRoot, 'apps', 'web', 'test-results')
+  process.env.COMPILEFLOW_E2E_RESULT_DIRECTORY ?? join(workbenchRoot, 'web', 'test-results')
 const resultPath = join(resultDirectory, 'async-invocation-process-lifecycle.json')
 const serverPort = Number(process.env.COMPILEFLOW_E2E_LIFECYCLE_PORT ?? '18080')
 const serverUrl = `http://127.0.0.1:${serverPort}`
 const apiKey = requiredEnvironment('COMPILEFLOW_E2E_SERVER_API_KEY')
 
+// Use a new, empty database dedicated to this verification, separate from browser integration.
+// Historical routing outbox work can occupy bounded convergence during initial publication.
+// All three Server processes below intentionally reuse this database to verify lease recovery.
 requiredEnvironment('SPRING_DATASOURCE_URL')
 requiredEnvironment('SPRING_DATASOURCE_USERNAME')
 requiredEnvironment('SPRING_DATASOURCE_PASSWORD')
@@ -68,7 +71,7 @@ try {
   const gracefulAttempts = await listInvocationAttempts(gracefulInvocationId)
   assert.deepEqual(gracefulAttempts.map(attemptIdentity), [
     {
-      sequence: 1,
+      sequence: '1',
       redriveCount: 0,
       attemptNumber: 1,
       outcome: 'succeeded',
@@ -110,14 +113,14 @@ try {
   const crashAttempts = await listInvocationAttempts(crashInvocationId)
   assert.deepEqual(crashAttempts.map(attemptIdentity), [
     {
-      sequence: 1,
+      sequence: '1',
       redriveCount: 0,
       attemptNumber: 1,
       outcome: 'lease_expired',
       disposition: 'retry_scheduled',
     },
     {
-      sequence: 2,
+      sequence: '2',
       redriveCount: 0,
       attemptNumber: 2,
       outcome: 'succeeded',
@@ -204,7 +207,7 @@ async function assertPortAvailable() {
 }
 
 async function findBundledJar() {
-  const target = join(repositoryRoot, 'compileflow-workbench-server', 'target')
+  const target = join(repositoryRoot, 'compileflow-workbench', 'server', 'target')
   const entries = await readdir(target)
   const matches = entries.filter(
     (entry) =>
@@ -327,13 +330,14 @@ async function publishSlowProcess() {
       processCode: code,
       version: published.version,
       alias: 'production',
-      expectedRouteRevision: 0,
+      expectedRouteRevision: '0',
       strategy: 'all_at_once',
       notes: 'Process lifecycle evidence',
     },
     headers: { 'Idempotency-Key': randomUUID() },
   })
   assert.equal(deployment.status, 'completed')
+  assert.equal(deployment.routeRevision, '1')
   return { code, version: published.version }
 }
 
@@ -432,7 +436,7 @@ async function waitForHttpAdmissionToClose(timeoutMs) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${serverUrl}/api/async-invocations/health`, {
+      const response = await fetch(`${serverUrl}/api/monitoring/async-invocations`, {
         headers: { 'X-API-Key': apiKey },
         signal: AbortSignal.timeout(250),
       })
@@ -509,12 +513,13 @@ function slowProcessXml(code) {
   <start id="start" name="Start" g="50,50,32,32">
     <transition to="delay"/>
   </start>
-  <autoTask id="delay" name="Delay" g="150,40,88,48">
-    <action type="java" class="java.lang.Thread" method="sleep">
-      <input source="delay_ms" target="delay_ms" dataType="java.lang.Long"/>
+  <scriptTask id="delay" name="Delay" g="150,40,88,48">
+    <action type="script" language="java">
+      <input source="delay_ms" target="delayMillis" dataType="long"/>
+      <code>Thread.sleep(delayMillis); return null;</code>
     </action>
     <transition to="marker"/>
-  </autoTask>
+  </scriptTask>
   <scriptTask id="marker" name="Marker" g="280,40,88,48">
     <action type="script" language="qlexpress">
       <output target="version_marker" dataType="java.lang.String"/>

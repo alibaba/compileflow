@@ -1,25 +1,25 @@
 # Workbench Design System
 
-Workbench prioritizes clear scanning, predictable navigation, compact information, and efficient repeated actions. This
-guide defines UI contribution rules; token values remain in code.
+Use the shared styles and components below to keep Workbench pages consistent. The guide covers layout, interaction, and accessibility; the actual design-token values are defined in code.
 
-## Sources Of Truth
+## Theme and component implementation
 
-| Concern                                                                  | Source                                                    |
-| ------------------------------------------------------------------------ | --------------------------------------------------------- |
-| Color, spacing, type, radius, shadow, motion, layout, and z-index tokens | `apps/web/src/shared/styles/variables.css`                |
-| Shared surface primitives                                                | `apps/web/src/shared/styles/surfaces.css`                 |
-| Ant Design light/dark integration                                        | `apps/web/src/shared/contexts/ThemeContext.tsx`           |
-| Reusable page structures                                                 | `apps/web/src/shared/components/page/`                    |
-| Designer token bridge                                                    | `apps/web/src/authoring/designer/theme/design-tokens.css` |
-| Component-specific styling                                               | Colocated `*.module.css` or designer component CSS        |
+| Concern                                                                  | Source                                               |
+| ------------------------------------------------------------------------ | ---------------------------------------------------- |
+| Color, spacing, type, radius, shadow, motion, layout, and z-index tokens | `web/src/shared/styles/variables.css`                |
+| Global styles and theme overrides                                        | `web/src/global.css`                                 |
+| Shared panel styles                                                      | `web/src/shared/styles/surfaces.css`                 |
+| Ant Design light/dark integration                                        | `web/src/shared/contexts/ThemeContext.tsx`           |
+| Reusable page structures                                                 | `web/src/shared/components/page/`                    |
+| Designer layout and common controls                                      | `web/src/authoring/designer/components/Designer.css` |
+| Component-specific styling                                               | Colocated `*.module.css` or designer component CSS   |
 
 Do not copy token values into documentation or component-local variables. Add a semantic token to
-[`variables.css`](../../apps/web/src/shared/styles/variables.css) when a value has meaning across multiple components.
+[`variables.css`](../../web/src/shared/styles/variables.css) when a value has meaning across multiple components.
 
 ## Visual Principles
 
-- Keep application chrome quiet and consistent across Learn, Build, and Operate.
+- Keep navigation and toolbars visually consistent across Learn, Build, and Operate.
 - Use full-width page sections and stable layout regions instead of nested decorative cards.
 - Reserve cards for repeated records, metrics, or dedicated work areas.
 - Keep panel headings concise; use display type only for page-level introductions.
@@ -30,7 +30,7 @@ Do not copy token values into documentation or component-local variables. Add a 
 
 ## Components
 
-Use Ant Design or an existing shared component before creating another primitive:
+Use Ant Design or an existing shared component before creating a new control:
 
 | Need                   | Preferred control                                |
 | ---------------------- | ------------------------------------------------ |
@@ -54,8 +54,10 @@ and do not render untrusted SVG or HTML through `dangerouslySetInnerHTML`.
 Components consume semantic variables such as backgrounds, text, borders, focus rings, and module accents. They must not
 assume that a light-theme color remains readable in dark mode.
 
-`ThemeContext` owns Ant Design's algorithm and applies the `data-theme` attribute used by CSS tokens. Theme behavior
-must be tested through that context rather than by mutating document styles from individual components.
+`ThemeContext` selects Ant Design's algorithm and applies the `data-theme` attribute used by CSS tokens.
+`variables.css` defines shared tokens; `global.css` also supplies global styles and theme overrides. Check the computed
+styles in both themes when changing a token. Test theme switching through `ThemeContext`, rather than changing
+document styles from individual components.
 
 ## Layout And Responsive Behavior
 
@@ -74,11 +76,6 @@ must be tested through that context rather than by mutating document styles from
 - Honor `prefers-reduced-motion` for nonessential motion.
 - Verify contrast in both themes; do not infer accessibility from token names alone.
 
-## Change Checklist
+## Verification
 
-1. Reuse an existing component or semantic token where it fits.
-2. Add new tokens only for reusable meaning, not one-off values.
-3. Check light and dark themes.
-4. Check keyboard interaction and focus order.
-5. Check narrow and wide layouts for overflow and overlap.
-6. Run type-check, lint, focused unit tests, and the relevant Playwright smoke path.
+Before submitting a UI change, check it in both themes, at narrow and wide widths, and using only the keyboard. Then run type-check, lint, the relevant unit tests, and the affected Playwright smoke path.

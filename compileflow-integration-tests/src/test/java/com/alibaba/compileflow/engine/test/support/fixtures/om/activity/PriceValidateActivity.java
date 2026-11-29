@@ -21,7 +21,6 @@ public class PriceValidateActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Validate order price
-        // Double amount = businessContext.getOrderAmount();
         Double amount = businessContext.getOrderAmount();
         if (amount == null || amount < 0) {
             throw new IllegalArgumentException("Invalid order amount: " + amount);

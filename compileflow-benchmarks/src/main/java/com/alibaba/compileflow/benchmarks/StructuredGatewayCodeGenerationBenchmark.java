@@ -17,6 +17,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -60,7 +61,7 @@ public class StructuredGatewayCodeGenerationBenchmark {
      */
     @Setup
     public void setup() {
-        engine = ProcessEngineFactory.create();
+        engine = ProcessEngineFactory.create(ProcessEngineConfig.builder().build());
         try {
             String code = "benchmark.gateway." + shape.name().toLowerCase(Locale.ROOT) + size;
             definition = ProcessDefinition.inline(ProcessModelType.TBBPM, code, model(code, shape, size));

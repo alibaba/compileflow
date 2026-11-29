@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.protocol;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 
 /**
  * Derives and validates bounded, non-reversible transport keys for alias-routing state.
@@ -69,11 +69,11 @@ public final class RoutingStateKeys {
             return false;
         }
         try {
-            ProcessText.requireUnicode(key, "key");
+            UnicodeText.requireUnicode(key, "key");
         } catch (IllegalArgumentException failure) {
             return false;
         }
-        if (key.isBlank() || !key.equals(ProcessText.strip(key))) {
+        if (key.isBlank() || !key.equals(UnicodeText.strip(key))) {
             return false;
         }
         ProcessRef.Alias ref = ProcessRef.alias(namespace, code, alias);
@@ -100,7 +100,9 @@ public final class RoutingStateKeys {
         String prefix = key.substring(0, marker);
         String digest = key.substring(marker + "alias.".length());
         try {
-            ProtocolKeyCodec.keyPrefix(prefix, DEFAULT_PREFIX);
+            if (!prefix.equals(ProtocolKeyCodec.keyPrefix(prefix, DEFAULT_PREFIX))) {
+                return false;
+            }
         } catch (IllegalArgumentException failure) {
             return false;
         }

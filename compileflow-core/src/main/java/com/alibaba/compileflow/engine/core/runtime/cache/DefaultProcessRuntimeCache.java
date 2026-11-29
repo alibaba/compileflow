@@ -15,7 +15,6 @@ package com.alibaba.compileflow.engine.core.runtime.cache;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
-import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
 import com.alibaba.compileflow.engine.core.semantic.SemanticText;
@@ -23,7 +22,6 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.RemovalNotification;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,9 +29,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 
 /**
- * Default concurrent cache of compiled process runtimes.
+ * Default concurrent cache of engine-local process runtimes.
  *
  * @author yusu
  */
@@ -42,8 +41,6 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     private final int maxResidentRuntimes;
     private final Cache<ProcessRuntimeIdentity, ProcessRuntimeEntry> runtimes;
     private final Map<String, ProcessRuntimeIdentity> activeBindings = new ConcurrentHashMap<>();
-    private final Map<String, ImmutableProcessBinding> bindingGuards = new HashMap<>();
-    private final Map<String, Set<ProcessRuntimeIdentity>> bindingRuntimes = new HashMap<>();
     private final Map<ProcessRuntimeIdentity, Set<String>> runtimeBindings = new HashMap<>();
     private final Map<Retention, ProcessRuntimeIdentity> retainedBindings = new HashMap<>();
     private final Map<String, Set<Retention>> bindingRetainers = new HashMap<>();
@@ -105,47 +102,8 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
         Objects.requireNonNull(bindingKey, "bindingKey");
         Objects.requireNonNull(runtimeIdentity, "runtimeIdentity");
         synchronized (mutationLock) {
-            ImmutableProcessBinding guard = bindingGuards.get(bindingKey);
-            return guard != null && !guard.equals(ImmutableProcessBinding.from(runtimeIdentity));
-        }
-    }
-
-    @Override
-    public InstallResult install(String bindingKey, ProcessRuntimeEntry expectedEntry, ProcessRuntimeEntry newEntry) {
-        Objects.requireNonNull(bindingKey, "bindingKey");
-        ProcessRuntimeEntry candidate = Objects.requireNonNull(newEntry, "newEntry");
-        ProcessRuntimeIdentity candidateIdentity = candidate.getRuntimeIdentity();
-        synchronized (mutationLock) {
-            ImmutableProcessBinding candidateGuard = ImmutableProcessBinding.from(candidateIdentity);
-            ImmutableProcessBinding currentGuard = bindingGuards.get(bindingKey);
-            if (currentGuard != null && !currentGuard.equals(candidateGuard)) {
-                return InstallResult.VERSION_CONFLICT;
-            }
-            ProcessRuntimeIdentity currentIdentity = activeBindings.get(bindingKey);
-            ProcessRuntimeEntry current = currentIdentity == null ? null : getRuntime(currentIdentity);
-            if (currentIdentity != null && current == null) {
-                removeRuntimeMappings(currentIdentity);
-                currentIdentity = null;
-            }
-            if (current != expectedEntry) {
-                if (candidateIdentity.equals(currentIdentity)) {
-                    return InstallResult.ALREADY_INSTALLED;
-                }
-                return InstallResult.VERSION_CONFLICT;
-            }
-
-            ProcessRuntimeEntry canonical = getRuntime(candidateIdentity);
-            if (canonical == null) {
-                ensureCapacityFor(Set.of(candidateIdentity));
-                canonical = candidate;
-                runtimes.put(candidateIdentity, canonical);
-            }
-            activeBindings.put(bindingKey, candidateIdentity);
-            bindingGuards.putIfAbsent(bindingKey, candidateGuard);
-            addRuntimeBinding(bindingKey, candidateIdentity);
-            return currentIdentity == null || !candidateIdentity.equals(currentIdentity)
-                    ? InstallResult.INSTALLED
-                    : InstallResult.ALREADY_INSTALLED;
+            ProcessRuntimeIdentity currentIdentity = activeRuntimeIdentity(bindingKey);
+            return currentIdentity != null && !currentIdentity.equals(runtimeIdentity);
         }
     }
 
@@ -164,19 +122,19 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
                 if (!bindingKeys.add(installation.bindingKey())) {
                     throw new IllegalArgumentException("Duplicate batch bindingKey: " + installation.bindingKey());
                 }
-                InstallResult validation = validateInstallation(installation);
-                if (validation == InstallResult.VERSION_CONFLICT) {
-                    return validation;
-                }
                 ProcessRuntimeIdentity currentIdentity = activeRuntimeIdentity(installation.bindingKey());
+                ProcessRuntimeIdentity candidateIdentity = installation.runtime().getRuntimeIdentity();
+                if (currentIdentity != null && !currentIdentity.equals(candidateIdentity)) {
+                    return InstallResult.VERSION_CONFLICT;
+                }
                 validated.add(new ValidatedInstallation(installation, currentIdentity));
-                changed |= validation == InstallResult.INSTALLED;
+                changed |= currentIdentity == null;
             }
             ensureRetainedBatchCapacity(validated);
 
             for (ValidatedInstallation item : validated) {
                 Installation installation = item.installation();
-                ProcessRuntimeEntry candidate = installation.newEntry();
+                ProcessRuntimeEntry candidate = installation.runtime();
                 ProcessRuntimeIdentity candidateIdentity = candidate.getRuntimeIdentity();
                 ProcessRuntimeIdentity currentIdentity = item.currentIdentity();
                 if (currentIdentity == null && activeBindings.containsKey(installation.bindingKey())) {
@@ -189,7 +147,6 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
                     runtimes.put(candidateIdentity, canonical);
                 }
                 activeBindings.put(installation.bindingKey(), candidateIdentity);
-                bindingGuards.putIfAbsent(installation.bindingKey(), ImmutableProcessBinding.from(candidateIdentity));
                 addRuntimeBinding(installation.bindingKey(), candidateIdentity);
                 retain(installation.bindingKey(), owner);
             }
@@ -207,12 +164,8 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
                 return false;
             }
 
-            ProcessRuntimeIdentity previous = retainedBindings.put(retention, runtimeIdentity);
-            if (runtimeIdentity.equals(previous)) {
+            if (retainedBindings.putIfAbsent(retention, runtimeIdentity) != null) {
                 return true;
-            }
-            if (previous != null) {
-                removeRetainer(retention, previous);
             }
             retainedRuntimes.put(runtimeIdentity, runtime);
             bindingRetainers
@@ -225,27 +178,6 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
         }
     }
 
-    private InstallResult validateInstallation(Installation installation) {
-        String bindingKey = installation.bindingKey();
-        ProcessRuntimeEntry candidate = installation.newEntry();
-        ProcessRuntimeIdentity candidateIdentity = candidate.getRuntimeIdentity();
-        ImmutableProcessBinding currentGuard = bindingGuards.get(bindingKey);
-        if (currentGuard != null && !currentGuard.equals(ImmutableProcessBinding.from(candidateIdentity))) {
-            return InstallResult.VERSION_CONFLICT;
-        }
-        ProcessRuntimeIdentity currentIdentity = activeRuntimeIdentity(bindingKey);
-        ProcessRuntimeEntry current = currentIdentity == null ? null : getRuntime(currentIdentity);
-        if (current != installation.expectedEntry()) {
-            if (candidateIdentity.equals(currentIdentity)) {
-                return InstallResult.ALREADY_INSTALLED;
-            }
-            return InstallResult.VERSION_CONFLICT;
-        }
-        return currentIdentity == null || !candidateIdentity.equals(currentIdentity)
-                ? InstallResult.INSTALLED
-                : InstallResult.ALREADY_INSTALLED;
-    }
-
     private ProcessRuntimeIdentity activeRuntimeIdentity(String bindingKey) {
         ProcessRuntimeIdentity runtimeIdentity = activeBindings.get(bindingKey);
         return runtimeIdentity != null && getRuntime(runtimeIdentity) != null ? runtimeIdentity : null;
@@ -254,8 +186,8 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     private void ensureRetainedBatchCapacity(List<ValidatedInstallation> installations) {
         Set<ProcessRuntimeIdentity> candidates = installations
             .stream()
-            .map(item -> item.installation().newEntry().getRuntimeIdentity())
-            .collect(java.util.stream.Collectors.toSet());
+            .map(item -> item.installation().runtime().getRuntimeIdentity())
+            .collect(Collectors.toSet());
         long newlyRetained = candidates
             .stream()
             .filter(candidate -> !retainedRuntimes.containsKey(candidate))
@@ -318,38 +250,9 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     }
 
     @Override
-    public boolean invalidateIfUnretained(String bindingKey) {
-        Objects.requireNonNull(bindingKey, "bindingKey");
-        synchronized (mutationLock) {
-            if (bindingRetainers.containsKey(bindingKey)) {
-                return false;
-            }
-            invalidateBinding(bindingKey);
-            return true;
-        }
-    }
-
-    @Override
-    public void invalidate(String bindingKey) {
-        Objects.requireNonNull(bindingKey, "bindingKey");
-        synchronized (mutationLock) {
-            Set<Retention> retainers = new HashSet<>(bindingRetainers.getOrDefault(bindingKey, Collections.emptySet()));
-            for (Retention retention : retainers) {
-                ProcessRuntimeIdentity retained = retainedBindings.remove(retention);
-                if (retained != null) {
-                    removeRetainer(retention, retained);
-                }
-            }
-            invalidateBinding(bindingKey);
-        }
-    }
-
-    @Override
     public void invalidateAll() {
         synchronized (mutationLock) {
             activeBindings.clear();
-            bindingGuards.clear();
-            bindingRuntimes.clear();
             runtimeBindings.clear();
             retainedBindings.clear();
             bindingRetainers.clear();
@@ -367,9 +270,6 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     }
 
     private void addRuntimeBinding(String bindingKey, ProcessRuntimeIdentity runtimeIdentity) {
-        bindingRuntimes
-            .computeIfAbsent(bindingKey, ignored -> new HashSet<>())
-            .add(runtimeIdentity);
         runtimeBindings
             .computeIfAbsent(runtimeIdentity, ignored -> new HashSet<>())
             .add(bindingKey);
@@ -394,22 +294,18 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     }
 
     private void invalidateBinding(String bindingKey) {
-        activeBindings.remove(bindingKey);
-        bindingGuards.remove(bindingKey);
-        Set<ProcessRuntimeIdentity> ownedRuntimes = bindingRuntimes.remove(bindingKey);
-        if (ownedRuntimes == null) {
+        ProcessRuntimeIdentity runtimeIdentity = activeBindings.remove(bindingKey);
+        if (runtimeIdentity == null) {
             return;
         }
-        for (ProcessRuntimeIdentity runtimeIdentity : ownedRuntimes) {
-            Set<String> owners = runtimeBindings.get(runtimeIdentity);
-            if (owners == null) {
-                continue;
-            }
-            owners.remove(bindingKey);
-            if (owners.isEmpty()) {
-                runtimeBindings.remove(runtimeIdentity);
-                runtimes.invalidate(runtimeIdentity);
-            }
+        Set<String> owners = runtimeBindings.get(runtimeIdentity);
+        if (owners == null) {
+            return;
+        }
+        owners.remove(bindingKey);
+        if (owners.isEmpty()) {
+            runtimeBindings.remove(runtimeIdentity);
+            runtimes.invalidate(runtimeIdentity);
         }
     }
 
@@ -445,20 +341,12 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
             activeBindings.computeIfPresent(bindingKey, (key, activeIdentity) -> activeIdentity.equals(runtimeIdentity)
                     ? null
                     : activeIdentity);
-            Set<ProcessRuntimeIdentity> ownedRuntimes = bindingRuntimes.get(bindingKey);
-            if (ownedRuntimes != null) {
-                ownedRuntimes.remove(runtimeIdentity);
-                if (ownedRuntimes.isEmpty()) {
-                    bindingRuntimes.remove(bindingKey);
-                    bindingGuards.remove(bindingKey);
-                }
-            }
         }
     }
 
-    int bindingGuardSize() {
+    int bindingCount() {
         synchronized (mutationLock) {
-            return bindingGuards.size();
+            return activeBindings.size();
         }
     }
 
@@ -470,11 +358,4 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     }
 
     private record ValidatedInstallation(Installation installation, ProcessRuntimeIdentity currentIdentity) {}
-
-    private record ImmutableProcessBinding(ProcessModelType modelType, String code, String sourceDigest) {
-        private static ImmutableProcessBinding from(ProcessRuntimeIdentity runtimeIdentity) {
-            return new ImmutableProcessBinding(runtimeIdentity.getModelType(), runtimeIdentity.getCode(),
-                    runtimeIdentity.getSourceDigest());
-        }
-    }
 }

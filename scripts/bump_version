@@ -39,14 +39,21 @@ python3 scripts/check_project_versions.py --syntax-only "$version"
     -Dproperty=compileflow.version \
     -B -V --no-transfer-progress
 
+# The standalone consumer keeps its own version and aligns only its SDK dependency.
+./mvnw -f examples/standalone/pom.xml versions:set-property \
+    -DgenerateBackupPoms=false \
+    -DnewVersion="$version" \
+    -Dproperty=compileflow.version \
+    -B -V --no-transfer-progress
+
 node - "$version" <<'NODE'
 const fs = require('node:fs')
 
 const version = process.argv[2]
 const packageFiles = [
     'compileflow-workbench/package.json',
-    'compileflow-workbench/apps/web/package.json',
-    'compileflow-workbench/apps/dev-gateway/package.json',
+    'compileflow-workbench/web/package.json',
+    'compileflow-workbench/dev-gateway/package.json',
 ]
 
 for (const packageFile of packageFiles) {
@@ -55,4 +62,4 @@ for (const packageFile of packageFiles) {
     fs.writeFileSync(packageFile, `${JSON.stringify(packageJson, null, 2)}\n`)
 }
 NODE
-python3 scripts/check_project_versions.py --expected "$version"
+python3 scripts/check_project_versions.py --expected "$version" --update-docs

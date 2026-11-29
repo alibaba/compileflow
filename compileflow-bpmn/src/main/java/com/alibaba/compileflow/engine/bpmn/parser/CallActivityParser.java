@@ -23,13 +23,14 @@ import com.alibaba.compileflow.engine.core.xml.parser.XmlSource;
  *
  * @author yusu
  */
-public class CallActivityParser extends AbstractBpmnElementParser<CallActivity> {
+class CallActivityParser extends AbstractBpmnElementParser<CallActivity> {
     @Override
     protected CallActivity doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         CallActivity callActivity = new CallActivity();
         callActivity.setId(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_ID));
         callActivity.setName(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_NAME));
-        callActivity.setCalledElement(xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_CALLED_ELEMENT));
+        callActivity.setCalledElement(BpmnLocalReferenceParser.parseCalledElement(xmlSource, parseContext,
+                xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_CALLED_ELEMENT)));
         callActivity.setClasspath(xmlSource.getCfString(BpmnModelConstants.CF_ATTRIBUTE_CLASSPATH));
         callActivity.setVersion(xmlSource.getCfString(BpmnModelConstants.CF_ATTRIBUTE_VERSION));
         return callActivity;

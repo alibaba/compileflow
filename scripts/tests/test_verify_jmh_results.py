@@ -49,6 +49,10 @@ def sample_time_result() -> dict:
                 "90.0": 44.0,
                 "95.0": 45.0,
                 "99.0": 46.0,
+                "99.9": 46.5,
+                "99.99": 46.8,
+                "99.999": 46.9,
+                "99.9999": 46.95,
                 "100.0": 47.0,
             },
             "rawDataHistogram": [
@@ -61,6 +65,13 @@ def sample_time_result() -> dict:
                 "score": 42.0,
                 "scoreError": "NaN",
                 "scoreConfidence": ["NaN", "NaN"],
+                "scoreUnit": "us/op",
+                "scorePercentiles": {
+                    percentile: 42.0
+                    for percentile in ("0.0", "50.0", "90.0", "95.0", "99.0",
+                                       "99.9", "99.99", "99.999", "99.9999", "100.0")
+                },
+                "rawData": [[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]],
             }
         },
     }
@@ -78,6 +89,126 @@ class VerifyJmhResultsTest(unittest.TestCase):
         errors = self.verify([result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])])
 
         self.assertEqual([], errors)
+
+    def test_rejects_non_integer_execution_counts(self) -> None:
+        for field, forks, iterations, threads in (
+            ("forks", 1, 3, 4),
+            ("measurementIterations", 3, 1, 4),
+            ("threads", 2, 3, 1),
+        ):
+            for value in (True, 1.0):
+                with self.subTest(field=field, value=value):
+                    payload = result([
+                        [40.0 + index for index in range(iterations)]
+                        for _ in range(forks)
+                    ])
+                    payload.update(forks=forks, measurementIterations=iterations, threads=threads)
+                    with tempfile.TemporaryDirectory() as directory:
+                        path = Path(directory) / "results.json"
+                        path.write_text(json.dumps([payload]), encoding="utf-8")
+                        self.assertEqual([], verify_results(
+                            path, {BENCHMARK}, forks, iterations, threads
+                        ))
+                        payload[field] = value
+                        path.write_text(json.dumps([payload]), encoding="utf-8")
+                        errors = verify_results(path, {BENCHMARK}, forks, iterations, threads)
+                    self.assertTrue(any(f"{field}=" in error for error in errors), errors)
+
+    def test_requires_complete_primary_uncertainty_metrics(self) -> None:
+        for sample in (False, True):
+            for field, values in (
+                ("scoreError", (None, True, "0.5")),
+                ("scoreConfidence", (None, [], [41.5], [41.5, 42.5, 43.5],
+                                     [41.5, True], ["41.5", 42.5], {})),
+            ):
+                for missing, value in ((True, None), *((False, item) for item in values)):
+                    with self.subTest(sample=sample, field=field, missing=missing, value=value):
+                        payload = sample_time_result() if sample else result(
+                            [[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]]
+                        )
+                        if missing:
+                            payload["primaryMetric"].pop(field)
+                        else:
+                            payload["primaryMetric"][field] = value
+                        errors = self.verify([payload])
+                        self.assertTrue(any(f"primaryMetric.{field}" in error for error in errors), errors)
+
+    def test_single_shot_nan_remains_outside_finite_evidence_policy(self) -> None:
+        # JMH 1.37 legitimately emits NaN uncertainty for <= 2 samples.
+        # This gate already requires finite primary statistics; retain that policy.
+        payload = result([[42.0]], "NaN")
+        payload.update(mode="ss", forks=1, measurementIterations=1)
+        payload["primaryMetric"]["scoreConfidence"] = ["NaN", "NaN"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results.json"
+            path.write_text(json.dumps([payload]), encoding="utf-8")
+            errors = verify_results(path, {BENCHMARK}, 1, 1, 4)
+        self.assertTrue(any("primaryMetric.scoreError is not finite" in error for error in errors), errors)
+        self.assertTrue(any("primaryMetric.scoreConfidence[0] is not finite" in error for error in errors), errors)
+
+    def test_accepts_jmh_gc_sum_metrics_with_undefined_errors(self) -> None:
+        for name, unit in (("gc.count", "counts"), ("gc.time", "ms")):
+            with self.subTest(metric=name):
+                payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                payload["secondaryMetrics"][name] = {
+                    "score": 21.0,
+                    "scoreError": "NaN",
+                    "scoreConfidence": [21.0, 21.0],
+                    "scoreUnit": unit,
+                    "rawData": [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                }
+                self.assertEqual([], self.verify([payload]))
+
+    def test_rejects_malformed_gc_sum_metrics(self) -> None:
+        changes = [
+            ("score", "NaN"),
+            ("score", "Infinity"),
+            ("score", True),
+            ("scoreError", "Infinity"),
+            ("scoreError", float("nan")),
+            ("scoreConfidence", [20.0, 22.0]),
+            ("scoreConfidence", ["NaN", "NaN"]),
+            ("scoreConfidence", [True, True]),
+            ("scoreUnit", "B/op"),
+            ("rawData", [[1.0, 2.0, 3.0], [4.0, "NaN", 6.0]]),
+            ("rawData", [[1.0, 2.0, 3.0], [4.0, float("inf"), 6.0]]),
+            ("rawData", [[1.0, 2.0, 3.0], [4.0, "5", 6.0]]),
+            ("rawData", [[1.0, 2.0, 3.0], [4.0, True, 6.0]]),
+            ("rawData", [[1.0, 2.0, 3.0], [4.0, 5.0]]),
+            ("rawData", None),
+        ]
+        for name, unit in (("gc.count", "counts"), ("gc.time", "ms")):
+            for field, replacement in changes:
+                with self.subTest(metric=name, field=field, replacement=replacement):
+                    payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                    metric = {
+                        "score": 21.0,
+                        "scoreError": "NaN",
+                        "scoreConfidence": [21.0, 21.0],
+                        "scoreUnit": unit,
+                        "rawData": [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                    }
+                    metric[field] = replacement
+                    payload["secondaryMetrics"][name] = metric
+                    self.assertTrue(self.verify([payload]))
+
+    def test_gc_sum_exception_does_not_apply_to_other_or_primary_metrics(self) -> None:
+        for name in ("gc.alloc.rate", "gc.alloc.rate.norm", "unknown.counter"):
+            with self.subTest(metric=name):
+                payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                payload["secondaryMetrics"][name] = {
+                    "score": 21.0,
+                    "scoreError": "NaN",
+                    "scoreConfidence": [21.0, 21.0],
+                    "scoreUnit": "counts",
+                    "rawData": [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                }
+                self.assertTrue(self.verify([payload]))
+        for error in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(primary_error=error):
+                payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]], error)
+                payload["primaryMetric"]["scoreConfidence"] = [42.0, 42.0]
+                self.assertTrue(self.verify([payload]))
 
     def test_rejects_non_numeric_raw_measurements(self) -> None:
         for measurement in (None, True, "42", {}, []):
@@ -178,6 +309,81 @@ class VerifyJmhResultsTest(unittest.TestCase):
         errors = self.verify([payload])
 
         self.assertTrue(any("primaryMetric.score is not finite" in error for error in errors))
+
+
+    def test_accepts_all_jmh_primary_percentile_derivatives(self) -> None:
+        for name, percentile in (
+            ("p0.00", "0.0"), ("p0.50", "50.0"), ("p0.90", "90.0"), ("p0.95", "95.0"),
+            ("p0.99", "99.0"), ("p0.999", "99.9"), ("p0.9999", "99.99"), ("p1.00", "100.0"),
+        ):
+            with self.subTest(metric=name):
+                payload = sample_time_result()
+                metric = payload["secondaryMetrics"].pop("p0.50")
+                score = payload["primaryMetric"]["scorePercentiles"][percentile]
+                metric["score"] = score
+                metric["scorePercentiles"] = {key: score for key in metric["scorePercentiles"]}
+                payload["secondaryMetrics"][name] = metric
+                self.assertEqual([], self.verify([payload]))
+
+    def test_rejects_malformed_sample_percentile_derivatives(self) -> None:
+        changes = [
+            ("score", "NaN"), ("score", "+INF"), ("score", "-INF"), ("score", True),
+            ("score", 42.5), ("scoreError", "+INF"), ("scoreError", float("nan")),
+            ("scoreConfidence", ["NaN", 42.0]), ("scoreConfidence", ["+INF", "-INF"]),
+            ("scoreUnit", "ops/ms"), ("scoreUnit", None),
+            ("scorePercentiles", {}), ("scorePercentiles", {"50.0": "NaN"}),
+            ("scorePercentiles", {"50.0": 43.0}),
+            ("rawData", [[40.0, 41.0, 42.0], [43.0, 44.0]]),
+            ("rawData", [[40.0, 41.0, 42.0], [43.0, "+INF", 45.0]]),
+            ("rawData", [[40.0, 41.0, 42.0], [43.0, True, 45.0]]),
+            ("rawData", None), ("extra", {"unexpected": "NaN"}),
+        ]
+        for field, value in changes:
+            with self.subTest(field=field, value=value):
+                payload = sample_time_result()
+                payload["secondaryMetrics"]["p0.50"][field] = value
+                self.assertTrue(self.verify([payload]))
+
+    def test_sample_percentile_exception_does_not_apply_to_unknown_metrics(self) -> None:
+        for name in ("p0.5", "custom:p0.50", "gc.alloc.rate"):
+            with self.subTest(metric=name):
+                payload = sample_time_result()
+                payload["secondaryMetrics"][name] = payload["secondaryMetrics"].pop("p0.50")
+                self.assertTrue(self.verify([payload]))
+
+    def test_sample_mode_checks_other_secondary_metrics(self) -> None:
+        for name, unit in (("gc.count", "counts"), ("gc.time", "ms")):
+            with self.subTest(metric=name):
+                payload = sample_time_result()
+                metric = {
+                    "score": 21.0, "scoreError": "NaN", "scoreConfidence": [21.0, 21.0],
+                    "scoreUnit": unit, "rawData": [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                }
+                payload["secondaryMetrics"][name] = metric
+                self.assertEqual([], self.verify([payload]))
+                metric["score"] = "NaN"
+                self.assertTrue(self.verify([payload]))
+        payload = sample_time_result()
+        payload["secondaryMetrics"]["other"] = {"score": float("inf")}
+        self.assertTrue(self.verify([payload]))
+
+    def test_rejects_actual_jmh_infinity_tokens(self) -> None:
+        for sample in (False, True):
+            for token in ("+INF", "-INF"):
+                for primary in (False, True):
+                    with self.subTest(sample=sample, token=token, primary=primary):
+                        payload = sample_time_result() if sample else result(
+                            [[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]]
+                        )
+                        if primary:
+                            payload["primaryMetric"]["scoreError"] = token
+                        else:
+                            payload["secondaryMetrics"]["counter"] = {
+                                "score": 42.0, "scoreError": token,
+                            }
+                        self.assertTrue(any(
+                            f"is not finite: {token!r}" in error for error in self.verify([payload])
+                        ))
 
 
 if __name__ == "__main__":

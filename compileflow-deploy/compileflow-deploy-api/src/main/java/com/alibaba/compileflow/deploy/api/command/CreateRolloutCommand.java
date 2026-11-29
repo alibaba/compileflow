@@ -57,57 +57,107 @@ public final class CreateRolloutCommand {
     }
 
     /**
-     * Creates an idempotent rollout that switches all traffic atomically.
+     * Starts a command for switching all traffic atomically.
      *
-     * @param idempotencyKey        caller-owned idempotency key
-     * @param alias                 published Alias to update
-     * @param target                immutable target version for the same process as {@code alias}
-     * @param expectedAliasRevision current alias revision expected by the caller
-     * @param actor                 authenticated actor requesting the rollout
-     * @param notes                 optional audit notes
-     * @return validated all-at-once rollout command
+     * @param alias published Alias to update
+     * @param target immutable target version
+     * @param expectedAliasRevision current Alias revision, or zero for a new Alias
+     * @return builder requiring an idempotency key and authenticated actor
      */
-    public static CreateRolloutCommand allAtOnce(String idempotencyKey, ProcessRef.Alias alias,
-            ProcessRef.Version target, long expectedAliasRevision, String actor, String notes) {
-        return new CreateRolloutCommand(idempotencyKey, alias, target, expectedAliasRevision,
-                RolloutStrategy.ALL_AT_ONCE, null, null, actor, notes);
+    public static Builder allAtOnce(ProcessRef.Alias alias, ProcessRef.Version target, long expectedAliasRevision) {
+        return new Builder(alias, target, expectedAliasRevision, RolloutStrategy.ALL_AT_ONCE, null);
     }
 
     /**
-     * Creates an idempotent rollout that initially shifts a weighted share of traffic.
+     * Starts a command for a weighted canary rollout.
      *
-     * @param idempotencyKey        caller-owned idempotency key
-     * @param alias                 published Alias to update
-     * @param target                immutable target version for the same process as {@code alias}
-     * @param expectedAliasRevision current alias revision expected by the caller
-     * @param initialWeightBps     initial candidate weight in {@code 1..9999} basis points
-     * @param actor                 authenticated actor requesting the rollout
-     * @param notes                 optional audit notes
-     * @return validated canary rollout command
+     * @param alias published Alias to update
+     * @param target immutable target version
+     * @param initialWeightBps initial candidate weight in {@code 1..9999} basis points
+     * @param expectedAliasRevision current Alias revision
+     * @return builder requiring an idempotency key and authenticated actor
      */
-    public static CreateRolloutCommand canary(String idempotencyKey, ProcessRef.Alias alias, ProcessRef.Version target,
-            long expectedAliasRevision, int initialWeightBps, String actor, String notes) {
-        return new CreateRolloutCommand(idempotencyKey, alias, target, expectedAliasRevision, RolloutStrategy.CANARY,
-                initialWeightBps, null, actor, notes);
+    public static Builder canary(ProcessRef.Alias alias, ProcessRef.Version target, int initialWeightBps,
+            long expectedAliasRevision) {
+        return new Builder(alias, target, expectedAliasRevision, RolloutStrategy.CANARY, initialWeightBps);
     }
 
     /**
-     * Creates an idempotent canary rollout with an optional named targeting policy.
-     *
-     * @param idempotencyKey        caller-owned idempotency key
-     * @param alias                 published Alias to update
-     * @param target                immutable target version for the same process as {@code alias}
-     * @param expectedAliasRevision current Alias revision expected by the caller
-     * @param initialWeightBps       initial candidate weight in {@code 1..9999} basis points
-     * @param targeting              optional named targeting policy configuration
-     * @param actor                 authenticated actor requesting the rollout
-     * @param notes                 optional audit notes
-     * @return validated canary rollout command
+     * Builds an immutable rollout command. Required values are validated by {@link #build()}.
      */
-    public static CreateRolloutCommand canary(String idempotencyKey, ProcessRef.Alias alias, ProcessRef.Version target,
-            long expectedAliasRevision, int initialWeightBps, AliasTargeting targeting, String actor, String notes) {
-        return new CreateRolloutCommand(idempotencyKey, alias, target, expectedAliasRevision, RolloutStrategy.CANARY,
-                initialWeightBps, targeting, actor, notes);
+    public static final class Builder {
+        private final ProcessRef.Alias alias;
+        private final ProcessRef.Version target;
+        private final long expectedAliasRevision;
+        private final RolloutStrategy strategy;
+        private final Integer canaryWeightBps;
+        private String idempotencyKey;
+        private AliasTargeting targeting;
+        private String actor;
+        private String notes;
+
+        private Builder(ProcessRef.Alias alias, ProcessRef.Version target, long expectedAliasRevision,
+                RolloutStrategy strategy, Integer canaryWeightBps) {
+            this.alias = alias;
+            this.target = target;
+            this.expectedAliasRevision = expectedAliasRevision;
+            this.strategy = strategy;
+            this.canaryWeightBps = canaryWeightBps;
+        }
+
+        /**
+         * Sets the required caller-owned idempotency key.
+         *
+         * @param idempotencyKey key reused for retries of the same request
+         * @return this builder
+         */
+        public Builder idempotencyKey(String idempotencyKey) {
+            this.idempotencyKey = idempotencyKey;
+            return this;
+        }
+
+        /**
+         * Sets the required authenticated actor.
+         *
+         * @param actor authenticated actor requesting the rollout
+         * @return this builder
+         */
+        public Builder actor(String actor) {
+            this.actor = actor;
+            return this;
+        }
+
+        /**
+         * Sets optional audit notes.
+         *
+         * @param notes audit notes, or {@code null}
+         * @return this builder
+         */
+        public Builder notes(String notes) {
+            this.notes = notes;
+            return this;
+        }
+
+        /**
+         * Sets optional named targeting, supported only for a canary rollout.
+         *
+         * @param targeting named targeting configuration, or {@code null}
+         * @return this builder
+         */
+        public Builder targeting(AliasTargeting targeting) {
+            this.targeting = targeting;
+            return this;
+        }
+
+        /**
+         * Validates and creates the immutable command.
+         *
+         * @return the validated rollout command
+         */
+        public CreateRolloutCommand build() {
+            return new CreateRolloutCommand(idempotencyKey, alias, target, expectedAliasRevision, strategy,
+                    canaryWeightBps, targeting, actor, notes);
+        }
     }
 
     private static Integer requireCanaryWeightBps(RolloutStrategy strategy, Integer weightBps) {
@@ -140,9 +190,9 @@ public final class CreateRolloutCommand {
     }
 
     /**
-     * Returns the normalized process namespace.
+     * Returns the exact published Alias reference.
      *
-     * @return process namespace
+     * @return Alias reference
      */
     public ProcessRef.Alias getAlias() {
         return alias;

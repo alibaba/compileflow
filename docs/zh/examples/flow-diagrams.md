@@ -1,15 +1,15 @@
 # 流程图示例
 
-[`docs/examples/flow-diagrams`](../../examples/flow-diagrams/) 中的 Mermaid 文件用于说明控制流形态。它们不是 TBBPM 或
-BPMN 流程定义，也不作为解析、代码生成或运行时测试证据。
+[`docs/examples/flow-diagrams`](../../examples/flow-diagrams/) 中的 Mermaid 文件用于展示分支、汇合与嵌套网关，
+供阅读和讨论；它们不能作为 TBBPM 或 BPMN 流程定义执行。
 
 | 文件                                                                                                  | 内容           |
 | ----------------------------------------------------------------------------------------------------- | -------------- |
-| [`sampleBranchMerge.mermaid`](../../examples/flow-diagrams/sampleBranchMerge.mermaid)                 | 简单分支与合并 |
-| [`complexBranchMerge.mermaid`](../../examples/flow-diagrams/complexBranchMerge.mermaid)               | 多分支与合并   |
-| [`simple4LevelGateway.mermaid`](../../examples/flow-diagrams/simple4LevelGateway.mermaid)             | 四层顺序网关   |
+| [`sampleBranchMerge.mermaid`](../../examples/flow-diagrams/sampleBranchMerge.mermaid)                 | 简单分支与汇合 |
+| [`complexBranchMerge.mermaid`](../../examples/flow-diagrams/complexBranchMerge.mermaid)               | 多分支与汇合   |
+| [`simple4LevelGateway.mermaid`](../../examples/flow-diagrams/simple4LevelGateway.mermaid)             | 按顺序连接的四级网关   |
 | [`nested4LevelGateway.mermaid`](../../examples/flow-diagrams/nested4LevelGateway.mermaid)             | 四层嵌套网关   |
-| [`ultraComplexStructureFlow.mermaid`](../../examples/flow-diagrams/ultraComplexStructureFlow.mermaid) | 组合控制流形态 |
+| [`ultraComplexStructureFlow.mermaid`](../../examples/flow-diagrams/ultraComplexStructureFlow.mermaid) | 分支、汇合与嵌套的组合 |
 
 这些文件可在支持 Mermaid 的 Markdown 查看器中打开。也可以从仓库根目录生成 SVG：
 
@@ -19,4 +19,5 @@ pnpm dlx @mermaid-js/mermaid-cli@11.17.0 \
   -o sampleBranchMerge.svg
 ```
 
-可执行语义以 TBBPM/BPMN 规范、Schema、实现和测试为准。流程图不代表 CompileFlow 支持其中出现的所有节点或转移。
+将图示实现为流程定义时，请先查阅[节点支持列表](../node-support.md)与[流程格式参考](../specifications/process-formats.md)，
+确认所用节点和转移规则受支持。

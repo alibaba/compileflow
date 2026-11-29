@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
@@ -55,6 +56,64 @@ class LocalRoutingConvergenceTest {
             .actor("test")
             .updatedAt(1L)
             .build();
+    }
+
+    @Test
+    void foreignLookupCannotInstallAnUnrequestedAliasAndReleasesAdmission() {
+        LocalRoutingReconciler reconciler = mock(LocalRoutingReconciler.class);
+        try (LocalRoutingConvergence convergence = new LocalRoutingConvergence(reconciler, 1)) {
+            for (ProcessRef.Alias wrong :
+                    java.util.List.of(ProcessRef.alias("other", ALIAS.code(), ALIAS.alias()),
+                            ProcessRef.alias(ALIAS.namespace(), "other.flow", ALIAS.alias()),
+                            ProcessRef.alias(ALIAS.namespace(), ALIAS.code(), "other"))) {
+                var foreign = DesiredRoutingState
+                    .builder()
+                    .namespace(wrong.namespace())
+                    .code(wrong.code())
+                    .alias(wrong.alias())
+                    .stableVersion("v1")
+                    .revision(1L)
+                    .actor("test")
+                    .updatedAt(1L)
+                    .build();
+                assertThatThrownBy(() -> convergence.resolveAndAwait(ALIAS, () -> Optional.of(foreign),
+                        Duration.ofSeconds(2)))
+                    .isInstanceOfSatisfying(DeploymentException.class, failure -> {
+                        assertThat(failure.getErrorCode()).isEqualTo(DeploymentErrorCode.CONVERGENCE_FAILED);
+                        assertThat(failure.getNamespace()).isEqualTo(ALIAS.namespace());
+                        assertThat(failure.getCode()).isEqualTo(ALIAS.code());
+                        assertThat(failure.getAlias()).isEqualTo(ALIAS.alias());
+                    })
+                    .hasMessageContaining("different Alias identity");
+            }
+            verifyNoInteractions(reconciler);
+            when(reconciler.apply(any())).thenReturn(CompletableFuture.completedFuture(null));
+            convergence.resolveAndAwait(ALIAS, () -> Optional.of(desired()), Duration.ofSeconds(2));
+            verify(reconciler).apply(any());
+        }
+    }
+
+    @Test
+    void convergenceWorkerDoesNotInheritCallerContext() {
+        InheritableThreadLocal<String> ambient = new InheritableThreadLocal<>();
+        ambient.set("first-request");
+        AtomicReference<String> observed = new AtomicReference<>("not-run");
+        LocalRoutingReconciler reconciler = mock(LocalRoutingReconciler.class);
+        when(reconciler.apply(any())).thenAnswer(invocation -> {
+            observed.set(ambient.get());
+            return CompletableFuture.completedFuture(null);
+        });
+        try (LocalRoutingConvergence convergence = new LocalRoutingConvergence(reconciler, 1)) {
+            convergence.applyAndAwait(desired(), Duration.ofSeconds(2));
+            assertThat(observed.get()).isNull();
+            ambient.set("second-request");
+            observed.set("not-run");
+            convergence.applyAndAwait(desired(), Duration.ofSeconds(2));
+            assertThat(observed.get()).isNull();
+            assertThat(ambient.get()).isEqualTo("second-request");
+        } finally {
+            ambient.remove();
+        }
     }
 
     @ParameterizedTest

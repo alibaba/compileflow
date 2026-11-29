@@ -15,16 +15,16 @@ package com.alibaba.compileflow.engine.core.controlflow;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * Immutable structured code-generation plan for one gateway.
+ * Immutable analyzed control-flow facts for one gateway.
  *
- * <p>A split owns only branch-exclusive paths and one shared continuation.
- * A join is a control boundary and therefore owns no executable path. Paths
- * contain stable node IDs rather than mutable definition objects.
+ * <p>A split's selected branches reach one common post-dominator.
+ * Exclusive alternatives may share nodes before that boundary; concurrent
+ * branches have disjoint regions. A join owns no executable path. Paths contain stable
+ * node IDs rather than mutable definition objects.
  *
  * @author yusu
  */
@@ -33,31 +33,27 @@ public final class GatewayPlan {
     private final Role role;
     private final String convergenceNodeId;
     private final Map<GatewayBranchKey, GatewayBranchPlan> branches;
-    private final List<String> continuationNodeIds;
     private final boolean concurrent;
     private final boolean suspending;
 
     private GatewayPlan(String gatewayId, Role role, String convergenceNodeId,
-            Map<GatewayBranchKey, GatewayBranchPlan> branches, List<String> continuationNodeIds, boolean concurrent,
-            boolean suspending) {
+            Map<GatewayBranchKey, GatewayBranchPlan> branches, boolean concurrent, boolean suspending) {
         this.gatewayId = Objects.requireNonNull(gatewayId, "gatewayId");
         this.role = Objects.requireNonNull(role, "role");
         this.convergenceNodeId = convergenceNodeId;
         this.branches = immutableBranches(branches);
-        this.continuationNodeIds = List.copyOf(continuationNodeIds);
         this.concurrent = concurrent;
         this.suspending = suspending;
     }
 
     public static GatewayPlan split(String gatewayId, String convergenceNodeId,
-            Map<GatewayBranchKey, GatewayBranchPlan> branches, List<String> continuationNodeIds, boolean concurrent,
-            boolean suspending) {
+            Map<GatewayBranchKey, GatewayBranchPlan> branches, boolean concurrent, boolean suspending) {
         return new GatewayPlan(gatewayId, Role.SPLIT, Objects.requireNonNull(convergenceNodeId, "convergenceNodeId"),
-                branches, continuationNodeIds, concurrent, suspending);
+                branches, concurrent, suspending);
     }
 
     public static GatewayPlan join(String gatewayId) {
-        return new GatewayPlan(gatewayId, Role.JOIN, null, Map.of(), List.of(), false, false);
+        return new GatewayPlan(gatewayId, Role.JOIN, null, Map.of(), false, false);
     }
 
     private static Map<GatewayBranchKey, GatewayBranchPlan> immutableBranches(
@@ -69,10 +65,6 @@ public final class GatewayPlan {
 
     public String getGatewayId() {
         return gatewayId;
-    }
-
-    public Role getRole() {
-        return role;
     }
 
     public boolean isSplit() {
@@ -101,10 +93,6 @@ public final class GatewayPlan {
         return branch;
     }
 
-    public List<String> getContinuationNodeIds() {
-        return continuationNodeIds;
-    }
-
     public boolean isConcurrent() {
         return concurrent;
     }
@@ -113,7 +101,7 @@ public final class GatewayPlan {
         return suspending;
     }
 
-    public enum Role {
+    private enum Role {
         SPLIT,
         JOIN
     }

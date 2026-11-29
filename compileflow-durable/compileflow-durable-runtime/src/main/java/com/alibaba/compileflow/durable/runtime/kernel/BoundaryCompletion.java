@@ -25,23 +25,23 @@ import java.util.Objects;
  * @author yusu
  */
 public sealed interface BoundaryCompletion
-        permits BoundaryCompletion.WaitCompleted, BoundaryCompletion.WaitExpired, BoundaryCompletion.TimerFired,
+        permits BoundaryCompletion.WaitCompleted, BoundaryCompletion.WaitTimedOut, BoundaryCompletion.TimerFired,
         BoundaryCompletion.EffectSucceeded, BoundaryCompletion.ProcessReturned {
     private static String requireText(String value, String name) {
         return DurableIdentifiers.requireIdentity(value, name, 128);
     }
 
-    record WaitExpired(long occurrenceSequence, String boundaryId, Instant deadline, Instant expiredAt)
+    record WaitTimedOut(long occurrenceSequence, String boundaryId, Instant deadline, Instant resolvedAt)
             implements BoundaryCompletion {
-        public WaitExpired {
+        public WaitTimedOut {
             if (occurrenceSequence <= 0) {
                 throw new IllegalArgumentException("occurrenceSequence must be positive");
             }
             boundaryId = requireText(boundaryId, "boundaryId");
             deadline = Objects.requireNonNull(deadline, "deadline");
-            expiredAt = Objects.requireNonNull(expiredAt, "expiredAt");
-            if (expiredAt.isBefore(deadline)) {
-                throw new IllegalArgumentException("Wait cannot expire before its deadline");
+            resolvedAt = Objects.requireNonNull(resolvedAt, "resolvedAt");
+            if (resolvedAt.isBefore(deadline)) {
+                throw new IllegalArgumentException("Wait cannot time out before its deadline");
             }
         }
 
@@ -57,8 +57,8 @@ public sealed interface BoundaryCompletion
 
     BoundaryKind kind();
 
-    record WaitCompleted(long occurrenceSequence, String boundaryId, String event, Map<String, Object> payload)
-            implements BoundaryCompletion {
+    record WaitCompleted(long occurrenceSequence, String boundaryId, String event, Map<String, Object> payload,
+            Instant resolvedAt) implements BoundaryCompletion {
         public WaitCompleted {
             if (occurrenceSequence <= 0) {
                 throw new IllegalArgumentException("occurrenceSequence must be positive");
@@ -66,6 +66,7 @@ public sealed interface BoundaryCompletion
             boundaryId = requireText(boundaryId, "boundaryId");
             event = ProcessIdentifiers.optionalEvent(event);
             payload = DurableValueSnapshots.immutableMap(Objects.requireNonNull(payload, "payload"));
+            resolvedAt = Objects.requireNonNull(resolvedAt, "resolvedAt");
         }
 
         @Override
@@ -90,8 +91,8 @@ public sealed interface BoundaryCompletion
             scheduledAt = Objects.requireNonNull(scheduledAt, "scheduledAt");
             wakeAt = Objects.requireNonNull(wakeAt, "wakeAt");
             firedAt = Objects.requireNonNull(firedAt, "firedAt");
-            if (firedAt.isBefore(wakeAt) || firedAt.isBefore(scheduledAt)) {
-                throw new IllegalArgumentException("Timer cannot fire before scheduling or wakeAt");
+            if (firedAt.isBefore(wakeAt)) {
+                throw new IllegalArgumentException("Timer cannot fire before wakeAt");
             }
         }
 

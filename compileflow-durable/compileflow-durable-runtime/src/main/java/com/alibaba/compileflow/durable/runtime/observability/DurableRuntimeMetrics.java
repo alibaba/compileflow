@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.LongAdder;
  * Dependency-free, instance-scoped Durable runtime counters with bounded dimensions.
  *
  * <p>This is operational state only. It is neither persisted nor part of Durable recovery.
+ * Counters record local observations, not unique business outcomes or current Store state.
+ * Repeated reports may be observed again, and a new instance starts with empty counters.
  *
  * @author yusu
  */
@@ -80,6 +82,26 @@ public final class DurableRuntimeMetrics {
     public enum Outcome {
         CLAIMED("claimed"),
         SUCCESS("success"),
+        /**
+         * The Store accepted result evidence, including an identical repeated report.
+         */
+        RESULT_ACCEPTED("result_accepted"),
+        /**
+         * Original attempt evidence was retained; this receipt does not establish a canonical result.
+         */
+        RESULT_RETAINED("result_retained"),
+        /**
+         * Evidence differs from the canonical result or a recorded non-execution proof.
+         */
+        RESULT_DIFFERENT("result_different"),
+        /**
+         * The same attempt reported output inconsistent with its retained first result.
+         */
+        RESULT_CONFLICT("result_conflict"),
+        /**
+         * The Store rejected the evidence; this does not imply lease loss.
+         */
+        RESULT_REJECTED("result_rejected"),
         FAULT("fault"),
         READINESS_BACKOFF("readiness_backoff"),
         UNKNOWN("unknown"),

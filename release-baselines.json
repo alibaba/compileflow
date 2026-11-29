@@ -1,24 +1,32 @@
 {
-  "schemaVersion": 5,
-  "refreshedAt": "2026-09-05",
+  "schemaVersion": 1,
+  "refreshedAt": "2026-11-25",
   "postgres": {
     "recommendedMajor": "18",
     "images": {
-      "16": "postgres:16.15-alpine3.24@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685",
-      "17": "postgres:17.11-alpine3.24@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73",
-      "18": "postgres:18.6-alpine3.24@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2"
+      "16": "postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
+      "17": "postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73",
+      "18": "postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
     }
   },
   "mysql": {
-    "version": "8.4.7",
-    "image": "mysql:8.4.7@sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903"
+    "version": "8.4.13",
+    "image": "mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00"
   },
   "workbenchJava": {
     "upstreamChannel": "17-jdk-noble",
-    "image": "eclipse-temurin:17.0.20_8-jdk-noble@sha256:61a94244559f2e89e4edb02bae37eeb8762ecf5deaf237251fa630e5120a8798"
+    "image": "eclipse-temurin:17-jdk-noble@sha256:bdd7eeee8f2259194d39a9525f09abfddcb97a7bdc6fcd97de6f83652e80f772",
+    "releaseImages": [
+      "eclipse-temurin:17.0.21.1_2-jdk-noble@sha256:db8bece667eded68935d95726450a5810930754ef91e2b9141647bf30249f33e",
+      "eclipse-temurin:17.0.21_9-jdk-noble@sha256:e7984fb69c35910b108a5070b30631c8d350142317b91a5f57313d753fd69987"
+    ]
   },
   "workbenchNode": {
-    "version": "24.20.0",
-    "image": "node:24.20.0-alpine3.24@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf"
+    "version": "26.13.1",
+    "image": "node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5"
+  },
+  "workbenchNginx": {
+    "upstreamChannel": "stable-alpine3.24",
+    "image": "nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3"
   }
 }

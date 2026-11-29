@@ -1,8 +1,10 @@
 import hashlib
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts.verify_durable_production_evidence import (
     ALL_INVARIANTS,
@@ -10,6 +12,7 @@ from scripts.verify_durable_production_evidence import (
     CAMPAIGN_SCHEMA,
     ENVIRONMENT_FIELDS,
     MEDIA_TYPES,
+    MAXIMUM_MANIFEST_BYTES,
     REPLICATION_MODES,
     REQUIRED_APPROVAL_ROLES,
     REQUIRED_INVARIANTS,
@@ -21,6 +24,8 @@ from scripts.verify_durable_production_evidence import (
     ProductionEvidenceError,
     build_campaign,
     discover_subjects,
+    load_document,
+    validate_artifacts,
     write_evidence,
 )
 
@@ -145,6 +150,132 @@ def build(paths: list[Path]) -> dict[str, object]:
 
 class VerifyDurableProductionEvidenceTest(unittest.TestCase):
 
+    def test_artifact_growth_is_rejected_without_reading_the_growing_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = root / "observations.txt"
+            content = b"original evidence"
+            artifact.write_bytes(content)
+            entry = {
+                "path": artifact.name,
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "sizeBytes": len(content),
+                "mediaType": "text/plain",
+            }
+            original_open = Path.open
+            reads = []
+
+            class TrackingReader(io.BufferedReader):
+                def read(self, size=-1):
+                    result = super().read(size)
+                    reads.append((size, len(result)))
+                    return result
+
+            def grow_and_open(candidate, mode="r", *args, **kwargs):
+                if candidate == artifact and mode == "rb":
+                    with original_open(candidate, "ab") as writer:
+                        writer.write(b"x" * 1024 * 1024)
+                    return TrackingReader(original_open(candidate, "rb", buffering=0))
+                return original_open(candidate, mode, *args, **kwargs)
+
+            with patch.object(Path, "open", autospec=True, side_effect=grow_and_open):
+                with self.assertRaisesRegex(
+                    ProductionEvidenceError, "size changed while reading"
+                ):
+                    validate_artifacts([entry], root / "manifest.json")
+
+            self.assertTrue(reads)
+            self.assertTrue(all(size > 0 for size, _ in reads), reads)
+            self.assertLessEqual(sum(length for _, length in reads), len(content) + 1)
+
+    def test_artifact_digest_preserves_exact_bytes_with_bounded_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = root / "observations.txt"
+            content = b"evidence\r\n" * 20000
+            artifact.write_bytes(content)
+            entry = {
+                "path": artifact.name,
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "sizeBytes": len(content),
+                "mediaType": "text/plain",
+            }
+            original_open = Path.open
+            reads = []
+
+            class TrackingReader(io.BufferedReader):
+                def read(self, size=-1):
+                    result = super().read(size)
+                    reads.append((size, len(result)))
+                    return result
+
+            def track_open(candidate, mode="r", *args, **kwargs):
+                if candidate == artifact and mode == "rb":
+                    return TrackingReader(original_open(candidate, "rb", buffering=0))
+                return original_open(candidate, mode, *args, **kwargs)
+
+            with patch.object(Path, "open", autospec=True, side_effect=track_open):
+                artifacts, paths = validate_artifacts([entry], root / "manifest.json")
+
+            self.assertEqual([entry], artifacts)
+            self.assertEqual({artifact.name}, paths)
+            self.assertTrue(all(size > 0 for size, _ in reads), reads)
+            self.assertEqual(len(content), sum(length for _, length in reads))
+
+    def test_rejects_oversized_manifest_before_reading_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "oversized-durable-drill-evidence.json"
+            with path.open("wb") as stream:
+                stream.truncate(MAXIMUM_MANIFEST_BYTES + 1)
+            original_open = Path.open
+            with patch.object(Path, "open", autospec=True, side_effect=original_open) as opened:
+                with self.assertRaisesRegex(
+                    ProductionEvidenceError, "drill manifest must contain 1..1000000 bytes"
+                ):
+                    load_document(path)
+            opened.assert_not_called()
+
+    def test_manifest_at_byte_limit_retains_its_exact_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bounded-durable-drill-evidence.json"
+            content = b'{"bounded":true}'
+            content += b" " * (MAXIMUM_MANIFEST_BYTES - len(content))
+            path.write_bytes(content)
+
+            document, digest = load_document(path)
+
+        self.assertEqual({"bounded": True}, document)
+        self.assertEqual(hashlib.sha256(content).hexdigest(), digest)
+
+    def test_manifest_growth_cannot_exceed_the_materialized_byte_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "growing-durable-drill-evidence.json"
+            path.write_bytes(b"{}")
+            original_open = Path.open
+            read_lengths = []
+
+            class TrackingReader(io.BufferedReader):
+                def read(self, size=-1):
+                    content = super().read(size)
+                    read_lengths.append(len(content))
+                    return content
+
+            def grow_and_open(candidate, mode="r", *args, **kwargs):
+                if candidate == path and mode == "rb":
+                    with original_open(path, "ab") as writer:
+                        writer.write(b" " * (2 * MAXIMUM_MANIFEST_BYTES))
+                    return TrackingReader(original_open(path, "rb", buffering=0))
+                return original_open(candidate, mode, *args, **kwargs)
+
+            with patch.object(Path, "open", autospec=True, side_effect=grow_and_open):
+                with self.assertRaisesRegex(
+                    ProductionEvidenceError, "drill manifest must contain 1..1000000 bytes"
+                ):
+                    load_document(path)
+
+            self.assertGreater(path.stat().st_size, MAXIMUM_MANIFEST_BYTES)
+            self.assertEqual(MAXIMUM_MANIFEST_BYTES + 1, sum(read_lengths))
+
     def test_requires_wait_completion_response_loss_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             campaign = build(complete_campaign(Path(directory)))
@@ -231,6 +362,20 @@ class VerifyDurableProductionEvidenceTest(unittest.TestCase):
             },
             campaign["policy"]["scenarioSpecificInvariants"],
         )
+
+    def test_rejects_blank_java_vendor_across_complete_campaign(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = complete_campaign(Path(directory))
+            for path in paths:
+                document = json.loads(path.read_text(encoding="utf-8"))
+                document["environment"]["javaVendor"] = "   "
+                path.write_text(json.dumps(document), encoding="utf-8")
+
+            with self.assertRaisesRegex(
+                ProductionEvidenceError,
+                r"environment\.javaVendor",
+            ):
+                build(paths)
 
     def test_builds_single_primary_campaign_without_ha_only_scenario(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

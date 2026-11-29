@@ -19,9 +19,13 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.ArrayList;
+import java.util.AbstractCollection;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class CompileFlowExceptionTest {
@@ -61,7 +65,7 @@ class CompileFlowExceptionTest {
     @Test
     void boundsAndSnapshotsDiagnosticContextWithoutChangingFailureFlow() {
         CompileFlowException exception = new CompileFlowException(ErrorCode.CF_EXEC_008, "invalid decision");
-        List<String> mutable = new java.util.ArrayList<>(List.of("first"));
+        List<String> mutable = new ArrayList<>(List.of("first"));
         exception
             .withContext(" branches ", mutable)
             .withContext("oversized", "x".repeat(2_049))
@@ -84,9 +88,84 @@ class CompileFlowExceptionTest {
     }
 
     @Test
+    void acceptsTypedContextMapsAndSnapshotsTheirEntries() {
+        Map<String, String> names = new LinkedHashMap<>(Map.of("nodeId", "check-order"));
+        Map<String, Integer> counters = Map.of("attempt", 2);
+        CompileFlowException exception =
+                new CompileFlowException(ErrorCode.CF_EXEC_008, "invalid decision")
+            .withContext(names)
+            .withContext(counters);
+        names.put("nodeId", "changed");
+
+        assertThat(exception.getContext()).containsEntry("nodeId", "check-order").containsEntry("attempt", 2);
+        assertThat(counters).containsExactlyEntriesOf(Map.of("attempt", 2));
+    }
+
+    @Test
+    void diagnosticCollectionDoesNotRequireItsSizeOrTraverseBeyondTheBudget() {
+        var visited = new java.util.concurrent.atomic.AtomicInteger();
+        var values = new AbstractCollection<Integer>() {
+            @Override
+            public int size() {
+                throw new AssertionError("Size is not required for a diagnostic snapshot");
+            }
+
+            @Override
+            public Iterator<Integer> iterator() {
+                return IntStream.generate(visited::getAndIncrement).iterator();
+            }
+        };
+        var failure = new CompileFlowException(ErrorCode.CF_EXEC_008, "invalid decision");
+        failure.withContext("values", values);
+        List<?> snapshot = (List<?>) failure.getContext().get("values");
+        assertThat(snapshot).hasSize(32);
+        assertThat(snapshot.get(31)).isEqualTo("<truncated>");
+        assertThat(visited.get()).isLessThanOrEqualTo(33);
+    }
+
+    @Test
+    void brokenDiagnosticValueCannotReplaceTheOriginalFailure() {
+        var values = new AbstractCollection<Object>() {
+            @Override
+            public int size() {
+                return 1;
+            }
+
+            @Override
+            public Iterator<Object> iterator() {
+                throw new AssertionError("diagnostic failed");
+            }
+        };
+        var failure = new CompileFlowException(ErrorCode.CF_EXEC_008, "invalid decision");
+        assertThat(failure.withContext("broken", values)).isSameAs(failure);
+        assertThat(failure.getContext()).containsEntry("broken", "<omitted>");
+    }
+
+    @Test
+    void bulkContextInspectsOnlyItsBudgetAndCanUpdateExistingKeysAtCapacity() {
+        var failure = new CompileFlowException(ErrorCode.CF_EXEC_008, "invalid decision");
+        Map<String, Object> entries = new LinkedHashMap<>();
+        for (int index = 0; index < 32; index++) {
+            entries.put(" ".repeat(index + 1), index);
+        }
+        entries.put("not-inspected", true);
+        failure.withContext(entries);
+        assertThat(failure.getContext()).isEmpty();
+
+        for (int index = 0; index < 32; index++) {
+            failure.withContext("key-" + index, index);
+        }
+        Map<String, Object> updates = new LinkedHashMap<>();
+        updates.put("new", "ignored");
+        updates.put("key-31", "updated");
+        failure.withContext(updates);
+        assertThat(failure.getContext()).hasSize(32).containsEntry("key-31", "updated").doesNotContainKey("new");
+    }
+
+    @Test
     void boundsCollectionValuesAndReturnsAnImmutableSnapshot() {
         CompileFlowException exception = new CompileFlowException(ErrorCode.CF_EXEC_008, "invalid decision")
-            .withContext("values", java.util.stream.IntStream.range(0, 64).boxed().toList());
+            .withContext("values", IntStream.range(0, 64).boxed().toList());
         Map<String, Object> snapshot = exception.getContext();
         exception.withContext("later", true);
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="durable.scenario.wait" name="Wait scenario">
+    <var name="approved" dataType="java.lang.Boolean" inOutType="return"/>
+    <start id="start" g="0,0,32,32">
+        <transition to="approval"/>
+    </start>
+    <waitTask id="approval" event="approved" g="80,0,100,40"><output source="approved" target="approved"/>
+        <transition to="end"/>
+    </waitTask>
+    <end id="end" g="220,0,32,32"/>
+</bpm>

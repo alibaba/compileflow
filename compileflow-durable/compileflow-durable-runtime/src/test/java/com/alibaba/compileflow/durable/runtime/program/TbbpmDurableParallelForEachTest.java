@@ -29,20 +29,197 @@ import com.alibaba.compileflow.durable.runtime.kernel.ParallelForEachFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceResult;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
+import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionContext;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.tbbpm.parser.TbbpmXmlParser;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TbbpmDurableParallelForEachTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void oversizedParallelCollectionCannotProduceAnUnrecoverableCheckpoint(boolean interpreted) throws Exception {
+        CompiledMachineProgram compiled = compile(
+                """
+                <bpm code="parallel.foreach.persistence-limit">
+                  <var name="items" dataType="java.util.List&lt;java.lang.Integer&gt;" inOutType="param"/>
+                  <start id="start"><transition to="loop"/></start>
+                  <foreach id="loop" execution="parallel" collection="items" item="item" itemType="java.lang.Integer">
+                    <transition to="end"/>
+                    <start id="loopStart"><transition to="approval"/></start>
+                    <waitTask id="approval"><transition to="loopEnd"/></waitTask>
+                    <end id="loopEnd"/>
+                  </foreach>
+                  <end id="end"/>
+                </bpm>
+                """);
+        DurableValueSerializer serializer = serializer(compiled);
+        int count = DurableValueSerializer.Limits.defaults().maxCollectionEntries() + 1;
+        Map<String, Object> input = Map.of("items", java.util.Collections.nCopies(count, 0));
+        ContinuationSnapshot initial = serializer.decode(serializer.encodeStart(serializer.encodeInput(input)));
+        DurableProgram program = interpreted
+                ? new DurableInterpretedProgramCompiler(JavaDiagnosticsConfig.defaults())
+            .compile(compiled.machinePlan(), getClass().getClassLoader())
+                : compiled.program();
+        MachineTurnResult turn = program.advance(initial, List.of(), new TurnBudget(100, 2), context(compiled));
+        assertThat(turn.continuation().frontiers())
+            .filteredOn(frontier -> frontier.multiInstanceController() != null)
+            .singleElement()
+            .satisfies(frontier -> assertThat(frontier.multiInstanceController().totalIterations()).isEqualTo(count));
+        assertThatThrownBy(() -> serializer.encode(turn.continuation()))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("iteration count");
+        Map<String, Object> accepted = Map.of("items", java.util.Collections.nCopies(count - 1, 0));
+        ContinuationSnapshot boundaryInput = serializer.decode(serializer.encodeStart(serializer.encodeInput(accepted)));
+        MachineTurnResult boundary =
+                program.advance(boundaryInput, List.of(), new TurnBudget(100, 2), context(compiled));
+        ContinuationSnapshot recovered = serializer.decode(serializer.encode(boundary.continuation()));
+        assertThat(recovered.frontiers())
+            .filteredOn(frontier -> frontier.multiInstanceController() != null)
+            .singleElement()
+            .satisfies(frontier -> assertThat(frontier.multiInstanceController().totalIterations())
+                .isEqualTo(count - 1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void waitUpdateSurvivesParallelCheckpointWithIdentityEquality(boolean interpreted) throws Exception {
+        CompiledMachineProgram compiled = compile(
+                """
+            <bpm code="parallel.pojo">
+              <var name="items" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="param"/>
+              <var name="order" dataType="com.alibaba.compileflow.durable.runtime.program.IdentityOrder" inOutType="param"/>
+              <start id="start"><transition to="loop"/></start>
+              <foreach id="loop" execution="parallel" collection="items" item="item" itemType="java.lang.String">
+                <transition to="end"/>
+                <start id="loopStart"><transition to="approval"/></start>
+                <waitTask id="approval" event="approved"><output source="order" target="order"/><transition to="review"/></waitTask>
+                <waitTask id="review"><transition to="loopEnd"/></waitTask>
+                <end id="loopEnd"/>
+              </foreach>
+              <end id="end"/>
+            </bpm>
+            """);
+        DurableProgram program = interpreted
+                ? new DurableInterpretedProgramCompiler(JavaDiagnosticsConfig.defaults())
+            .compile(compiled.machinePlan(), getClass().getClassLoader())
+                : compiled.program();
+        var serializer = serializer(compiled);
+        var budget = new TurnBudget(100, 2);
+        var turn = program.advance(ContinuationSnapshot.start(Map.of("items", List.of("A"), "order",
+                        new IdentityOrder("order-1", "PENDING"))), List.of(), budget, context(compiled));
+        turn = program.advance(serializer.decode(serializer.encode(turn.continuation())), List.of(), budget,
+                context(compiled));
+        var waiting = turn
+            .continuation()
+            .frontiers()
+            .stream()
+            .filter(f -> f.multiInstanceController() == null)
+            .findFirst()
+            .orElseThrow();
+        assertThat(waiting.resumePoint().elementId()).isEqualTo("approval");
+        var completion = new OccurrenceResult(new OccurrenceKey(BoundaryKind.WAIT, UUID.randomUUID()),
+                waiting.frontierId(),
+                new BoundaryCompletion.WaitCompleted(1, "approval", "approved",
+                        Map.of("order", new IdentityOrder("order-1", "PAID")), Instant.EPOCH));
+        turn = program.advance(serializer.decode(serializer.encode(turn.continuation())), List.of(completion), budget,
+                context(compiled));
+        var before = turn
+            .continuation()
+            .frontiers()
+            .stream()
+            .filter(f -> f.multiInstanceController() == null)
+            .findFirst()
+            .orElseThrow();
+        assertThat(before.resumePoint().elementId()).isEqualTo("review");
+        assertThat(((IdentityOrder) before.variables().get("order")).getStatus()).isEqualTo("PAID");
+        var recovered = serializer.decode(serializer.encode(turn.continuation()));
+        var restored =
+                recovered
+            .frontiers()
+            .stream()
+            .filter(f -> f.multiInstanceController() == null)
+            .findFirst()
+            .orElseThrow();
+        assertThat(((IdentityOrder) restored.variables().get("order")).getStatus())
+            .as("interpreted=%s", interpreted)
+            .isEqualTo("PAID");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, false", "true, false", "false, true", "true, true"})
+    void parallelBinaryInputsRecoverBetweenEveryTurn(boolean interpreted, boolean nested) throws Exception {
+        CompiledMachineProgram compiled = compile(parallelBinaryWaitFlow(nested));
+        DurableProgram program = interpreted
+                ? new DurableInterpretedProgramCompiler(JavaDiagnosticsConfig.defaults())
+            .compile(compiled.machinePlan(), getClass().getClassLoader())
+                : compiled.program();
+        DurableValueSerializer serializer = serializer(compiled);
+        DurableExecutionContext execution = context(compiled);
+        byte[] first = {1, 2};
+        byte[] second = {3, 4};
+        byte[] third = {5, 6};
+        // Actual admission owns the typed graph by encoding it before caller mutation.
+        ContinuationSnapshot continuation = serializer.decode(serializer.encodeStart(serializer.encodeInput(
+                nested
+                ? Map.of("batches", List.of(List.of(first, second), List.of(third)))
+                : Map.of("items", List.of(first, second, third)))));
+        first[0] = 99;
+        Map<OccurrenceKey, OccurrenceResult> pending = new LinkedHashMap<>();
+        Map<String, String> observed = new LinkedHashMap<>();
+        MachineTurnResult turn = null;
+        for (int remainingTurns = 64; remainingTurns > 0; remainingTurns--) {
+            turn = program.advance(serializer.decode(serializer.encode(continuation)), List.copyOf(pending.values()),
+                    new TurnBudget(100, 2), execution);
+            turn.consumedOccurrences().forEach(pending::remove);
+            if (turn.outcome() instanceof FrontierStepResult.Completed) {
+                break;
+            }
+            assertThat(turn.outcome()).isNotInstanceOf(FrontierStepResult.Failed.class);
+            continuation = serializer.decode(serializer.encode(turn.continuation()));
+            if (turn.outcome() instanceof FrontierStepResult.Waiting) {
+                var frontierId = turn.frontierId();
+                FrontierSnapshot waiting = continuation
+                    .frontiers()
+                    .stream()
+                    .filter(frontier -> frontier.frontierId().equals(frontierId))
+                    .findFirst()
+                    .orElseThrow();
+                ParallelForEachFrame item =
+                        (ParallelForEachFrame) waiting.scopeFrames().get(waiting.scopeFrames().size() - 1);
+                int batch = nested ? waiting.scopeFrames().get(0).position() : 0;
+                String key = batch + ":" + item.position();
+                assertThat(observed.put(key, HexFormat.of().formatHex((byte[]) item.currentValue()))).isNull();
+                OccurrenceKey occurrence = new OccurrenceKey(BoundaryKind.WAIT, UUID.randomUUID());
+                pending.put(occurrence,
+                        new OccurrenceResult(occurrence, frontierId,
+                                new BoundaryCompletion.WaitCompleted(observed.size(), "approval", null, Map.of(),
+                                        Instant.EPOCH)));
+            }
+        }
+
+        assertThat(turn).isNotNull();
+        assertThat(turn.outcome()).isInstanceOf(FrontierStepResult.Completed.class);
+        assertThat(pending).isEmpty();
+        assertThat(observed)
+            .containsExactlyInAnyOrderEntriesOf(Map.of("0:0", "0102", "0:1", "0304", nested ? "1:0" : "0:2", "0506"));
+    }
+
     @Test
     void parallelWaitsDescribeTheirRecoveredItemAndIndex() throws Exception {
         CompiledMachineProgram compiled = compile(
@@ -61,15 +238,14 @@ class TbbpmDurableParallelForEachTest {
                 </bpm>
                 """);
         DurableValueSerializer serializer = serializer(compiled);
-        DurableProgram interpreted = new DurableInterpretedProgramCompiler(com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig.defaults())
+        DurableProgram interpreted = new DurableInterpretedProgramCompiler(JavaDiagnosticsConfig.defaults())
             .compile(compiled.machinePlan(), getClass().getClassLoader());
         for (DurableProgram program : List.of(compiled.program(), interpreted)) {
             List<Map<String, Object>> described = new ArrayList<>();
-            DurableExecutionContext context = new DurableExecutionContext(compiled.machinePlan(),
+            DurableExecutionContext context = DurableCompilerTestSupport.context(compiled.machinePlan(),
                     DurableActionInvoker.unavailable(), new DurableWaitDescriptionProvider() {
                         @Override
-                        public Map<String, Object> describeWait(
-                                com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionContext wait) {
+                        public Map<String, Object> describeWait(DurableWaitDescriptionContext wait) {
                             described.add(wait.lexicalBindings());
                             return wait.lexicalBindings();
                         }
@@ -85,6 +261,57 @@ class TbbpmDurableParallelForEachTest {
                     Map.of("item", "B", "itemIndex", 1));
             assertThat(turn.continuation().hasRunnableFrontier(2)).isFalse();
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false, while, 2", "true, while, 2", "false, foreach, 4", "true, foreach, 4"})
+    void parallelParentRecoversSequentialLoopWaits(boolean interpreted, String child, int expectedWaits)
+            throws Exception {
+        CompiledMachineProgram compiled = compile(parallelParentSequentialFlow(child));
+        DurableProgram program = interpreted
+                ? new DurableInterpretedProgramCompiler(JavaDiagnosticsConfig.defaults())
+            .compile(compiled.machinePlan(), getClass().getClassLoader())
+                : compiled.program();
+        DurableValueSerializer serializer = serializer(compiled);
+        ContinuationSnapshot continuation = ContinuationSnapshot.start(Map.of("items", List.of("A", "B")));
+        Map<OccurrenceKey, OccurrenceResult> pending = new LinkedHashMap<>();
+        MachineTurnResult turn = null;
+        int waits = 0;
+        for (int remainingTurns = 64; remainingTurns > 0; remainingTurns--) {
+            turn = program.advance(serializer.decode(serializer.encode(continuation)), List.copyOf(pending.values()),
+                    new TurnBudget(100, 2), context(compiled));
+            turn.consumedOccurrences().forEach(pending::remove);
+            if (turn.outcome() instanceof FrontierStepResult.Completed) {
+                break;
+            }
+            assertThat(turn.outcome()).isNotInstanceOf(FrontierStepResult.Failed.class);
+            continuation = serializer.decode(serializer.encode(turn.continuation()));
+            if (turn.outcome() instanceof FrontierStepResult.Waiting) {
+                var frontierId = turn.frontierId();
+                FrontierSnapshot waiting = continuation
+                    .frontiers()
+                    .stream()
+                    .filter(frontier -> frontier.frontierId().equals(frontierId))
+                    .findFirst()
+                    .orElseThrow();
+                assertThat(waiting.scopeFrames()).hasSize(2);
+                ParallelForEachFrame outer = (ParallelForEachFrame) waiting.scopeFrames().get(0);
+                var inner = waiting.scopeFrames().get(1);
+                String value = outer.currentValue() + ":" + inner.position();
+                OccurrenceKey occurrence = new OccurrenceKey(BoundaryKind.WAIT, UUID.randomUUID());
+                pending.put(occurrence,
+                        new OccurrenceResult(occurrence, frontierId,
+                                new BoundaryCompletion.WaitCompleted(++waits, "approval", null, Map.of("slot", value),
+                                        Instant.EPOCH)));
+            }
+        }
+
+        assertThat(turn).isNotNull();
+        assertThat(turn.outcome()).isInstanceOf(FrontierStepResult.Completed.class);
+        assertThat(waits).isEqualTo(expectedWaits);
+        assertThat(pending).isEmpty();
+        assertThat(((FrontierStepResult.Completed) turn.outcome()).output())
+            .containsEntry("results", child.equals("while") ? List.of("A:0", "B:0") : List.of("A:1", "B:1"));
     }
 
     @Test
@@ -360,13 +587,50 @@ class TbbpmDurableParallelForEachTest {
     }
 
     private DurableExecutionContext context(CompiledMachineProgram compiled) {
-        return new DurableExecutionContext(compiled.machinePlan(),
+        return DurableCompilerTestSupport.context(compiled.machinePlan(),
                 new DurableActionInvoker(ProcessComponentResolver.disabled(), ScriptExecutorRegistry.from(List.of()),
                         getClass().getClassLoader()), DurableWaitDescriptionProvider.defaults(), serializer(compiled));
     }
 
     private DurableValueSerializer serializer(CompiledMachineProgram compiled) {
         return new DurableValueSerializer(compiled.machinePlan());
+    }
+
+    private String parallelBinaryWaitFlow(boolean nested) {
+        String inner = """
+            <foreach id="inner" execution="parallel" collection="%s" item="item" itemType="byte[]">
+              <transition to="%s"/>
+              <start id="innerStart"><transition to="approval"/></start>
+              <waitTask id="approval"><transition to="innerEnd"/></waitTask>
+              <end id="innerEnd"/>
+            </foreach>
+            """
+            .formatted(nested ? "batch" : "items", nested ? "outerEnd" : "end");
+        if (!nested) {
+            return """
+                <bpm code="parallel.binary">
+                  <var name="items" dataType="java.util.List&lt;byte[]&gt;" inOutType="param"/>
+                  <start id="start"><transition to="inner"/></start>
+                  %s
+                  <end id="end"/>
+                </bpm>
+                """
+                .formatted(inner);
+        }
+        return """
+            <bpm code="parallel.binary.nested">
+              <var name="batches" dataType="java.util.List&lt;java.util.List&lt;byte[]&gt;&gt;" inOutType="param"/>
+              <start id="start"><transition to="outer"/></start>
+              <foreach id="outer" collection="batches" item="batch" itemType="java.util.List">
+                <transition to="end"/>
+                <start id="outerStart"><transition to="inner"/></start>
+                %s
+                <end id="outerEnd"/>
+              </foreach>
+              <end id="end"/>
+            </bpm>
+            """
+            .formatted(inner);
     }
 
     private String parallelEffectFlow() {
@@ -383,8 +647,8 @@ class TbbpmDurableParallelForEachTest {
                 <transition to="end"/>
                 <start id="loopStart"><transition to="work"/></start>
                 <autoTask id="work" g="70,20,100,40">
-                  <action type="java" execution="effect" class="java.lang.String" method="valueOf">
-                      <input target="item" dataType="java.lang.String" source="item"/>
+                  <action type="class" execution="effect" class="com.alibaba.compileflow.durable.runtime.program.TbbpmDifferentialActions" method="identity">
+                      <input target="value" dataType="java.lang.String" source="item"/>
                       <output dataType="java.lang.String" target="slot"/>
 
                   </action>
@@ -411,8 +675,8 @@ class TbbpmDurableParallelForEachTest {
                 <transition to="end"/>
                 <start id="loopStart"><transition to="work"/></start>
                 <autoTask id="work" g="70,20,100,40">
-                  <action type="java" execution="replayable" class="%s" method="identity">
-                      <input target="item" dataType="java.lang.String" source="item"/>
+                  <action type="class" execution="replayable" class="%s" method="identity">
+                      <input target="value" dataType="java.lang.String" source="item"/>
                       <output dataType="java.lang.String" target="slot"/>
 
                   </action>
@@ -457,8 +721,8 @@ class TbbpmDurableParallelForEachTest {
                 <start id="loopStart"><transition to="skip"/></start>
                 <continue id="skip" condition="index == 1"><transition to="work"/></continue>
                 <autoTask id="work">
-                  <action type="java" execution="replayable" class="%s" method="identity">
-                      <input target="item" dataType="java.lang.String" source="item"/>
+                  <action type="class" execution="replayable" class="%s" method="identity">
+                      <input target="value" dataType="java.lang.String" source="item"/>
                       <output dataType="java.lang.String" target="slot"/>
 
                   </action>
@@ -470,6 +734,44 @@ class TbbpmDurableParallelForEachTest {
             </bpm>
             """
             .formatted(TbbpmDifferentialActions.class.getName());
+    }
+
+    private String parallelParentSequentialFlow(String child) {
+        String inner = child.equals("while")
+                ? """
+                  <while id="inner" condition="true" maxIterations="2">
+                    <transition to="outerEnd"/>
+                    <start id="innerStart"><transition to="approval"/></start>
+                    <waitTask id="approval"><output source="slot" target="slot"/><transition to="stop"/></waitTask>
+                    <break id="stop"/>
+                    <end id="innerEnd"/>
+                  </while>
+                  """
+                : """
+                  <foreach id="inner" collection="items" item="innerItem" itemType="java.lang.String">
+                    <transition to="outerEnd"/>
+                    <start id="innerStart"><transition to="approval"/></start>
+                    <waitTask id="approval"><output source="slot" target="slot"/><transition to="innerEnd"/></waitTask>
+                    <end id="innerEnd"/>
+                  </foreach>
+                  """;
+        return """
+            <bpm code="parallel.foreach.sequential-child">
+              <var name="items" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="param"/>
+              <var name="slot" dataType="java.lang.String" inOutType="inner"/>
+              <var name="results" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="return"/>
+              <start id="start"><transition to="outer"/></start>
+              <foreach id="outer" execution="parallel" collection="items" item="outerItem" itemType="java.lang.String">
+                <output target="results" source="slot"/>
+                <transition to="end"/>
+                <start id="outerStart"><transition to="inner"/></start>
+                %s
+                <end id="outerEnd"/>
+              </foreach>
+              <end id="end"/>
+            </bpm>
+            """
+            .formatted(inner);
     }
 
     private String sequentialParentParallelFlow() {
@@ -490,8 +792,8 @@ class TbbpmDurableParallelForEachTest {
                   <output target="innerResults" source="innerSlot"/>
                   <start id="innerStart"><transition to="work"/></start>
                   <autoTask id="work" g="100,40,100,40">
-                    <action type="java" execution="replayable" class="%s" method="identity">
-                        <input target="item" dataType="java.lang.String" source="innerItem"/>
+                    <action type="class" execution="replayable" class="%s" method="identity">
+                        <input target="value" dataType="java.lang.String" source="innerItem"/>
                         <output dataType="java.lang.String" target="innerSlot"/>
 
                     </action>
@@ -527,7 +829,7 @@ class TbbpmDurableParallelForEachTest {
                   <output target="innerResults" source="innerSlot"/>
                   <start id="innerStart"><transition to="work"/></start>
                   <autoTask id="work" g="100,40,100,40">
-                    <action type="java" execution="replayable" class="java.lang.String" method="valueOf"/>
+                    <action type="class" execution="replayable" class="java.lang.String" method="toString"/>
                     <transition to="innerEnd"/>
                   </autoTask>
                   <end id="innerEnd"/>
@@ -556,8 +858,8 @@ class TbbpmDurableParallelForEachTest {
                   <transition to="stop"/>
                   <start id="innerStart"><transition to="work"/></start>
                   <autoTask id="work" g="100,40,100,40">
-                    <action type="java" execution="replayable" class="%s" method="identity">
-                        <input target="item" dataType="java.lang.String" source="item"/>
+                    <action type="class" execution="replayable" class="%s" method="identity">
+                        <input target="value" dataType="java.lang.String" source="item"/>
                         <output dataType="java.lang.String" target="slot"/>
 
                     </action>
@@ -590,13 +892,13 @@ class TbbpmDurableParallelForEachTest {
                 <transition to="join"/>
                 <start id="loopStart"><transition to="work"/></start>
                 <autoTask id="work" g="130,20,100,40">
-                  <action type="java" execution="replayable" class="java.lang.String" method="valueOf"/>
+                  <action type="class" execution="replayable" class="java.lang.String" method="toString"/>
                   <transition to="loopEnd"/>
                 </autoTask>
                 <end id="loopEnd"/>
               </foreach>
               <autoTask id="sibling" g="100,160,100,40">
-                <action type="java" execution="replayable" class="java.lang.String" method="isEmpty"/>
+                <action type="class" execution="replayable" class="java.lang.String" method="isEmpty"/>
                 <transition to="join"/>
               </autoTask>
               <parallel id="join" g="360,0,40,40"><transition to="end"/></parallel>

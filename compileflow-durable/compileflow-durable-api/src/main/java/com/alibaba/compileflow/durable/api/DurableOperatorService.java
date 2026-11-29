@@ -13,49 +13,75 @@
  */
 package com.alibaba.compileflow.durable.api;
 
+import com.alibaba.compileflow.durable.api.command.OutboxResolutionDecision;
 import com.alibaba.compileflow.durable.api.command.PauseRunCommand;
 import com.alibaba.compileflow.durable.api.command.ResolveEffectCommand;
 import com.alibaba.compileflow.durable.api.command.ResolveOutboxEventCommand;
 import com.alibaba.compileflow.durable.api.command.ResumeRunCommand;
-import com.alibaba.compileflow.durable.api.model.ActiveWorkPage;
-import com.alibaba.compileflow.durable.api.model.ActiveWorkQuery;
-import com.alibaba.compileflow.durable.api.model.OutboxEventPage;
-import com.alibaba.compileflow.durable.api.model.OutboxEventQuery;
-import com.alibaba.compileflow.durable.api.model.OutboxEvent;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
-import com.alibaba.compileflow.durable.api.model.ProcessRunPage;
-import com.alibaba.compileflow.durable.api.model.ProcessRunQuery;
-import com.alibaba.compileflow.durable.api.model.ProcessRun;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelinePage;
-import com.alibaba.compileflow.durable.api.model.ProcessTimelineQuery;
+import com.alibaba.compileflow.durable.api.work.ActiveWorkPage;
+import com.alibaba.compileflow.durable.api.work.ActiveWorkQuery;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventPage;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEventQuery;
+import com.alibaba.compileflow.durable.api.outbox.OutboxEvent;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRunDefinition;
+import com.alibaba.compileflow.durable.api.run.ProcessRunPage;
+import com.alibaba.compileflow.durable.api.run.ProcessRunQuery;
+import com.alibaba.compileflow.durable.api.run.ProcessRun;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelinePage;
+import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineQuery;
 import java.util.Optional;
 
 /**
  * Operator-facing query and recovery service.
  *
- * <p>The service returns redaction-safe domain state and never invokes Process actions or advances
- * a Run. Confirming a typed Effect result may load the exact stored Process runtime to validate and
- * encode that result. A transport exposing this interface must derive the actor from an
+ * <p>Obtain the stable, borrowed view from {@link DurableProcessEngine#operator()}. All operations
+ * share that engine's lifecycle. This service does not execute Process actions or continuation turns.
+ * Its control commands can update persisted Run state.
+ * Status queries are payload-blind; {@link #getRunDefinition(ProcessRunId)} exposes original source
+ * and must be authorized separately by the host. Confirming a typed Effect result reads its stored
+ * value schema to validate and encode that result without loading executable actions.
+ * A transport exposing this interface must derive the actor from an
  * authenticated principal, authorize the exact operation and resource, enforce any required
  * approval, rate-limit both mutations and query traversal, and export the resulting audit
  * evidence.</p>
+ *
+ * <p>Query failures are reported by exception, not by an empty result or page.</p>
  *
  * @author yusu
  */
 public interface DurableOperatorService {
     /**
-     * Reads one redaction-safe Run.
+     * Returns the currently visible, payload-blind Run state.
+     *
+     * <p>This has the same contract as {@link DurableProcessEngine#getRun(ProcessRunId)}. An empty
+     * result means no Run is visible to this read: admission may still be in flight, or retention
+     * may have hidden or deleted an admitted Run. It does not prove that admission never committed.</p>
      *
      * @param runId exact Run identity
-     * @return current Run, or empty when it does not exist
+     * @return currently visible Run, if any
      */
     Optional<ProcessRun> getRun(ProcessRunId runId);
 
     /**
-     * Lists a bounded, redaction-safe page of Runs.
+     * Reads the exact persisted root definition and frozen admission attribution without consulting
+     * Deploy or materializing business state. Source can contain sensitive literals; the host must
+     * authorize source access independently from status access.
      *
-     * @param query immutable filter and typed keyset cursor
-     * @return one authoritative page
+     * <p>Run visibility has the same limits as {@link #getRun(ProcessRunId)}.</p>
+     *
+     * @param runId the Run to inspect
+     * @return currently visible persisted source, if any
+     */
+    Optional<ProcessRunDefinition> getRunDefinition(ProcessRunId runId);
+
+    /**
+     * Returns a bounded payload-blind page of currently visible Runs matching the typed query.
+     *
+     * <p>This has the same contract as {@link DurableProcessEngine#listRuns(ProcessRunQuery)}.</p>
+     *
+     * @param query filters, keyset position, and page bound
+     * @return matching visible Runs and optional continuation
      */
     ProcessRunPage listRuns(ProcessRunQuery query);
 
@@ -74,6 +100,9 @@ public interface DurableOperatorService {
 
     /**
      * Lists one bounded page of the Run's unresolved Wait, Timer, and Effect occurrences.
+     *
+     * <p>A missing or retained-away Run fails with {@code RUN_NOT_FOUND}. An empty page means no
+     * unresolved occurrences match the requested page; it does not stand for a missing Run.</p>
      *
      * @param query exact Run and bounded continuation request
      * @return one authoritative active-work page
@@ -102,19 +131,23 @@ public interface DurableOperatorService {
     ProcessRun resumeRun(ResumeRunCommand command);
 
     /**
-     * Reads one redaction-safe Outbox delivery record.
+     * Reads one currently visible, payload-blind Outbox delivery record owned by the exact Run.
      *
-     * @param runId           owning Run
-     * @param eventId         exact Outbox event identity
-     * @return current record, or empty when it does not exist
+     * <p>An empty result means no event with both identities is currently visible. Its creation may
+     * still be in flight, or retention may have hidden or removed the event or its owning Run.
+     * Absence does not prove that the event was never committed or delivered.</p>
+     *
+     * @param runId owning Run
+     * @param eventId exact Outbox event identity
+     * @return currently visible record for the owning Run, if any
      */
     Optional<OutboxEvent> getOutboxEvent(ProcessRunId runId, String eventId);
 
     /**
-     * Lists a bounded, redaction-safe page of Outbox records.
+     * Lists a bounded, payload-blind page of currently visible Outbox records.
      *
      * @param query immutable filter and typed keyset cursor
-     * @return one authoritative page
+     * @return matching visible records and optional continuation
      */
     OutboxEventPage listOutboxEvents(OutboxEventQuery query);
 
@@ -127,8 +160,8 @@ public interface DurableOperatorService {
     ProcessRun resolveEffect(ResolveEffectCommand command);
 
     /**
-     * Applies an audited {@link com.alibaba.compileflow.durable.api.command.OutboxResolutionDecision#RETRY
-     * retry} or {@link com.alibaba.compileflow.durable.api.command.OutboxResolutionDecision#ABANDON abandon}
+     * Applies an audited {@link OutboxResolutionDecision#RETRY
+     * retry} or {@link OutboxResolutionDecision#ABANDON abandon}
      * decision to one unresolved or retriable Outbox delivery after operator reconciliation.
      *
      * @param command audited Outbox resolution command

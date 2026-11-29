@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 class ProcessDefinitionDigestTest {
     @Test
     void freezesTheDomainFieldOrderLengthEncodingAndExactUtf8Bytes() {
-        String source = "<bpm code=\"order\">\u6d41\u7a0b</bpm>\n";
+        String source = "<bpm code=\"order\">流程</bpm>\n";
         ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "order", source);
 
         assertThat(ProcessDefinitionDigest.compute(definition))

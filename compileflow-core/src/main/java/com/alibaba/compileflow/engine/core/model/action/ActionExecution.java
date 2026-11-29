@@ -18,8 +18,8 @@ package com.alibaba.compileflow.engine.core.model.action;
  *
  * <p>This is deliberately an Action property rather than an implementation
  * property. The same bean, method, or script can be used with either semantic
- * in different process definitions. ProcessEngine runtimes execute both values locally;
- * DurableProcessEngine runtimes lower Effects to their recoverable Effect protocol.
+ * in different process definitions. ProcessEngine runtimes reject Effect Actions during
+ * preparation. DurableProcessEngine runtimes lower them to their recoverable Effect protocol.
  *
  * @author yusu
  */

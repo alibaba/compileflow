@@ -27,14 +27,15 @@
         <module>compileflow-durable-spi</module>
         <module>compileflow-durable-testkit</module>
         <module>compileflow-durable-runtime</module>
-        <module>compileflow-durable-postgresql</module>
-        <module>compileflow-durable-mysql</module>
-        <module>compileflow-durable-spring-boot-autoconfigure</module>
-        <module>compileflow-durable-spring-boot-autoconfigure-postgresql</module>
-        <module>compileflow-durable-spring-boot-autoconfigure-mysql</module>
-        <module>compileflow-durable-spring-boot-starter</module>
-        <module>compileflow-durable-spring-boot-starter-postgresql</module>
-        <module>compileflow-durable-spring-boot-starter-mysql</module>
+        <module>storage/compileflow-durable-jdbc</module>
+        <module>storage/compileflow-durable-postgresql</module>
+        <module>storage/compileflow-durable-mysql</module>
+        <module>spring-boot/compileflow-durable-spring-boot-autoconfigure</module>
+        <module>spring-boot/compileflow-durable-spring-boot-autoconfigure-postgresql</module>
+        <module>spring-boot/compileflow-durable-spring-boot-autoconfigure-mysql</module>
+        <module>spring-boot/compileflow-durable-spring-boot-starter</module>
+        <module>spring-boot/compileflow-durable-spring-boot-starter-postgresql</module>
+        <module>spring-boot/compileflow-durable-spring-boot-starter-mysql</module>
     </modules>
 
     <build>

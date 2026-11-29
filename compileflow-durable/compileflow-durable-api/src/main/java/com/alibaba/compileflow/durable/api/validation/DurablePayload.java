@@ -25,14 +25,16 @@ import java.util.Set;
 /**
  * Bounded snapshot validation for Durable portable values.
  *
- * <p>Container values and byte arrays are recursively detached. Other application objects are
- * retained by reference here; typed Durable serializers must detach them before they cross a
- * persisted execution boundary.</p>
+ * <p>Maps, lists, sets, and byte arrays are recursively copied. Copied containers are unmodifiable;
+ * copied byte arrays remain mutable. Other application objects are retained by reference here.
+ * Typed Durable serializers must detach values before they cross a persisted execution boundary.</p>
  *
  * @author yusu
  */
 public final class DurablePayload {
     public static final int MAX_INPUT_ENTRIES = 1_024;
+    public static final int MAX_KEY_CHARACTERS = 256;
+    private static final int DEFAULT_MAX_ENCODED_BYTES = 256 * 1024;
     private static final int MAX_DEPTH = 64;
     private static final int MAX_COLLECTION_ENTRIES = 100_000;
 
@@ -40,27 +42,38 @@ public final class DurablePayload {
     }
 
     /**
-     * Validates and recursively detaches a portable payload map.
+     * Returns the default typed-value byte budget shared by definition eligibility and runtime codecs.
+     *
+     * @return default maximum encoded payload size in bytes
+     */
+    public static int defaultMaxEncodedBytes() {
+        return DEFAULT_MAX_ENCODED_BYTES;
+    }
+
+    /**
+     * Validates a payload and copies its supported containers and byte arrays.
+     * Entry budgets count the actual traversal, not a container's size observation.
      *
      * @param source source payload
      * @param name field name used in failures
-     * @return immutable detached payload
+     * @return an unmodifiable payload map containing the copied supported values
      */
     public static Map<String, Object> immutablePayload(Map<String, ?> source, String name) {
-        if (source == null || source.isEmpty()) {
+        if (source == null) {
             return Collections.emptyMap();
-        }
-        if (source.size() > MAX_INPUT_ENTRIES) {
-            throw new IllegalArgumentException(name + " must not contain more than " + MAX_INPUT_ENTRIES + " entries");
         }
         Map<String, Object> copy = new LinkedHashMap<>();
         IdentityHashMap<Object, Boolean> active = new IdentityHashMap<>();
         int[] remainingEntries = {MAX_COLLECTION_ENTRIES};
-        consumeEntries(source.size(), remainingEntries, name);
         enterContainer(source, active, name);
         try {
             for (Map.Entry<String, ?> entry : source.entrySet()) {
-                String key = DurableIdentifiers.requireIdentity(entry.getKey(), name + " key", 256);
+                if (copy.size() >= MAX_INPUT_ENTRIES) {
+                    throw new IllegalArgumentException(
+                            name + " must not contain more than " + MAX_INPUT_ENTRIES + " entries");
+                }
+                consumeEntry(remainingEntries, name);
+                String key = DurableIdentifiers.requireIdentity(entry.getKey(), name + " key", MAX_KEY_CHARACTERS);
                 if (copy.containsKey(key)) {
                     throw new IllegalArgumentException(name + " contains duplicate key: " + key);
                 }
@@ -69,7 +82,7 @@ public final class DurablePayload {
         } finally {
             active.remove(source);
         }
-        return Collections.unmodifiableMap(copy);
+        return copy.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(copy);
     }
 
     private static Object immutableValue(Object value, IdentityHashMap<Object, Boolean> active, int[] remainingEntries,
@@ -81,11 +94,11 @@ public final class DurablePayload {
             return bytes.clone();
         }
         if (value instanceof List<?> list) {
-            consumeEntries(list.size(), remainingEntries, name);
             enterContainer(list, active, name);
             try {
-                List<Object> copy = new ArrayList<>(list.size());
+                List<Object> copy = new ArrayList<>();
                 for (Object item : list) {
+                    consumeEntry(remainingEntries, name);
                     copy.add(immutableValue(item, active, remainingEntries, depth + 1, name));
                 }
                 return Collections.unmodifiableList(copy);
@@ -94,12 +107,14 @@ public final class DurablePayload {
             }
         }
         if (value instanceof Set<?> set) {
-            consumeEntries(set.size(), remainingEntries, name);
             enterContainer(set, active, name);
             try {
                 Set<Object> copy = new LinkedHashSet<>();
                 for (Object item : set) {
-                    copy.add(immutableValue(item, active, remainingEntries, depth + 1, name));
+                    consumeEntry(remainingEntries, name);
+                    if (!copy.add(immutableValue(item, active, remainingEntries, depth + 1, name))) {
+                        throw new IllegalArgumentException(name + " contains duplicate nested set element");
+                    }
                 }
                 return Collections.unmodifiableSet(copy);
             } finally {
@@ -107,11 +122,11 @@ public final class DurablePayload {
             }
         }
         if (value instanceof Map<?, ?> map) {
-            consumeEntries(map.size(), remainingEntries, name);
             enterContainer(map, active, name);
             try {
                 Map<Object, Object> copy = new LinkedHashMap<>();
                 for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    consumeEntry(remainingEntries, name);
                     Object key = immutableValue(entry.getKey(), active, remainingEntries, depth + 1, name);
                     if (copy.containsKey(key)) {
                         throw new IllegalArgumentException(name + " contains duplicate nested key");
@@ -132,11 +147,11 @@ public final class DurablePayload {
         }
     }
 
-    private static void consumeEntries(int size, int[] remainingEntries, String name) {
-        if (size > remainingEntries[0]) {
+    private static void consumeEntry(int[] remainingEntries, String name) {
+        if (remainingEntries[0] == 0) {
             throw new IllegalArgumentException(
                     name + " total nested collection entries exceed " + MAX_COLLECTION_ENTRIES + " entries");
         }
-        remainingEntries[0] -= size;
+        remainingEntries[0]--;
     }
 }

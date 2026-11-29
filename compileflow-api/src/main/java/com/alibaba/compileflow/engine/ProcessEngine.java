@@ -31,6 +31,13 @@ import java.util.Map;
  * declared outputs and explicit Process constructs. Callers must not mutate or reuse input values
  * concurrently with execution. A successful map execution returns a separate top-level map
  * containing the process's declared output variables.
+ * A successful invocation may stop at a trigger entry rather than reach the end of the Process.
+ * {@link ProcessExecution#getReachedTrigger()} identifies that entry; no continuation is retained.
+ *
+ * <p>Missing required arguments, invalid execution options, and lifecycle admission failures throw
+ * directly. The execution and mapping pipelines report ordinary operation failures through
+ * {@link ProcessResult}; this does not guarantee that every {@link Throwable} becomes a result.
+ * Output mapping runs after execution and cannot undo its effects.
  * <p>
  * Each engine owns executors, runtime caches, and a class-loader scope, so applications should
  * create one long-lived instance per required configuration and close it during shutdown.
@@ -38,7 +45,7 @@ import java.util.Map;
  * @author yusu
  * @see ProcessEngineFactory
  * @see ProcessRuntimeManager
- * @see ProcessToolingService
+ * @see ProcessTooling
  */
 public interface ProcessEngine extends AutoCloseable {
     /**
@@ -49,7 +56,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @param options   request-scoped execution options
      * @return process outcome with output variables and controlled attribution
      */
-    ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, Object> variables,
+    ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> variables,
             ProcessExecutionOptions options);
 
     /**
@@ -57,7 +64,7 @@ public interface ProcessEngine extends AutoCloseable {
      *
      * <p>This runs real process actions with the host application's privileges. It is not a
      * sandbox or a side-effect-free validation operation. Use
-     * {@link ProcessToolingService#preflight(ProcessDefinition, ProcessPreflightOptions)} when the
+     * {@link ProcessTooling#preflight(ProcessDefinition, ProcessPreflightOptions)} when the
      * definition must be checked without execution.
      *
      * @param definition explicit definition source
@@ -65,7 +72,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @param options    request-scoped execution options
      * @return process outcome with output variables and controlled attribution
      */
-    ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, Object> variables,
+    ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> variables,
             ProcessExecutionOptions options);
 
     /**
@@ -75,7 +82,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @param variables process input variables
      * @return process outcome
      */
-    default ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, Object> variables) {
+    default ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> variables) {
         return execute(ref, variables, ProcessExecutionOptions.defaults());
     }
 
@@ -89,7 +96,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @param variables  process input variables
      * @return process outcome
      */
-    default ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, Object> variables) {
+    default ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> variables) {
         return execute(definition, variables, ProcessExecutionOptions.defaults());
     }
 
@@ -171,7 +178,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @param options   request-scoped execution options
      * @return trigger outcome with output variables and controlled attribution
      */
-    ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, Object> variables,
+    ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> variables,
             ProcessExecutionOptions options);
 
     /**
@@ -184,7 +191,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @return trigger outcome with output variables and controlled attribution
      */
     ProcessResult<Map<String, Object>> trigger(ProcessDefinition definition, ProcessTrigger trigger,
-            Map<String, Object> variables, ProcessExecutionOptions options);
+            Map<String, ?> variables, ProcessExecutionOptions options);
 
     /**
      * Starts a new process execution from a trigger entry with default options.
@@ -194,8 +201,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @param variables declared root-state values supplied to this downstream invocation
      * @return trigger outcome
      */
-    default ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger,
-            Map<String, Object> variables) {
+    default ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> variables) {
         return trigger(ref, trigger, variables, ProcessExecutionOptions.defaults());
     }
 
@@ -209,7 +215,7 @@ public interface ProcessEngine extends AutoCloseable {
      * @return trigger outcome with output variables and controlled attribution
      */
     default ProcessResult<Map<String, Object>> trigger(ProcessDefinition definition, ProcessTrigger trigger,
-            Map<String, Object> variables) {
+            Map<String, ?> variables) {
         return trigger(definition, trigger, variables, ProcessExecutionOptions.defaults());
     }
 
@@ -277,29 +283,38 @@ public interface ProcessEngine extends AutoCloseable {
     }
 
     /**
-     * Returns this engine's local runtime lifecycle manager.
+     * Returns this engine's stable, borrowed local runtime management view.
+     * The view shares this engine's configuration and admission gate, has no independent close
+     * lifecycle, and rejects new operations once this engine starts closing.
      *
      * @return engine-local runtime manager
      */
     ProcessRuntimeManager runtime();
 
     /**
-     * Returns this engine's non-executing development tooling view.
+     * Returns this engine's stable, borrowed non-executing development tooling view.
+     * The view shares this engine's configuration and admission gate, has no independent close
+     * lifecycle, and rejects new operations once this engine starts closing.
      *
      * @return engine tooling service
      */
-    ProcessToolingService tooling();
+    ProcessTooling tooling();
 
     /**
-     * Rejects new work, drains active public operations within the configured grace period, and
-     * releases engine-owned resources.
+     * Rejects new work and waits within the configured shutdown budget for admitted operations,
+     * remaining engine tasks, and resource cleanup to finish.
+     *
+     * <p>Timeout or interruption fails this call without releasing resources still used by active
+     * work. Already admitted operations may finish, including nested calls. Cleanup continues
+     * after the active work exits; subsequent calls wait for the same cleanup and report its
+     * outcome. Successful return means all engine-owned execution resources have terminated.
      * <p>
      * The application lifecycle owner must invoke this method from outside engine operations and
-     * callbacks. Calling it from generated process code, a listener, or another engine-owned task
-     * would make that task wait for its own executor to terminate and is therefore rejected.
+     * callbacks. Calling it from generated process code, a listener, another engine-owned task, or
+     * resource cleanup would make the caller wait for itself and is therefore rejected.
      *
      * @throws IllegalStateException if called from an active operation or engine-owned callback
-     *                               or if engine-owned resources cannot terminate within the configured shutdown budget
+     *                               or if shutdown times out, is interrupted, or resource cleanup fails
      */
     @Override
     void close();

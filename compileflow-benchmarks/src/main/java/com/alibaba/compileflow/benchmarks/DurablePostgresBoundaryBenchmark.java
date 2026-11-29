@@ -13,11 +13,13 @@
  */
 package com.alibaba.compileflow.benchmarks;
 
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.durable.api.effect.EffectRecoveryPlan;
-import com.alibaba.compileflow.durable.api.model.ProcessRunId;
-import com.alibaba.compileflow.durable.api.model.ProcessRun;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
+import com.alibaba.compileflow.durable.api.run.ProcessRun;
 import com.alibaba.compileflow.durable.postgres.PostgresDurableStore;
-import com.alibaba.compileflow.durable.spi.store.DurableDigests;
+import com.alibaba.compileflow.durable.runtime.process.DurableProcessIdentity;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import com.alibaba.compileflow.engine.ProcessDefinitionDigest;
 import com.alibaba.compileflow.engine.ProcessModelType;
@@ -26,10 +28,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
+import java.util.function.Supplier;
 import org.flywaydb.core.Flyway;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -47,7 +52,7 @@ import org.openjdk.jmh.annotations.Warmup;
 import org.postgresql.ds.PGSimpleDataSource;
 
 /**
- * PostgreSQL transaction latency for the current seven-table Durable Kernel layout.
+ * PostgreSQL transaction latency for the Provider-owned Durable Kernel schema.
  *
  * @author yusu
  */
@@ -101,7 +106,8 @@ public class DurablePostgresBoundaryBenchmark {
     }
 
     /**
-     * Measures acquisition of one exact-Version runnable Run.
+     * Measures successful acquisition of one exact-Version runnable Run, including bounded retries
+     * when concurrent claims temporarily leave no unlocked work.
      */
     @Benchmark
     public DurableStore.RunClaim claimRun(RunClaimState run) {
@@ -120,12 +126,16 @@ public class DurablePostgresBoundaryBenchmark {
     }
 
     /**
-     * Measures one fenced Effect completion and Run reactivation.
+     * Measures accepted Effect result evidence and Run reactivation under the original attempt.
      */
     @Benchmark
-    public boolean completeEffect(ClaimedEffectState effect) {
-        return requireSuccess(effect.database.store.completeEffect(effect.claim.lease(),
-                        effect.database.resultEnvelope("effect-complete")), "Effect completion");
+    public DurableStore.EffectResultReceipt recordEffectResult(ClaimedEffectState effect) {
+        var receipt =
+                effect.database.store.recordEffectResult(effect.claim, effect.database.resultEnvelope("effect-complete"));
+        if (receipt != DurableStore.EffectResultReceipt.ACCEPTED) {
+            throw new IllegalStateException("Effect result was not accepted: " + receipt);
+        }
+        return receipt;
     }
 
     /**
@@ -138,7 +148,8 @@ public class DurablePostgresBoundaryBenchmark {
     }
 
     /**
-     * Measures one UNKNOWN Effect claim on the reconciliation lane.
+     * Measures successful UNKNOWN Effect acquisition on the reconciliation lane, including bounded retries
+     * when concurrent claims temporarily leave no unlocked work.
      */
     @Benchmark
     public DurableStore.EffectClaim claimEffectReconcile(ReconcileReadyState effect) {
@@ -147,13 +158,12 @@ public class DurablePostgresBoundaryBenchmark {
     }
 
     /**
-     * Measures one Outbox delivery claim; completion runs outside the sample.
+     * Measures successful Outbox delivery acquisition, including bounded retries;
+     * completion runs outside the sample.
      */
     @Benchmark
     public DurableStore.OutboxClaim claimOutbox(OutboxReadyState outbox) {
-        outbox.claim = outbox.database.store
-            .claimOutbox(new DurableStore.OutboxClaimRequest("benchmark-outbox", DatabaseState.LEASE))
-            .orElseThrow();
+        outbox.claim = outbox.database.claimOutbox();
         return outbox.claim;
     }
 
@@ -170,13 +180,15 @@ public class DurablePostgresBoundaryBenchmark {
     @State(Scope.Benchmark)
     public static class DatabaseState {
         private static final ProcessRef.Version VERSION = ProcessRef.version("benchmark", "durable-boundary", "v1");
-        private static final UUID PROCESS_ID = UUID.fromString("ce0b8ebf-38a0-8dc1-92a9-5fa9cdfef728");
+        private static final byte[] DEFINITION =
+                "<bpm code=\"durable-boundary\" version=\"v1\"/>".getBytes(StandardCharsets.UTF_8);
+        private static final String DEFINITION_DIGEST =
+                ProcessDefinitionDigest.compute(ProcessModelType.TBBPM, VERSION.code(), DEFINITION);
+        private static final UUID PROCESS_ID = DurableProcessIdentity.fromDefinitionDigest(DEFINITION_DIGEST);
         private static final long ROOT_INVOCATION_ID = 0;
         private static final DurableStore.RunProcess PROCESS =
                 new DurableStore.RunProcess(PROCESS_ID, VERSION.namespace(), VERSION.code(), VERSION);
         private static final Duration LEASE = Duration.ofSeconds(30);
-        private static final byte[] DEFINITION =
-                "<bpm code=\"durable-boundary\" version=\"v1\"/>".getBytes(StandardCharsets.UTF_8);
         private final AtomicLong sequence = new AtomicLong();
         /**
          * Snapshot payload size used by every state-writing boundary.
@@ -206,6 +218,10 @@ public class DurablePostgresBoundaryBenchmark {
          */
         @Setup(Level.Trial)
         public void setup() {
+            if (snapshotBytes < 1 || snapshotBytes > DurableStore.Envelope.MAX_PAYLOAD_BYTES) {
+                throw new IllegalArgumentException(
+                        "snapshotBytes must be between 1 and " + DurableStore.Envelope.MAX_PAYLOAD_BYTES);
+            }
             requireCleanOptIn();
             PGSimpleDataSource dataSource = new PGSimpleDataSource();
             dataSource.setUrl(environment("COMPILEFLOW_DURABLE_BENCHMARK_JDBC_URL"));
@@ -222,7 +238,7 @@ public class DurablePostgresBoundaryBenchmark {
             store = new PostgresDurableStore(dataSource);
             store.registerProcess(
                     new DurableStore.ProcessRegistration(PROCESS_ID, VERSION.code(), ProcessModelType.TBBPM, DEFINITION,
-                            ProcessDefinitionDigest.compute(ProcessModelType.TBBPM, VERSION.code(), DEFINITION)));
+                            DEFINITION_DIGEST));
         }
 
         /**
@@ -243,25 +259,43 @@ public class DurablePostgresBoundaryBenchmark {
         }
 
         private DurableStore.RunClaim claimExistingRun() {
-            return store
-                .claimRun(new DurableStore.RunClaimRequest("benchmark-turn", Set.of(PROCESS.processId()), LEASE))
-                .orElseThrow();
+            DurableStore.RunClaimRequest request = new DurableStore.RunClaimRequest("benchmark-turn", LEASE);
+            return acquire(() -> store.claimRun(request), "a Run");
+        }
+
+        private DurableStore.OutboxClaim claimOutbox() {
+            DurableStore.OutboxClaimRequest request = new DurableStore.OutboxClaimRequest("benchmark-outbox", LEASE);
+            return acquire(() -> store.claimOutbox(request), "an Outbox delivery");
         }
 
         private DurableStore.RunClaim claimOrCreate() {
-            DurableStore.RunClaimRequest request =
-                    new DurableStore.RunClaimRequest("benchmark-turn", Set.of(PROCESS.processId()), LEASE);
-            return store.claimRun(request).orElseGet(() -> {
+            DurableStore.RunClaimRequest request = new DurableStore.RunClaimRequest("benchmark-turn", LEASE);
+            long started = System.nanoTime();
+            final int maxAttempts = 256;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                var claim = store.claimRun(request);
+                if (claim.isPresent()) {
+                    return claim.get();
+                }
+                long elapsed = System.nanoTime() - started;
+                if (attempt == maxAttempts || elapsed >= TimeUnit.SECONDS.toNanos(5)
+                        || Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException(
+                            "Benchmark setup could not acquire a Run after " + attempt + " attempts and "
+                            + TimeUnit.NANOSECONDS.toMillis(elapsed) + "ms");
+                }
+                // Another benchmark worker may take this globally claimable Run before we retry.
                 startNewRun();
-                return store.claimRun(request).orElseThrow();
-            });
+            }
+            throw new AssertionError("Unreachable bounded acquisition loop");
         }
 
         private DurableStore.TurnCommit waitCommit(DurableStore.RunClaim claim, String waitToken) {
             long occurrence = claim.occurrenceSequence() + 1;
             DurableStore.WaitCommit wait = new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
                             UUID.randomUUID()), occurrence, PROCESS_ID, ROOT_INVOCATION_ID, "root",
-                    "approval-" + occurrence, "approved", DurableDigests.sha256(waitToken), null,
+                    "approval-" + occurrence, "approved",
+                    Sha256.hexDigest(UnicodeText.encodeUtf8(waitToken, "Digest text")), null,
                     envelope("wait-committed-" + occurrence));
             return waitingTurn(claim, wait, snapshotEnvelope("waiting-state-" + sequence.incrementAndGet()));
         }
@@ -295,16 +329,38 @@ public class DurablePostgresBoundaryBenchmark {
         }
 
         private DurableStore.EffectClaim claimEffect(DurableStore.EffectOperation operation) {
-            return store
-                .claimEffect(
-                        new DurableStore.EffectClaimRequest("benchmark-effect-"
-                                + operation.name().toLowerCase(Locale.ROOT), operation, LEASE))
-                .orElseThrow();
+            DurableStore.EffectClaimRequest request = new DurableStore.EffectClaimRequest("benchmark-effect-"
+                    + operation.name().toLowerCase(Locale.ROOT), operation, LEASE);
+            return acquire(() -> store.claimEffect(request), "an Effect (" + operation + ")");
+        }
+
+        private static <T> T acquire(Supplier<Optional<T>> operation, String target) {
+            long started = System.nanoTime();
+            final int maxAttempts = 256;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("Benchmark acquisition interrupted: " + target);
+                }
+                Optional<T> claim = operation.get();
+                if (claim.isPresent()) {
+                    return claim.get();
+                }
+                long elapsed = System.nanoTime() - started;
+                if (attempt == maxAttempts || elapsed >= TimeUnit.SECONDS.toNanos(5)) {
+                    throw new IllegalStateException(
+                            "Benchmark could not acquire " + target + " after " + attempt + " attempts and "
+                            + TimeUnit.NANOSECONDS.toMillis(elapsed) + "ms");
+                }
+                // SKIP LOCKED may temporarily find no eligible row while competing workers settle their claims.
+                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+            }
+            throw new AssertionError("Unreachable bounded acquisition loop");
         }
 
         private ProcessRun completeWait(ProcessRunId runId, String waitToken) {
             return store.completeWait(
-                    new DurableStore.WaitCompletion(runId, DurableDigests.sha256(waitToken),
+                    new DurableStore.WaitCompletion(runId,
+                            Sha256.hexDigest(UnicodeText.encodeUtf8(waitToken, "Digest text")),
                             envelope("approved-" + sequence.incrementAndGet())));
         }
 
@@ -470,6 +526,7 @@ public class DurablePostgresBoundaryBenchmark {
         public void setup(DatabaseState shared) {
             database = shared;
             claim = database.createEffectClaim(EffectRecoveryPlan.manual());
+            requireSuccess(database.store.beginEffectInvocation(claim.lease()), "Effect invocation admission");
         }
     }
 
@@ -490,6 +547,7 @@ public class DurablePostgresBoundaryBenchmark {
             DurableStore.EffectClaim dispatch =
                     database.createEffectClaim(EffectRecoveryPlan.reconcile(1, 1, Duration.ofMillis(1),
                             Duration.ofMinutes(1)));
+            requireSuccess(database.store.beginEffectInvocation(dispatch.lease()), "Effect invocation admission");
             if (!database.store.markEffectUnknown(dispatch.lease(), Duration.ZERO, "benchmark-reconcile")) {
                 throw new IllegalStateException("Unable to create UNKNOWN Effect");
             }

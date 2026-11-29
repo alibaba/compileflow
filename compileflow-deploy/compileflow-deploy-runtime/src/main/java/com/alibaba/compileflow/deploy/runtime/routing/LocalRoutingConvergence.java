@@ -53,14 +53,15 @@ public final class LocalRoutingConvergence implements AutoCloseable {
                 new ArrayBlockingQueue<>(concurrency),
                 runnable -> {
                     Thread thread =
-                    new Thread(() -> {
-                        workerThread.set(true);
-                        try {
-                            runnable.run();
-                        } finally {
-                            workerThread.remove();
-                        }
-                    }, "compileflow-deploy-convergence-" + sequence.incrementAndGet());
+                    new Thread(null,
+                            () -> {
+                                workerThread.set(true);
+                                try {
+                                    runnable.run();
+                                } finally {
+                                    workerThread.remove();
+                                }
+                            }, "compileflow-deploy-convergence-" + sequence.incrementAndGet(), 0L, false);
                     thread.setDaemon(true);
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
@@ -129,6 +130,9 @@ public final class LocalRoutingConvergence implements AutoCloseable {
             throw failure(alias, "Local-ready convergence timed out", timedOut);
         } catch (ExecutionException failed) {
             Throwable cause = failed.getCause();
+            if (cause instanceof CancellationException cancelled) {
+                throw failure(alias, "Local-ready convergence was cancelled", cancelled);
+            }
             if (cause instanceof Error fatal) {
                 throw fatal;
             }
@@ -145,7 +149,14 @@ public final class LocalRoutingConvergence implements AutoCloseable {
         try {
             convergence = resolve
                 .get()
-                .map(reconciler::apply)
+                .map(change -> {
+                    ProcessRef.Alias actual =
+                            ProcessRef.alias(change.getNamespace(), change.getCode(), change.getAlias());
+                    if (!alias.equals(actual)) {
+                        throw failure(alias, "Authoritative lookup returned a different Alias identity", null);
+                    }
+                    return reconciler.apply(change);
+                })
                 .orElseGet(() -> CompletableFuture.completedFuture(null));
         } catch (RuntimeException | Error failed) {
             admission.release();

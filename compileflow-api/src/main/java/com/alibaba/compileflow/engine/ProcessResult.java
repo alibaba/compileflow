@@ -22,8 +22,11 @@ import java.util.function.Supplier;
  *
  * <p>A successful result contains output and no error. A failed result contains a typed
  * {@link ProcessError} and no output. Both outcomes carry controlled execution attribution.
- * Success is independent of the output value: a {@code null} output is still successful and does
- * not activate fallback methods.
+ * Success describes the invocation, not necessarily the end of the Process; see
+ * {@link ProcessExecution#getReachedTrigger()}. It is independent of the output value: a
+ * {@code null} output is still successful and does
+ * not activate fallback methods. The result envelope is immutable; the output value is retained
+ * as supplied and is not made deeply immutable by this class.
  *
  * @param <T> successful output type
  * @author yusu
@@ -64,7 +67,7 @@ public final class ProcessResult<T> {
     }
 
     /**
-     * Returns whether execution completed successfully.
+     * Returns whether the invocation returned without an error.
      *
      * @return {@code true} when no process error is present
      */
@@ -112,7 +115,7 @@ public final class ProcessResult<T> {
      * Transforms successful output while preserving failure and execution attribution.
      *
      * <p>The mapper is invoked for successful results even when output is {@code null}. Mapper
-     * failures propagate because this callback runs after process execution has completed.
+     * failures propagate because this callback runs after the invocation has completed.
      *
      * @param mapper transformation applied to successful output
      * @param <U>    transformed output type

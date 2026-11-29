@@ -13,11 +13,13 @@
  */
 package com.alibaba.compileflow.engine.core.validation;
 
+import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan;
 import com.alibaba.compileflow.engine.core.model.FlowModel;
+import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import java.util.List;
 
 /**
- * Internal structural validation rule set applied before process code generation.
+ * Internal source and format-semantic validation applied before Process runtime construction.
  *
  * @author yusu
  */
@@ -29,4 +31,19 @@ public interface FlowModelValidator {
      * @return validation failures, or an empty list when valid
      */
     List<ValidationFailure> validate(FlowModel<?> flowModel);
+
+    /**
+     * Validates format-specific obligations after normalization and shared control-flow analysis.
+     *
+     * <p>The supplied structure has already passed the common topology rules. Formats can reject
+     * lowerings that would change their source semantics without repeating graph analysis.
+     *
+     * @param semanticPlan normalized Process semantics
+     * @param structuredPlan validated shared control-flow facts
+     * @return validation failures, or an empty list when no additional format rules apply
+     */
+    default List<ValidationFailure> validateSemantics(ProcessSemanticPlan semanticPlan,
+            StructuredControlFlowPlan structuredPlan) {
+        return List.of();
+    }
 }

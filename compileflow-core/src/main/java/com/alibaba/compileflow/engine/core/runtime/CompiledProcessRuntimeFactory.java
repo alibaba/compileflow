@@ -52,7 +52,7 @@ public final class CompiledProcessRuntimeFactory implements ProcessRuntimeFactor
         Map<ScriptProgramSpec, ScriptProgram> scriptPrograms =
                 ScriptProgramCatalog.compile(compilation.semanticPlan(), scripts);
         JavaProcessCodeGenerator generator = new JavaProcessCodeGenerator(compilation.semanticPlan(),
-                compilation.structuredPlan(), compilation.nodeNames());
+                compilation.structuredPlan(), compilation.nodeNames(), classLoader);
         GeneratedClassCompiler compiler = new GeneratedClassCompiler(compilationConfig, javaCompiler);
         Map<String, String> metadata = Map.of("generator-version", JavaProcessCodeGenerator.GENERATOR_VERSION,
                 "process-code", compilation.semanticPlan().getProcessCode(), "semantic-digest",

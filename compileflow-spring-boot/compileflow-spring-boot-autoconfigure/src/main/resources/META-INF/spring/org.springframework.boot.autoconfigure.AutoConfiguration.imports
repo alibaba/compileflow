@@ -1,0 +1,3 @@
+com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowEnginePropertiesAutoConfiguration
+com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowEngineAutoConfiguration
+com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowEngineMetricsAutoConfiguration

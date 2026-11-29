@@ -120,16 +120,14 @@ public final class GatewayExecutor {
         }
 
         protected final void addBranch(int ordinal, String targetId, ThrowingSupplier<T> branch) {
-            if (ordinal < 0) {
-                throw new IllegalArgumentException("branch ordinal must not be negative");
-            }
+            RegisteredBranch<T> registered =
+                    new RegisteredBranch<>(new BranchId(gatewayId, ordinal, targetId),
+                            Objects.requireNonNull(branch, "branch"));
             if (!ordinals.add(ordinal)) {
                 throw new IllegalArgumentException(
                         "Duplicate branch ordinal " + ordinal + " for gateway '" + gatewayId + "'");
             }
-            branches.add(
-                    new RegisteredBranch<>(new BranchId(gatewayId, ordinal, targetId),
-                            Objects.requireNonNull(branch, "branch")));
+            branches.add(registered);
         }
 
         protected final boolean hasBranches() {

@@ -31,13 +31,14 @@ import com.alibaba.compileflow.engine.tbbpm.model.FlowNode;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmNodeContainer;
 import com.alibaba.compileflow.engine.tbbpm.model.Transition;
+import com.alibaba.compileflow.engine.tbbpm.model.WaitTaskNode;
 
 /**
  * Abstract base class for TBBPM element XML parsers.
  *
  * @author yusu
  */
-public abstract class AbstractTbbpmElementParser<E extends Element> extends AbstractFlowElementParser<E> {
+abstract class AbstractTbbpmElementParser<E extends Element> extends AbstractFlowElementParser<E> {
     @Override
     public E parse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         TbbpmAttributeContract.validate(xmlSource);
@@ -74,6 +75,18 @@ public abstract class AbstractTbbpmElementParser<E extends Element> extends Abst
         if (element instanceof MappingModel mappingOwner && childElement instanceof OutputMapping output) {
             mappingOwner.addOutputMapping(output);
             return true;
+        }
+        if (childElement instanceof OutputMapping output) {
+            if (element instanceof WaitTaskNode wait) {
+                if (output.getDataType() != null) {
+                    throw new CompileFlowException(ErrorCode.CF_VALIDATION_002, "Wait output must not declare dataType");
+                }
+                if (!wait.getOutgoingTransitions().isEmpty()) {
+                    throw new CompileFlowException(ErrorCode.CF_VALIDATION_002, "Wait output must precede transitions");
+                }
+                wait.addOutputMapping(output);
+                return true;
+            }
         }
         if (element instanceof TbbpmNodeContainer container && childElement instanceof FlowNode flowNode) {
             container.addNode(flowNode);

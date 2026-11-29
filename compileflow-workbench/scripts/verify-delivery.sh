@@ -15,6 +15,16 @@ if [[ "$#" -ne 0 ]]; then
   exit 2
 fi
 
+if [[ "$assembly_only" == false ]]; then
+  quality_java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+  quality_java_version="$("$quality_java" -XshowSettings:properties -version 2>&1 \
+    | sed -n 's/^[[:space:]]*java.specification.version = //p')"
+  if [[ ! "$quality_java_version" =~ ^[0-9]+$ ]] || (( quality_java_version < 21 )); then
+    echo "Full delivery verification requires JDK 21+ for Checkstyle; set JAVA_HOME to a supported JDK." >&2
+    exit 1
+  fi
+fi
+
 echo "==> Repository: architecture boundaries"
 (cd "$ROOT" && python3 scripts/check_architecture_boundaries.py)
 
@@ -31,34 +41,35 @@ echo "==> Development gateway: unit + integration tests"
 (cd "$WB" && pnpm --filter @compileflow/workbench-dev-gateway test)
 
 echo "==> Web: build configuration unit tests"
-(cd "$WB/apps/web" && pnpm exec vitest run src/shared/config/__tests__/buildConfig.test.ts)
+(cd "$WB/web" && pnpm exec vitest run src/shared/config/__tests__/buildConfig.test.ts)
 
 echo "==> Web: operate API truth strategy tests"
-(cd "$WB/apps/web" && pnpm exec vitest run src/operate/api/__tests__/truthStrategy.test.ts)
+(cd "$WB/web" && pnpm exec vitest run src/operate/api/__tests__/truthStrategy.test.ts)
 
 echo "==> Web: production build and bundle budgets"
 (cd "$WB" && pnpm --filter @compileflow/workbench-web build)
 
 echo "==> compileflow-workbench-server: build current reactor artifacts"
-(cd "$ROOT" && ./mvnw clean install -pl compileflow-workbench-server -am \
+(cd "$ROOT" && ./mvnw clean install -pl :compileflow-workbench-server -am \
   -DskipTests -Djacoco.skip=true \
   -B -V --no-transfer-progress)
 
 if [[ "$assembly_only" == false ]]; then
   echo "==> compileflow-workbench-server: checkstyle"
-  (cd "$ROOT" && ./mvnw checkstyle:check -pl compileflow-workbench-server -am \
+  (cd "$ROOT" && ./mvnw checkstyle:check -pl :compileflow-workbench-server -am \
     -B -V --no-transfer-progress)
 
   echo "==> Java public API: Javadoc style"
   (cd "$ROOT" && ./mvnw checkstyle:check \
-    -pl compileflow-api,compileflow-deploy/compileflow-deploy-api \
-    -Dcheckstyle.config.location=checkstyle-javadoc.xml \
+    -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api \
+    -Dcheckstyle.config.location=config/checkstyle-javadoc.xml \
     -B -V --no-transfer-progress)
 
   echo "==> compileflow-workbench-server: SpotBugs"
-  (cd "$ROOT" && ./mvnw spotbugs:check -pl compileflow-workbench-server -am \
+  (cd "$ROOT" && ./mvnw spotbugs:check -pl :compileflow-workbench-server -am \
     -B -V --no-transfer-progress)
   (cd "$ROOT" && python3 scripts/verify_spotbugs_reports.py \
+    compileflow-common \
     compileflow-api \
     compileflow-core \
     compileflow-tbbpm \
@@ -66,12 +77,12 @@ if [[ "$assembly_only" == false ]]; then
     compileflow-deploy/compileflow-deploy-api \
     compileflow-deploy/compileflow-deploy-control-plane \
     compileflow-deploy/compileflow-deploy-runtime \
-    compileflow-spring-boot-autoconfigure \
-    compileflow-workbench-server)
+    compileflow-spring-boot/compileflow-spring-boot-autoconfigure \
+    compileflow-workbench/server)
 
   echo "==> Java public API: Javadocs"
   (cd "$ROOT" && ./mvnw javadoc:javadoc \
-    -pl compileflow-api,compileflow-deploy/compileflow-deploy-api \
+    -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api \
     -B -V --no-transfer-progress)
 
   echo "==> Deployment: unit + H2 repository tests"
@@ -87,10 +98,10 @@ else
 fi
 
 echo "==> Workbench: package the bundled single-process distribution"
-(cd "$ROOT" && ./mvnw package -pl compileflow-workbench-server \
+(cd "$ROOT" && ./mvnw package -pl :compileflow-workbench-server \
   -Pworkbench-bundled -DskipTests \
   -B -V --no-transfer-progress)
-bundled_jars=("$ROOT"/compileflow-workbench-server/target/compileflow-workbench-all-in-one-*.jar)
+bundled_jars=("$ROOT"/compileflow-workbench/server/target/compileflow-workbench-all-in-one-*.jar)
 test "${#bundled_jars[@]}" -eq 1
 jar tf "${bundled_jars[0]}" | grep -qx 'BOOT-INF/classes/static/index.html'
 jar tf "${bundled_jars[0]}" | grep -qx 'META-INF/LICENSE'

@@ -28,6 +28,14 @@ class ProcessTriggerTest {
     }
 
     @Test
+    void requiresAnEventForTheEventQualifiedFactory() {
+        assertThatThrownBy(() -> ProcessTrigger.on("entry", null))
+            .isInstanceOf(NullPointerException.class)
+            .hasMessage("event");
+        assertThat(new ProcessTrigger("entry", null)).isEqualTo(ProcessTrigger.at("entry"));
+    }
+
+    @Test
     void rejectsSurroundingWhitespaceInsteadOfSilentlyChangingIdentity() {
         assertThatThrownBy(() -> ProcessTrigger.at(" entry "))
             .isInstanceOf(IllegalArgumentException.class)

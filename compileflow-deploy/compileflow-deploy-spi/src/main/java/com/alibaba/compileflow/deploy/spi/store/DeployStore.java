@@ -24,4 +24,19 @@ package com.alibaba.compileflow.deploy.spi.store;
  * @author yusu
  */
 public interface DeployStore extends ProcessVersionStore, ProcessAliasStore, RolloutStore, RoutingOutboxStore {
+    /**
+     * Routing obligation shared by every writer and consumer of this Store.
+     */
+    RoutingDelivery routingDelivery();
+
+    enum RoutingDelivery {
+        /**
+         * Consumers read committed Alias state directly; mutations create no delivery obligation.
+         */
+        AUTHORITY_ONLY,
+        /**
+         * Mutations atomically append routing Outbox records for an interchangeable delivery domain.
+         */
+        OUTBOX
+    }
 }

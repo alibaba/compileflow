@@ -14,6 +14,8 @@
 package com.alibaba.compileflow.engine.bpmn.model;
 
 import com.alibaba.compileflow.engine.core.model.AbstractFlowNode;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Abstract base class for BPMN flow node definitions.
@@ -21,4 +23,22 @@ import com.alibaba.compileflow.engine.core.model.AbstractFlowNode;
  * @author yusu
  */
 public abstract class FlowNode extends AbstractFlowNode<SequenceFlow> {
+    private final List<String> declaredIncomingFlowIds = new ArrayList<>();
+    private final List<String> declaredOutgoingFlowIds = new ArrayList<>();
+
+    public List<String> getDeclaredIncomingFlowIds() {
+        return List.copyOf(declaredIncomingFlowIds);
+    }
+
+    public void addDeclaredIncomingFlowId(String flowId) {
+        declaredIncomingFlowIds.add(flowId);
+    }
+
+    public List<String> getDeclaredOutgoingFlowIds() {
+        return List.copyOf(declaredOutgoingFlowIds);
+    }
+
+    public void addDeclaredOutgoingFlowId(String flowId) {
+        declaredOutgoingFlowIds.add(flowId);
+    }
 }

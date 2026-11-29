@@ -13,20 +13,24 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.loading;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.engine.ProcessRef;
+import com.alibaba.compileflow.engine.core.runtime.ProcessFailureClassifier;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeFactory;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
-import com.alibaba.compileflow.engine.core.source.loader.ProcessDefinitionLoader;
+import com.alibaba.compileflow.engine.core.source.ProcessDefinitionLoader;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
 import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache;
 import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache.InstallResult;
 import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache.Installation;
 import com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys;
-import com.alibaba.compileflow.engine.core.runtime.concurrent.FutureTimeouts;
+import com.alibaba.compileflow.engine.core.runtime.loading.InflightRuntimeLoadRegistry.Registration;
+import com.alibaba.compileflow.engine.core.concurrent.FutureTimeouts;
 import com.alibaba.compileflow.engine.core.semantic.SemanticText;
 import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 import java.time.Duration;
@@ -41,7 +45,6 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -97,15 +100,10 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
     }
 
     private static CompileFlowException.ValidationException versionConflict(ProcessDefinitionSnapshot source,
-            ProcessRuntimeEntry requested) {
-        return versionConflict(source, requested.getDigest());
-    }
-
-    private static CompileFlowException.ValidationException versionConflict(ProcessDefinitionSnapshot source,
             String requestedDigest) {
         CompileFlowException.ValidationException conflict = new CompileFlowException.ValidationException("version",
-                "Process version is already bound to different content: namespace=" + source.getNamespace() + " code="
-                + source.getCode() + " version=" + source.getVersion());
+                "Process version is already bound to a different runtime identity: namespace=" + source.getNamespace()
+                + " code=" + source.getCode() + " version=" + source.getVersion());
         conflict.withContext("requestedDigest", requestedDigest);
         return conflict;
     }
@@ -120,14 +118,6 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         if (source.getVersion() != null) {
             throw new IllegalArgumentException("Exact cache warm-up does not create a version binding");
         }
-    }
-
-    private static Throwable unwrap(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause;
     }
 
     private static String failureCode(Throwable failure) {
@@ -145,36 +135,6 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
     }
 
     @Override
-    public CompletableFuture<ProcessRuntimeEntry> loadAsync(ProcessRuntimeRequest request, ClassLoader classLoader,
-            ProcessRuntimeEntry expectedEntry) {
-        ensureOpen();
-        ProcessDefinitionSnapshot source = resolveSource(request, classLoader);
-        requireVersioned(source);
-        ProcessRuntimeIdentity runtimeIdentity = runtimeIdentity(source, classLoader);
-        ProcessRuntimeEntry cached = findBoundRuntime(source, runtimeIdentity);
-        if (cached != null) {
-            return CompletableFuture.completedFuture(cached);
-        }
-        return loadAndInstall(source, classLoader, runtimeIdentity, expectedEntry);
-    }
-
-    @Override
-    public ProcessRuntimeEntry loadSync(ProcessRuntimeRequest request, ClassLoader classLoader) {
-        ensureOpen();
-        ProcessDefinitionSnapshot source = resolveSource(request, classLoader);
-        requireVersioned(source);
-        ProcessRuntimeIdentity runtimeIdentity = runtimeIdentity(source, classLoader);
-        ProcessRuntimeEntry cached = findBoundRuntime(source, runtimeIdentity);
-        if (cached != null) {
-            return cached;
-        }
-        ProcessRuntimeEntry expectedEntry = runtimeCache.getIfPresent(bindingKey(source));
-        CompletableFuture<ProcessRuntimeEntry> future =
-                loadAndInstall(source, classLoader, runtimeIdentity, expectedEntry);
-        return awaitRuntimeLoad(source, runtimeIdentity, future);
-    }
-
-    @Override
     public ProcessRuntimeEntry loadExactSync(ProcessRuntimeRequest request, ClassLoader classLoader) {
         ensureOpen();
         ProcessDefinitionSnapshot source = resolveSource(request, classLoader);
@@ -184,9 +144,10 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         if (cached != null) {
             return cached;
         }
-        CompletableFuture<ProcessRuntimeEntry> future = getOrStartRuntimeLoad(source, classLoader, runtimeIdentity);
-        ProcessRuntimeEntry compiled = awaitRuntimeLoad(source, runtimeIdentity, future);
-        return cacheExactIfOpen(compiled);
+        try (Registration load = getOrStartRuntimeLoad(source, classLoader, runtimeIdentity, null)) {
+            ProcessRuntimeEntry compiled = awaitRuntimeLoad(source, runtimeIdentity, load.future());
+            return cacheExactIfOpen(compiled);
+        }
     }
 
     @Override
@@ -196,7 +157,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
     }
 
     @Override
-    public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader) {
+    public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+            ProcessSemanticCompilation preparedCompilation) {
         ensureOpen();
         ProcessDefinitionSnapshot source = Objects.requireNonNull(definition, "definition");
         ProcessRuntimeIdentity runtimeIdentity = runtimeIdentity(source, classLoader);
@@ -204,23 +166,32 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         if (cached != null) {
             return cached;
         }
-        CompletableFuture<ProcessRuntimeEntry> future = getOrStartRuntimeLoad(source, classLoader, runtimeIdentity);
-        return awaitRuntimeLoad(source, runtimeIdentity, future);
+        try (Registration load = getOrStartRuntimeLoad(source, classLoader, runtimeIdentity, preparedCompilation)) {
+            return awaitRuntimeLoad(source, runtimeIdentity, load.future());
+        }
     }
 
     @Override
     public void loadBatch(String ownerId, ClassLoader classLoader, ProcessRuntimeRequest... requests) {
         String owner = SemanticText.requireIdentity(ownerId, "ownerId");
         ensureOpen();
-        List<PendingRuntimeLoad> pending = startLoadBatch(classLoader, requests);
-        awaitBatch(owner, pending);
+        List<Registration> loads = new ArrayList<>();
+        try {
+            awaitBatch(owner, startLoadBatch(classLoader, loads, requests));
+        } finally {
+            loads.forEach(Registration::close);
+        }
     }
 
     @Override
     public void loadExactBatch(ClassLoader classLoader, ProcessRuntimeRequest... requests) {
         ensureOpen();
-        List<PendingExactRuntimeLoad> pending = startExactLoadBatch(classLoader, requests);
-        awaitExactLoadBatch(pending);
+        List<Registration> loads = new ArrayList<>();
+        try {
+            awaitExactLoadBatch(startExactLoadBatch(classLoader, loads, requests));
+        } finally {
+            loads.forEach(Registration::close);
+        }
     }
 
     @Override
@@ -233,43 +204,24 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         inflightRuntimeLoadRegistry.close();
     }
 
-    private CompletableFuture<ProcessRuntimeEntry> loadAndInstall(ProcessDefinitionSnapshot source,
-            ClassLoader classLoader, ProcessRuntimeIdentity runtimeIdentity, ProcessRuntimeEntry expectedEntry) {
-        String codeKey = bindingKey(source);
-        return getOrStartRuntimeLoad(source, classLoader, runtimeIdentity).thenApply(entry -> {
-            synchronized (cacheLifecycleMonitor) {
-                if (closed.get()) {
-                    LOGGER.debug("Built runtime was not installed because the runtime loader is closed");
-                    return entry;
-                }
-                InstallResult result = runtimeCache.install(codeKey, expectedEntry, entry);
-                if (result == InstallResult.VERSION_CONFLICT) {
-                    throw versionConflict(source, entry);
-                }
-                return entry;
-            }
-        });
-    }
-
-    private CompletableFuture<ProcessRuntimeEntry> getOrStartRuntimeLoad(ProcessDefinitionSnapshot source,
-            ClassLoader classLoader, ProcessRuntimeIdentity runtimeIdentity) {
-        CompletableFuture<ProcessRuntimeEntry> proposed = new CompletableFuture<>();
-        CompletableFuture<ProcessRuntimeEntry> active =
-                inflightRuntimeLoadRegistry.putIfAbsent(runtimeIdentity, proposed);
-        if (active != proposed) {
-            return active;
+    private Registration getOrStartRuntimeLoad(ProcessDefinitionSnapshot source, ClassLoader classLoader,
+            ProcessRuntimeIdentity runtimeIdentity, ProcessSemanticCompilation preparedCompilation) {
+        Registration load = inflightRuntimeLoadRegistry.register(runtimeIdentity);
+        if (!load.owner()) {
+            return load;
         }
 
-        Runnable runtimeLoadTask = () -> runRuntimeLoad(source, classLoader, runtimeIdentity, proposed);
+        CompletableFuture<ProcessRuntimeEntry> proposed = load.future();
+        Runnable runtimeLoadTask = () -> runRuntimeLoad(source, classLoader, runtimeIdentity, load, preparedCompilation);
 
         Future<?> submittedTask;
         try {
             submittedTask = runtimeLoadExecutor.submit(runtimeLoadTask);
-        } catch (RejectedExecutionException rejected) {
-            LOGGER.error("Runtime-load task rejected: failureType={}", rejected.getClass().getName());
-            inflightRuntimeLoadRegistry.remove(runtimeIdentity, proposed);
-            proposed.completeExceptionally(rejected);
-            return proposed;
+        } catch (RuntimeException | Error submissionFailure) {
+            // Release failed ownership before waking waiters, including thread-creation failures.
+            load.finish(false);
+            proposed.completeExceptionally(submissionFailure);
+            return load;
         }
 
         proposed.whenComplete((entry, failure) -> {
@@ -277,36 +229,38 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                 submittedTask.cancel(true);
             }
             if (failure != null) {
-                Throwable cause = unwrap(failure);
+                Throwable cause = ProcessFailureClassifier.unwrapAsyncFailure(failure);
                 if (cause instanceof CancellationException) {
-                    LOGGER.debug("Runtime load cancelled");
+                    BestEffortLogging.run(() -> LOGGER.debug("Runtime load cancelled"));
                 } else {
-                    LOGGER.warn("Runtime load finished with failure: errorCode={}, failureType={}", failureCode(cause),
-                            failureType(cause));
+                    BestEffortLogging.run(() -> LOGGER.warn("Runtime load finished with failure: errorCode={}, "
+                            + "failureType={}", failureCode(cause), failureType(cause)));
                 }
             } else {
-                LOGGER.debug("Runtime load finished successfully");
+                BestEffortLogging.run(() -> LOGGER.debug("Runtime load finished successfully"));
             }
         });
-        return proposed;
+        return load;
     }
 
     private void runRuntimeLoad(ProcessDefinitionSnapshot source, ClassLoader classLoader,
-            ProcessRuntimeIdentity runtimeIdentity, CompletableFuture<ProcessRuntimeEntry> proposed) {
+            ProcessRuntimeIdentity runtimeIdentity, Registration load, ProcessSemanticCompilation preparedCompilation) {
+        ProcessRuntimeEntry result;
         try {
             ProcessRuntimeEntry cached = runtimeCache.getIfPresent(runtimeIdentity);
-            proposed.complete(cached != null ? cached : buildRuntime(source, runtimeIdentity, classLoader));
+            result = cached != null ? cached : buildRuntime(source, runtimeIdentity, classLoader, preparedCompilation);
         } catch (Throwable failure) {
             // Remove the failed owner before waking waiters so an immediate retry can become owner.
-            inflightRuntimeLoadRegistry.remove(runtimeIdentity, proposed);
-            proposed.completeExceptionally(failure);
+            load.finish(false);
+            load.future().completeExceptionally(failure);
             return;
         }
-        inflightRuntimeLoadRegistry.remove(runtimeIdentity, proposed);
+        load.finish(true);
+        load.future().complete(result);
     }
 
     private ProcessRuntimeEntry buildRuntime(ProcessDefinitionSnapshot source, ProcessRuntimeIdentity runtimeIdentity,
-            ClassLoader classLoader) {
+            ClassLoader classLoader, ProcessSemanticCompilation preparedCompilation) {
         long startedAtNanos = System.nanoTime();
         try {
             if (Thread.currentThread().isInterrupted()) {
@@ -321,7 +275,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
             ClassLoader previous = thread.getContextClassLoader();
             try {
                 thread.setContextClassLoader(classLoader);
-                ProcessSemanticCompilation compilation = semanticCompiler.apply(source);
+                ProcessSemanticCompilation compilation =
+                        preparedCompilation != null ? preparedCompilation : semanticCompiler.apply(source);
                 ProcessRuntime runtime = runtimeFactory.createRuntime(compilation, classLoader);
                 return new ProcessRuntimeEntry(runtime, runtimeIdentity);
             } finally {
@@ -340,7 +295,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         }
     }
 
-    private List<PendingRuntimeLoad> startLoadBatch(ClassLoader classLoader, ProcessRuntimeRequest... requests) {
+    private List<PendingRuntimeLoad> startLoadBatch(ClassLoader classLoader, List<Registration> loads,
+            ProcessRuntimeRequest... requests) {
         Objects.requireNonNull(requests, "requests");
         List<BatchPlan> plans = new ArrayList<>(requests.length);
         Set<String> bindingKeys = new HashSet<>();
@@ -352,26 +308,28 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                 throw new IllegalArgumentException("Batch contains duplicate process binding: " + bindingKey);
             }
             ProcessRuntimeIdentity runtimeIdentity = runtimeIdentity(source, classLoader);
-            if (source.getVersion() != null && runtimeCache.conflictsWithImmutableBinding(bindingKey, runtimeIdentity)) {
+            if (runtimeCache.conflictsWithImmutableBinding(bindingKey, runtimeIdentity)) {
                 throw versionConflict(source, runtimeIdentity.getDigest());
             }
-            plans.add(new BatchPlan(source, bindingKey, runtimeIdentity, runtimeCache.getIfPresent(bindingKey)));
+            plans.add(new BatchPlan(source, bindingKey, runtimeIdentity));
         }
 
         List<PendingRuntimeLoad> pending = new ArrayList<>(plans.size());
         for (BatchPlan plan : plans) {
-            ProcessRuntimeEntry cached = plan.expectedEntry();
-            if (cached == null || !cached.matches(plan.runtimeIdentity())) {
-                cached = runtimeCache.getIfPresent(plan.runtimeIdentity());
-            }
+            ProcessRuntimeEntry cached = runtimeCache.getIfPresent(plan.runtimeIdentity());
             CompletableFuture<ProcessRuntimeEntry> future = cached == null
-                    ? getOrStartRuntimeLoad(plan.source(), classLoader, plan.runtimeIdentity())
+                    ? registerBatchLoad(plan.source(), classLoader, plan.runtimeIdentity(), loads)
                     : CompletableFuture.completedFuture(cached);
-            pending.add(
-                    new PendingRuntimeLoad(plan.source(), plan.bindingKey(), plan.runtimeIdentity(),
-                            plan.expectedEntry(), future));
+            pending.add(new PendingRuntimeLoad(plan.source(), plan.bindingKey(), plan.runtimeIdentity(), future));
         }
         return pending;
+    }
+
+    private CompletableFuture<ProcessRuntimeEntry> registerBatchLoad(ProcessDefinitionSnapshot source,
+            ClassLoader classLoader, ProcessRuntimeIdentity identity, List<Registration> loads) {
+        Registration load = getOrStartRuntimeLoad(source, classLoader, identity, null);
+        loads.add(load);
+        return load.future();
     }
 
     private void awaitBatch(String ownerId, List<PendingRuntimeLoad> pending) {
@@ -386,8 +344,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                 .stream()
                 .filter(future -> !future.isDone())
                 .count();
-            LOGGER.warn("Timed out waiting for batch runtime load: waitTimeoutMs={}, unfinished={}, total={}",
-                    waitTimeoutMillis, unfinished, futures.size());
+            BestEffortLogging.run(() -> LOGGER.warn("Timed out waiting for batch runtime load: waitTimeoutMs={}, "
+                    + "unfinished={}, total={}", waitTimeoutMillis, unfinished, futures.size()));
             throw new CompileFlowException(ErrorCode.CF_RUNTIME_001, "Timed out waiting for batch runtime load", timeout)
                 .withContext("operation", "LOAD")
                 .withContext("cause", "TIMEOUT")
@@ -406,8 +364,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                 .withContext("cause", "CANCELLED")
                 .withContext("batchSize", futures.size());
         } catch (ExecutionException failed) {
-            LOGGER.debug("At least one runtime load failed during batch execution: failureType={}",
-                    failureType(unwrap(failed)));
+            BestEffortLogging.run(() -> LOGGER.debug("At least one runtime load failed during batch execution: "
+                    + "failureType={}", failureType(ProcessFailureClassifier.unwrapAsyncFailure(failed))));
         }
 
         List<RuntimeLoadFailure> failures = new ArrayList<>();
@@ -416,9 +374,9 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
             try {
                 ProcessRuntimeEntry entry = item.future().join();
                 ProcessRuntimeEntry matching = requireMatchingRuntime(item.source(), item.runtimeIdentity(), entry);
-                installations.add(new Installation(item.bindingKey(), item.expectedEntry(), matching));
+                installations.add(new Installation(item.bindingKey(), matching));
             } catch (CompletionException | CancellationException failure) {
-                Throwable cause = unwrap(failure);
+                Throwable cause = ProcessFailureClassifier.unwrapAsyncFailure(failure);
                 if (cause instanceof Error error) {
                     throw error;
                 }
@@ -429,10 +387,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         }
 
         if (!failures.isEmpty()) {
-            String failedCodes = failures
-                .stream()
-                .map(failure -> failure.code() == null ? "<unknown>" : failure.code())
-                .collect(Collectors.joining(", "));
+            String failedCodes = failures.stream().map(RuntimeLoadFailure::code).collect(Collectors.joining(", "));
             CompileFlowException aggregate = new CompileFlowException(ErrorCode.CF_COMPILE_001,
                     "Batch runtime load failed for codes: [" + failedCodes + "]", null);
             failures.forEach(failure -> aggregate.addSuppressed(failure.cause()));
@@ -444,12 +399,12 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
             InstallResult result = runtimeCache.installAndRetainBatch(installations, ownerId);
             if (result == InstallResult.VERSION_CONFLICT) {
                 throw new CompileFlowException.ValidationException("version",
-                        "A process version was bound to different content while the batch was compiling");
+                        "A process version was bound to a different runtime identity while the batch was compiling");
             }
         }
     }
 
-    private List<PendingExactRuntimeLoad> startExactLoadBatch(ClassLoader classLoader,
+    private List<PendingExactRuntimeLoad> startExactLoadBatch(ClassLoader classLoader, List<Registration> loads,
             ProcessRuntimeRequest... requests) {
         Objects.requireNonNull(requests, "requests");
         List<PendingExactRuntimeLoad> pending = new ArrayList<>(requests.length);
@@ -464,7 +419,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
             }
             ProcessRuntimeEntry cached = runtimeCache.getIfPresent(runtimeIdentity);
             CompletableFuture<ProcessRuntimeEntry> future = cached == null
-                    ? getOrStartRuntimeLoad(source, classLoader, runtimeIdentity)
+                    ? registerBatchLoad(source, classLoader, runtimeIdentity, loads)
                     : CompletableFuture.completedFuture(cached);
             pending.add(new PendingExactRuntimeLoad(source, runtimeIdentity, future));
         }
@@ -494,7 +449,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                 .withContext("cause", "CANCELLED")
                 .withContext("batchSize", futures.size());
         } catch (ExecutionException failed) {
-            LOGGER.debug("At least one runtime warm-up failed: failureType={}", failureType(unwrap(failed)));
+            BestEffortLogging.run(() -> LOGGER.debug("At least one runtime warm-up failed: failureType={}",
+                    failureType(ProcessFailureClassifier.unwrapAsyncFailure(failed))));
         }
 
         List<RuntimeLoadFailure> failures = new ArrayList<>();
@@ -505,7 +461,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                         requireMatchingRuntime(item.source(), item.runtimeIdentity(), item.future().join());
                 successful.add(entry);
             } catch (CompletionException | CancellationException failure) {
-                Throwable cause = unwrap(failure);
+                Throwable cause = ProcessFailureClassifier.unwrapAsyncFailure(failure);
                 if (cause instanceof Error error) {
                     throw error;
                 }
@@ -516,10 +472,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         }
         cacheExactIfOpen(successful);
         if (!failures.isEmpty()) {
-            String failedCodes = failures
-                .stream()
-                .map(failure -> failure.code() == null ? "<unknown>" : failure.code())
-                .collect(Collectors.joining(", "));
+            String failedCodes = failures.stream().map(RuntimeLoadFailure::code).collect(Collectors.joining(", "));
             CompileFlowException aggregate = new CompileFlowException(ErrorCode.CF_COMPILE_001,
                     "Runtime warm-up failed for codes: [" + failedCodes + "]", null);
             failures.forEach(failure -> aggregate.addSuppressed(failure.cause()));
@@ -557,7 +510,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
             ProcessRuntimeEntry entry = FutureTimeouts.getWithoutCancellation(future, waitTimeoutMillis);
             return requireMatchingRuntime(source, runtimeIdentity, entry);
         } catch (TimeoutException timeout) {
-            LOGGER.warn("Timed out waiting for runtime load: waitTimeoutMs={}", waitTimeoutMillis);
+            BestEffortLogging.run(() -> LOGGER.warn("Timed out waiting for runtime load: waitTimeoutMs={}",
+                    waitTimeoutMillis));
             throw new CompileFlowException(ErrorCode.CF_RUNTIME_001,
                     "Timed out waiting for runtime load of code '" + source.getCode() + "'", timeout)
                 .withContext("operation", "LOAD")
@@ -565,7 +519,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                 .withContext("processCode", source.getCode())
                 .withContext("timeoutMs", waitTimeoutMillis);
         } catch (ExecutionException failed) {
-            Throwable cause = unwrap(failed);
+            Throwable cause = ProcessFailureClassifier.unwrapAsyncFailure(failed);
             if (cause instanceof Error error) {
                 throw error;
             }
@@ -592,45 +546,27 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
 
     private ProcessDefinitionSnapshot resolveSource(ProcessRuntimeRequest request, ClassLoader classLoader) {
         ProcessRuntimeRequest supplied = Objects.requireNonNull(request, "request");
-        return Objects.requireNonNull(definitionLoader.load(supplied, classLoader),
+        Objects.requireNonNull(classLoader, "classLoader");
+        if (!supplied.hasDefinition()) {
+            throw new IllegalArgumentException(
+                    "Runtime request does not contain a resolvable process definition: " + supplied);
+        }
+        ProcessRef.Version binding = supplied.getVersion() == null
+                ? null
+                : ProcessRef.version(supplied.getNamespace(), supplied.getCode(), supplied.getVersion());
+        return Objects.requireNonNull(definitionLoader.load(supplied.getDefinition(), binding, classLoader),
                 "ProcessDefinitionLoader must return a definition");
-    }
-
-    private ProcessRuntimeEntry findBoundRuntime(ProcessDefinitionSnapshot source,
-            ProcessRuntimeIdentity runtimeIdentity) {
-        String bindingKey = bindingKey(source);
-        if (source.getVersion() != null && runtimeCache.conflictsWithImmutableBinding(bindingKey, runtimeIdentity)) {
-            throw versionConflict(source, runtimeIdentity.getDigest());
-        }
-        ProcessRuntimeEntry bound = runtimeCache.getIfPresent(bindingKey);
-        if (bound != null && bound.matches(runtimeIdentity)) {
-            return bound;
-        }
-        ProcessRuntimeEntry exact = runtimeCache.getIfPresent(runtimeIdentity);
-        if (exact == null) {
-            return null;
-        }
-        synchronized (cacheLifecycleMonitor) {
-            if (!closed.get()) {
-                InstallResult result = runtimeCache.install(bindingKey, bound, exact);
-                if (result == InstallResult.VERSION_CONFLICT) {
-                    throw versionConflict(source, exact.getDigest());
-                }
-            }
-        }
-        return exact;
     }
 
     private ProcessRuntimeIdentity runtimeIdentity(ProcessDefinitionSnapshot definition, ClassLoader classLoader) {
         return ProcessRuntimeIdentity.of(definition, pipelineIdentity, classLoader);
     }
 
-    private record BatchPlan(ProcessDefinitionSnapshot source, String bindingKey, ProcessRuntimeIdentity runtimeIdentity,
-            ProcessRuntimeEntry expectedEntry) {}
+    private record BatchPlan(ProcessDefinitionSnapshot source, String bindingKey,
+            ProcessRuntimeIdentity runtimeIdentity) {}
 
     private record PendingRuntimeLoad(ProcessDefinitionSnapshot source, String bindingKey,
-            ProcessRuntimeIdentity runtimeIdentity, ProcessRuntimeEntry expectedEntry,
-            CompletableFuture<ProcessRuntimeEntry> future) {}
+            ProcessRuntimeIdentity runtimeIdentity, CompletableFuture<ProcessRuntimeEntry> future) {}
 
     private record PendingExactRuntimeLoad(ProcessDefinitionSnapshot source, ProcessRuntimeIdentity runtimeIdentity,
             CompletableFuture<ProcessRuntimeEntry> future) {}

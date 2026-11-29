@@ -14,30 +14,38 @@
 package com.alibaba.compileflow.engine.core.java.codegen;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.naming.ProcessNames;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
+import java.util.Arrays;
+import javax.lang.model.SourceVersion;
 import org.junit.jupiter.api.Test;
 
 class JavaIdentifiersTest {
     @Test
-    void usesStableJava17KeywordRules() {
-        assertThat(JavaIdentifiers.isJavaIdentifier("customerId")).isTrue();
-        assertThat(JavaIdentifiers.isJavaIdentifier("record")).isFalse();
-        assertThat(JavaIdentifiers.isJavaIdentifier("sealed")).isFalse();
-        assertThat(JavaIdentifiers.isJavaIdentifier("permits")).isFalse();
-        assertThat(JavaIdentifiers.isJavaIdentifier("var")).isFalse();
-        assertThat(JavaIdentifiers.isJavaIdentifier("yield")).isFalse();
+    void generatedIdentifiersRemainLegalForBlankAndPunctuationOnlyNames() {
+        for (String raw : Arrays.asList(null, "", " ", "\t", "_", "__", "...", "123")) {
+            String identifier = JavaIdentifiers.toJavaIdentifier(raw);
+            assertThat(SourceVersion.isIdentifier(identifier)).as("identifier for %s", raw).isTrue();
+            assertThat(SourceVersion.isKeyword(identifier, SourceVersion.RELEASE_17)).as("keyword for %s", raw).isFalse();
+        }
+        assertThat(JavaIdentifiers.toJavaIdentifier(" ")).isEqualTo("__");
+    }
+
+    @Test
+    void packageNormalizationRetainsItsEmptySegmentFallback() {
+        assertThat(JavaIdentifiers.toPackageName("orders..create")).isEqualTo("orders.x.create");
+        assertThat(JavaIdentifiers.toPackageName("orders. .create")).isEqualTo("orders.x.create");
+        assertThat(JavaIdentifiers.toPackageName("orders.!!!.create")).isEqualTo("orders.__.create");
+    }
+
+    @Test
+    void sanitizesRestrictedJavaIdentifiers() {
         assertThat(JavaIdentifiers.toJavaIdentifier("record")).isEqualTo("_record");
     }
 
     @Test
-    void rejectsInvisibleIgnorableCharactersInGeneratedIdentifiers() {
-        String visuallyAmbiguous = "customer\u200Cid";
+    void sanitizesInvisibleIgnorableCharactersInGeneratedIdentifiers() {
+        String visuallyAmbiguous = ("customer" + (char) 0x200c + "id");
 
-        assertThat(Character.isJavaIdentifierPart(0x200C)).isTrue();
-        assertThat(Character.isIdentifierIgnorable(0x200C)).isTrue();
-        assertThat(JavaIdentifiers.isJavaIdentifier(visuallyAmbiguous)).isFalse();
-        assertThat(JavaNames.isClassName("example." + visuallyAmbiguous)).isFalse();
         assertThat(JavaIdentifiers.toJavaIdentifier(visuallyAmbiguous)).isEqualTo("customer_id");
     }
 
@@ -53,14 +61,7 @@ class JavaIdentifiersTest {
             .hasSize(65)
             .isEqualTo(JavaIdentifiers.toStableMethodSuffix("a-b"))
             .isNotEqualTo(underscored);
-        assertThat(JavaIdentifiers.isJavaIdentifier(hyphenated)).isTrue();
-        assertThat(JavaIdentifiers.isJavaIdentifier(underscored)).isTrue();
-    }
-
-    @Test
-    void recognizesGeneratedAndMetadataNamespacesAsEngineOwned() {
-        assertThat(ProcessNames.isReserved("_cf$nodeId")).isTrue();
-        assertThat(ProcessNames.isReserved("__cf_effect_id")).isTrue();
-        assertThat(ProcessNames.isReserved("customerId")).isFalse();
+        assertThat(JavaNames.isIdentifier(hyphenated)).isTrue();
+        assertThat(JavaNames.isIdentifier(underscored)).isTrue();
     }
 }

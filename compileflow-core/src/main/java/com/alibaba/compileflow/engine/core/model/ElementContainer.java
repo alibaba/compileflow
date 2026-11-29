@@ -13,7 +13,10 @@
  */
 package com.alibaba.compileflow.engine.core.model;
 
+import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Node container that also exposes a flat element list.
@@ -25,5 +28,13 @@ public interface ElementContainer<E extends Element, T extends TransitionNode<?>
 
     void addElement(E element);
 
-    E getElement(String id);
+    default E getElement(String id) {
+        String elementId = Objects.requireNonNull(id, "id");
+        return getAllElements()
+            .stream()
+            .filter(element -> elementId.equals(element.getId()))
+            .findFirst()
+            .orElseThrow(() -> new CompileFlowException(ErrorCode.CF_VALIDATION_004,
+                    "Undefined element, element id is " + elementId));
+    }
 }

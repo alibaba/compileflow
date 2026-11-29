@@ -16,11 +16,12 @@ package com.alibaba.compileflow.engine.core.runtime.context;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.rejectingProcessCallInvoker;
 import com.alibaba.compileflow.engine.ProcessModelType;
-import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
+import com.alibaba.compileflow.engine.core.runtime.script.JavaSourceScriptExecutor;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -31,9 +32,6 @@ class EngineExecutionContextProcessCallTest {
 
     @AfterEach
     void tearDown() {
-        if (scripts != null) {
-            scripts.close();
-        }
         if (executors != null) {
             executors.close();
         }
@@ -52,7 +50,7 @@ class EngineExecutionContextProcessCallTest {
         if (executors == null) {
             executors = ProcessEngineExecutors.create("process-call-context-test",
                     ProcessExecutorConfig.builder().runtimeLoadMaxConcurrency(1).actionTimeoutMaxConcurrency(1).build());
-            scripts = ScriptExecutorRegistry.builtIns(ProcessEngineConfig.defaults().getClassLoader());
+            scripts = ScriptExecutorRegistry.from(List.of(new JavaSourceScriptExecutor()));
         }
         return EngineExecutionContext
             .builder()

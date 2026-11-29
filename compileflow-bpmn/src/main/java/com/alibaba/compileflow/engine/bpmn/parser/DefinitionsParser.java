@@ -26,7 +26,7 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public class DefinitionsParser extends AbstractBpmnElementParser<Definitions> {
+class DefinitionsParser extends AbstractBpmnElementParser<Definitions> {
     @Override
     protected Definitions doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         Definitions definitions = new Definitions();

@@ -8,7 +8,7 @@
     </start>
 
     <autoTask id="retryTask" name="Retry Task" g="150,40,120,48">
-        <action type="java" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.InvocationPolicyTestService"
                           method="retryableTask">
                 <input target="failUntilAttempt" dataType="java.lang.Integer" source="failUntilAttempt"/>
                 <output dataType="java.lang.String" target="result"/>

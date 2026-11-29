@@ -20,8 +20,10 @@ import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibilityEx
 import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierStepResult;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.core.runtime.script.JavaSourceScriptExecutor;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
@@ -53,14 +55,44 @@ class TbbpmDurableScriptTaskTest {
 
         assertThat(completed.output()).containsEntry("result", 5);
         assertThat(executor.validated).isEqualTo("value + 2");
-        assertThat(executor.context).containsExactly(Map.entry("value", 3));
+        assertThat(executor.context).isEqualTo(Map.of("value", 3));
         assertThat(compiled.machinePlan().semanticPlan().getNodes())
             .extractingByKey("calculate")
             .extracting(node -> node.operation())
-            .isInstanceOf(com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan.class);
+            .isInstanceOf(ActionPlan.class);
         assertThat(source(xml, executor))
-            .contains("context.invokeReplayable(\n                  \"calculate\"")
+            .containsPattern("context\\.invokeReplayable\\(\\s+\"calculate\"")
             .doesNotContain("getScriptExecutor");
+    }
+
+    @Test
+    void dynamicScriptResultIsConvertedToItsDeclaredTypeBeforeTypedTargetMapping() throws Exception {
+        RecordingExecutor executor = new RecordingExecutor() {
+            @Override
+            public Object evaluate(ScriptProgram script, Map<String, ?> context) {
+                return 7L;
+            }
+        };
+        String xml = scriptFlow()
+            .replace("<var name=\"result\" dataType=\"java.lang.Integer\"",
+                    "<var name=\"result\" dataType=\"java.lang.Long\"");
+        ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(executor));
+        var plan = DurableCompilerTestSupport.lower(parse(xml), registry);
+        var programs = new DurableProcessCompiler(registry).compileScripts(plan);
+        for (DurableProgramCompiler compiler :
+                List.of(new DurableJavaProgramCompiler(), new DurableInterpretedProgramCompiler())) {
+            var actions = new DurableActionInvoker(ProcessComponentResolver.disabled(), registry,
+                    getClass().getClassLoader())
+                .withScriptPrograms(programs);
+            var context = DurableCompilerTestSupport.context(plan, actions, DurableWaitDescriptionProvider.defaults(),
+                    new DurableValueSerializer(plan));
+            var outcome =
+                    advanceStart(compiler.compile(plan, getClass().getClassLoader()), Map.of("value", 3, "result", 0L),
+                            context);
+            assertThat(outcome)
+                .isInstanceOfSatisfying(FrontierStepResult.Completed.class, completed -> assertThat(completed.output())
+                    .containsEntry("result", 7L));
+        }
     }
 
     @Test
@@ -100,7 +132,7 @@ class TbbpmDurableScriptTaskTest {
 
     private DurableExecutionContext context(CompiledMachineProgram compiled, ScriptExecutor executor) {
         ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(executor));
-        return new DurableExecutionContext(compiled.machinePlan(),
+        return DurableCompilerTestSupport.context(compiled.machinePlan(),
                 new DurableActionInvoker(ProcessComponentResolver.disabled(), registry, getClass().getClassLoader())
                     .withScriptPrograms(compiled.scriptPrograms()), DurableWaitDescriptionProvider.defaults(),
                 new DurableValueSerializer(compiled.machinePlan()));
@@ -152,10 +184,10 @@ class TbbpmDurableScriptTaskTest {
 
     private static class RecordingExecutor implements ScriptExecutor {
         private String validated;
-        private Map<String, Object> context;
+        private Map<String, ?> context;
 
         @Override
-        public String name() {
+        public String language() {
             return "math-v1";
         }
 
@@ -170,7 +202,7 @@ class TbbpmDurableScriptTaskTest {
         }
 
         @Override
-        public Object evaluate(ScriptProgram script, Map<String, Object> context) {
+        public Object evaluate(ScriptProgram script, Map<String, ?> context) {
             this.context = context;
             return ((Number) context.get("value")).intValue() + 2;
         }

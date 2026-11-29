@@ -39,8 +39,9 @@ class DeploymentExceptionTest {
         assertThat(failure.getVersion()).isEqualTo("v7");
         assertThat(failure.getAlias()).isEqualTo("stable");
         assertThat(failure.toLogFields())
-            .containsExactly(entry("errorCode", "STORAGE_ERROR"), entry("namespace", "tenant-a"),
-                    entry("code", "order.checkout"), entry("version", "v7"), entry("alias", "stable"));
+            .containsExactly(entry("errorCode", "STORAGE_ERROR"), entry("commitOutcome", "UNKNOWN"),
+                    entry("namespace", "tenant-a"), entry("code", "order.checkout"), entry("version", "v7"),
+                    entry("alias", "stable"));
         assertThatThrownBy(() -> failure.toLogFields().put("unexpected", "value"))
             .isInstanceOf(UnsupportedOperationException.class);
     }
@@ -56,8 +57,8 @@ class DeploymentExceptionTest {
                 DeploymentException.fromRef(DeploymentErrorCode.VERSION_NOT_FOUND, "missing", ref, cause);
 
         assertThat(withoutCause.toLogFields())
-            .containsExactly(entry("errorCode", "VERSION_NOT_FOUND"), entry("namespace", "tenant-a"),
-                    entry("code", "order.checkout"), entry("version", "v7"));
+            .containsExactly(entry("errorCode", "VERSION_NOT_FOUND"), entry("commitOutcome", "UNKNOWN"),
+                    entry("namespace", "tenant-a"), entry("code", "order.checkout"), entry("version", "v7"));
         assertThat(withCause.getCause()).isSameAs(cause);
         assertThat(withCause.toLogFields()).isEqualTo(withoutCause.toLogFields());
     }
@@ -71,12 +72,28 @@ class DeploymentExceptionTest {
         DeploymentException withCause =
                 DeploymentException.fromRef(DeploymentErrorCode.VERSION_NOT_FOUND, "missing", null, cause);
 
-        assertThat(withoutCause.toLogFields()).containsExactly(entry("errorCode", "VERSION_NOT_FOUND"));
+        assertThat(withoutCause.toLogFields())
+            .containsExactly(entry("errorCode", "VERSION_NOT_FOUND"), entry("commitOutcome", "UNKNOWN"));
         assertThat(withCause.getCause()).isSameAs(cause);
         assertThat(withCause.getNamespace()).isNull();
         assertThat(withCause.getCode()).isNull();
         assertThat(withCause.getVersion()).isNull();
         assertThat(withCause.getAlias()).isNull();
+    }
+
+    @Test
+    void commitKnowledgePreservesOriginalFailureWithoutMutatingIt() {
+        var original =
+                DeploymentException.of(DeploymentErrorCode.STORAGE_ERROR, "failed", new IllegalStateException("cause"));
+        var suppressed = new IllegalArgumentException("suppressed");
+        original.addSuppressed(suppressed);
+        var committed = original.withCommitOutcome(DeploymentException.CommitOutcome.COMMITTED);
+        assertThat(original.getCommitOutcome()).isEqualTo(DeploymentException.CommitOutcome.UNKNOWN);
+        assertThat(committed.getCommitOutcome()).isEqualTo(DeploymentException.CommitOutcome.COMMITTED);
+        assertThat(committed.getCause()).isSameAs(original.getCause());
+        assertThat(committed.getStackTrace()).containsExactly(original.getStackTrace());
+        assertThat(committed.getSuppressed()).containsExactly(suppressed);
+        assertThat(committed.toLogFields()).containsEntry("commitOutcome", "COMMITTED");
     }
 
     @Test

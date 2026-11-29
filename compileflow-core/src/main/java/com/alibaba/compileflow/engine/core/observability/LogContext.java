@@ -13,7 +13,9 @@
  */
 package com.alibaba.compileflow.engine.core.observability;
 
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import org.slf4j.MDC;
 
 /**
@@ -29,7 +31,7 @@ public final class LogContext {
     }
 
     public static String getTraceId() {
-        return MDC.get(TRACE_ID);
+        return get(TRACE_ID);
     }
 
     public static void setTraceId(String value) {
@@ -37,30 +39,55 @@ public final class LogContext {
     }
 
     public static String getProcessCode() {
-        return MDC.get(PROCESS_CODE);
+        return get(PROCESS_CODE);
     }
 
     public static void setProcessCode(String value) {
         putOrRemove(PROCESS_CODE, value);
     }
 
-    public static Map<String, String> getContext() {
-        return MDC.getCopyOfContextMap();
+    /**
+     * Captures caller-owned logging context. Empty Optional means capture failed; an empty map
+     * means the caller had no context. Only a successful capture permits temporary replacement.
+     */
+    public static Optional<Map<String, String>> capture() {
+        try {
+            Map<String, String> context = MDC.getCopyOfContextMap();
+            return Optional.of(context == null ? Map.of() : context);
+        } catch (RuntimeException ignored) {
+            return Optional.empty();
+        }
     }
 
     public static void setContext(Map<String, String> contextMap) {
-        if (contextMap == null || contextMap.isEmpty()) {
-            MDC.clear();
-        } else {
-            MDC.setContextMap(contextMap);
+        try {
+            if (contextMap == null || contextMap.isEmpty()) {
+                MDC.clear();
+            } else {
+                MDC.setContextMap(new HashMap<>(contextMap));
+            }
+        } catch (RuntimeException ignored) {
+            // Logging context must not change process behavior.
+        }
+    }
+
+    private static String get(String key) {
+        try {
+            return MDC.get(key);
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 
     private static void putOrRemove(String key, String value) {
-        if (value == null) {
-            MDC.remove(key);
-        } else {
-            MDC.put(key, value);
+        try {
+            if (value == null) {
+                MDC.remove(key);
+            } else {
+                MDC.put(key, value);
+            }
+        } catch (RuntimeException ignored) {
+            // Logging context must not change process behavior.
         }
     }
 }

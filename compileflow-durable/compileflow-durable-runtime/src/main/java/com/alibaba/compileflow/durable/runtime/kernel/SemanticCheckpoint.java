@@ -30,11 +30,11 @@ public record SemanticCheckpoint(ResumePoint resumePoint, List<ScopeFrame> scope
         Set<String> loopIds = new HashSet<>();
         for (ScopeFrame frame : scopeFrames) {
             if (frame == null || !loopIds.add(frame.loopId())) {
-                throw new IllegalArgumentException("Scope frame path must contain distinct non-null loops");
+                throw new InvalidDurableStateException("Scope frame path must contain distinct non-null loops");
             }
         }
         if (resumePoint.isStart() && !scopeFrames.isEmpty()) {
-            throw new IllegalArgumentException("START must not carry active scope frames");
+            throw new InvalidDurableStateException("START must not carry active scope frames");
         }
     }
 
@@ -44,6 +44,17 @@ public record SemanticCheckpoint(ResumePoint resumePoint, List<ScopeFrame> scope
 
     public static SemanticCheckpoint beforeElement(String elementId, List<ScopeFrame> frames) {
         return new SemanticCheckpoint(ResumePoint.beforeElement(elementId), frames);
+    }
+
+    /**
+     * Captures the next executable step. An operation-level loop revisits its own element
+     * with an active frame, whereas a scoped loop executes distinct body elements.
+     */
+    public static SemanticCheckpoint beforeExecution(String elementId, List<ScopeFrame> frames) {
+        ResumePoint point = !frames.isEmpty() && frames.get(frames.size() - 1).loopId().equals(elementId)
+                ? ResumePoint.beforeIterationBody(elementId)
+                : ResumePoint.beforeElement(elementId);
+        return new SemanticCheckpoint(point, frames);
     }
 
     public static SemanticCheckpoint afterElement(String elementId, List<ScopeFrame> frames) {

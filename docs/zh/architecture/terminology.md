@@ -1,31 +1,49 @@
 # Durable 术语
 
-以下术语适用于 Durable 公共 API 与架构文档。通用引擎和部署词汇见[项目术语表](../glossary.md)。Java
-类型名、枚举值、配置项和线协议字段在正文中保留源码拼写。
+阅读 [Durable 架构](durable-architecture.md)时，可以用本页查找 API 和实现中的名称。
+例如，处理一笔订单的一次流程执行是一个 Run；流程等待付款时，会保存一个 Wait；创建发货单这类外部操作可以通过 Effect 执行。
+保存的执行位置和变量让 Worker 能在重启后继续执行订单流程。
 
-流程定义及其 XML 语言统称为**流程模型**，不称“流程协议”。“协议”仅用于线协议、数据库协议和同步协议。
+Java 类型名、枚举、配置项和接口字段与源码保持一致。引擎与部署的其他术语见[项目术语表](../glossary.md)。
 
-| 术语                              | 含义                                                                                                                                                         |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 流程定义（Process definition）    | 调用方提供的流程模型。`ProcessDefinition.Inline` 包含模型类型、流程编码和精确文本，不携带版本、别名或部署元数据。                                            |
-| 流程制品（Process artifact）      | Deploy 管理的可执行视图，包括确定版本、校验后的定义、内容摘要与直接调用绑定；发布元数据保存在控制面的发布记录中。Durable 不另设制品包装类型。                |
-| 流程版本（Process version）       | 不可变的长期身份 `(namespace, code, version)`；版本永不复用。                                                                                                |
-| 别名（Alias）                     | Deploy 管理的可变指针，只在启动新调用或新流程实例时使用；恢复时不会再次解析。                                                                                |
-| 流程调用（Process invocation）    | 一次无状态的 `ProcessEngine.execute` 或 `trigger` 调用。跨调用的后续执行由应用负责。                                                                         |
-| Durable 流程实例（Durable run）   | 由 Durable 内核管理、可以恢复并永久绑定到确定流程定义的执行实例。版本只记录可选的启动来源，不参与恢复决策。                                                  |
-| 等待实例（Wait occurrence）       | 一次已经持久化的外部等待。`WaitToken` 标识该实例，不标识工作节点尝试、租约、投递或业务操作。                                                                 |
-| 完成等待（Complete Wait）         | `DurableProcessEngine.completeWait` 提交等待实例的类型化结果，不会同步推进或完成所属流程实例；后续执行由 Durable 工作节点负责。                              |
-| 触发入口（Trigger）               | 为本地 `ProcessEngine` 调用选择入口，不用于完成 Durable 等待。                                                                                               |
-| 外部操作（Effect）                | 动作访问外部系统时使用的 Durable 执行语义，不是另一类业务节点。                                                                                              |
-| 语义检查点（Semantic checkpoint） | 流程级恢复位置，由恢复点以及作用域和控制帧组成，不包含流程变量。                                                                                             |
-| 延续快照（Continuation snapshot） | 继续执行所需的持久化状态，包括语义检查点和类型化流程变量，不包含生成代码或当前应用能力。                                                                     |
-| 前沿（Frontier）                  | 延续快照中可以独立运行或等待的一条流程路径。路径顺序是已经持久化的确定性调度状态。                                                                           |
-| 状态机执行轮次（Machine turn）    | 对一条选中路径进行有界推进，再通过受隔离令牌保护的存储事务提交。一个轮次可以让出执行、进入等待、产生执行实例或到达终态；它不是应用事务或工作节点的轮询尝试。 |
-| 事件日志（Journal）               | 只追加的审计与诊断记录；既不是恢复日志，也不与 Outbox 一一对应。                                                                                             |
-| 发件箱（Outbox）                  | 对一组确定的集成事件执行至少一次投递；消费者按事件 ID 去重。                                                                                                 |
-| 流程实例视图（Run view）          | `getRun` 和 `listRuns` 返回的脱敏生命周期视图，不包含业务载荷。                                                                                              |
-| 流程实例结果（Run result）        | `getRunResult` 返回的封闭结果，明确包含业务载荷：不存在、执行中、成功、失败或取消。                                                                          |
-| 命令（Command）                   | 用于特权操作或控制面操作的结构化变更请求，将修订号、操作者、原因和审计上下文作为整体传递。高频应用调用直接使用业务参数。                                     |
-| 查询（Query）                     | 读取操作使用的不可变过滤条件、排序方式、范围和游标。                                                                                                         |
+## 定义、版本与执行
 
-普通中文叙述不必机械大写英文概念。只有 Java 类型、枚举值或正式产品面名称的拼写本身具有技术含义时，才保留其原始大小写。
+| 术语 | 含义 |
+| --- | --- |
+| 流程定义（Process definition） | 调用方提供的模型源码。`ProcessDefinition.Inline` 包含模型类型、流程编码和精确文本，不携带版本、别名或部署元数据。 |
+| 流程制品（Process artifact） | Deploy 提供的执行数据：精确版本、校验后的定义、摘要和直接调用绑定。发布元数据留在发布记录中。Durable 另外保存恢复所需的定义和执行状态。 |
+| 流程版本（Process version） | 发布后的不可变标识 `(namespace, code, version)`；版本号不能复用。 |
+| 别名（Alias） | 指向已发布版本的路由。修改后可以让新调用或新 Run 使用另一个版本，已有 Run 恢复时不再解析它。 |
+| 流程调用（Process invocation） | 一次 `ProcessEngine.execute` 或 `trigger` 调用。引擎不保存跨调用进度，所需状态由应用管理。 |
+| Durable 流程实例（Durable run） | 可以恢复的一次执行，绑定到已保存的精确流程。可选的 Version 记录启动来源，恢复使用保存的流程。 |
+| 触发入口（Trigger） | 指定本地 `ProcessEngine` 调用从哪个入口开始，不用于完成 Durable Wait。 |
+
+要区分一份具体的**流程定义**与它采用的**流程格式**，如 TBBPM 或 BPMN。**协议**则指数据传输、数据库操作或同步规则。
+
+## 等待、外部操作与恢复状态
+
+| 术语 | 含义 |
+| --- | --- |
+| 等待实例（Wait occurrence） | 一次已保存的外部等待。`WaitToken` 对应这次等待，不是 Worker 尝试、租约、投递或业务操作的标识。 |
+| 完成等待（Complete Wait） | `DurableProcessEngine.completeWait` 保存符合该 Wait 声明类型的结果。Worker 随后读取结果，执行后续步骤；这个 API 本身不会同步执行剩余步骤或完成 Run。 |
+| 外部操作（Effect） | 使用 `effect` 执行方式的 Action 与外部系统交互，请求和结果分别保存。它仍是 Action，不是另一种流程节点。 |
+| 语义检查点（Semantic checkpoint） | 恢复时从哪里继续执行，包括作用域和控制帧，不包含流程变量。 |
+| 恢复快照（Continuation snapshot） | 恢复执行所需的检查点和带类型信息的流程变量，不包含生成代码或当前应用实现。 |
+| 活动路径（Frontier） | 恢复快照中一条可以继续运行或正在等待的流程路径。保存路径顺序，使调度顺序确定。 |
+| 执行轮次（Turn） | Worker 持有一次 Run 租约期间执行的一批工作，可包含多次 Machine turn；正常完成时在一次 Store 事务中保存进度。 |
+| 状态机执行轮次（Machine turn） | 一次有步数限制的 `DurableProgram.advance(...)` 调用。它选择一条可运行路径，返回 `MachineTurnResult`。 |
+
+Machine turn 是内部执行器的一次调用，不一定对应一次数据库提交。
+Worker 可以在同一个 Run 租约下多次调用 `advance(...)`，包括进入子流程或返回父流程；这些调用共用步数限制。
+随后，Worker 在一次 Store 事务中保存恢复快照、结果已处理的标记、新产生的 Wait/Timer/Effect 记录和 Run 的最新状态。
+
+## 记录、查询与管理
+
+| 术语 | 含义 |
+| --- | --- |
+| 事件日志（Journal） | 只追加的审计和诊断记录。恢复不重放 Journal，其记录也不与 Outbox 事件一一对应。 |
+| Outbox（待投递事件记录） | 保存需要向外部投递的事件。投递可能重复，消费者按事件 ID 去重；投递失败的处理方法见[运维手册](../durable-operations-runbook.md#6-outbox-故障)。 |
+| 流程实例视图（Run view） | `getRun` 和 `listRuns` 返回的生命周期信息，已脱敏，不含业务载荷。 |
+| 流程实例结果（Run result） | `getRunResult` 返回 `NotFound`、`NotCompleted`、`Succeeded`、`Failed` 或 `Cancelled`。只有 `Succeeded` 包含业务输出。`NotFound` 不代表启动请求从未提交；失败或取消的 Run 仍可能存在结果待确认的外部 Effect。 |
+| 命令（Command） | 将需要一起校验的操作参数放在同一个对象中，例如部署、运维操作所需的修订号、操作人、原因和审计上下文。普通应用调用直接接收参数。 |
+| 查询（Query） | 读取操作使用的不可变筛选条件、排序、数量限制和游标。 |

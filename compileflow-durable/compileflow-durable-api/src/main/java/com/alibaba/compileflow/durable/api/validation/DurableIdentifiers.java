@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.durable.api.validation;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -108,7 +108,7 @@ public final class DurableIdentifiers {
         if (value == null) {
             throw new IllegalArgumentException(name + " must not be blank");
         }
-        String text = ProcessText.requireNonBlank(value, name);
+        String text = UnicodeText.requireNonBlank(value, name);
         if (text.codePointCount(0, text.length()) > maximumCharacters) {
             throw new IllegalArgumentException(name + " must not exceed " + maximumCharacters + " characters");
         }

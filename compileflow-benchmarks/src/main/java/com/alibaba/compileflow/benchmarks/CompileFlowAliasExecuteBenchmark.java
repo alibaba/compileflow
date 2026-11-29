@@ -79,8 +79,8 @@ public class CompileFlowAliasExecuteBenchmark {
      */
     @Setup
     public void setup() {
-        ProcessEngineConfig config = ProcessEngineConfig.builder().discoverPlugins(false).build();
-        LocalRoutingState localRoutingState = LocalRoutingState.requiringLocalInstallation();
+        ProcessEngineConfig config = ProcessEngineConfig.builder().build();
+        LocalRoutingState localRoutingState = new LocalRoutingState();
         this.engine = EngineAssembly.create(config, EngineAssembly.assemble(config, localRoutingState));
         try {
             ProcessRef.Version versionOne = ProcessRef.version(CODE, "benchmark-v1");

@@ -57,13 +57,21 @@ final class ReleaseLifecycleService {
         ProcessRef.Version v3 = publish(code, "v3");
         ProcessRef.Alias alias = ProcessRef.alias(NAMESPACE, code, ALIAS);
 
-        ProcessRollout initial = deploymentService.createRollout(CreateRolloutCommand.allAtOnce(runKey + "-initial",
-                alias, v1, 0L, ACTOR, "Establish the production baseline"));
+        ProcessRollout initial = deploymentService.createRollout(CreateRolloutCommand
+            .allAtOnce(alias, v1, 0L)
+            .idempotencyKey(runKey + "-initial")
+            .actor(ACTOR)
+            .notes("Establish the production baseline")
+            .build());
         var exactV1 = execute(v1, "exact-v1", null);
         var initialStable = execute(alias, "initial-stable", "initial-customer");
 
-        ProcessRollout canary = deploymentService.createRollout(CreateRolloutCommand.canary(runKey + "-canary-v2", alias,
-                v2, initial.getAliasRevision(), 1_000, ACTOR, "Expose ten percent of deterministic cohorts to v2"));
+        ProcessRollout canary = deploymentService.createRollout(CreateRolloutCommand
+            .canary(alias, v2, 1_000, initial.getAliasRevision())
+            .idempotencyKey(runKey + "-canary-v2")
+            .actor(ACTOR)
+            .notes("Expose ten percent of deterministic cohorts to v2")
+            .build());
         var canarySamples = findBothCanaryTargets(alias, v1, v2);
         ProcessRollout widened = deploymentService.updateCanaryWeight(
                 new UpdateCanaryWeightCommand(canary.getId(), 5_000, canary.getRolloutRevision(), ACTOR));
@@ -71,15 +79,19 @@ final class ReleaseLifecycleService {
                 new PromoteRolloutCommand(widened.getId(), widened.getRolloutRevision(), ACTOR));
         var promotedExecution = execute(alias, "promoted", "post-promotion-customer");
 
-        ProcessRollout v3Canary = deploymentService.createRollout(CreateRolloutCommand.canary(runKey + "-canary-v3",
-                alias, v3, promoted.getAliasRevision(), 1_000, ACTOR, "Probe v3 before aborting the release"));
+        ProcessRollout v3Canary = deploymentService.createRollout(CreateRolloutCommand
+            .canary(alias, v3, 1_000, promoted.getAliasRevision())
+            .idempotencyKey(runKey + "-canary-v3")
+            .actor(ACTOR)
+            .notes("Probe v3 before aborting the release")
+            .build());
         ProcessRollout aborted = deploymentService.abortRollout(
                 new AbortRolloutCommand(v3Canary.getId(), v3Canary.getRolloutRevision(), ACTOR,
                         "Synthetic health regression"));
         var abortedExecution = execute(alias, "after-abort", "post-abort-customer");
 
         ProcessRollout rollback = deploymentService.rollbackRollout(
-                new RollbackRolloutCommand(promoted.getId(), runKey + "-rollback-v1", aborted.getAliasRevision(), ACTOR));
+                new RollbackRolloutCommand(promoted.getId(), aborted.getAliasRevision(), runKey + "-rollback-v1", ACTOR));
         var rolledBackExecution = execute(alias, "after-rollback", "post-rollback-customer");
         var artifact = artifactSource.find(v2).orElseThrow();
         processEngine.runtime().load(v2, artifact.getDefinition());
@@ -138,7 +150,11 @@ final class ReleaseLifecycleService {
     }
 
     private ReleaseLifecycleReport.RolloutObservation observe(String operation, ProcessRollout rollout) {
-        int auditEventCount = deploymentService.listRolloutEvents(rollout.getId()).size();
+        var events = deploymentService.listRolloutEvents(rollout.getId(), 0L, 20);
+        if (events.hasMore()) {
+            throw new IllegalStateException("Release example exceeded its expected audit history");
+        }
+        int auditEventCount = events.getEvents().size();
         return new ReleaseLifecycleReport.RolloutObservation(operation, rollout.getId(), rollout.getPhase().name(),
                 rollout.getAliasRevision(), rollout.getRolloutRevision(), rollout.getTargetWeightBps(), auditEventCount);
     }

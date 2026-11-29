@@ -13,37 +13,69 @@
  */
 package com.alibaba.compileflow.engine;
 
+import com.alibaba.compileflow.common.extension.Extension;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
 import java.util.Map;
 
 /**
  * Maps application objects to and from the engine's canonical process-variable map.
  *
- * <p>Implementations may be shared by multiple engines and must therefore be thread-safe and
- * bounded. Mapping failures fail the caller operation without fallback. The application or
- * dependency-injection container owns the mapper lifecycle; ProcessEngine never closes it.
+ * <p>Each engine owns its mapper. Implementations must be thread-safe and bounded because engine
+ * invocations can overlap. Mapping failures fail the caller operation without fallback. The mapper
+ * is closed on engine shutdown when it implements AutoCloseable.
  *
  * @author yusu
  */
-public interface ProcessDataMapper {
+public interface ProcessDataMapper extends Extension<ExtensionContext> {
+    /**
+     * Operation code for conversion to process variables.
+     */
+    String EXT_CODE = "com.alibaba.compileflow.engine.ProcessDataMapper.toVariables";
+    /**
+     * Operation code for reconstruction from variables.
+     */
+    String EXT_FROM_VARIABLES_CODE = "com.alibaba.compileflow.engine.ProcessDataMapper.fromVariables";
+
     /**
      * Converts application input into process variables.
      *
-     * <p>For {@link ProcessEngine} execution, the returned keys must be variables declared by the exact
-     * Process as {@code inOutType="param"}. The canonical Map boundary performs the final
-     * definition-aware validation; a mapper must not rely on extra properties being ignored.
+     * <p>The default mapper snapshots a string-keyed Map or binds top-level application bean/record
+     * properties discovered through Jackson metadata. Map keys must be unique under string equality.
+     * It retains member values, including nulls,
+     * rather than recursively serializing them to a JSON tree. A DTO member and an equivalent
+     * Map entry therefore supply the same Java value type to the canonical boundary.
+     *
+     * <p>For {@link ProcessEngine#execute(ProcessRef, Map, ProcessExecutionOptions) execute}, keys
+     * must be declared {@code param} variables. For
+     * {@link ProcessEngine#trigger(ProcessRef, ProcessTrigger, Map, ProcessExecutionOptions) trigger},
+     * the mapped state seed may contain any declared root variable, including {@code return} and
+     * {@code inner}. The canonical Map boundary performs the final definition-aware validation;
+     * a mapper must not rely on extra properties being ignored.
      *
      * @param value application input value
      * @return mutable or immutable string-keyed process variables
      */
+    @ExtensionPoint(code = EXT_CODE)
     Map<String, Object> toVariables(Object value);
 
     /**
      * Converts process variables into an application result type.
+     *
+     * <p>The supplied map and its reachable values are borrowed, read-only input. Implementations
+     * must not mutate them while reconstructing the result.
+     *
+     * <p>The default mapper reconstructs the requested type with Jackson. Nested values may be
+     * recreated; Java object identity is not part of the typed output contract.
+     * A non-null result must be an instance of the requested type (its wrapper type for a
+     * primitive class token). The engine returns canonical map output directly for {@code Map.class}
+     * without invoking this method.
      *
      * @param variables  process result variables
      * @param targetType requested application result type
      * @param <T>        result type
      * @return mapped application result
      */
-    <T> T fromVariables(Map<String, Object> variables, Class<T> targetType);
+    @ExtensionPoint(code = EXT_FROM_VARIABLES_CODE)
+    <T> T fromVariables(Map<String, ?> variables, Class<T> targetType);
 }

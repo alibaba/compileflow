@@ -6,45 +6,53 @@ on:
     branches: [ master ]
     paths:
       - 'compileflow-integration-tests/**'
+      - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-core/**'
+      - 'compileflow-scripts/**'
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'compileflow-deploy/**'
-      - 'compileflow-spring-boot-starter/**'
-      - 'compileflow-spring-boot-starter-tbbpm/**'
-      - 'compileflow-spring-boot-starter-bpmn/**'
-      - 'compileflow-spring-boot-autoconfigure/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**'
+      - 'docs/*/specifications/tbbpm.md'
+      - 'docs/*/quick-start.md'
+      - 'examples/standalone/**'
       - 'examples/spring-boot-basic/**'
       - 'examples/spring-boot-order-fulfillment/**'
       - '.github/workflows/integration-tests.yml'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
-      - 'checkstyle.xml'
-      - 'checkstyle-javadoc.xml'
+      - 'config/**'
       - 'pom.xml'
   pull_request:
     branches: [ master ]
     paths:
       - 'compileflow-integration-tests/**'
+      - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-core/**'
+      - 'compileflow-scripts/**'
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'compileflow-deploy/**'
-      - 'compileflow-spring-boot-starter/**'
-      - 'compileflow-spring-boot-starter-tbbpm/**'
-      - 'compileflow-spring-boot-starter-bpmn/**'
-      - 'compileflow-spring-boot-autoconfigure/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
+      - 'compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**'
+      - 'docs/*/specifications/tbbpm.md'
+      - 'docs/*/quick-start.md'
+      - 'examples/standalone/**'
       - 'examples/spring-boot-basic/**'
       - 'examples/spring-boot-order-fulfillment/**'
       - '.github/workflows/integration-tests.yml'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
-      - 'checkstyle.xml'
-      - 'checkstyle-javadoc.xml'
+      - 'config/**'
       - 'pom.xml'
   schedule:
     # Run nightly tests at 2 AM UTC (10 AM Beijing Time)
@@ -62,12 +70,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Java
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -99,7 +107,7 @@ jobs:
 
       - name: Upload Test Results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-test-results
           path: compileflow-integration-tests/target/surefire-reports/
@@ -120,12 +128,12 @@ jobs:
         java: [ '17', '21', '25' ]
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Java
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: ${{ matrix.java }}
           distribution: 'temurin'
@@ -182,7 +190,7 @@ jobs:
 
       - name: Upload Coverage to Codecov
         if: matrix.java == '17' && env.CODECOV_TOKEN != ''
-        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./compileflow-integration-tests/target/site/jacoco-aggregate/jacoco.xml
           disable_search: true
@@ -192,7 +200,7 @@ jobs:
 
       - name: Upload Test Results
         if: always() && matrix.java == '17'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: integration-test-results-jdk-${{ matrix.java }}
           path: |
@@ -206,12 +214,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Java
-        uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -225,7 +233,7 @@ jobs:
 
       - name: Upload Test Results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-test-results
           path: |

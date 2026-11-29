@@ -17,12 +17,13 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.ProcessResult;
+import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
  */
 public class TraceIdBoundaryIntegrationTest {
     private static final AtomicInteger ACTIONS = new AtomicInteger();
+    private static final AtomicReference<String> ACTION_TRACE_ID = new AtomicReference<>();
     private static final ProcessDefinition DEFINITION = ProcessDefinition.inline(ProcessModelType.TBBPM,
             "test.trace-boundary",
             """
@@ -42,7 +44,7 @@ public class TraceIdBoundaryIntegrationTest {
                     <transition g=":-15,20" to="action"/>
                 </start>
                 <autoTask id="action" name="Action" g="140,42,120,48">
-                    <action type="java" class="com.alibaba.compileflow.engine.test.quality.boundary.TraceIdBoundaryIntegrationTest$TraceRecordingAction"
+                    <action type="class" class="com.alibaba.compileflow.engine.test.quality.boundary.TraceIdBoundaryIntegrationTest$TraceRecordingAction"
                                       method="recordAction"/>
                     <transition g=":-15,20" to="end"/>
                 </autoTask>
@@ -53,24 +55,20 @@ public class TraceIdBoundaryIntegrationTest {
     @AfterEach
     void reset() {
         ACTIONS.set(0);
+        ACTION_TRACE_ID.set(null);
     }
 
     @Test
     void oversizedProviderFallsBackBeforeActionAndReturnsControlledSuccess() {
         String oversized = "t".repeat(ProcessIdentifiers.MAX_TRACE_ID_LENGTH + 1);
-        try (ProcessEngine engine = ProcessEngineFactory.create(ProcessEngineTestFactory
-            .builder()
-            .discoverPlugins(false)
-            .traceIdProvider(() -> oversized)
-            .build())) {
-            String source = engine.tooling().generateJavaCode(DEFINITION);
+        try (ProcessEngine engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(),
+                ProcessEngineTestFactory.traceIdProvider(() -> oversized))) {
             ProcessResult<Map<String, Object>> result = engine.execute(DEFINITION, Map.of());
 
-            assertThat(source).contains("TraceRecordingAction()\n            .recordAction();");
-            assertThat(source.lines().mapToInt(String::length).max().orElseThrow()).isLessThanOrEqualTo(120);
             assertThat(result.isSuccess()).as(String.valueOf(result.getError())).isTrue();
             assertThat(ACTIONS).hasValue(1);
             assertThat(result.getExecution().getTraceId()).matches("[0-9a-f]{32}").isNotEqualTo(oversized);
+            assertThat(ACTION_TRACE_ID).hasValue(result.getExecution().getTraceId());
         }
     }
 
@@ -84,6 +82,7 @@ public class TraceIdBoundaryIntegrationTest {
     }
 
     public static void record() {
+        ACTION_TRACE_ID.set(EngineExecutionContextHolder.traceId());
         ACTIONS.incrementAndGet();
     }
 }

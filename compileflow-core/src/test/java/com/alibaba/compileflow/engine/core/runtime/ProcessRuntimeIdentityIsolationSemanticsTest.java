@@ -19,6 +19,7 @@ import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.ve
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import org.junit.jupiter.api.Test;
 
@@ -76,10 +77,8 @@ class ProcessRuntimeIdentityIsolationSemanticsTest {
 
     @Test
     void cacheKeyDiffersAcrossNamespacesForSameCode() {
-        String keyAlpha = com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys.forProcess("team-alpha",
-                "order.checkout", "1.0");
-        String keyBeta = com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys.forProcess("team-beta",
-                "order.checkout", "1.0");
+        String keyAlpha = RuntimeCacheKeys.forProcess("team-alpha", "order.checkout", "1.0");
+        String keyBeta = RuntimeCacheKeys.forProcess("team-beta", "order.checkout", "1.0");
 
         assertThat(keyBeta)
             .as("Runtime cache keys must differ across namespaces to enforce per-namespace cache isolation.")

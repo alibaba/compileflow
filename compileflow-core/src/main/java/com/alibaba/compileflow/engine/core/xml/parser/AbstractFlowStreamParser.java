@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.xml.parser;
 
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.core.model.Element;
@@ -21,6 +22,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -29,6 +31,7 @@ import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
+import javax.xml.transform.stax.StAXSource;
 import javax.xml.transform.stream.StreamSource;
 import javax.xml.validation.Schema;
 import javax.xml.validation.SchemaFactory;
@@ -66,27 +69,35 @@ public abstract class AbstractFlowStreamParser<R> {
     public R parse(FlowSource source, SchemaValidation schemaValidation) {
         Objects.requireNonNull(source, "source must not be null");
         Objects.requireNonNull(schemaValidation, "schemaValidation must not be null");
-        XMLInputFactory xmlInputFactory = XMLInputFactory.newFactory();
+        XMLInputFactory xmlInputFactory = XMLInputFactory.newDefaultFactory();
         configureSecureXmlInputFactory(xmlInputFactory);
 
         try {
-            if (schemaValidation != SchemaValidation.DISABLED) {
-                try (InputStream schemaStream = source.openStream()) {
-                    validateSchema(schemaStream);
-                }
-            }
-
             try (InputStream in = source.openStream()) {
-                XMLStreamReader xmlStreamReader = xmlInputFactory.createXMLStreamReader(in);
-                xmlStreamReader = xmlInputFactory.createFilteredReader(xmlStreamReader, reader -> XMLStreamConstants.START_DOCUMENT == reader.getEventType()
-                        || XMLStreamConstants.END_DOCUMENT == reader.getEventType()
-                        || XMLStreamConstants.START_ELEMENT == reader.getEventType()
-                        || XMLStreamConstants.END_ELEMENT == reader.getEventType());
-
+                XMLStreamReader reader = xmlInputFactory.createXMLStreamReader(in, StandardCharsets.UTF_8.name());
                 try {
-                    return parseFlowModel(XmlStreamReaderSource.of(xmlStreamReader));
+                    requireUtf8Declaration(reader);
+                    if (schemaValidation != SchemaValidation.DISABLED) {
+                        try (InputStream schemaStream = source.openStream()) {
+                            validateSchema(schemaStream, xmlInputFactory);
+                        }
+                    }
+                    XMLStreamReader filtered = xmlInputFactory.createFilteredReader(reader, event -> {
+                        rejectDoctype(event);
+                        return XMLStreamConstants.START_DOCUMENT == event.getEventType()
+                                || XMLStreamConstants.END_DOCUMENT == event.getEventType()
+                                || XMLStreamConstants.START_ELEMENT == event.getEventType()
+                                || XMLStreamConstants.END_ELEMENT == event.getEventType();
+                    });
+                    R model = parseFlowModel(XmlStreamReaderSource.of(filtered));
+                    // A model reader may stop at the root end. Still require one complete XML document.
+                    while (reader.hasNext()) {
+                        reader.next();
+                        rejectDoctype(reader);
+                    }
+                    return model;
                 } finally {
-                    xmlStreamReader.close();
+                    reader.close();
                 }
             }
         } catch (CompileFlowException failure) {
@@ -100,6 +111,22 @@ public abstract class AbstractFlowStreamParser<R> {
         } catch (Exception failure) {
             throw new CompileFlowException(ErrorCode.CF_RESOURCE_002,
                     "Failed to parse flow (code=" + source.getCode() + ")", failure);
+        }
+    }
+
+    private static void rejectDoctype(XMLStreamReader reader) {
+        if (reader.getEventType() == XMLStreamConstants.DTD) {
+            throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
+                    "DOCTYPE declarations are not allowed in flow XML");
+        }
+    }
+
+    private static void requireUtf8Declaration(XMLStreamReader reader) {
+        String encoding = reader.getCharacterEncodingScheme();
+        if (encoding != null && !StandardCharsets.UTF_8.name().equalsIgnoreCase(encoding)
+                && StandardCharsets.UTF_8.aliases().stream().noneMatch(encoding::equalsIgnoreCase)) {
+            throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
+                    "Flow XML must declare UTF-8 encoding or omit the encoding declaration");
         }
     }
 
@@ -118,16 +145,24 @@ public abstract class AbstractFlowStreamParser<R> {
 
     protected abstract R convertToFlowModel(Element top);
 
-    private void validateSchema(InputStream flowStream) throws Exception {
+    private void validateSchema(InputStream flowStream, XMLInputFactory factory) throws Exception {
         Validator validator = schema().newValidator();
         validator.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         validator.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
         validator.setProperty(MAX_ELEMENT_DEPTH_PROPERTY, MAX_ELEMENT_DEPTH);
+        XMLStreamReader reader = factory.createXMLStreamReader(flowStream, StandardCharsets.UTF_8.name());
         try {
-            validator.validate(new StreamSource(flowStream));
+            // Validate the same XML input policy as the model reader, including text and DTD rejection.
+            XMLStreamReader checked = factory.createFilteredReader(reader, event -> {
+                rejectDoctype(event);
+                return true;
+            });
+            validator.validate(new StAXSource(checked));
         } catch (SAXException exception) {
             throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
                     "Flow schema validation failed: " + exception.getMessage(), exception);
+        } finally {
+            reader.close();
         }
     }
 
@@ -159,7 +194,7 @@ public abstract class AbstractFlowStreamParser<R> {
                     "Schema resource not found: " + rootSchema, null);
         }
 
-        SchemaFactory factory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+        SchemaFactory factory = SchemaFactory.newDefaultInstance();
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
         factory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
@@ -238,7 +273,7 @@ public abstract class AbstractFlowStreamParser<R> {
                 } catch (IOException closeFailure) {
                     if (failure == null) {
                         failure = closeFailure;
-                    } else {
+                    } else if (failure != closeFailure) {
                         failure.addSuppressed(closeFailure);
                     }
                 }

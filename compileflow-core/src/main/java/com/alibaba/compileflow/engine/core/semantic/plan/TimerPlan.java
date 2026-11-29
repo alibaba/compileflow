@@ -26,7 +26,7 @@ public record TimerPlan(Kind kind, String value) implements OperationPlan {
         kind = Objects.requireNonNull(kind, "kind");
         value = isLiteral(kind)
                 ? SemanticText.requireIdentity(value, "value")
-                : SemanticText.requireExpression(value, "value");
+                : SemanticText.requireReadOnlyExpression(value, "value");
     }
 
     /**

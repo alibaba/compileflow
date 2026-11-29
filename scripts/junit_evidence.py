@@ -25,15 +25,10 @@ class JUnitCase:
         return self.classname, self.name
 
 
-def parse_junit_report(path: Path) -> tuple[list[JUnitCase], list[str]]:
-    """Parse one JUnit report and validate its structural accounting."""
-    if not path.is_file():
-        return [], [f"missing JUnit report: {path}"]
-    try:
-        root = ET.parse(path).getroot()
-    except (ET.ParseError, OSError) as exception:
-        return [], [f"cannot parse JUnit report {path}: {exception}"]
-
+def flat_test_suites(
+    root: ET.Element, path: Path,
+) -> tuple[list[ET.Element], list[str]]:
+    """Validate that every suite, testcase, and outcome belongs to a flat report."""
     if root.tag == "testsuite":
         suites = [root]
     elif root.tag == "testsuites":
@@ -43,7 +38,36 @@ def parse_junit_report(path: Path) -> tuple[list[JUnitCase], list[str]]:
     if not suites:
         return [], [f"{path}: report contains no test suites"]
 
-    errors: list[str] = []
+    # The producers admitted here emit flat suites. Reject unaccounted
+    # descendants instead of accepting only the passing direct children.
+    if list(root.iter("testsuite")) != suites or root.find(".//testsuites") is not None:
+        return [], [f"{path}: nested or hidden test suites are not admitted"]
+    elements = [element for suite in suites for element in suite.findall("testcase")]
+    if list(root.iter("testcase")) != elements:
+        return [], [f"{path}: testcase outside a direct test suite"]
+    for outcome in ("failure", "error", "skipped"):
+        accounted = sum(len(element.findall(outcome)) for element in elements)
+        if len(list(root.iter(outcome))) != accounted:
+            return [], [f"{path}: unaccounted {outcome} outcome outside a testcase"]
+    for outcome in ("flakyFailure", "flakyError", "rerunFailure", "rerunError"):
+        if next(root.iter(outcome), None) is not None:
+            return [], [f"{path}: report contains flaky tests or rerun failure evidence"]
+    return suites, []
+
+
+def parse_junit_report(path: Path) -> tuple[list[JUnitCase], list[str]]:
+    """Parse one JUnit report and validate its structural accounting."""
+    if not path.is_file():
+        return [], [f"missing JUnit report: {path}"]
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError) as exception:
+        return [], [f"cannot parse JUnit report {path}: {exception}"]
+
+    suites, errors = flat_test_suites(root, path)
+    if errors:
+        return [], errors
+
     cases: list[JUnitCase] = []
     for index, suite in enumerate(suites):
         suite_cases = [_case(element) for element in suite.findall("testcase")]

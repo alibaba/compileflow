@@ -38,6 +38,17 @@ class DurableRetentionWorkerTest {
     }
 
     @Test
+    void physicalRowSaturationContinuesEvenWhenNoWholeRunWasDeleted() {
+        DurableStore store =
+                store(new AtomicReference<>(), new AtomicInteger(), DurableRetentionWorker.DELETE_SLICE_SIZE);
+        DurableRetentionWorker.RetentionSweep sweep = new DurableRetentionWorker(store, Duration.ZERO).runSlice();
+
+        assertThat(sweep.purged()).isEqualTo(DurableRetentionWorker.DELETE_SLICE_SIZE);
+        assertThat(sweep.progressed()).isTrue();
+        assertThat(sweep.saturated()).isTrue();
+    }
+
+    @Test
     void rejectsUnboundedConfiguration() {
         DurableStore store = store(new AtomicReference<>(), new AtomicInteger(), 0);
 
@@ -54,7 +65,7 @@ class DurableRetentionWorkerTest {
         AtomicInteger processSweeps = new AtomicInteger();
         InvocationHandler handler =
                 (instance, method, arguments) -> switch (method.getName()) {
-            case "purgeTerminalRuns" -> runSweeps.incrementAndGet();
+            case "purgeTerminalRunRows" -> runSweeps.incrementAndGet();
             case "purgeConsumedOccurrences" -> occurrenceSweeps.incrementAndGet();
             case "purgeUnusedProcesses" -> processSweeps.incrementAndGet();
             case "toString" -> "RetentionStore";
@@ -78,7 +89,7 @@ class DurableRetentionWorkerTest {
                                                                                                                                        method,
                                                                                                                                        arguments
                                                                                                                                ) -> switch (method.getName()) {
-            case "purgeTerminalRuns" -> {
+            case "purgeTerminalRunRows" -> {
                 retention.set((Duration) arguments[0]);
                 limit.set((Integer) arguments[1]);
                 yield deleted;

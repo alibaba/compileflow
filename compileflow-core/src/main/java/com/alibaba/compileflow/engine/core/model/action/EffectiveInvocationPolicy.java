@@ -210,6 +210,14 @@ public final class EffectiveInvocationPolicy {
         return retryOn;
     }
 
+    /**
+     * Whether this policy can authorize another business invocation.
+     * Custom policies remain conservatively retry-capable.
+     */
+    public boolean isRetryEnabled() {
+        return maxAttempts > 1 && !"never".equals(retryOn);
+    }
+
     public String getOnFailure() {
         return onFailure;
     }

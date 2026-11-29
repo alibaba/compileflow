@@ -14,30 +14,22 @@
 package com.alibaba.compileflow.engine.core.model.action;
 
 /**
- * Source-syntax binding for Kernel metadata supplied to Durable Effect invocations.
+ * Public authoring name for metadata supplied to Durable Effect invocations.
  *
- * <p>This name is recognized only while normalizing an authoring model. Semantic plans use a
- * typed input source and do not retain this sentinel.
+ * <p>Semantic plans represent the binding as a typed input source, independent of XML syntax.
  *
  * @author yusu
  */
 public final class EffectMetadata {
-    public static final String ID = "__cf_effect_id";
+    public static final String ID = "effectId";
 
     private EffectMetadata() {
     }
 
     /**
-     * Returns whether a mapping source names Kernel-owned Effect metadata.
+     * Returns whether the metadata name is the supported Effect identity.
      */
-    public static boolean isSource(String source) {
-        return ID.equals(source);
-    }
-
-    /**
-     * Returns whether a source attempts to address the reserved Effect metadata namespace.
-     */
-    public static boolean isReservedSource(String source) {
-        return source != null && source.startsWith("__cf_effect_");
+    public static boolean isId(String metadata) {
+        return ID.equals(metadata);
     }
 }

@@ -1,13 +1,12 @@
 # CompileFlow 执行流程
 
-一次流程调用从公共 API 到类型化结果，依次完成请求归一化、流程定义加载、运行时识别、路由、编译和执行信息记录。
+例如，应用通过 `production` 别名处理订单 A-42。引擎选中 `v2` 并绑定完整静态调用图后，本次调用就使用这组运行时直到结束；执行业务期间修改别名不会替换它们。调用完成后，引擎返回结果和调用信息。
 
-第 1–14 节介绍普通 `ProcessEngine`。Durable 的启动、Wait 完成、Timer 和 Effect 恢复以及 Worker 推进使用独立的持久化生命周期，
-详见第 15 节。
+要跟踪一次 `ProcessEngine` 调用，从[公共入口](#1-公共入口)开始读；本地预热、加载与卸载见[本地管理操作](#12-本地管理操作)。需要了解持久化 Run 的启动和恢复，可直接阅读[Durable 执行流程](#15-durable-执行流程)。
 
 ## 1. 公共入口
 
-标准 Map 入口接收已有 `ProcessRef` 或显式 `ProcessDefinition`、流程变量与
+使用 Map 调用时，传入 `ProcessRef` 或 `ProcessDefinition`、流程变量与
 `ProcessExecutionOptions`。
 
 ```java
@@ -15,10 +14,10 @@ ProcessResult<Map<String, Object>> result =
     engine.execute(ref, variables, options);
 ```
 
-类型化输入先由 `ProcessDataMapper` 转换，再进入这条执行路径；Map 执行成功后再转换类型化输出。输入映射失败会在流程执行前返回
-`CF_EXEC_010`；输出映射失败会在流程完成后返回 `CF_EXEC_009`，已经发生的 Action 副作用不会因此回滚。
+使用 DTO 输入时，`ProcessDataMapper` 先把它转换为 Map；流程成功执行后，再把输出 Map 转成需要的类型。
+输入转换失败时返回 `CF_EXEC_010`，此时流程尚未执行。输出转换失败时返回 `CF_EXEC_009`，此时流程已经执行，Action 已产生的副作用不会撤销。
 
-`ProcessExecutionOptions` 保存本次调用和路由所需的元数据。路由键与路由属性不会混入流程变量。
+`ProcessExecutionOptions` 保存本次调用和路由所需的元数据。路由键与路由属性不会进入流程变量。
 
 ## 2. 请求归一化
 
@@ -31,8 +30,8 @@ ProcessResult<Map<String, Object>> result =
 | `ProcessRef.Alias`   | 命名空间、流程编码和等待路由选择的别名 |
 | 精确版本的本地加载   | 精确版本引用和显式流程定义             |
 
-流程定义编码必须与版本引用中的流程编码一致。直接定义需要显式指定模型类型，并使用文档规定的默认命名空间；
-系统不会为它补充隐式版本或别名。
+为 Version 加载定义时，定义与版本引用中的流程编码必须一致。直接提供定义时，需要指定模型类型，并使用文档规定的默认命名空间；
+引擎不会自动为它分配版本或别名。
 
 ## 3. 执行作用域
 
@@ -44,158 +43,162 @@ ProcessResult<Map<String, Object>> result =
 - 解析过程中确定的实际路由信息；
 - 开始与完成时间。
 
-`EngineExecutionContextHolder` 使用 `ThreadLocal` 在限定作用域内向内部组件传递上下文。引擎始终在 `finally` 中清理，
-不会把它当作全局业务状态。
+内部组件通过 `EngineExecutionContextHolder` 的 `ThreadLocal` 读取本次调用的上下文。`EngineExecutionScope` 在 `finally` 中关闭，恢复此前的执行上下文及已捕获的日志上下文（MDC）。此前没有上下文时才移除线程绑定，因此嵌套调用不会清除外层调用的上下文。
 
-生命周期事件由一组封闭的类型化 `ProcessEvent` 记录组成。完成和失败事件包含返回给调用方的 `ProcessExecution`，运维信息则放在独立的
-`ProcessEvent.ExecutionAttribution` 中；失败事件还包含类型化的 `ProcessError`。开始事件记录命名空间、流程编码和调用 ID，
-Trigger 开始事件还记录触发信息。链路追踪 ID 与事件时间是公共字段。事件不能携带路由键、流程变量、流程定义内容、任意元数据或原始异常。
+每种生命周期事件都有固定的 `ProcessEvent` 类型。完成和失败事件包含返回给调用方的 `ProcessExecution`，
+另用 `ProcessEvent.ExecutionAttribution` 记录运维信息；失败事件还带有 `ProcessError`。开始事件记录命名空间、流程编码和调用 ID，
+Trigger 开始事件还记录触发信息。所有事件都有链路追踪 ID 和事件时间，不允许携带路由键、流程变量、定义内容、任意元数据或原始异常。
 
-公共 `ProcessExecution` 是封闭类型，只包含链路追踪 ID、调用 ID、命名空间、流程编码、可选的精确发布版本以及开始和完成时间。
-运维事件信息还包含父调用、调用深度、模型类型、流程定义摘要和别名准入结果。两者都不提供任意元数据 Map。
+`ProcessExecution` 记录链路追踪 ID、调用 ID、命名空间、流程编码、可选的精确版本、开始和完成时间，以及本次执行到达的触发入口（如果有）。
+事件的运维信息还记录父调用、调用深度、模型类型、定义摘要和别名路由信息。两者都不提供任意元数据 Map。
 
 ## 4. 版本解析
 
 `ProcessRuntimeResolver` 解析有效版本：
 
-1. `ProcessRef.Version` 已指向精确版本，无需选择别名。
-2. `ProcessRef.Alias` 从配置的 `ProcessAliasRouteSource` 读取路由，先应用路由绑定的具名
-   `ProcessAliasTargetingPolicy`，未覆盖时再使用协议固定的百分比分桶。
+1. `ProcessRef.Version` 已指定版本，无需经过别名路由选择。
+2. `ProcessRef.Alias` 从配置的 `ProcessAliasRouteSource` 读取路由。路由包含候选版本时，先由已配置的
+   `ProcessAliasTargetingPolicy` 选择目标；未配置策略或策略返回 `Optional.empty()` 时，再按协议规定的百分比选择。
+   策略抛出 `RuntimeException`、`LinkageError` 或返回 `null` 而非 `Optional` 时，选择稳定版本并记录 `TARGETING_ERROR`。
+   节点应用别名下线状态后，该别名不再有可用路由，新请求无法通过准入。
 3. 所有 `ProcessDefinition` 变体都不带版本。
 
-已发布别名的选择遵循有限重试的路由接管规则：
+选择别名路由后，还需要取得与所选版本对应的运行时：
 
-- 所选目标必须是当前别名修订中的稳定版本或候选版本，路由指定的具名策略也必须在本节点可用；
-- 路由交接期间若无法获得精确运行时，核心引擎会重新读取路由并再执行一次完整准入；
-- 引擎在执行前保留选中的根流程运行时，与流程格式无关；
-- 路由接管成功后，之后到达的别名修订只影响后续调用。
+- 目标必须是读到的别名修订中的稳定版本或候选版本，路由指定的策略也必须在本节点可用。
+- 获取根流程或其静态调用图的运行时时，如果发生 `CF_EXEC_012`，且确认路由已变化或消失，Core 最多重新选择一次。
+  若别名已经下线，这次重试也可能失败。
+- 执行开始前，引擎绑定并保留选定的根流程运行时以及所有静态可达的子流程运行时。
+- 根流程与子流程获取共用一次路由切换重试机会。绑定成功后，新别名修订不会改变该调用图；精确版本和已经固定的 Alias 选择不参与重试选版。
 
-选择当前别名路由之外的目标，或缺少路由指定的策略，都会使请求直接失败。重新选择只会完整评估更新后的服务路由，
-不会回退到上一版本、猜测最新版本或在单次请求中随机降级。
+选择路由以外的目标，或找不到指定的路由策略，都会使请求失败。如果路由仍存在，唯一一次重新选择会按重新读到的路由及其策略执行，
+不会猜测最新版本、回退到上一版本或随机改用其他版本。
 
-在部署节点上，精确版本必须存在于 `InstalledVersionState`。本地尚未准备就绪时，执行路径不会根据版本标识临时发起远程读取。
+在部署节点上，指定版本必须已经存在于 `InstalledVersionState`。本地内容尚未准备好时，仅提供版本引用的执行请求不会临时从远程读取定义。
 
 ## 5. 绑定键与精确运行时标识
 
 缓存使用两个相关的键：
 
-- 绑定键：`namespace#code` 或 `namespace#code#version`，诊断中常简写为 `code#version`；
+- 不可变 Version 的绑定键：`namespace#code#version`，诊断中常简写为 `code#version`；
 - 精确的 `ProcessRuntimeIdentity`。
 
-绑定键用于查找当前与某个流程坐标关联的精确运行时，不能单独标识编译结果。
+绑定键用来查找精确 Version 对应的运行时，仅凭它不能区分编译结果。
+`ProcessDefinition` 执行和 `warmUp` 使用以 `ProcessRuntimeIdentity` 为键的缓存，不创建流程编码或 Version 绑定。
 
-`ProcessRuntimeIdentity` 由模型类型、流程编码、流程定义摘要、引擎本地编译指纹和类加载器标识共同确定。
-编译指纹与类加载器按对象身份比较；诊断字符串只包含摘要前缀和身份说明。
+`ProcessRuntimeIdentity` 还包含模型类型、流程编码、定义摘要、引擎本地的编译指纹和类加载器。
+编译指纹和类加载器必须分别是同一个对象实例，才能判定为匹配。诊断字符串只显示摘要前缀和对象标识说明。
 
 ## 6. 加载精确流程定义
 
 仅包含流程引用的请求命中绑定缓存时，可以直接返回运行时；否则请求必须携带来源明确的 `ProcessDefinition`。
 
-`DefaultProcessDefinitionLoader` 执行一次有界读取：
+`DefaultProcessDefinitionLoader` 解析出一份不可变的定义快照：
 
 - 内联内容使用 UTF-8 编码，并按字节数校验大小；
-- 类路径查找拒绝由网络地址提供的资源；
-- 每个输入流最多读取 `maxBytes + 1`；
+- 类路径查找会枚举匹配资源，拒绝非本地协议和远程主机地址，并检查各资源的实际字节；
+- 多个位置的内容完全一致时允许使用；内容不一致时返回 `CF_RESOURCE_003`，不会按类路径顺序任意选择一个；
+- 每个输入流最多读取 `maxBytes + 1` 字节；
 - 非法 UTF-8 内容会在解析前失败。
 
-读取结果是不可变的 `ProcessDefinitionSnapshot`，包含原始字节、解码内容、安全的来源说明和 SHA-256 摘要。
-解析、运行时识别和编译共用同一份快照；文件路径或资源位置不能代替内容身份。
+加载器将原始字节、解码后的内容、逻辑来源说明（内联内容或类路径资源名）和 SHA-256 摘要保存在不可变的 `ProcessDefinitionSnapshot` 中。来源说明不含解析后的物理 URL；资源名本身也不应包含敏感信息。
+解析、运行时识别和编译都使用这份快照。两个定义即使用了相同的文件路径或资源名，也不能据此认定它们内容相同。
 
 ## 7. 缓存与并发加载合并
 
 `DefaultProcessRuntimeLoader` 先按精确的 `ProcessRuntimeIdentity` 查询缓存。未命中时进入
 `InflightRuntimeLoadRegistry`：
 
-```text
-putIfAbsent(ProcessRuntimeIdentity, proposed future)
-  -> 已有 future：等待同一结果
-  -> proposed future：提交一次编译
-```
+注册时按 `ProcessRuntimeIdentity` 调用 `putIfAbsent`，只允许一个调用者提交准备任务：
 
-所有等待者会收到相同的成功结果或失败信息。任务完成后移除并发加载记录，使后续请求可以再次尝试此前失败的编译。
+- 已有任务时，新的调用者等待它的 Future；
+- 尚无任务时，当前调用者注册 Future，并提交一次运行时准备任务。
 
-`ProcessRuntimeLoader` 不会在公共调用路径上长期持有生命周期锁：
+多个调用者共享同一次加载的结果，但每个同步调用者都有自己的等待截止时间，也可以单独被中断。某个调用者停止等待，
+不会取消共享任务或改变任务结果；其他调用者仍可能取得准备好的运行时。任务结束后会移除注册记录；如果缓存中仍没有匹配的运行时，
+后续请求可以重新尝试。
 
-- `AtomicBoolean` 在关闭开始后拒绝新调用；
-- `InflightRuntimeLoadRegistry` 通过短临界区协调任务注册和关闭，并取消未完成的 Future；
-- 发布编译结果时使用另一段短临界区，确保服务关闭后不再安装结果。
+`ProcessRuntimeLoader` 只在必要的短临界区协调加载与关闭，不会在整次公共调用中持有生命周期锁：
+
+- 关闭开始后，`AtomicBoolean` 拒绝新调用。
+- `InflightRuntimeLoadRegistry` 协调任务注册与关闭，关闭时取消尚未完成的 Future。
+- 发布编译结果使用另一段临界区，防止服务关闭后继续安装结果。
 
 ## 8. 编译
 
-运行时加载器先完成语义编译，再创建选定的运行时：
+运行时加载器先解析、校验流程定义，再让选定的工厂创建运行时：
 
-```text
-DefaultProcessDefinitionLoader.load
-  -> ProcessDefinitionSnapshot
-  -> 解析并转换为格式模型
-  -> 结构与语义校验
-  -> ProcessSemanticCompilation
-  -> ProcessRuntimeFactory（COMPILED 或 INTERPRETED）
-  -> ProcessRuntime
-```
+| 阶段 | 产生的内容 |
+| --- | --- |
+| `DefaultProcessDefinitionLoader.load` 读取定义 | 不可变的 `ProcessDefinitionSnapshot` |
+| 解析并转换格式模型 | TBBPM 或 BPMN 模型 |
+| 结构与语义校验 | 供后端使用的 `ProcessSemanticCompilation` |
+| 所选 `ProcessRuntimeFactory` 准备后端 | `COMPILED` 或 `INTERPRETED` 的 `ProcessRuntime` |
 
-两个运行时工厂使用同一份语义编译结果，都不负责解析流程定义或执行语义编译。
-编译模式的工厂生成并编译 Java 流程代码；解释模式的工厂准备执行所需的 Action 和表达式。
-加载器在语义编译和运行时创建期间使用请求指定的 ClassLoader，并在成功或失败后恢复工作线程原有的上下文 ClassLoader。
-流程预检中的定义加载和静态检查也使用该 ClassLoader，包括只执行静态检查的请求。
+两个工厂接收同一份语义编译结果，解析和语义编译由加载器负责。编译模式的工厂生成并编译 Java 流程代码；解释模式的工厂准备 Action 和表达式。
+这些步骤使用请求指定的 ClassLoader，无论成功还是失败，加载器都会恢复工作线程原来的上下文 ClassLoader。
+预检中的定义加载和静态检查也使用这个 ClassLoader，包括只执行静态检查的请求。
 
-单次编译不会自动重试。解析、代码生成、javac、超时和配置错误都会保留各自的类型化错误；同一次并发加载的所有等待者会收到相同失败。
-任务完成后会移除并发加载记录，因此修正流程定义或运行环境后，后续请求可以重新编译。
+一次共享的准备任务不会在内部自动重试。解析、代码生成、javac 或配置失败后，任务返回对应类型的错误。
+修正定义或运行环境后，后续请求可以再次尝试。
 
-只有显式启用时才会导出调试产物。诊断文件按包路径写入配置目录下的 `source/`、`metadata/` 和可选的 `classes/`。
-这些文件不影响运行时身份；导出失败会使准备过程失败，不会被忽略。
+只有显式启用时才会导出调试产物。每次编译使用独立的 `compilation-<id>/` 目录，内部按包路径写入 `source/`、`metadata/` 和可选的 `classes/`。
+全部导出完成后写入 `complete` 标记，并发编译不会共用产物路径。
+这些文件不影响运行时标识；导出失败会使准备过程失败，不会被忽略。
 
 ## 9. 条件安装
 
-运行时准备完成后，`runtimeCache.install` 按条件更新绑定：
+准备完成后，`runtimeCache.install` 只有在条件仍然满足时才更新绑定：
 
-- 不可变版本不能绑定到不同内容；
-- 无版本绑定只有在预期包装对象仍持有它时才能更新；
-- 不覆盖其他并发操作产生的较新绑定；
-- 精确运行时仍可由其他绑定和所有者共享。
+- 将不可变版本绑定到不同内容，会报告冲突。
+- 并发安装的较新绑定不会被覆盖。
+- 其他绑定和所有者仍可以共享这个运行时。
 
-缓存容量有上限，并按持有关系管理；只有没有所有权引用的条目可以淘汰。
+普通缓存和 `load` 或 Deploy 长期保留的运行时共用容量上限；只要仍有版本绑定或部署持有运行时，就不能淘汰它。
+正在执行的调用可以继续使用已被缓存淘汰的运行时，直到调用结束，因此该上限不限制所有存活运行时或 JVM 内存总量。
 
-每次执行都会在业务代码开始前准备并保留完整的静态流程调用图。已发布流程调用使用调用点声明的精确子流程版本；
-直接流程调用绑定到精确的类路径资源或版本。路由收敛可以立即释放过期的部署所有权，但本次调用持有的运行时会保留到调用结束。
-直接 `execute`、别名准入、嵌套调用和 `trigger` 共用同一引擎边界。操作门在路由选择和执行期间保持准入状态；关闭时停止接收新调用，
-并等待已经准入的调用完成。所有资源清理步骤共用剩余的关闭期限，不会分别重新计算宽限时间。
+业务代码开始前，引擎会准备并保留完整的静态流程调用图。已发布流程使用各调用点声明的子流程版本；直接调用使用指定的类路径资源或版本。
+更新路由可以释放旧部署持有的运行时引用，但不会释放本次调用仍在使用的运行时。
 
-流程预检要求试编译时会调用 `runtimeCheckSync`。它可以复用或创建精确运行时，但不会发布版本或修改路由。
+引擎统一跟踪直接 `execute`、别名请求、嵌套调用和 `trigger`，从选择路由开始，直到执行结束。关闭时，引擎拒绝新工作，
+并在配置的时间内等待已经接收的调用、自有执行器任务和资源清理。如果等待超时或被中断，一个清理任务会继续等待活跃工作真正退出，
+然后才释放资源。重复调用 `close()` 等待的是同一次清理，每次调用有自己的等待时限。详见[资源管理](../resource-management.md#4-容量与关闭)。
 
 ## 10. 运行时执行
 
 `DefaultProcessEngine` 调用已经取得的 `ProcessRuntime`。顺序节点按流程图顺序执行；并行分支使用引擎的执行策略，
-汇合后才继续执行后续节点。超时取消采用协作式语义，Action 代码应在适用时响应线程中断。
+汇合后才继续执行后续节点。超时后，引擎会请求取消执行；Action 代码需要配合，在适用时响应线程中断。
 
-引擎将已知执行失败转换为 `ProcessError` 并返回 `ProcessResult.failure(...)`。JVM 的严重 `Error` 不会转换成普通结果。
+引擎将已知执行失败转换为 `ProcessError` 并返回 `ProcessResult.failure(...)`。未被内部组件处理的 `Error` 会向外传播，不转换为 `ProcessResult`。
 执行成功时返回输出变量 Map 和对应的执行信息。
 
 嵌套流程调用沿用外层执行作用域，并返回自身结果。生成代码只标识调用点，执行上下文会在已解析的调用图中精确查找一次目标流程；
-不会根据子流程编码推导类路径，也不会通过别名或所谓的最新版本路由子流程。嵌套的 `ProcessExecutionException`
-会在保留类型化错误的前提下转换。
+不会根据子流程编码推导类路径，也不会通过别名或所谓的最新版本路由子流程。嵌套的 `ProcessExecutionException` 按引擎能够识别的错误码分类；未知错误码归为 `CF_EXEC_001`。公开错误说明由引擎控制，不直接复制嵌套异常的消息。
 
 ## 11. Trigger 流程
 
 `trigger(...)` 使用相同的请求归一化、路由、运行时解析、执行上下文、错误和结果处理流程。
 
-取得运行时后，引擎要求流程实现 `TriggerableProcess`，再根据入口节点 ID 和可选事件执行。每次调用都依据传入上下文
-创建新的内存实例，不提供持久化流程实例、继续执行、外部消息关联或故障恢复。
+取得运行时后，引擎要求流程实现 `TriggerableProcess`，再根据入口节点 ID 和可选事件执行。每次调用都根据输入创建新的内存执行实例，不会保存或恢复之前的流程实例，也不负责外部消息关联或故障恢复。
 
 ## 12. 本地管理操作
 
-`ProcessRuntimeManager` 提供以下引擎本地管理能力：
+`engine.runtime()` 返回 `ProcessRuntimeManager`，用于管理本引擎的本地运行时：
 
-- `warmUp(ProcessDefinition...)` 准备精确流程定义，但不创建公共绑定；
-- `load(ProcessRef.Version, ProcessDefinition)` 创建不可变的本地版本绑定；
+- `warmUp(ProcessDefinition...)` 为传入的根定义准备运行时并放入本地缓存，但不创建流程编码或版本绑定；
+- `load(ProcessRef.Version, ProcessDefinition)` 创建不可变的本地 Version 绑定，并获取运行时所有权；
 - `unload(ProcessRef.Version...)` 释放精确版本绑定的本地所有权。
 
-`ProcessToolingService.preflight(...)` 在不运行流程的情况下完成校验，并可选择试编译。预热使用引擎统一限制的运行时加载容量，
-没有独立的并发开关。本地加载和预热都不同于 `ProcessDeploymentService.publish`：它们既不写入持久化发布状态，也不修改别名。
+预热与其他加载任务共用引擎的容量限制，没有单独的并发开关。加载和预热都不会写入持久化的发布版本或修改别名；需要发布版本时，使用 `ProcessDeploymentService.publish`。
+
+`ProcessTooling.preflight(...)` 校验根定义。启用 `runtimeCheckEnabled` 后，预检通过 `runtimeCheckSync` 检查所选的 `COMPILED` 或 `INTERPRETED` 后端，并报告 `RUNTIME_CHECK` 结果。
+它可以复用匹配的运行时缓存；未命中时会尝试准备运行时，但不缓存结果、不绑定 Version，也不持有运行时。预检不会执行业务动作、发布版本或修改路由。
 
 ## 13. 敏感数据边界
 
-允许记录：
+以下限制适用于标准执行事件和诊断信息。第 8 节介绍的显式调试导出可以包含生成源码和字节码。调用方指定的标识和自定义扩展并不会自动脱敏，应使用不含敏感信息的标识，不要记录任意扩展输入或诊断对象。
+
+允许的诊断字段：
 
 - 调用 ID；
 - 链路追踪 ID；
@@ -204,10 +207,10 @@ DefaultProcessDefinitionLoader.load
 - 实际版本或别名；
 - 别名修订号及稳定版本或候选版本目标；
 - 模型类型与流程定义摘要；
-- 有界错误码与安全错误信息；
+- 稳定错误码及引擎控制的默认错误说明；调用深度超限还可以包含长度受限的流程编码链；
 - 耗时信息。
 
-禁止记录：
+标准诊断信息不包含：
 
 - 路由键；
 - 流程定义内容；
@@ -222,7 +225,7 @@ DefaultProcessDefinitionLoader.load
 - [`DefaultProcessEngine`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/DefaultProcessEngine.java)
 - [`ProcessRuntimeRequest`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/ProcessRuntimeRequest.java)
 - [`ProcessRuntimeResolver`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/resolution/ProcessRuntimeResolver.java)
-- [`DefaultProcessDefinitionLoader`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/source/loader/DefaultProcessDefinitionLoader.java)
+- [`DefaultProcessDefinitionLoader`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/source/DefaultProcessDefinitionLoader.java)
 - [`ProcessDefinitionSnapshot`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/source/ProcessDefinitionSnapshot.java)
 - [`ProcessRuntimeIdentity`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/ProcessRuntimeIdentity.java)
 - [`DefaultProcessRuntimeLoader`](../../../compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime/loading/DefaultProcessRuntimeLoader.java)
@@ -231,24 +234,18 @@ DefaultProcessDefinitionLoader.load
 
 ## 15. Durable 执行流程
 
-Durable 使用独立 API 和事务状态机：
+例如，订单 Run 已保存等待付款的位置，应用随后重启。付款结果保存后，Worker 读取该 Run 的定义和执行状态，再执行后续发货步骤。Durable 通过独立 API 和事务状态机完成这一过程：
 
-```text
-start(显式 Definition | 精确 Version | Alias)
-  -> 加载精确流程定义，或解析一次 Version/Alias
-  -> 保存不可变流程语义和精确的静态调用绑定
-  -> 当前部署准备可重新生成的代码和应用能力
-  -> 提交绑定 processId、状态为 RUNNABLE 的 Run
-  -> Turn Worker 领取带修订号和随机令牌的租约
-  -> 执行到 Wait / Timer / Effect Action / 终止边界
-  -> Store 原子提交 Run、边界、Journal 和选定的 Integration Event
-  -> Wait 完成、Timer 或 Effect 结果生成唯一的恢复消息
-  -> 下一 Turn 从可移植的已提交检查点恢复
-```
+1. 启动时提供定义、版本或别名。加载指定定义，或解析一次版本、别名，然后保存不可变的 Process 定义及其精确静态调用绑定。
+2. 校验输入，准备根流程及静态子流程的运行时，生成初始恢复状态，再提交一个绑定 Process ID、状态为 `RUNNABLE` 的 Run。
+3. Turn Worker 取得带有效期和新随机令牌的租约，从保存的位置执行后续步骤及子流程。发起新的 Wait、Timer 或 Effect 请求、流程结束，或达到本轮步数上限时，本轮执行结束。
+4. Store 在同一个事务中保存 Run 状态、Wait/Timer/Effect 记录、Journal 和本轮需要发送的 Integration Event。
+5. Wait 完成、Timer 触发结果提交或 Effect 结果保存后，后续 Turn 可以读取保存的结果并继续执行，同时将结果已处理的标记和新的执行状态一起提交。
 
-Durable 不会调用普通 `trigger(...)` 恢复流程，也不会把 Java 调用栈或任意对象写入数据库。别名只在启动时解析一次并确定精确版本；
-恢复只使用已保存的 Process ID，不再解析别名、版本或流程定义位置。完整时序、状态机、故障恢复和数据所有权见
-[Durable 架构](durable-architecture.md)。
+遇到新的 Wait、Timer 或 Effect 请求，只会结束当前 Turn。如果还有路径可以立即执行，Run 仍保持可运行状态，由下一轮继续处理。
+
+恢复时使用保存的 Process ID，不重新解析版本、别名或定义位置，不调用 `ProcessEngine.trigger(...)`，也不恢复序列化的 Java 调用栈。
+状态转换、事务内容和恢复规则见[Durable 架构](durable-architecture.md)。
 
 ## 相关文档
 

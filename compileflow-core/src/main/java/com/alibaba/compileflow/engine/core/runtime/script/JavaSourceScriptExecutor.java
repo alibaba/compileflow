@@ -13,10 +13,23 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.script;
 
+import com.alibaba.compileflow.common.codec.CanonicalEncoding;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
+import com.alibaba.compileflow.engine.core.type.DataTypeException;
+import com.alibaba.compileflow.engine.core.type.DataTypes;
+import com.alibaba.compileflow.common.extension.ExtensionRealization;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
 import com.alibaba.compileflow.engine.spi.script.ScriptException;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.CompilationUnitTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.SourcePositions;
+import com.sun.source.util.Trees;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -27,18 +40,16 @@ import java.lang.reflect.Method;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.stream.Collectors;
-import javax.lang.model.SourceVersion;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.FileObject;
@@ -59,17 +70,18 @@ import javax.tools.ToolProvider;
  * process-specific application class loader. Compiled bytecode is owned by the Process runtime
  * that requested it, rather than by this provider.
  *
+ * <p>Declared inputs are borrowed by reference. Script source must only read them and their reachable
+ * objects; changes to Process state must be returned for the declared Action output mapping.
+ *
  * @author yusu
  */
+@ExtensionRealization(priority = Integer.MIN_VALUE)
 public final class JavaSourceScriptExecutor implements ScriptExecutor {
     private static final String LANGUAGE = "java";
     private static final String PACKAGE = "com.alibaba.compileflow.engine.core.runtime.script.generated";
-    private static final Set<String> PRIMITIVES =
-            Set.of("byte", "short", "int", "long", "float", "double", "boolean", "char");
-    private static final Set<String> TYPE_KEYWORDS = Set.of("extends", "super");
 
     @Override
-    public String name() {
+    public String language() {
         return LANGUAGE;
     }
 
@@ -80,11 +92,25 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
 
     @Override
     public ScriptProgram compile(ScriptProgramSpec spec) {
-        return compileProgram(spec, ScriptException.Kind.COMPILATION_FAILED);
+        CompiledClass compiled = compileProgram(spec, ScriptException.Kind.COMPILATION_FAILED);
+        try {
+            ClassLoader loader =
+                    new ByteArrayClassLoader(JavaSourceScriptExecutor.class.getClassLoader(), compiled.classes());
+            Class<?> type = Class.forName(compiled.binaryName(), false, loader);
+            Method executeMethod = type.getDeclaredMethod("execute", Map.class);
+            MethodHandle execute =
+                    MethodHandles
+                .publicLookup()
+                .unreflect(executeMethod)
+                .asType(MethodType.methodType(Object.class, Map.class));
+            return new CompiledJavaProgram(execute);
+        } catch (ReflectiveOperationException failure) {
+            throw new ScriptException(ScriptException.Kind.COMPILATION_FAILED, "Java code preparation failed", failure);
+        }
     }
 
     @Override
-    public Object evaluate(ScriptProgram script, Map<String, Object> context) {
+    public Object evaluate(ScriptProgram script, Map<String, ?> context) {
         if (!(script instanceof CompiledJavaProgram program)) {
             throw new ScriptException(ScriptException.Kind.EVALUATION_FAILED,
                     "Script program was not created by the Java source script executor");
@@ -94,6 +120,8 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
             return (Object) program.execute().invokeExact(context);
         } catch (ScriptException classified) {
             throw classified;
+        } catch (CancellationException cancelled) {
+            throw new ScriptException(ScriptException.Kind.CANCELLED, "Java code evaluation was cancelled", cancelled);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new ScriptException(ScriptException.Kind.CANCELLED, "Java code evaluation was interrupted",
@@ -105,7 +133,7 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
         }
     }
 
-    private CompiledJavaProgram compileProgram(ScriptProgramSpec spec, ScriptException.Kind failureKind) {
+    private CompiledClass compileProgram(ScriptProgramSpec spec, ScriptException.Kind failureKind) {
         Objects.requireNonNull(spec, "spec");
         if (!LANGUAGE.equals(spec.language())) {
             throw new ScriptException(failureKind,
@@ -114,12 +142,17 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
         return compile(spec, failureKind);
     }
 
-    private static CompiledJavaProgram compile(ScriptProgramSpec spec, ScriptException.Kind failureKind) {
+    private static CompiledClass compile(ScriptProgramSpec spec, ScriptException.Kind failureKind) {
         validateInputs(spec, failureKind);
-        validateOutput(spec, failureKind);
         String simpleName = "CfJavaCode_" + digest(spec);
         String binaryName = PACKAGE + '.' + simpleName;
-        GeneratedSource source = new GeneratedSource(binaryName, renderSource(simpleName, spec));
+        GeneratedSource source;
+        try {
+            source = new GeneratedSource(binaryName, renderSource(simpleName, spec));
+        } catch (DataTypeException invalidType) {
+            throw new ScriptException(failureKind,
+                    "Java code declarations must use Java 17 platform types: " + invalidType.getMessage(), invalidType);
+        }
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
             throw new ScriptException(ScriptException.Kind.COMPILATION_FAILED,
@@ -132,61 +165,67 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
             // definition-owned code from accidentally binding to the embedding application's jars.
             standard.setLocationFromPaths(StandardLocation.CLASS_PATH, List.<Path>of());
             MemoryFileManager files = new MemoryFileManager(standard);
-            JavaCompiler.CompilationTask task = compiler.getTask(null, files, diagnostics,
+            JavacTask task = (JavacTask) compiler.getTask(null, files, diagnostics,
                     List.of("--release", "17", "-encoding", "UTF-8", "-proc:none"), null, List.of(source));
-            if (!Boolean.TRUE.equals(task.call())) {
-                throw compilationFailure(diagnostics, failureKind, userSourceStartLine(spec));
-            }
-            ClassLoader loader =
-                    new ByteArrayClassLoader(JavaSourceScriptExecutor.class.getClassLoader(), files.classes());
-            Class<?> compiled = Class.forName(binaryName, true, loader);
-            Method executeMethod = compiled.getDeclaredMethod("execute", Map.class);
-            MethodHandle execute =
-                    MethodHandles
-                .publicLookup()
-                .unreflect(executeMethod)
-                .asType(MethodType.methodType(Object.class, Map.class));
-            return new CompiledJavaProgram(execute);
+            List<CompilationUnitTree> units = new ArrayList<>();
+            task.parse().forEach(units::add);
+            requireNoErrors(diagnostics, failureKind, spec);
+            requireMethodBody(units, task, source, simpleName, failureKind);
+            task.analyze();
+            requireNoErrors(diagnostics, failureKind, spec);
+            task.generate();
+            requireNoErrors(diagnostics, failureKind, spec);
+            return new CompiledClass(binaryName, files.classes());
         } catch (ScriptException classified) {
             throw classified;
-        } catch (ReflectiveOperationException | IOException failure) {
+        } catch (IOException failure) {
             throw new ScriptException(failureKind, "Java code compilation failed", failure);
         }
     }
 
+    private static void requireNoErrors(DiagnosticCollector<JavaFileObject> diagnostics,
+            ScriptException.Kind failureKind, ScriptProgramSpec spec) {
+        if (diagnostics
+            .getDiagnostics()
+            .stream()
+            .anyMatch(diagnostic -> diagnostic.getKind() == Diagnostic.Kind.ERROR)) {
+            throw compilationFailure(diagnostics, failureKind, userSourceStartLine(spec));
+        }
+    }
+
+    private static void requireMethodBody(List<CompilationUnitTree> units, JavacTask task, GeneratedSource source,
+            String simpleName, ScriptException.Kind failureKind) {
+        if (units.size() != 1 || units.get(0).getTypeDecls().size() != 1
+                || !(units.get(0).getTypeDecls().get(0) instanceof ClassTree type)
+                || !type.getSimpleName().contentEquals(simpleName) || type.getMembers().size() != 2
+                || !(type.getMembers().get(0) instanceof MethodTree execute)
+                || !execute.getName().contentEquals("execute") || execute.getBody() == null
+                || !(type.getMembers().get(1) instanceof MethodTree helper)
+                || !helper.getName().contentEquals("requireInput")) {
+            throw invalidMethodBody(failureKind);
+        }
+        CompilationUnitTree unit = units.get(0);
+        SourcePositions positions = Trees.instance(task).getSourcePositions();
+        if (positions.getStartPosition(unit, execute.getBody()) != source.rendered.executeBodyStart()
+                || positions.getEndPosition(unit, execute.getBody()) != source.rendered.executeBodyEnd()) {
+            throw invalidMethodBody(failureKind);
+        }
+    }
+
+    private static ScriptException invalidMethodBody(ScriptException.Kind failureKind) {
+        return new ScriptException(failureKind, "Java script source must remain inside its declared method body");
+    }
+
     private static void validateInputs(ScriptProgramSpec spec, ScriptException.Kind failureKind) {
-        Set<String> names = new LinkedHashSet<>();
         for (ScriptProgramSpec.Input input : spec.inputs()) {
-            if (!SourceVersion.isIdentifier(input.name()) || SourceVersion.isKeyword(input.name())) {
+            if (!JavaNames.isIdentifier(input.name())) {
                 throw new ScriptException(failureKind,
                         "Java code input name is not a valid Java identifier: " + input.name());
             }
-            if (!names.add(input.name())) {
-                throw new ScriptException(failureKind, "Java code input names must be unique: " + input.name());
-            }
-            validateJdkType(input.declaredType(), failureKind);
         }
     }
 
-    private static void validateOutput(ScriptProgramSpec spec, ScriptException.Kind failureKind) {
-        if (spec.expectedOutputType() != null) {
-            validateJdkType(spec.expectedOutputType(), failureKind);
-        }
-    }
-
-    private static void validateJdkType(String declaredType, ScriptException.Kind failureKind) {
-        String type = declaredType.replace("[]", "").replaceAll("[<>,?]", " ").trim();
-        for (String token : type.split("\\s+")) {
-            if (token.isEmpty() || TYPE_KEYWORDS.contains(token) || PRIMITIVES.contains(token)
-                    || token.startsWith("java.")) {
-                continue;
-            }
-            throw new ScriptException(failureKind,
-                    "Java code inputs must use Java 17 platform types, not '" + declaredType + "'");
-        }
-    }
-
-    private static String renderSource(String simpleName, ScriptProgramSpec spec) {
+    private static RenderedSource renderSource(String simpleName, ScriptProgramSpec spec) {
         Set<String> inputNames = spec
             .inputs()
             .stream()
@@ -204,14 +243,17 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
         source.append("public final class ").append(simpleName).append(" {\n");
         source
             .append("    public static ")
-            .append(spec.expectedOutputType() == null ? "Object" : spec.expectedOutputType())
+            .append(spec.expectedOutputType() == null ? "Object" : sourceType(spec.expectedOutputType()))
             .append(" execute(Map<String, Object> ")
             .append(contextParameter)
             .append(") throws Exception {\n");
+        int executeBodyStart = source.length() - 2;
         for (ScriptProgramSpec.Input input : spec.inputs()) {
             source.append("        ").append(inputDeclaration(input, contextParameter)).append("\n");
         }
-        appendIndentedSource(source, spec.source());
+        // Preserve authored characters and text-block indentation; terminate any trailing line comment.
+        source.append(spec.source()).append('\n');
+        int executeBodyEnd = source.length() + 5;
         source.append("    }\n\n");
         source.append("    private static Object requireInput(Map<String, Object> input, String name) {\n");
         source.append("        if (!input.containsKey(name)) {\n");
@@ -220,7 +262,7 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
         source.append("        return input.get(name);\n");
         source.append("    }\n");
         source.append("}\n");
-        return source.toString();
+        return new RenderedSource(source.toString(), executeBodyStart, executeBodyEnd);
     }
 
     private static long userSourceStartLine(ScriptProgramSpec spec) {
@@ -230,7 +272,7 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
 
     private static String inputDeclaration(ScriptProgramSpec.Input input, String contextParameter) {
         String value = "requireInput(" + contextParameter + ", " + stringLiteral(input.name()) + ")";
-        String type = input.declaredType();
+        String type = sourceType(input.declaredType());
         return switch (type) {
             case "byte" -> "byte " + input.name() + " = ((Number) " + value + ").byteValue();";
             case "short" -> "short " + input.name() + " = ((Number) " + value + ").shortValue();";
@@ -244,11 +286,8 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
         };
     }
 
-    private static void appendIndentedSource(StringBuilder target, String source) {
-        String[] lines = source.split("\\R", -1);
-        for (String line : lines) {
-            target.append("        ").append(line).append('\n');
-        }
+    private static String sourceType(String type) {
+        return DataTypes.getJavaSourceTypeName(type, ClassLoader.getPlatformClassLoader());
     }
 
     private static ScriptException compilationFailure(DiagnosticCollector<JavaFileObject> diagnostics,
@@ -267,18 +306,19 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
     }
 
     private static String digest(ScriptProgramSpec spec) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            digest.update(spec.toString().getBytes(StandardCharsets.UTF_8));
-            byte[] bytes = digest.digest();
-            StringBuilder result = new StringBuilder(24);
-            for (int index = 0; index < 12; index++) {
-                result.append(String.format(Locale.ROOT, "%02x", bytes[index]));
-            }
-            return result.toString();
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new IllegalStateException("SHA-256 is unavailable", unavailable);
+        StringBuilder identity = new StringBuilder();
+        CanonicalEncoding.append(identity, "format", "compileflow-java-script-v1");
+        CanonicalEncoding.append(identity, "language", spec.language());
+        CanonicalEncoding.append(identity, "source", spec.source());
+        CanonicalEncoding.append(identity, "inputs.size", Integer.toString(spec.inputs().size()));
+        for (ScriptProgramSpec.Input input : spec.inputs()) {
+            CanonicalEncoding.append(identity, "input.name", input.name());
+            CanonicalEncoding.append(identity, "input.type", input.declaredType());
         }
+        CanonicalEncoding.append(identity, "output.type", spec.expectedOutputType());
+        return Sha256
+            .hexDigest(UnicodeText.encodeUtf8(identity.toString(), "Script program identity"))
+            .substring(0, 24);
     }
 
     private static String stringLiteral(String value) {
@@ -304,17 +344,21 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
         }
     }
 
-    private static final class GeneratedSource extends SimpleJavaFileObject {
-        private final String source;
+    private record CompiledClass(String binaryName, Map<String, byte[]> classes) {}
 
-        private GeneratedSource(String binaryName, String source) {
+    private record RenderedSource(String text, int executeBodyStart, int executeBodyEnd) {}
+
+    private static final class GeneratedSource extends SimpleJavaFileObject {
+        private final RenderedSource rendered;
+
+        private GeneratedSource(String binaryName, RenderedSource rendered) {
             super(URI.create("mem:///" + binaryName.replace('.', '/') + Kind.SOURCE.extension), Kind.SOURCE);
-            this.source = source;
+            this.rendered = rendered;
         }
 
         @Override
         public CharSequence getCharContent(boolean ignoreEncodingErrors) {
-            return source;
+            return rendered.text();
         }
     }
 
@@ -362,7 +406,7 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
 
         private ByteArrayClassLoader(ClassLoader parent, Map<String, byte[]> classes) {
             super(parent);
-            this.classes = new java.util.HashMap<>(classes);
+            this.classes = new HashMap<>(classes);
         }
 
         @Override

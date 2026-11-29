@@ -19,7 +19,9 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class PublishedVersionContractTest {
@@ -76,14 +78,14 @@ class PublishedVersionContractTest {
     @Test
     void versionDefensivelyCopiesMetadata() {
         ProcessRef.Version owner = ProcessRef.version("default", "order.approve", "r-1");
-        java.util.Map<String, String> metadata = new java.util.HashMap<>();
+        Map<String, String> metadata = new HashMap<>();
         metadata.put("release", "stable");
 
         PublishedProcessVersion version = new PublishedProcessVersion(owner, ProcessModelType.TBBPM, "a".repeat(64),
                 metadata, "release-service", Instant.ofEpochMilli(1L));
         metadata.clear();
 
-        assertThat(version.getMetadata()).containsExactlyEntriesOf(java.util.Map.of("release", "stable"));
+        assertThat(version.getMetadata()).containsExactlyEntriesOf(Map.of("release", "stable"));
         assertThatThrownBy(() -> version.getMetadata().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
 }

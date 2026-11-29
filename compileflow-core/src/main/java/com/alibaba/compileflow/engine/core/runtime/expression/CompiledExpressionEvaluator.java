@@ -30,7 +30,8 @@ public final class CompiledExpressionEvaluator {
         this.program = program;
     }
 
-    public Object evaluate(RuntimeExpression expression, Map<String, Object> state, Map<String, Object> lexicalBindings) {
+    public Object evaluate(RuntimeExpression expression, Map<String, Object> state, Map<String, Object> lexicalBindings)
+            throws Exception {
         RuntimeExpression requested = Objects.requireNonNull(expression, "expression");
         Integer index = indexes.get(requested);
         if (index == null || program == null) {
@@ -40,11 +41,11 @@ public final class CompiledExpressionEvaluator {
         Map<String, Object> lexical = Objects.requireNonNull(lexicalBindings, "lexicalBindings");
         Object[] arguments = new Object[requested.bindings().size()];
         for (int argument = 0; argument < arguments.length; argument++) {
-            String name = requested.bindings().get(argument).name();
-            if (lexical.containsKey(name)) {
-                arguments[argument] = lexical.get(name);
-            } else if (processState.containsKey(name)) {
-                arguments[argument] = processState.get(name);
+            RuntimeExpression.Binding binding = requested.bindings().get(argument);
+            String name = binding.name();
+            Map<String, Object> values = binding.origin() == RuntimeExpression.Origin.PROCESS ? processState : lexical;
+            if (values.containsKey(name)) {
+                arguments[argument] = values.get(name);
             } else {
                 throw new IllegalArgumentException("Expression binding is unavailable: " + name);
             }
@@ -53,7 +54,7 @@ public final class CompiledExpressionEvaluator {
     }
 
     public boolean evaluateCondition(RuntimeExpression expression, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
+            Map<String, Object> lexicalBindings) throws Exception {
         Object result = evaluate(expression, state, lexicalBindings);
         if (!(result instanceof Boolean condition)) {
             throw new IllegalStateException("Condition expression did not return boolean: " + expression.source());

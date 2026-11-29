@@ -22,13 +22,15 @@ import org.springframework.stereotype.Service;
 public abstract class BaseOmActivity {
     private static final Logger LOGGER = LoggerFactory.getLogger(BaseOmActivity.class);
 
-    public void execute(BusinessContext businessContext) {
+    public BusinessContext execute(BusinessContext businessContext) {
         String activityName = this.getClass().getSimpleName();
         LOGGER.debug("Executing activity: {}", activityName);
 
+        BusinessContext updatedContext = businessContext.copy();
         try {
-            doExecute(businessContext);
+            doExecute(updatedContext);
             LOGGER.debug("Activity {} completed successfully", activityName);
+            return updatedContext;
         } catch (Exception failure) {
             LOGGER.error("Activity {} failed", activityName, failure);
             throw failure;

@@ -9,7 +9,7 @@
 [![Java Core CI](https://img.shields.io/github/actions/workflow/status/alibaba/compileflow/java-core-ci.yml?branch=master&label=java%20core%20ci&logo=github&logoColor=white)](https://github.com/alibaba/compileflow/actions/workflows/java-core-ci.yml)
 [![Workbench CI](https://img.shields.io/github/actions/workflow/status/alibaba/compileflow/workbench-ci.yml?branch=master&label=workbench%20ci&logo=github&logoColor=white)](https://github.com/alibaba/compileflow/actions/workflows/workbench-ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/alibaba/compileflow/badge)](https://scorecard.dev/viewer/?uri=github.com/alibaba/compileflow)
-[![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-green?logo=OpenJDK&logoColor=white)](docs/zh/compatibility-policy.md)
+[![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-green?logo=OpenJDK&logoColor=white)](docs/zh/architecture/supported-surfaces.md#目标平台基线)
 [![License](https://img.shields.io/badge/license-Apache%202-4D7A97.svg?logo=Apache&logoColor=white)](https://www.apache.org/licenses/LICENSE-2.0.html)
 
 [![GitHub Stars](https://img.shields.io/github/stars/alibaba/compileflow?style=social)](https://github.com/alibaba/compileflow)
@@ -21,12 +21,9 @@
 
 CompileFlow 是一款轻量、高性能、可集成、可扩展的 Java 流程引擎，支持 TBBPM 和文档明确支持的 BPMN 2.0 子集。
 
-CompileFlow Process 引擎专注于纯内存、无状态执行，已应用于阿里业务中台、淘宝、阿里云、国际化等业务的多个核心系统。
+CompileFlow Process 引擎专注于纯内存、无状态执行，应用于阿里业务中台、淘宝、阿里云及国际化等业务的多个核心系统。
 
-CompileFlow Durable 为长时间运行的流程提供持久化能力，可在流程等待、定时触发或外部操作后继续执行，并支持应用重启后的恢复。
-
-可视化编辑器将复杂的业务逻辑呈现为清晰的流程图，便于业务与研发共同理解和维护。Java Action 将业务服务、规则和 Agent 调用
-编排到同一流程中；CompileFlow Deploy 和 Durable 分别提供版本化发布与持久化执行。
+CompileFlow Durable 是可嵌入的持久化执行引擎，适用于跨系统业务流程、可恢复的后台任务和长时间运行的 AI Agent 等场景。
 
 ## 核心能力
 
@@ -36,7 +33,6 @@ CompileFlow Durable 为长时间运行的流程提供持久化能力，可在流
 - **🚦 版本化部署** —— 使用 CompileFlow Deploy 发布不可变版本，通过修订号检查更新别名，并按稳定规则进行灰度路由。
 - **⏱️ 持久化执行** —— 保存流程等待、定时任务和外部操作状态，并在应用重启后恢复执行。
 - **🖥️ 可视化 Workbench** —— 在浏览器中建模和校验流程，并通过 Workbench Server 发布、监控和查看执行。
-- **🤖 Agent 工作流编排** —— 通过 Java Action 将 Agent 调用、服务操作和业务规则编排到同一流程中。
 
 ## 按需选择
 
@@ -47,15 +43,12 @@ CompileFlow Durable 为长时间运行的流程提供持久化能力，可在流
 | 跨应用重启保存流程状态并恢复执行 | [CompileFlow Durable](compileflow-durable/README.md)            |
 | 可视化建模、发布管理和执行记录   | [CompileFlow Workbench](compileflow-workbench/README.md)        |
 
-这些功能彼此独立。引入 Deploy、Durable 或 Workbench 不会改变 `ProcessEngine.execute(...)` 的进程内执行方式；持久化执行使用
-Durable API。
-
 ## 核心 API
 
 | 类型                | 用途                                       |
 | ------------------- | ------------------------------------------ |
 | `ProcessEngine`     | 线程安全的流程执行入口                     |
-| `ProcessRef`        | 指向已发布版本或别名                       |
+| `ProcessRef`        | 指向确切版本或已发布别名                   |
 | `ProcessDefinition` | 通过内嵌内容或类路径提供流程定义           |
 | `ProcessResult<T>`  | 返回类型安全的结果或带稳定错误码的失败信息 |
 
@@ -64,12 +57,12 @@ Durable API。
 
 ## 快速开始
 
-CompileFlow 支持 JDK 17、21 和 25，生成的字节码以 Java 17 为目标。
+使用包含 `jdk.compiler` 的完整 JDK 17、21 或 25，生成的字节码以 Java 17 为目标。
 
 从源码构建并安装所需模块：
 
 ```bash
-./mvnw install -pl compileflow-spring-boot-starter-tbbpm -am -DskipTests
+./mvnw install -pl :compileflow-spring-boot-starter-tbbpm -am -DskipTests
 ```
 
 添加 Spring Boot Starter 依赖：
@@ -82,9 +75,15 @@ CompileFlow 支持 JDK 17、21 和 25，生成的字节码以 Java 17 为目标�
 </dependency>
 ```
 
-注入应用级 `ProcessEngine` 并执行流程：
+下面的片段展示类型化接入方式。`OrderRequest`、`OrderResult` 和 `flows/order-process.bpm` 由应用提供；流程编码、变量映射与 Java 类型需要和流程定义相匹配。注入应用级 `ProcessEngine` 并执行该定义：
 
 ```java
+import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessEngine;
+import com.alibaba.compileflow.engine.ProcessExecutionOptions;
+import com.alibaba.compileflow.engine.ProcessModelType;
+import org.springframework.stereotype.Service;
+
 @Service
 public class OrderService {
 
@@ -109,7 +108,7 @@ public class OrderService {
 }
 ```
 
-完整项目示例见 [`examples/spring-boot-basic`](examples/spring-boot-basic/README.md)。[快速开始指南](docs/zh/quick-start.md)还介绍独立使用、流程预检、预热和关闭。
+完整项目示例见 [`examples/spring-boot-basic`](examples/spring-boot-basic/README.md)。它的流程使用 QLExpress，因此 POM 中显式声明了对应的执行器依赖。[快速开始指南](docs/zh/quick-start.md)还介绍独立使用、流程预检、预热和关闭。
 包含网关、流程调用、并行处理、迭代、重试和受控错误的 HTTP 场景见
 [`examples/spring-boot-order-fulfillment`](examples/spring-boot-order-fulfillment/README.md)。
 
@@ -121,7 +120,7 @@ flowchart LR
     engine["ProcessEngine"]
     semantic["已校验的流程模型"]
     compile["COMPILED：生成并编译 Java"]
-    interpret["INTERPRETED：直接执行流程模型"]
+    interpret["INTERPRETED：准备解释执行程序"]
     runtime["流程运行时"]
     result["ProcessResult"]
 
@@ -129,7 +128,6 @@ flowchart LR
     semantic --> compile --> runtime
     semantic --> interpret --> runtime
     runtime --> result
-    runtime --> engine
 ```
 
 可执行节点、流程格式和公共兼容性承诺见[支持范围与兼容性](docs/zh/architecture/supported-surfaces.md)。
@@ -158,7 +156,7 @@ flowchart LR
 
 仓库专用验证命令见[测试指南](docs/zh/testing.md)和[英文贡献指南](CONTRIBUTING.md)。
 
-## Adopters
+## 采用方
 
 <table>
   <tr>

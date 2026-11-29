@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.routing;
 
+import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,23 +35,48 @@ import com.alibaba.compileflow.deploy.runtime.artifact.ProcessArtifactResolver;
 import com.alibaba.compileflow.deploy.runtime.version.ProcessArtifactRuntimeLoader;
 import com.alibaba.compileflow.deploy.runtime.version.VersionRuntimeManager;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
+import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
+import java.io.Serial;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentMatchers;
+import org.mockito.invocation.InvocationOnMock;
 
 class LocalRoutingReconcilerTest {
     private static final String NAMESPACE = "default";
     private static final String CODE = "order.alias";
+
+    private static final class CyclicCompletionException extends CompletionException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private CyclicCompletionException() {
+            super("private cyclic failure details");
+        }
+    }
 
     private static VersionRuntimeManager manager(ProcessArtifactRuntimeLoader loader, Executor executor,
             LocalRoutingState localRoutingState) {
@@ -71,7 +97,15 @@ class LocalRoutingReconcilerTest {
     }
 
     private static LocalRoutingReconciler applier(VersionRuntimeManager manager, LocalRoutingState localRoutingState) {
-        return new LocalRoutingReconciler(manager, localRoutingState, java.util.Set.of());
+        return new LocalRoutingReconciler(manager, localRoutingState, Set.of());
+    }
+
+    private static ProcessArtifactRuntimeLoader.ReleaseResult removeRuntime(LocalRoutingState localRoutingState,
+            InvocationOnMock invocation) {
+        localRoutingState
+            .getInstalledVersionState()
+            .markUninstalled(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2));
+        return ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED;
     }
 
     private static void awaitUndeployed(LocalRoutingState localRoutingState, String version) {
@@ -125,8 +159,7 @@ class LocalRoutingReconcilerTest {
     @Test
     void targetingPolicyMustBeRegisteredBeforeLocalReadyConvergence() {
         VersionRuntimeManager manager = mock(VersionRuntimeManager.class);
-        LocalRoutingReconciler reconciler =
-                new LocalRoutingReconciler(manager, new LocalRoutingState(), java.util.Set.of());
+        LocalRoutingReconciler reconciler = new LocalRoutingReconciler(manager, new LocalRoutingState(), Set.of());
 
         assertThatThrownBy(() -> reconciler.apply(targetedRoute()))
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
@@ -139,10 +172,11 @@ class LocalRoutingReconcilerTest {
     void registeredTargetingPolicyAllowsLocalReadyConvergence() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.release(any(), any(), any())).thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler reconciler =
-                new LocalRoutingReconciler(manager, localRoutingState, java.util.Set.of("enterprise-cohort"));
+                new LocalRoutingReconciler(manager, localRoutingState, Set.of("enterprise-cohort"));
         try {
             reconciler.apply(targetedRoute()).get(1, TimeUnit.SECONDS);
 
@@ -158,6 +192,7 @@ class LocalRoutingReconcilerTest {
     void oneAliasLoadDoesNotBlockAnotherAlias() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         CountDownLatch previewStarted = new CountDownLatch(1);
         CountDownLatch releasePreview = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -169,7 +204,7 @@ class LocalRoutingReconcilerTest {
             }
             return null;
         }).when(loader).load(any(ProcessArtifact.class));
-        when(loader.release(any(), any(), any())).thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
         VersionRuntimeManager manager = manager(loader, executor, localRoutingState);
@@ -198,10 +233,52 @@ class LocalRoutingReconcilerTest {
     }
 
     @Test
+    void loggingFailuresCannotInvalidatePublishedRoutesOrPreventOwnershipRelease() throws Exception {
+        LocalRoutingState localRoutingState = new LocalRoutingState();
+        ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
+        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        AtomicInteger logFailures = new AtomicInteger();
+        TurboFilter filter = new TurboFilter() {
+            @Override
+            public FilterReply decide(Marker marker, Logger logger, Level level, String format, Object[] arguments,
+                    Throwable failure) {
+                if (logger.getName().equals(LocalRoutingReconciler.class.getName())
+                        || logger.getName().equals(VersionRuntimeManager.class.getName())) {
+                    logFailures.incrementAndGet();
+                    throw new IllegalStateException("logging unavailable");
+                }
+                return FilterReply.NEUTRAL;
+            }
+        };
+        filter.start();
+        context.addTurboFilter(filter);
+        try (VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState)) {
+            LocalRoutingReconciler reconciler = applier(manager, localRoutingState);
+            reconciler.apply(route("production", "v1", 1L)).get(2, TimeUnit.SECONDS);
+            assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production"))
+                .hasValueSatisfying(route -> assertThat(route.stableVersion().version()).isEqualTo("v1"));
+            reconciler.apply(route("production", "v2", 2L)).get(2, TimeUnit.SECONDS);
+            assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production"))
+                .hasValueSatisfying(route -> assertThat(route.stableVersion().version()).isEqualTo("v2"));
+            verify(loader).release(NAMESPACE, CODE, "v1");
+            reconciler.apply(tombstone("production", 3L)).get(2, TimeUnit.SECONDS);
+            assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production")).isEmpty();
+            verify(loader).release(NAMESPACE, CODE, "v2");
+            assertThat(logFailures.get()).isPositive();
+        } finally {
+            context.getTurboFilterList().remove(filter);
+            filter.stop();
+        }
+    }
+
+    @Test
     void sharedRuntimeIsReleasedOnlyAfterTheLastAliasStopsUsingIt() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.release(any(), any(), any())).thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
         try {
@@ -228,6 +305,7 @@ class LocalRoutingReconcilerTest {
     void swapsLocalReadyRouteBeforeReleasingTheOldRuntime() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         AtomicBoolean routeSwappedBeforeRelease = new AtomicBoolean(false);
         doAnswer(invocation -> {
             routeSwappedBeforeRelease.set(localRoutingState
@@ -235,7 +313,7 @@ class LocalRoutingReconcilerTest {
                 .resolve(NAMESPACE, CODE, "production")
                 .map(route -> "v2".equals(route.stableVersion().version()))
                 .orElse(false));
-            return ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED;
+            return removeRuntime(localRoutingState, invocation);
         }).when(loader).release(NAMESPACE, CODE, "v1");
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
@@ -253,6 +331,7 @@ class LocalRoutingReconcilerTest {
     void supersededLoadCannotPublishOrLeakItsRuntime() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         CountDownLatch staleStarted = new CountDownLatch(1);
         CountDownLatch releaseStale = new CountDownLatch(1);
         CountDownLatch staleReleased = new CountDownLatch(1);
@@ -268,7 +347,7 @@ class LocalRoutingReconcilerTest {
             if ("v1".equals(invocation.getArgument(2))) {
                 staleReleased.countDown();
             }
-            return ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED;
+            return removeRuntime(localRoutingState, invocation);
         }).when(loader).release(any(), any(), any());
 
         ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -299,6 +378,7 @@ class LocalRoutingReconcilerTest {
     void callerTimeoutDoesNotCancelLocalReadyConvergence() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         CountDownLatch loadStarted = new CountDownLatch(1);
         CountDownLatch releaseLoad = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -314,7 +394,7 @@ class LocalRoutingReconcilerTest {
         try (LocalRoutingConvergence waiter = new LocalRoutingConvergence(applier, 1)) {
             CompletableFuture<Void> convergence = applier.apply(desired);
             assertThat(loadStarted.await(1, TimeUnit.SECONDS)).isTrue();
-            assertThat(applier.apply(desired)).isSameAs(convergence);
+            assertThat(applier.apply(desired)).isNotSameAs(convergence);
 
             assertThatThrownBy(() -> waiter.applyAndAwait(desired, Duration.ofMillis(10)))
                 .isInstanceOf(DeploymentException.class)
@@ -335,10 +415,211 @@ class LocalRoutingReconcilerTest {
     }
 
     @Test
+    void callerCompletionCannotChangeSharedConvergenceOrDiagnostics() throws Exception {
+        LocalRoutingState localRoutingState = new LocalRoutingState();
+        ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.release(any(String.class), any(String.class), any(String.class)))
+            .thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
+        Queue<Runnable> installations = new ArrayDeque<>();
+        VersionRuntimeManager manager = manager(loader, installations::add, localRoutingState);
+        LocalRoutingReconciler reconciler = applier(manager, localRoutingState);
+        DesiredRoutingState desired = route("production", "v1", 2L);
+        try {
+            CompletableFuture<Void> observer = reconciler.apply(desired);
+            CompletableFuture<Void> cancelled = reconciler.apply(desired);
+            CompletableFuture<Void> failed = reconciler.apply(route("production", "v1", 1L));
+            CompletableFuture<Void> completed = reconciler.apply(desired);
+            CompletableFuture<Void> timedOut = reconciler.apply(desired);
+            IllegalStateException callerFailure = new IllegalStateException("caller failure");
+
+            assertThat(cancelled.cancel(false)).isTrue();
+            assertThat(failed.completeExceptionally(callerFailure)).isTrue();
+            assertThat(completed.complete(null)).isTrue();
+            assertThatThrownBy(() -> timedOut.orTimeout(0L, TimeUnit.MILLISECONDS).get(2, TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class)
+                .hasCauseInstanceOf(TimeoutException.class);
+
+            assertThat(observer).isNotDone();
+            assertThat(reconciler.apply(desired)).isNotDone();
+            assertThat(reconciler.snapshot().getAliases())
+                .singleElement()
+                .satisfies(alias -> {
+                    assertThat(alias.getConvergenceState()).isEqualTo(
+                            RoutingConvergenceSnapshot.ConvergenceState.PENDING);
+                    assertThat(alias.getFailureReason()).isNull();
+                });
+            assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production")).isEmpty();
+            assertThat(installations).hasSize(1);
+
+            installations.remove().run();
+            observer.get(2, TimeUnit.SECONDS);
+
+            assertThat(cancelled.isCancelled()).isTrue();
+            assertThatThrownBy(failed::join).cause().isSameAs(callerFailure);
+            assertThat(completed).isCompletedWithValue(null);
+            assertThat(timedOut.isCompletedExceptionally()).isTrue();
+            assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production"))
+                .hasValueSatisfying(route -> assertThat(route.revision()).isEqualTo(2L));
+            assertThat(reconciler.snapshot().getAliases())
+                .singleElement()
+                .satisfies(alias -> {
+                    assertThat(alias.getConvergenceState()).isEqualTo(
+                            RoutingConvergenceSnapshot.ConvergenceState.LOCAL_READY);
+                    assertThat(alias.getFailureReason()).isNull();
+                });
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    void cachedConvergenceCompletesWaitersOutsideTheAliasLock() throws Exception {
+        LocalRoutingState localRoutingState = new LocalRoutingState();
+        ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.release(any(String.class), any(String.class), any(String.class)))
+            .thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
+        Queue<Runnable> installations = new ArrayDeque<>();
+        VersionRuntimeManager manager = manager(loader, installations::add, localRoutingState);
+        LocalRoutingReconciler reconciler = applier(manager, localRoutingState);
+        ExecutorService callbacks = Executors.newSingleThreadExecutor();
+        try {
+            CompletableFuture<Void> warmup = reconciler.apply(route("warmup", "v2", 1L));
+            installations.remove().run();
+            warmup.get(2, TimeUnit.SECONDS);
+
+            CompletableFuture<Void> pending = reconciler.apply(route("production", "v1", 1L));
+            assertThat(pending).isNotDone();
+            assertThat(installations).hasSize(1);
+            CompletableFuture<Void> callback = pending.thenRun(() -> CompletableFuture
+                .runAsync(() -> {
+                    assertThat(reconciler.snapshot().getAliases())
+                        .filteredOn(alias -> "production".equals(alias.getAlias()))
+                        .singleElement()
+                        .satisfies(alias -> assertThat(alias.getLocalReadyRevision()).isEqualTo(2L));
+                    reconciler.apply(route("production", "v2", 3L)).join();
+                }, callbacks)
+                .orTimeout(2, TimeUnit.SECONDS)
+                .join());
+
+            reconciler.apply(route("production", "v2", 2L)).get(5, TimeUnit.SECONDS);
+            callback.get(5, TimeUnit.SECONDS);
+
+            assertThat(installations).hasSize(1);
+            assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production"))
+                .hasValueSatisfying(route -> assertThat(route.revision()).isEqualTo(3L));
+            assertThat(reconciler.snapshot().getAliases())
+                .filteredOn(alias -> "production".equals(alias.getAlias()))
+                .singleElement()
+                .satisfies(alias -> {
+                    assertThat(alias.getDesiredRevision()).isEqualTo(3L);
+                    assertThat(alias.getLocalReadyRevision()).isEqualTo(3L);
+                    assertThat(alias.getConvergenceState()).isEqualTo(
+                            RoutingConvergenceSnapshot.ConvergenceState.LOCAL_READY);
+                });
+        } finally {
+            manager.close();
+            callbacks.shutdownNow();
+        }
+    }
+
+    @Test
+    void nestedSubmissionKeepsNewerConvergenceWhenOuterReturns() {
+        assertNestedSubmissionKeepsNewerConvergence(false);
+    }
+
+    @Test
+    void nestedSubmissionKeepsNewerConvergenceWhenOuterThrows() {
+        assertNestedSubmissionKeepsNewerConvergence(true);
+    }
+
+    private static void assertNestedSubmissionKeepsNewerConvergence(boolean failOuterSubmission) {
+        VersionRuntimeManager manager = mock(VersionRuntimeManager.class);
+        LocalRoutingReconciler reconciler = applier(manager, new LocalRoutingState());
+        DesiredRoutingState older = route("production", "v1", 1L);
+        DesiredRoutingState newer = route("production", "v2", 2L);
+        CompletableFuture<Void> olderInstallation = new CompletableFuture<>();
+        CompletableFuture<Void> newerInstallation = new CompletableFuture<>();
+        AtomicReference<CompletableFuture<Void>> nestedObserver = new AtomicReference<>();
+        AtomicInteger submissions = new AtomicInteger();
+        IllegalStateException submissionFailure = new IllegalStateException("outer submission failed");
+        when(manager.ensureInstalled(any(), any())).thenAnswer(invocation -> {
+            if (submissions.incrementAndGet() == 1) {
+                nestedObserver.set(reconciler.apply(newer));
+                if (failOuterSubmission) {
+                    throw submissionFailure;
+                }
+                return olderInstallation;
+            }
+            return newerInstallation;
+        });
+
+        CompletableFuture<Void> olderObserver;
+        if (failOuterSubmission) {
+            assertThatThrownBy(() -> reconciler.apply(older)).isSameAs(submissionFailure);
+            olderObserver = null;
+        } else {
+            olderObserver = reconciler.apply(older);
+        }
+        CompletableFuture<Void> currentObserver = reconciler.apply(newer);
+        verify(manager, times(2)).ensureInstalled(any(), any());
+        assertThat(currentObserver).isNotDone();
+
+        UnsupportedOperationException newerFailure = new UnsupportedOperationException("newer installation failed");
+        newerInstallation.completeExceptionally(newerFailure);
+        assertThatThrownBy(currentObserver::join).cause().isSameAs(newerFailure);
+        assertThatThrownBy(nestedObserver.get()::join).cause().isSameAs(newerFailure);
+        if (olderObserver != null) {
+            IllegalStateException olderFailure = new IllegalStateException("older installation failed");
+            olderInstallation.completeExceptionally(olderFailure);
+            assertThatThrownBy(olderObserver::join).cause().isSameAs(olderFailure);
+        }
+        assertThat(reconciler.snapshot().getAliases())
+            .singleElement()
+            .satisfies(alias -> {
+                assertThat(alias.getDesiredRevision()).isEqualTo(2L);
+                assertThat(alias.getLocalReadyRevision()).isZero();
+                assertThat(alias.getConvergenceState()).isEqualTo(RoutingConvergenceSnapshot.ConvergenceState.FAILED);
+                assertThat(alias.getFailureReason()).isEqualTo(UnsupportedOperationException.class.getName());
+            });
+    }
+
+    @Test
+    void failedDiagnosticsCannotPreventConvergenceCompletion() {
+        for (boolean completeInline : new boolean[] {false, true}) {
+            VersionRuntimeManager manager = mock(VersionRuntimeManager.class);
+            CompletionException failure = mock(CompletionException.class);
+            when(failure.getCause()).thenThrow(new IllegalStateException("diagnostic traversal failed"));
+            CompletableFuture<Void> installation = new CompletableFuture<>();
+            if (completeInline) {
+                installation.completeExceptionally(failure);
+            }
+            when(manager.ensureInstalled(any(), any())).thenReturn(installation);
+            LocalRoutingReconciler reconciler = applier(manager, new LocalRoutingState());
+
+            CompletableFuture<Void> observer = reconciler.apply(route("production", "v1", 1L));
+            if (!completeInline) {
+                assertThat(observer.isDone()).isFalse();
+                installation.completeExceptionally(failure);
+            }
+
+            assertThat(installation.isCompletedExceptionally()).isTrue();
+            assertThat(observer.isCompletedExceptionally()).isTrue();
+            assertThat(installation
+                .handle((ignored, observedFailure) -> observedFailure)
+                .join()).isSameAs(failure);
+            assertThat(reconciler.snapshot().getAliases())
+                .singleElement()
+                .satisfies(alias -> assertThat(alias.getConvergenceState())
+                    .isEqualTo(RoutingConvergenceSnapshot.ConvergenceState.FAILED));
+        }
+    }
+
+    @Test
     void awaitRequiresAPositiveWholeMillisecondTimeout() {
         VersionRuntimeManager manager = mock(VersionRuntimeManager.class);
-        LocalRoutingReconciler applier =
-                new LocalRoutingReconciler(manager, new LocalRoutingState(), java.util.Set.of());
+        LocalRoutingReconciler applier = new LocalRoutingReconciler(manager, new LocalRoutingState(), Set.of());
         DesiredRoutingState desired = route("production", "v1", 1L);
 
         try (LocalRoutingConvergence waiter = new LocalRoutingConvergence(applier, 1)) {
@@ -355,8 +636,7 @@ class LocalRoutingReconcilerTest {
         CompletableFuture<Void> cancelled = new CompletableFuture<>();
         cancelled.cancel(false);
         when(manager.ensureInstalled(any(), any())).thenReturn(cancelled);
-        LocalRoutingReconciler applier =
-                new LocalRoutingReconciler(manager, new LocalRoutingState(), java.util.Set.of());
+        LocalRoutingReconciler applier = new LocalRoutingReconciler(manager, new LocalRoutingState(), Set.of());
 
         try (LocalRoutingConvergence waiter = new LocalRoutingConvergence(applier, 1)) {
             assertThatThrownBy(() -> waiter.applyAndAwait(route("production", "v1", 1L), Duration.ofSeconds(1)))
@@ -372,8 +652,7 @@ class LocalRoutingReconcilerTest {
     void awaitMapsSynchronousManagerFailureToTheDeploymentFailureContract() {
         VersionRuntimeManager manager = mock(VersionRuntimeManager.class);
         when(manager.ensureInstalled(any(), any())).thenThrow(new IllegalStateException("manager unavailable"));
-        LocalRoutingReconciler applier =
-                new LocalRoutingReconciler(manager, new LocalRoutingState(), java.util.Set.of());
+        LocalRoutingReconciler applier = new LocalRoutingReconciler(manager, new LocalRoutingState(), Set.of());
 
         try (LocalRoutingConvergence waiter = new LocalRoutingConvergence(applier, 1)) {
             assertThatThrownBy(() -> waiter.applyAndAwait(route("production", "v1", 1L), Duration.ofSeconds(1)))
@@ -386,14 +665,88 @@ class LocalRoutingReconcilerTest {
     }
 
     @Test
+    void cyclicFailureWrappersCannotBlockAliasDiagnosticsOrLaterRevisions() throws Exception {
+        VersionRuntimeManager manager = mock(VersionRuntimeManager.class);
+        CompletableFuture<Void> failedConvergence = new CompletableFuture<>();
+        when(manager.ensureInstalled(any(), any()))
+            .thenReturn(failedConvergence)
+            .thenAnswer(invocation -> {
+                invocation.<Runnable>getArgument(1).run();
+                return CompletableFuture.completedFuture(null);
+            });
+        LocalRoutingReconciler reconciler = new LocalRoutingReconciler(manager, new LocalRoutingState(), Set.of());
+        CompletableFuture<Void> convergence = reconciler.apply(route("production", "v1", 1L));
+        CyclicCompletionException first = new CyclicCompletionException();
+        CyclicCompletionException second = new CyclicCompletionException();
+        first.initCause(second);
+        second.initCause(first);
+        // A regressed diagnostic loop must not prevent the test JVM from terminating.
+        ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "cyclic-routing-diagnostic");
+            thread.setDaemon(true);
+            return thread;
+        });
+        try {
+            assertThat(executor
+                .submit(() -> failedConvergence.completeExceptionally(first))
+                .get(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(convergence.isCompletedExceptionally()).isTrue();
+            assertThat(executor.submit(reconciler::snapshot).get(2, TimeUnit.SECONDS).getAliases())
+                .singleElement()
+                .satisfies(alias -> {
+                    assertThat(alias.getConvergenceState()).isEqualTo(
+                            RoutingConvergenceSnapshot.ConvergenceState.FAILED);
+                    assertThat(alias.getFailureReason()).isEqualTo(CyclicCompletionException.class.getName());
+                });
+
+            executor
+                .submit(() -> reconciler.apply(route("production", "v2", 2L)))
+                .get(2, TimeUnit.SECONDS)
+                .get(2, TimeUnit.SECONDS);
+            assertThat(reconciler.snapshot().getAliases())
+                .singleElement()
+                .satisfies(alias -> {
+                    assertThat(alias.getLocalReadyRevision()).isEqualTo(2L);
+                    assertThat(alias.getConvergenceState()).isEqualTo(
+                            RoutingConvergenceSnapshot.ConvergenceState.LOCAL_READY);
+                    assertThat(alias.getFailureReason()).isNull();
+                });
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void wrappedDeploymentFailurePreservesItsCodeWithoutPublishingMessages() {
+        VersionRuntimeManager manager = mock(VersionRuntimeManager.class);
+        DeploymentException failure =
+                DeploymentException.of(DeploymentErrorCode.ARTIFACT_DIGEST_MISMATCH, "private artifact details");
+        CompletableFuture<Void> failedConvergence = CompletableFuture.failedFuture(
+                new CompletionException("private wrapper details", new ExecutionException(failure)));
+        when(manager.ensureInstalled(any(), any())).thenReturn(failedConvergence);
+        LocalRoutingReconciler reconciler = new LocalRoutingReconciler(manager, new LocalRoutingState(), Set.of());
+
+        assertThat(reconciler.apply(route("production", "v1", 1L)).isCompletedExceptionally()).isTrue();
+        assertThat(reconciler.snapshot().getAliases())
+            .singleElement()
+            .satisfies(alias -> assertThat(alias.getFailureReason())
+                .isEqualTo(DeploymentException.class.getName() + "[ARTIFACT_DIGEST_MISMATCH]"));
+    }
+
+    @Test
     void failedDuplicateRevisionSharesAutomaticConvergenceWithoutAdvancingDesiredState() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         AtomicInteger attempts = new AtomicInteger();
+        CountDownLatch retryStarted = new CountDownLatch(1);
+        CountDownLatch finishRetry = new CountDownLatch(1);
         doAnswer(invocation -> {
             if (attempts.incrementAndGet() == 1) {
                 throw new IllegalStateException("temporary compilation failure");
             }
+            retryStarted.countDown();
+            assertThat(finishRetry.await(5, TimeUnit.SECONDS)).isTrue();
             return null;
         }).when(loader).load(any(ProcessArtifact.class));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState, Duration.ofMillis(10));
@@ -403,6 +756,8 @@ class LocalRoutingReconcilerTest {
             assertThatThrownBy(() -> applier.apply(desired).get(1, TimeUnit.SECONDS))
                 .isInstanceOf(ExecutionException.class)
                 .hasCauseInstanceOf(IllegalStateException.class);
+            // The real timer has fired, but its installation cannot publish before the failed-state observation.
+            assertThat(retryStarted.await(5, TimeUnit.SECONDS)).isTrue();
             assertThat(applier.snapshot().getAliases())
                 .singleElement()
                 .satisfies(alias -> {
@@ -411,7 +766,10 @@ class LocalRoutingReconcilerTest {
                     assertThat(alias.getFailureReason()).isEqualTo(IllegalStateException.class.getName());
                 });
 
-            applier.apply(desired).get(1, TimeUnit.SECONDS);
+            CompletableFuture<Void> retried = applier.apply(desired);
+            assertThat(retried).isNotDone();
+            finishRetry.countDown();
+            retried.get(5, TimeUnit.SECONDS);
 
             assertThat(attempts).hasValue(2);
             assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production"))
@@ -424,6 +782,7 @@ class LocalRoutingReconcilerTest {
                     assertThat(alias.getFailureReason()).isNull();
                 });
         } finally {
+            finishRetry.countDown();
             manager.close();
         }
     }
@@ -432,7 +791,8 @@ class LocalRoutingReconcilerTest {
     void ignoresOlderRevisionsAndRetainsTheTombstoneHighWatermark() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.release(any(), any(), any())).thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
         try {
@@ -442,8 +802,8 @@ class LocalRoutingReconcilerTest {
             applier.apply(route("production", "stale", Long.MAX_VALUE - 1)).get(1, TimeUnit.SECONDS);
 
             assertThat(localRoutingState.getAliasRouteState().resolve(NAMESPACE, CODE, "production")).isEmpty();
-            verify(loader, never())
-                .load(org.mockito.ArgumentMatchers.argThat(artifact -> "stale".equals(artifact.getRef().version())));
+            verify(loader, never()).load(ArgumentMatchers.argThat(artifact -> "stale"
+                .equals(artifact.getRef().version())));
         } finally {
             manager.close();
         }
@@ -453,6 +813,7 @@ class LocalRoutingReconcilerTest {
     void rejectsConflictingContentAtTheSameRevision() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
         try {
@@ -473,6 +834,7 @@ class LocalRoutingReconcilerTest {
     void synchronousManagerRejectionDoesNotAdvanceDesiredState() {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
         manager.close();
@@ -487,7 +849,8 @@ class LocalRoutingReconcilerTest {
     void failsClosedWhenTheLocalReadySnapshotRejectsPublication() {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.release(any(), any(), any())).thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         localRoutingState.applyAliasRoute(route("production", "existing", 2L).toAliasRoute());
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
@@ -508,6 +871,7 @@ class LocalRoutingReconcilerTest {
     void snapshotKeepsThePreviousLocalReadyRevisionWhileAReplacementIsPending() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
         CountDownLatch replacementStarted = new CountDownLatch(1);
         CountDownLatch finishReplacement = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -518,7 +882,7 @@ class LocalRoutingReconcilerTest {
             }
             return null;
         }).when(loader).load(any(ProcessArtifact.class));
-        when(loader.release(any(), any(), any())).thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+        when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         ExecutorService executor = Executors.newSingleThreadExecutor();
         VersionRuntimeManager manager = manager(loader, executor, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);

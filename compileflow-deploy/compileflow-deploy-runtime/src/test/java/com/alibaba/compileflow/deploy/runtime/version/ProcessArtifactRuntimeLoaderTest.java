@@ -40,6 +40,14 @@ import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.turbo.TurboFilter;
+import ch.qos.logback.core.spi.FilterReply;
+import org.slf4j.LoggerFactory;
+import org.slf4j.Marker;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -51,7 +59,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
+import org.mockito.Mockito;
 
 class ProcessArtifactRuntimeLoaderTest {
     private ProcessRuntimeOwnership ownership;
@@ -74,7 +84,7 @@ class ProcessArtifactRuntimeLoaderTest {
                 withSettings()
                     .extraInterfaces(ProcessRuntimeOwnership.class, ProcessCallInspector.class,
                             ProcessExecutionGraphPreparer.class));
-        when(((ProcessCallInspector) engine).inspectProcessCalls(any())).thenReturn(java.util.List.of());
+        when(((ProcessCallInspector) engine).inspectProcessCalls(any())).thenReturn(List.of());
         return engine;
     }
 
@@ -98,7 +108,7 @@ class ProcessArtifactRuntimeLoaderTest {
         ownership = mock(ProcessRuntimeOwnership.class);
         inspector = mock(ProcessCallInspector.class);
         graphPreparer = mock(ProcessExecutionGraphPreparer.class);
-        when(inspector.inspectProcessCalls(any())).thenReturn(java.util.List.of());
+        when(inspector.inspectProcessCalls(any())).thenReturn(List.of());
     }
 
     @Test
@@ -120,6 +130,44 @@ class ProcessArtifactRuntimeLoaderTest {
     }
 
     @Test
+    void diagnosticFailureCannotChangeSuccessfulLoadAndRelease() {
+        DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
+        ProcessArtifactRuntimeLoader loader =
+                new ProcessArtifactRuntimeLoader(ownership, inspector, graphPreparer, metrics);
+        ProcessArtifact artifact = artifact(ProcessModelType.BPMN, "<definitions/>", null);
+        when(ownership.releaseOwned(anyString(), eq(artifact.getRef())))
+            .thenReturn(ProcessRuntimeOwnership.ReleaseOutcome.REMOVED);
+        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        AtomicInteger logFailures = new AtomicInteger();
+        TurboFilter filter = new TurboFilter() {
+            @Override
+            public FilterReply decide(Marker marker, Logger logger, Level level, String format, Object[] arguments,
+                    Throwable failure) {
+                if (logger.getName().equals(ProcessArtifactRuntimeLoader.class.getName())) {
+                    logFailures.incrementAndGet();
+                    throw new IllegalStateException("logging unavailable");
+                }
+                return FilterReply.NEUTRAL;
+            }
+        };
+        filter.start();
+        context.addTurboFilter(filter);
+        try {
+            loader.load(artifact);
+            loader.prepare(artifact.getRef());
+            verify(graphPreparer).prepareExact(artifact.getRef());
+            assertThat(loader.release(artifact.getRef().namespace(), artifact.getRef().code(),
+                    artifact.getRef().version()))
+                .isEqualTo(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
+            assertThat(metrics.getErrorCount(DeploymentErrorCode.INTERNAL_ERROR)).isZero();
+            assertThat(logFailures.get()).isGreaterThanOrEqualTo(2);
+        } finally {
+            context.getTurboFilterList().remove(filter);
+            filter.stop();
+        }
+    }
+
+    @Test
     void rejectsSourceBindingMismatchBeforeInstallingRuntime() {
         ProcessRef.Version root = ProcessRef.version("shop", "runtime.flow", "v1");
         ProcessRef.Version child = ProcessRef.version("shop", "payment", "v3");
@@ -127,7 +175,7 @@ class ProcessArtifactRuntimeLoaderTest {
                 ProcessDefinition.inline(ProcessModelType.TBBPM, root.code(), "<definitions/>");
         ProcessCallBinding binding = new ProcessCallBinding("paymentCall", child);
         String digest = ProcessArtifactDigest.compute(definition, Map.of(binding.callSiteId(), binding.target()));
-        ProcessArtifact artifact = new ProcessArtifact(root, definition, digest, java.util.List.of(binding));
+        ProcessArtifact artifact = new ProcessArtifact(root, definition, digest, List.of(binding));
         ProcessArtifactRuntimeLoader loader =
                 new ProcessArtifactRuntimeLoader(ownership, inspector, graphPreparer, new DeploymentRuntimeMetrics());
 
@@ -178,11 +226,11 @@ class ProcessArtifactRuntimeLoaderTest {
         loader.load(tbbpmArtifact);
 
         verify(runtimeOwnership)
-            .loadOwned(any(String.class), org.mockito.ArgumentMatchers.eq(bpmnArtifact.getRef()),
-                    org.mockito.ArgumentMatchers.eq(bpmnArtifact.getDefinition()));
+            .loadOwned(any(String.class), ArgumentMatchers.eq(bpmnArtifact.getRef()),
+                    ArgumentMatchers.eq(bpmnArtifact.getDefinition()));
         verify(runtimeOwnership)
-            .loadOwned(any(String.class), org.mockito.ArgumentMatchers.eq(tbbpmArtifact.getRef()),
-                    org.mockito.ArgumentMatchers.eq(tbbpmArtifact.getDefinition()));
+            .loadOwned(any(String.class), ArgumentMatchers.eq(tbbpmArtifact.getRef()),
+                    ArgumentMatchers.eq(tbbpmArtifact.getDefinition()));
     }
 
     @Test
@@ -195,7 +243,7 @@ class ProcessArtifactRuntimeLoaderTest {
         ProcessArtifact reboundArtifact = artifact(ProcessModelType.TBBPM, "v1", "<package/>", null);
 
         loader.load(bpmnArtifact);
-        org.mockito.Mockito
+        Mockito
             .doThrow(new IllegalStateException("immutable Version conflict"))
             .when(sharedOwnership)
             .loadOwned(anyString(), eq(reboundArtifact.getRef()), eq(reboundArtifact.getDefinition()));

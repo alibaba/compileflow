@@ -15,8 +15,9 @@ package com.alibaba.compileflow.engine;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
-import com.alibaba.compileflow.engine.spi.ProcessEnginePlugin;
-import com.alibaba.compileflow.engine.spi.ProcessEnginePluginContext;
+import com.alibaba.compileflow.common.extension.ExtensionManager;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
+import com.alibaba.compileflow.common.extension.ExtensionRealization;
 import com.alibaba.compileflow.engine.spi.event.ProcessEvent;
 import com.alibaba.compileflow.engine.spi.event.ProcessEventListener;
 import com.alibaba.compileflow.engine.spi.execution.FailureHandler;
@@ -30,6 +31,8 @@ import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.TypeVariable;
 import java.lang.reflect.RecordComponent;
 import java.net.URL;
 import java.nio.file.Files;
@@ -40,6 +43,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarFile;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class PublicApiShapeTest {
@@ -49,16 +53,14 @@ class PublicApiShapeTest {
                             "ProcessDefinition", "ProcessEngine", "ProcessEngineFactory", "ProcessError",
                             "ProcessExecution", "ProcessExecutionOptions", "ProcessModelType", "ProcessRef",
                             "ProcessResult", "AliasRoutingOptions", "ProcessDefinitionDigest", "ProcessIdentifiers",
-                            "ProcessExecutionException", "ProcessRuntimeManager", "ProcessText", "ProcessToolingService",
-                            "ProcessTrigger")),
+                            "ProcessExecutionException", "ProcessRuntimeManager", "ProcessTooling", "ProcessTrigger")),
             Map.entry("com.alibaba.compileflow.engine.config",
                     Set.of("JavaDiagnosticsConfig", "ProcessDefinitionConfig", "ProcessEngineConfig",
                             "ProcessExecutorConfig", "ProcessObservabilityConfig", "ProcessRuntimeMode")),
             Map.entry("com.alibaba.compileflow.engine.preflight",
                     Set.of("ProcessPreflightOptions", "ProcessPreflightReport")),
-            Map.entry("com.alibaba.compileflow.engine.spi",
-                    Set.of("ProcessComponentResolver", "ProcessEnginePlugin", "ProcessEnginePluginContext",
-                            "ProcessEngineProvider")),
+            Map.entry("com.alibaba.compileflow.engine.bootstrap", Set.of("ProcessEngineProvider")),
+            Map.entry("com.alibaba.compileflow.engine.spi", Set.of("ProcessComponentResolver")),
             Map.entry("com.alibaba.compileflow.engine.spi.event", Set.of("ProcessEvent", "ProcessEventListener")),
             Map.entry("com.alibaba.compileflow.engine.spi.execution",
                     Set.of("ActionExecutionContext", "FailureContext", "FailureHandler", "FailureResolution",
@@ -79,7 +81,7 @@ class PublicApiShapeTest {
             .stream(type.getDeclaredFields())
             .filter(field -> !Modifier.isStatic(field.getModifiers()))
             .map(Field::getName)
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
     }
 
     private static Set<String> publicGetterNames(Class<?> type) {
@@ -90,15 +92,16 @@ class PublicApiShapeTest {
             .filter(method -> method.getParameterCount() == 0)
             .map(Method::getName)
             .filter(name -> name.startsWith("get"))
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
     }
 
-    private static Set<String> declaredMethodNames(Class<?> type) {
+    private static Set<String> publicDeclaredMethodNames(Class<?> type) {
         return Arrays
             .stream(type.getDeclaredMethods())
+            .filter(method -> Modifier.isPublic(method.getModifiers()))
             .filter(method -> !method.isSynthetic())
             .map(Method::getName)
-            .collect(java.util.stream.Collectors.toSet());
+            .collect(Collectors.toSet());
     }
 
     private static Map<String, Set<String>> publicTopLevelTypes() throws Exception {
@@ -171,9 +174,9 @@ class PublicApiShapeTest {
     @Test
     void keepsEngineAndToolingFormatNeutral() {
         assertThat(ProcessEngine.class.getTypeParameters()).isEmpty();
-        assertThat(ProcessToolingService.class.getTypeParameters()).isEmpty();
+        assertThat(ProcessTooling.class.getTypeParameters()).isEmpty();
         assertThat(Arrays
-            .stream(ProcessToolingService.class.getDeclaredMethods())
+            .stream(ProcessTooling.class.getDeclaredMethods())
             .filter(method -> Modifier.isPublic(method.getModifiers()))
             .map(Method::getName))
             .containsExactlyInAnyOrder("generateJavaCode", "preflight");
@@ -200,16 +203,54 @@ class PublicApiShapeTest {
     }
 
     @Test
-    void keepsResultModelTypedAndBounded() {
+    void keepsTypedExecutionAndTriggerOverloadsAndOptionOrder() throws NoSuchMethodException {
+        for (Class<?> source : new Class<?>[] {ProcessRef.class, ProcessDefinition.class}) {
+            for (boolean withOptions : new boolean[] {false, true}) {
+                Class<?>[] execution = withOptions
+                        ? new Class<?>[] {source, Object.class, Class.class, ProcessExecutionOptions.class}
+                        : new Class<?>[] {source, Object.class, Class.class};
+                assertTypedOverload(ProcessEngine.class.getMethod("execute", execution), 1, withOptions);
+                Class<?>[] trigger = withOptions
+                        ? new Class<?>[] {source, ProcessTrigger.class, Object.class,
+                        Class.class, ProcessExecutionOptions.class}
+                        : new Class<?>[] {source, ProcessTrigger.class, Object.class, Class.class};
+                assertTypedOverload(ProcessEngine.class.getMethod("trigger", trigger), 2, withOptions);
+            }
+        }
+        assertThat(Arrays
+            .stream(ProcessEngine.class.getDeclaredMethods())
+            .filter(method -> Modifier.isPublic(method.getModifiers()) && !method.isSynthetic())
+            .filter(method -> Arrays.asList(method.getParameterTypes()).contains(Class.class)))
+            .hasSize(8);
+    }
+
+    private static void assertTypedOverload(Method method, int inputPosition, boolean withOptions) {
+        TypeVariable<Method>[] variables = method.getTypeParameters();
+        assertThat(Arrays.stream(variables).map(TypeVariable::getName)).containsExactly("I", "O");
+        assertThat(method.getGenericParameterTypes()[inputPosition]).isEqualTo(variables[0]);
+        ParameterizedType outputType = (ParameterizedType) method.getGenericParameterTypes()[inputPosition + 1];
+        assertThat(outputType.getRawType()).isEqualTo(Class.class);
+        assertThat(outputType.getActualTypeArguments()).containsExactly(variables[1]);
+        ParameterizedType resultType = (ParameterizedType) method.getGenericReturnType();
+        assertThat(resultType.getRawType()).isEqualTo(ProcessResult.class);
+        assertThat(resultType.getActualTypeArguments()).containsExactly(variables[1]);
+        assertThat(method.isDefault()).isEqualTo(!withOptions);
+    }
+
+    @Test
+    void keepsResultModelTypedAndBounded() throws NoSuchMethodException {
         assertThat(instanceFieldNames(ProcessResult.class)).containsExactlyInAnyOrder("output", "error", "execution");
         assertThat(instanceFieldNames(ProcessError.class)).containsExactlyInAnyOrder("code", "message");
         assertThat(instanceFieldNames(ProcessExecution.class))
             .containsExactlyInAnyOrder("traceId", "invocationId", "namespace", "processCode", "processVersion",
-                    "startedAt", "completedAt");
+                    "startedAt", "completedAt", "reachedTrigger");
         assertThat(publicGetterNames(ProcessExecution.class))
             .containsExactlyInAnyOrder("getTraceId", "getInvocationId", "getNamespace", "getProcessCode",
-                    "getProcessVersion", "getStartedAt", "getCompletedAt");
-        assertThat(declaredMethodNames(ProcessResult.class))
+                    "getProcessVersion", "getStartedAt", "getCompletedAt", "getReachedTrigger");
+        assertThat(ProcessExecution.class.getMethod("getReachedTrigger").getGenericReturnType().getTypeName())
+            .isEqualTo("java.util.Optional<com.alibaba.compileflow.engine.ProcessTrigger>");
+        assertThat(recordComponentNames(ProcessTrigger.class)).containsExactly("nodeId", "event");
+        assertThat(publicDeclaredMethodNames(ProcessResult.class))
             .containsExactlyInAnyOrder("success", "failure", "isSuccess", "isFailure", "getOutput", "getError",
                     "getExecution", "map", "orElse", "orElseGet", "orElseThrow", "toString");
     }
@@ -238,8 +279,9 @@ class PublicApiShapeTest {
 
     @Test
     void exposesSupportedSpiContracts() {
-        assertThat(ProcessEnginePlugin.class).isInterface();
-        assertThat(ProcessEnginePluginContext.class).isInterface();
+        assertThat(ExtensionPoint.class.isAnnotation()).isTrue();
+        assertThat(ExtensionRealization.class.isAnnotation()).isTrue();
+        assertThat(ExtensionManager.class).isFinal();
         assertThat(ProcessComponentResolver.class).isInterface();
         assertThat(ProcessEventListener.class).isInterface();
         assertThat(RetryPolicy.class).isInterface();
@@ -249,14 +291,13 @@ class PublicApiShapeTest {
         assertThat(TraceIdProvider.class).isInterface();
         assertThat(ProcessAliasRoute.class.isRecord()).isTrue();
         assertThat(ProcessAliasRouteSource.class).isInterface();
-        assertThat(declaredMethodNames(ProcessEnginePluginContext.class))
-            .containsExactlyInAnyOrder("eventListener", "scriptExecutor", "aliasTargetingPolicy", "retryPolicy",
-                    "failureHandler");
         assertThat(ScriptExecutor.class).isInterface();
-        assertThat(declaredMethodNames(ScriptExecutor.class))
-            .containsExactlyInAnyOrder("requireCanonicalName", "name", "validate", "compile", "evaluate");
+        assertThat(publicDeclaredMethodNames(ScriptExecutor.class))
+            .containsExactlyInAnyOrder("requireCanonicalLanguage", "language", "validate", "compile", "evaluate");
         assertThat(Arrays
             .stream(ScriptExecutor.class.getDeclaredMethods())
-            .filter(method -> !method.isSynthetic())).hasSize(5);
+            .filter(method -> Modifier.isPublic(method.getModifiers()))
+            .filter(method -> !method.isSynthetic()))
+            .hasSize(5);
     }
 }

@@ -16,6 +16,7 @@ package com.alibaba.compileflow.engine.core.runtime;
 import com.alibaba.compileflow.engine.ProcessTrigger;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * One executable realization of a source-format-neutral Process.
@@ -34,10 +35,19 @@ public interface ProcessRuntime {
     /**
      * Starts a ProcessEngine invocation.
      */
-    Map<String, Object> execute(Map<String, Object> variables);
+    Outcome execute(Map<String, ?> variables);
 
     /**
      * Starts a fresh invocation at a named trigger entry.
      */
-    Map<String, Object> trigger(ProcessTrigger trigger, Map<String, Object> variables);
+    Outcome trigger(ProcessTrigger trigger, Map<String, ?> variables);
+
+    /**
+     * Invocation-local output and the optional trigger entry where execution stopped.
+     */
+    record Outcome(Map<String, Object> output, ProcessTrigger reachedTrigger) {
+        public Outcome {
+            Objects.requireNonNull(output, "output");
+        }
+    }
 }

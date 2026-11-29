@@ -12,14 +12,13 @@
 
     <artifactId>compileflow-deploy-api</artifactId>
     <name>CompileFlow Deployment API</name>
-    <description>Public deployment facade, commands, domain values, errors, and provider SPI.</description>
-
-    <properties>
-        <!-- Set the shared baseline version and activate api-compat after the first 2.x release. -->
-        <compileflow.deploy.api.compat.skip>true</compileflow.deploy.api.compat.skip>
-    </properties>
+    <description>Public deployment facade, commands, domain values, and errors.</description>
 
     <dependencies>
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-common</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.alibaba.compileflow</groupId>
             <artifactId>compileflow-api</artifactId>
@@ -76,48 +75,6 @@
                     </execution>
                 </executions>
             </plugin>
-            <plugin>
-                <groupId>com.github.siom79.japicmp</groupId>
-                <artifactId>japicmp-maven-plugin</artifactId>
-                <configuration>
-                    <skip>${compileflow.deploy.api.compat.skip}</skip>
-                    <oldVersion>
-                        <dependency>
-                            <groupId>com.alibaba.compileflow</groupId>
-                            <artifactId>compileflow-deploy-api</artifactId>
-                            <version>${compileflow.api.baseline.version}</version>
-                        </dependency>
-                    </oldVersion>
-                    <newVersion>
-                        <file>
-                            <path>${project.build.directory}/${project.build.finalName}.${project.packaging}</path>
-                        </file>
-                    </newVersion>
-                    <parameter>
-                        <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
-                        <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
-                        <onlyModified>true</onlyModified>
-                    </parameter>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>deploy-api-compat-check</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>cmp</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
     </build>
-
-    <profiles>
-        <profile>
-            <id>api-compat</id>
-            <properties>
-                <compileflow.deploy.api.compat.skip>false</compileflow.deploy.api.compat.skip>
-            </properties>
-        </profile>
-    </profiles>
 </project>

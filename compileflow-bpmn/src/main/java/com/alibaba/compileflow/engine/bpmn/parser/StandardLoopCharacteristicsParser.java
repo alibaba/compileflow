@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.engine.bpmn.parser;
 
+import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.bpmn.validation.BpmnLoopContract;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModelConstants;
 import com.alibaba.compileflow.engine.bpmn.model.LoopCondition;
@@ -26,7 +28,7 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public class StandardLoopCharacteristicsParser extends AbstractBpmnElementParser<StandardLoopCharacteristics> {
+class StandardLoopCharacteristicsParser extends AbstractBpmnElementParser<StandardLoopCharacteristics> {
     @Override
     protected StandardLoopCharacteristics doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         StandardLoopCharacteristics standardLoopCharacteristics = new StandardLoopCharacteristics();
@@ -38,8 +40,12 @@ public class StandardLoopCharacteristicsParser extends AbstractBpmnElementParser
         }
         String loopMaximum = xmlSource.getString(BpmnModelConstants.BPMN_ATTRIBUTE_LOOP_MAXIMUM);
         if (loopMaximum != null) {
-            standardLoopCharacteristics.setLoopMaximum(BpmnAttributeValues.parseInteger(BpmnModelConstants.BPMN_ATTRIBUTE_LOOP_MAXIMUM,
-                    loopMaximum));
+            try {
+                standardLoopCharacteristics.setLoopMaximum(parseXmlLong(loopMaximum));
+            } catch (NumberFormatException invalid) {
+                throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
+                        "BPMN attribute 'loopMaximum' must be an integer: " + loopMaximum, invalid);
+            }
         }
         return standardLoopCharacteristics;
     }

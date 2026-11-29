@@ -15,73 +15,93 @@ package com.alibaba.compileflow.engine.spi.script;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import com.alibaba.compileflow.common.extension.Extension;
+import com.alibaba.compileflow.common.extension.ExtensionContext;
+import com.alibaba.compileflow.common.extension.ExtensionPoint;
 import java.util.Map;
 
 /**
  * Executes explicit script-action source for one semantic language used by process definitions.
  * <p>
- * Executors are keyed by the exact canonical value returned by {@link #name()}. Executor classes,
+ * Executors are keyed by the exact canonical value returned by {@link #language()}. Executor classes,
  * libraries and compiled programs are runtime capabilities and never become process
  * identity. The current deployment is authoritative for resolving and interpreting
- * a language name; provider or application compatibility is outside the engine's
- * persisted contract.
+ * a language name.
  * <p>
  * Implementations must be thread-safe because one executor may serve concurrent Process
  * invocations and logical paths. If a compiled program is shared, the provider must make its
- * evaluation concurrency-safe or provide invocation isolation. The application or
- * dependency-injection container owns the executor lifecycle. Script programs are disposable
- * runtime artifacts.
+ * evaluation concurrency-safe or provide invocation isolation. Framework-created executors belong
+ * to their engine and are closed on shutdown when they implement AutoCloseable. Script programs
+ * are disposable runtime artifacts.
  *
  * @author yusu
  */
-public interface ScriptExecutor {
+public interface ScriptExecutor extends Extension<ExtensionContext> {
     /**
-     * Validates a canonical language name for registration and lookup.
+     * Operation code for validation.
+     */
+    String EXT_VALIDATE_CODE = "com.alibaba.compileflow.engine.spi.script.ScriptExecutor.validate";
+    /**
+     * Operation code for evaluation.
+     */
+    String EXT_EVALUATE_CODE = "com.alibaba.compileflow.engine.spi.script.ScriptExecutor.evaluate";
+    /**
+     * Operation code for compilation.
+     */
+    String EXT_CODE = "com.alibaba.compileflow.engine.spi.script.ScriptExecutor.compile";
+
+    /**
+     * Validates a canonical script language key for registration and lookup.
      *
-     * @param name non-blank script language name
+     * @param language non-blank script language key
      * @return the unchanged lowercase kebab-case language key
      */
-    static String requireCanonicalName(String name) {
-        if (name == null || name.isBlank()) {
+    static String requireCanonicalLanguage(String language) {
+        if (language == null || language.isBlank()) {
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001,
-                    "Script executor name must not be blank");
+                    "Script language must not be blank");
         }
-        if (!name.equals(name.trim())) {
+        if (!language.equals(language.trim())) {
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001,
-                    "Script executor name must not contain surrounding whitespace");
+                    "Script language must not contain surrounding whitespace");
         }
-        if (name.length() > 256) {
+        if (language.length() > 256) {
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001,
-                    "Script executor name must not exceed 256 characters");
+                    "Script language must not exceed 256 characters");
         }
-        if (name.chars().anyMatch(Character::isISOControl)) {
+        if (language.chars().anyMatch(Character::isISOControl)) {
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001,
-                    "Script executor name must not contain control characters");
+                    "Script language must not contain control characters");
         }
-        if (!name.matches("[a-z][a-z0-9]*(?:-[a-z0-9]+)*")) {
+        if (!language.matches("[a-z][a-z0-9]*(?:-[a-z0-9]+)*")) {
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001,
-                    "Script executor name must use lowercase kebab-case: " + name);
+                    "Script language must use lowercase kebab-case: " + language);
         }
-        return name;
+        return language;
     }
 
     /**
-     * Returns the stable lowercase kebab-case language name.
+     * Returns the stable lowercase kebab-case script language key.
      *
-     * @return script language name
+     * <p>This key identifies the language used by process definitions independently of the
+     * executor implementation.
+     *
+     * @return canonical script language key
      */
-    String name();
+    String language();
 
     /**
      * Validates one fully described script program without executing it.
-     * Implementations must reject invalid syntax and forbidden language dependencies.
-     * Validation must not observe application or external state.
+     * Implementations must reject invalid syntax and violations of their compile-time language constraints.
+     * Validation must not observe application or external state. Successful validation does not
+     * guarantee successful evaluation.
      *
-     * The specification language must equal {@link #name()}.
+     * The specification language must equal {@link #language()}.
      *
      * @param spec definition-owned source and declared action signature
      * @throws ScriptException when the specification is invalid for this language provider
      */
+    @ExtensionPoint(code = EXT_VALIDATE_CODE)
     void validate(ScriptProgramSpec spec);
 
     /**
@@ -90,17 +110,23 @@ public interface ScriptExecutor {
      * The returned value is runtime-local and disposable. It must not be persisted,
      * hashed into process identity, or required for recovery.
      *
-     * The specification language must equal {@link #name()}.
+     * The specification language must equal {@link #language()}.
      *
      * @param spec definition-owned source and declared action signature
      * @return executor-owned script program
      * @throws ScriptException when compilation fails
      */
+    @ExtensionPoint(code = EXT_CODE)
     ScriptProgram compile(ScriptProgramSpec spec);
 
     /**
      * Evaluates a script program against borrowed, read-only variables.
-     * Implementations must not mutate the supplied context or any object reachable from it. Whether observation is
+     * <p>
+     * Both provider code and script source must treat the supplied context and all reachable objects as read-only.
+     * This usage contract does not guarantee immutable objects or automatic deep copying. State changes
+     * must be returned through the Action's declared output mapping.
+     * <p>
+     * Implementations must enforce their documented runtime access restrictions. Whether observation is
      * allowed is decided by the owning Action's execution classification: replayable
      * actions require a replay-safe provider/source deployment contract, while effect
      * actions execute behind a Durable boundary.
@@ -110,5 +136,6 @@ public interface ScriptExecutor {
      * @return evaluated result
      * @throws ScriptException when evaluation cannot produce a valid result
      */
-    Object evaluate(ScriptProgram script, Map<String, Object> context);
+    @ExtensionPoint(code = EXT_EVALUATE_CODE)
+    Object evaluate(ScriptProgram script, Map<String, ?> context);
 }

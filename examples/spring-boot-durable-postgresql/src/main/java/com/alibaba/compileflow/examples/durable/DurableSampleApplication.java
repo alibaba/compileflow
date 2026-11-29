@@ -15,13 +15,17 @@ package com.alibaba.compileflow.examples.durable;
 
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
+import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.spi.outbox.DurableOutboxSink;
+import com.alibaba.compileflow.durable.spi.outbox.DurableOutboxSink.OutboundEvent;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessRef;
+import com.alibaba.compileflow.common.extension.ExtensionRealization;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -30,19 +34,22 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ClassPathResource;
 
 /**
- * Minimal greenfield application embedding the content-addressed PostgreSQL Durable Kernel.
+ * Runs the order and publication examples with PostgreSQL-backed Durable state.
  *
  * @author yusu
  */
 @SpringBootApplication
 public class DurableSampleApplication {
     public static final ProcessRef.Version PROCESS = ProcessRef.version("default", "durable.sample.order", "v1");
+    public static final ProcessRef.Version PUBLICATION_PROCESS =
+            ProcessRef.version("default", "durable.sample.publication", "v1");
 
     public static void main(String[] args) {
         SpringApplication.run(DurableSampleApplication.class, args);
@@ -50,18 +57,22 @@ public class DurableSampleApplication {
 
     @Bean
     DurableVersionDefinitionSource durableVersionDefinitionSource() throws IOException {
-        String content =
-                new String(new ClassPathResource("flows/durable-order.bpm").getContentAsByteArray(),
-                        StandardCharsets.UTF_8);
-        ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, PROCESS.code(), content);
-        return requested -> requested.equals(PROCESS)
-                ? Optional.of(new DurableVersionDefinitionSource.VersionDefinition(definition))
-                : Optional.empty();
+        Map<ProcessRef.Version, DurableVersionDefinitionSource.VersionDefinition> definitions = Map.of(PROCESS,
+                definition(PROCESS, "flows/durable-order.bpm"), PUBLICATION_PROCESS,
+                definition(PUBLICATION_PROCESS, "flows/durable-publication.bpm"));
+        return requested -> Optional.ofNullable(definitions.get(requested));
+    }
+
+    private static DurableVersionDefinitionSource.VersionDefinition definition(ProcessRef.Version version,
+            String resource) throws IOException {
+        String content = new String(new ClassPathResource(resource).getContentAsByteArray(), StandardCharsets.UTF_8);
+        return new DurableVersionDefinitionSource.VersionDefinition(ProcessDefinition.inline(ProcessModelType.TBBPM,
+                version.code(), content));
     }
 
     @Bean
-    RecordingOutboxSink durableOutboxSink() {
-        return new RecordingOutboxSink();
+    PublicationService publicationService(DataSource dataSource) {
+        return new PublicationService(dataSource);
     }
 
     /**
@@ -89,34 +100,62 @@ public class DurableSampleApplication {
     }
 
     /**
-     * In-memory authenticated-channel stand-in used only by the example.
+     * Declared, stateless notification adapter for this in-memory test fixture.
+     * Production delivery must return only after an authenticated destination durably accepts the event.
      */
+    @ExtensionRealization
     public static final class RecordingOutboxSink implements DurableOutboxSink {
-        private final Set<UUID> delivered = ConcurrentHashMap.newKeySet();
-        private final LinkedBlockingQueue<String> waitTokens = new LinkedBlockingQueue<>();
-
         @Override
         public void deliver(OutboundEvent event) {
-            if (!delivered.add(event.eventId()) || !"WAIT_COMMITTED".equals(event.eventType())) {
+            DemoWaitNotifications.record(event);
+        }
+    }
+
+    /**
+     * Passive example notification data, shared across engine instances and partitioned by Run ID.
+     * This fixture has no durable-delivery guarantee and must be replaced by a production review channel.
+     */
+    static final class DemoWaitNotifications {
+        private static final Map<ProcessRunId, Inbox> INBOXES = new ConcurrentHashMap<>();
+
+        private DemoWaitNotifications() {
+        }
+
+        private static void record(OutboundEvent event) {
+            Objects.requireNonNull(event, "event");
+            if (!"WAIT_COMMITTED".equals(event.eventType())) {
                 return;
             }
             Object token = event.payload().get("waitToken");
-            if (token instanceof String value) {
-                waitTokens.add(value);
+            if (!(token instanceof String value) || value.isBlank()) {
+                throw new IllegalArgumentException("WAIT_COMMITTED must include a non-blank waitToken");
+            }
+            Inbox inbox = INBOXES.computeIfAbsent(event.runId(), ignored -> new Inbox());
+            synchronized (inbox) {
+                if (inbox.delivered.add(event.eventId())) {
+                    inbox.waitTokens.add(value);
+                }
             }
         }
 
-        public String awaitWaitToken(Duration timeout) throws InterruptedException {
-            String token = waitTokens.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        static String awaitWaitToken(ProcessRunId runId, Duration timeout) throws InterruptedException {
+            Objects.requireNonNull(runId, "runId");
+            Objects.requireNonNull(timeout, "timeout");
+            Inbox inbox = INBOXES.computeIfAbsent(runId, ignored -> new Inbox());
+            String token = inbox.waitTokens.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (token == null) {
-                throw new IllegalStateException("Timed out waiting for a Durable Wait token");
+                throw new IllegalStateException("Timed out waiting for a Durable Wait token for Run " + runId);
             }
             return token;
         }
 
-        void reset() {
-            delivered.clear();
-            waitTokens.clear();
+        static void reset() {
+            INBOXES.clear();
+        }
+
+        private static final class Inbox {
+            private final Set<UUID> delivered = ConcurrentHashMap.newKeySet();
+            private final LinkedBlockingQueue<String> waitTokens = new LinkedBlockingQueue<>();
         }
     }
 }

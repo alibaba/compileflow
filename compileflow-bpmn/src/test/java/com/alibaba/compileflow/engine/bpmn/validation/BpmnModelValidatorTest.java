@@ -18,7 +18,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
-import com.alibaba.compileflow.engine.core.xml.parser.FlowSource;
+import com.alibaba.compileflow.engine.bpmn.model.SequenceFlow;
+import com.alibaba.compileflow.engine.core.source.FlowSource;
 import com.alibaba.compileflow.engine.core.xml.parser.SchemaValidation;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +41,116 @@ class BpmnModelValidatorTest {
             %s
             """
             .formatted(defaultFlowId, candidateFlow, fallbackFlow);
+    }
+
+    private static String mixedGatewayProcess(String defaultFlowId, String candidateFlow, String fallbackFlow) {
+        return """
+            <bpmn:startEvent id="start"/>
+            <bpmn:exclusiveGateway id="entry" default="entryFallback"/>
+            <bpmn:exclusiveGateway id="decision" default="%s" gatewayDirection="Mixed"/>
+            <bpmn:endEvent id="end"/>
+            <bpmn:sequenceFlow id="enter" sourceRef="start" targetRef="entry"/>
+            <bpmn:sequenceFlow id="entryCandidate" sourceRef="entry" targetRef="decision">
+              <bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="java">
+                true
+              </bpmn:conditionExpression>
+            </bpmn:sequenceFlow>
+            <bpmn:sequenceFlow id="entryFallback" sourceRef="entry" targetRef="decision"/>
+            %s
+            %s
+            """
+            .formatted(defaultFlowId, candidateFlow, fallbackFlow);
+    }
+
+    @Test
+    void explicitBlankConditionsAreNotMissingConditions() {
+        BpmnModel model =
+                parseProcess(gatewayProcess("fallback", conditionedFlow("candidate", "true"), plainFlow("fallback")));
+        assertThat(validator.validate(model)).isEmpty();
+
+        for (String blank : List.of("", "  ", Character.toString(0x0085), Character.toString(0x00A0))) {
+            model.getFlowElement("candidate", SequenceFlow.class).setCondition(blank);
+            assertThat(validator.validate(model))
+                .extracting(ValidationFailure::message)
+                .anyMatch(message -> message.contains("condition must not be blank"))
+                .noneMatch(message -> message.contains("multiple default transitions"));
+        }
+
+        model.getFlowElement("candidate", SequenceFlow.class).setCondition("true");
+        model.getFlowElement("fallback", SequenceFlow.class).setCondition(" ");
+        assertThat(validator.validate(model))
+            .extracting(ValidationFailure::message)
+            .anyMatch(message -> message.contains("default sequenceFlow must not declare a condition"));
+    }
+
+    @Test
+    void acceptsMixedExclusiveGatewayWithExplicitMatchingDirection() {
+        List<ValidationFailure> messages = validator.validate(
+                parseProcess(
+                        mixedGatewayProcess("fallback", conditionedFlow("candidate", "true"), plainFlow("fallback"))));
+
+        assertThat(messages).isEmpty();
+    }
+
+    @Test
+    void validatesDefaultAndConditionalFlowsOnMixedExclusiveGateway() {
+        List<ValidationFailure> missingDefault = validator.validate(
+                parseProcess(
+                        mixedGatewayProcess("missing", conditionedFlow("candidate", "true"), plainFlow("fallback"))));
+        List<ValidationFailure> conditionedDefault = validator.validate(
+                parseProcess(
+                        mixedGatewayProcess("fallback", conditionedFlow("candidate", "true"),
+                                conditionedFlow("fallback", "false"))));
+        List<ValidationFailure> missingCondition = validator.validate(
+                parseProcess(mixedGatewayProcess("fallback", plainFlow("candidate"), plainFlow("fallback"))));
+
+        assertThat(missingDefault)
+            .extracting(ValidationFailure::message)
+            .anyMatch(message -> message.contains("default must reference exactly one outgoing sequenceFlow"));
+        assertThat(conditionedDefault)
+            .extracting(ValidationFailure::message)
+            .anyMatch(message -> message.contains("default sequenceFlow must not declare a condition"));
+        assertThat(missingCondition)
+            .extracting(ValidationFailure::message)
+            .anyMatch(message -> message.contains("non-default outgoing sequenceFlow must declare a Java condition"));
+    }
+
+    @Test
+    void mixedExclusiveGatewayStillRequiresMatchingDirectionAndConcurrentGatewaysStayStructured() {
+        String xml = mixedGatewayProcess("fallback", conditionedFlow("candidate", "true"), plainFlow("fallback"));
+        assertThat(validator.validate(
+                parseProcess(xml.replace("gatewayDirection=\"Mixed\"", "gatewayDirection=\"Diverging\""))))
+            .extracting(ValidationFailure::message)
+            .anyMatch(message -> message.contains("actual=Mixed"));
+
+        for (String gateway : List.of("parallelGateway", "inclusiveGateway")) {
+            String invalid =
+                    xml.replace("<bpmn:exclusiveGateway id=\"decision\"", "<bpmn:" + gateway + " id=\"decision\"");
+            if (gateway.equals("parallelGateway")) {
+                invalid = invalid.replace(" default=\"fallback\"", "");
+            }
+            assertThat(validator.validate(parseProcess(invalid)))
+                .extracting(ValidationFailure::message)
+                .anyMatch(message -> message.contains("Gateway must be a split"));
+        }
+    }
+
+    @Test
+    void validatesExplicitDefaultReferenceOnSingleOutgoingJoin() {
+        for (String gateway : List.of("exclusiveGateway", "inclusiveGateway")) {
+            String valid = mixedGatewayProcess("exit", plainFlow("exit"), "")
+                .replace("exclusiveGateway", gateway)
+                .replace("gatewayDirection=\"Mixed\"", "gatewayDirection=\"Converging\"");
+            assertThat(validator.validate(parseProcess(valid))).isEmpty();
+            assertThat(validator.validate(parseProcess(valid.replace(" default=\"exit\"", "")))).isEmpty();
+
+            for (String invalidDefault : List.of("missing", "entryFallback")) {
+                String invalid = valid.replace("default=\"exit\"", "default=\"" + invalidDefault + "\"");
+                assertThat(validator.validate(parseProcess(invalid)))
+                    .extracting(ValidationFailure::message)
+                    .anyMatch(message -> message.contains("default must reference exactly one outgoing sequenceFlow"));
+            }
+        }
     }
 
     private static String conditionedFlow(String id, String expression) {
@@ -160,7 +271,7 @@ class BpmnModelValidatorTest {
     }
 
     @Test
-    void acceptsManagedReplayWithoutDurableExecutionDeclaration() {
+    void acceptsOrdinaryScriptWithoutDurableExecutionDeclaration() {
         List<ValidationFailure> messages = validator.validate(
                 parseProcess(
                         """
@@ -188,7 +299,7 @@ class BpmnModelValidatorTest {
             <bpmn:startEvent id="start"/>
             <bpmn:serviceTask id="task">
               <bpmn:extensionElements>
-                <cf:action type="spring-bean" bean="orders" class="java.lang.Runnable" method="run">
+                <cf:action type="bean" bean="orders" class="java.lang.Runnable" method="run">
                   <cf:effectPolicy recovery="manual"/>
                 </cf:action>
               </bpmn:extensionElements>
@@ -305,7 +416,7 @@ class BpmnModelValidatorTest {
 
         assertThat(messages)
             .extracting(ValidationFailure::message)
-            .anyMatch(message -> message.contains("serviceTask action type must be java or spring-bean"));
+            .anyMatch(message -> message.contains("serviceTask action type must be class or bean"));
     }
 
     @Test
@@ -355,7 +466,7 @@ class BpmnModelValidatorTest {
                         """
             <bpmn:startEvent id="nested_start"/>
             <bpmn:callActivity id="nested_call"
-                               calledElement="invalid:code"/>
+                               calledElement="_invalid"/>
             <bpmn:endEvent id="nested_end"/>
             <bpmn:sequenceFlow id="nested_f1"
                                sourceRef="nested_start"
@@ -495,7 +606,7 @@ class BpmnModelValidatorTest {
             <bpmn:startEvent id="nested_start"/>
             <bpmn:serviceTask id="nested_task">
               <bpmn:extensionElements>
-                <cf:action type="java" class="invalid/class"
+                <cf:action type="class" class="invalid/class"
                                    method="not-valid"/>
               </bpmn:extensionElements>
             </bpmn:serviceTask>
@@ -524,7 +635,7 @@ class BpmnModelValidatorTest {
               <bpmn:multiInstanceLoopCharacteristics
                   isSequential="true"
                   cf:collection="missing"
-                  cf:item="item"/>
+                  cf:item="item" cf:itemType="java.lang.String"/>
               <bpmn:startEvent id="inner_start"/>
               <bpmn:endEvent id="inner_end"/>
               <bpmn:sequenceFlow id="inner_flow"
@@ -560,7 +671,7 @@ class BpmnModelValidatorTest {
               <bpmn:multiInstanceLoopCharacteristics
                   isSequential="true"
                   cf:collection="items"
-                  cf:item="items"/>
+                  cf:item="items" cf:itemType="java.lang.String"/>
               <bpmn:startEvent id="inner_start"/>
               <bpmn:endEvent id="inner_end"/>
               <bpmn:sequenceFlow id="inner_flow"
@@ -728,6 +839,26 @@ class BpmnModelValidatorTest {
         assertThat(messages)
             .extracting(ValidationFailure::message)
             .anyMatch(message -> message.contains("must contain exactly one end event"));
+    }
+
+    @Test
+    void rejectsDisconnectedEndEventsAtRootAndInsideSubprocess() {
+        String body =
+                """
+            <bpmn:startEvent id="entry"/>
+            <bpmn:scriptTask id="terminal" scriptFormat="java">
+              <bpmn:script>int value = 1;</bpmn:script>
+            </bpmn:scriptTask>
+            <bpmn:endEvent id="disconnectedEnd"/>
+            <bpmn:sequenceFlow id="enter" sourceRef="entry" targetRef="terminal"/>
+            """;
+
+        for (BpmnModel model : List.of(parseProcess(body), parse(body))) {
+            assertThat(validator.validate(model))
+                .extracting(ValidationFailure::message)
+                .anySatisfy(message -> assertThat(message)
+                    .contains("unreachable from its start event", "disconnectedEnd"));
+        }
     }
 
     @Test
@@ -931,36 +1062,6 @@ class BpmnModelValidatorTest {
     }
 
     @Test
-    void rejectsRemovedReceiveTaskEntryAndExitActions() {
-        assertThatThrownBy(() -> parseProcess("""
-            <bpmn:startEvent id="start"/>
-            <bpmn:receiveTask id="receive" messageRef="message">
-              <bpmn:extensionElements>
-                <cf:inAction type="java">
-                  <cf:actionHandle method="run"/>
-                </cf:inAction>
-                <cf:outAction type="java">
-                  <cf:actionHandle class="example.ValidAction"
-                                   method="run"/>
-                </cf:outAction>
-              </bpmn:extensionElements>
-            </bpmn:receiveTask>
-            <bpmn:endEvent id="end"/>
-            <bpmn:sequenceFlow id="flow_1"
-                               sourceRef="start"
-                               targetRef="receive"/>
-            <bpmn:sequenceFlow id="flow_2"
-                               sourceRef="receive"
-                               targetRef="end"/>
-            """,
-                """
-            <bpmn:message id="message" name="Order received"/>
-            """))
-            .isInstanceOf(CompileFlowException.class)
-            .hasMessageContaining("Unsupported cf:inAction extension");
-    }
-
-    @Test
     void rejectsUnknownOrConditionalDefaultSequenceFlows() {
         List<ValidationFailure> unknownDefault = validator.validate(
                 parseProcess(
@@ -1001,36 +1102,32 @@ class BpmnModelValidatorTest {
 
     @Test
     void validatesDeclaredGatewayDirectionAgainstTopology() {
-        List<ValidationFailure> matching = validator.validate(
-                parseProcess(
-                        """
+        String body =
+                """
             <bpmn:startEvent id="start"/>
             <bpmn:parallelGateway id="fork" gatewayDirection="Diverging"/>
-            <bpmn:endEvent id="left"/>
-            <bpmn:endEvent id="right"/>
+            <bpmn:scriptTask id="left" scriptFormat="qlexpress">
+              <bpmn:script>1 + 1</bpmn:script>
+            </bpmn:scriptTask>
+            <bpmn:scriptTask id="right" scriptFormat="qlexpress">
+              <bpmn:script>2 + 2</bpmn:script>
+            </bpmn:scriptTask>
+            <bpmn:parallelGateway id="join" gatewayDirection="Converging"/>
+            <bpmn:endEvent id="end"/>
             <bpmn:sequenceFlow id="enter" sourceRef="start" targetRef="fork"/>
             <bpmn:sequenceFlow id="to_left" sourceRef="fork" targetRef="left"/>
             <bpmn:sequenceFlow id="to_right" sourceRef="fork" targetRef="right"/>
-            """));
-        List<ValidationFailure> mismatched = validator.validate(
-                parseProcess(
-                        """
-            <bpmn:startEvent id="start"/>
-            <bpmn:parallelGateway id="fork" gatewayDirection="Converging"/>
-            <bpmn:endEvent id="left"/>
-            <bpmn:endEvent id="right"/>
-            <bpmn:sequenceFlow id="enter" sourceRef="start" targetRef="fork"/>
-            <bpmn:sequenceFlow id="to_left" sourceRef="fork" targetRef="left"/>
-            <bpmn:sequenceFlow id="to_right" sourceRef="fork" targetRef="right"/>
-            """));
+            <bpmn:sequenceFlow id="left_to_join" sourceRef="left" targetRef="join"/>
+            <bpmn:sequenceFlow id="right_to_join" sourceRef="right" targetRef="join"/>
+            <bpmn:sequenceFlow id="exit" sourceRef="join" targetRef="end"/>
+            """;
 
-        assertThat(matching)
+        assertThat(validator.validate(parseProcess(body))).isEmpty();
+        assertThat(validator.validate(
+                parseProcess(body.replace("gatewayDirection=\"Diverging\"", "gatewayDirection=\"Converging\""))))
             .extracting(ValidationFailure::message)
-            .noneMatch(message -> message.contains("gatewayDirection"));
-        assertThat(mismatched)
-            .extracting(ValidationFailure::message)
-            .anyMatch(message -> message.contains(
-                    "gatewayDirection must match control-flow topology, id=fork, declared=Converging, actual=Diverging"));
+            .containsExactly(
+                    "BPMN gatewayDirection must match control-flow topology, id=fork, declared=Converging, actual=Diverging");
     }
 
     @Test

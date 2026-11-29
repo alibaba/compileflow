@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.core.model.Element;
  *
  * @author yusu
  */
-public class LoopConditionParser extends AbstractBpmnElementParser<LoopCondition> {
+class LoopConditionParser extends AbstractBpmnElementParser<LoopCondition> {
     @Override
     protected LoopCondition doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         LoopCondition loopCondition = new LoopCondition();

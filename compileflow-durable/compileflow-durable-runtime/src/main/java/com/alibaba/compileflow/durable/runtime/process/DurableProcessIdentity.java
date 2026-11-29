@@ -22,14 +22,14 @@ import java.util.UUID;
  * Stable persisted identity mapping for an exact Durable Process definition.
  *
  * <p>The mapping takes the first 128 bits of the lowercase SHA-256 definition digest, then sets the
- * UUID version to 8 and the RFC 4122 variant. This exact bit mapping is a persisted compatibility
- * contract: changing it would prevent recovery from finding previously registered Processes.</p>
+ * UUID version to 8 and the RFC 4122 variant. Registration and recovery use this mapping
+ * to locate the exact stored Process definition.</p>
  */
-final class DurableProcessIdentity {
+public final class DurableProcessIdentity {
     private DurableProcessIdentity() {
     }
 
-    static UUID fromDefinitionDigest(String definitionDigest) {
+    public static UUID fromDefinitionDigest(String definitionDigest) {
         byte[] bytes = HexFormat.of().parseHex(ProcessIdentifiers.requireSha256(definitionDigest, "definitionDigest"));
         bytes[6] = (byte) ((bytes[6] & 0x0f) | 0x80);
         bytes[8] = (byte) ((bytes[8] & 0x3f) | 0x80);

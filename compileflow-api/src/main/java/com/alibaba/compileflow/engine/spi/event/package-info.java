@@ -14,8 +14,9 @@
 /**
  * Process lifecycle events and listener contracts.
  *
- * <p>Listeners are selected from an engine's immutable configuration snapshot. Listener failures
- * are isolated from other listeners and must not be used to change process execution semantics.
+ * <p>Declared listener extensions are discovered when an engine is created. Listener
+ * {@link RuntimeException RuntimeExceptions} are isolated from process execution and other listeners;
+ * {@link Error} instances are not isolated. Events are best-effort observations, not business authority.
  *
  * @author yusu
  */

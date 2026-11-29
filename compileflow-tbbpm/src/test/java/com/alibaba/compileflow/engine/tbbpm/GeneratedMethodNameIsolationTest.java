@@ -18,10 +18,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
+import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class GeneratedMethodNameIsolationTest {
     private static final String CODE = "test.generated.method-names";
@@ -60,9 +64,87 @@ class GeneratedMethodNameIsolationTest {
         </bpm>
         """);
 
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void outputNamesCannotCollideWithGeneratedConversionLocals(ProcessRuntimeMode mode) {
+        ProcessDefinition child = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.generated.output-child",
+                """
+            <bpm code="test.generated.output-child">
+              <var name="foo2" dataType="int" defaultValue="1" inOutType="return"/>
+              <var name="foo" dataType="int" defaultValue="2" inOutType="return"/>
+              <var name="Foo" dataType="int" defaultValue="3" inOutType="return"/>
+              <start id="start"><transition to="end"/></start>
+              <end id="end"/>
+            </bpm>
+            """);
+        ProcessDefinition parent = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.generated.output-parent",
+                """
+            <bpm code="test.generated.output-parent">
+              <var name="x" dataType="int" inOutType="return"/>
+              <var name="y" dataType="int" inOutType="return"/>
+              <var name="z" dataType="int" inOutType="return"/>
+              <start id="start"><transition to="callFirst"/></start>
+              <bpmCall id="callFirst" code="test.generated.output-child" version="v1">
+                <output source="foo2" target="x"/>
+                <output source="foo" target="y"/>
+                <output source="Foo" target="z"/>
+                <transition to="callSecond"/>
+              </bpmCall>
+              <bpmCall id="callSecond" code="test.generated.output-child" version="v1">
+                <output source="foo2" target="y"/>
+                <output source="foo" target="z"/>
+                <output source="Foo" target="x"/>
+                <transition to="end"/>
+              </bpmCall>
+              <end id="end"/>
+            </bpm>
+            """);
+        ProcessEngineConfig config = ProcessEngineConfig.builder().runtimeMode(mode).build();
+        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+            engine.runtime().load(ProcessRef.version("test.generated.output-child", "v1"), child);
+
+            assertThat(engine.execute(parent, Map.of()).orElseThrow()).isEqualTo(Map.of("x", 3, "y", 1, "z", 2));
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void scopeActivityAndItsBranchFlowHaveDistinctGeneratedMethods(ProcessRuntimeMode mode) {
+        ProcessDefinition definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.generated.scope-branch",
+                """
+            <bpm code="test.generated.scope-branch">
+              <var name="takeScope" dataType="boolean" inOutType="param"/>
+              <var name="result" dataType="int" defaultValue="0" inOutType="return"/>
+              <start id="start"><transition to="choose"/></start>
+              <exclusive id="choose">
+                <transition to="scope" condition="takeScope"/>
+                <transition to="end"/>
+              </exclusive>
+              <subBpm id="scope">
+                <start id="innerStart"><transition to="setResult"/></start>
+                <scriptTask id="setResult">
+                  <action type="script" language="java">
+                    <output dataType="int" target="result"/>
+                    <code>return 42;</code>
+                  </action>
+                  <transition to="innerEnd"/>
+                </scriptTask>
+                <end id="innerEnd"/>
+                <transition to="end"/>
+              </subBpm>
+              <end id="end"/>
+            </bpm>
+            """);
+        ProcessEngineConfig config = ProcessEngineConfig.builder().runtimeMode(mode).build();
+        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+            assertThat(engine.execute(definition, Map.of("takeScope", true)).orElseThrow()).containsEntry("result", 42);
+            assertThat(engine.execute(definition, Map.of("takeScope", false)).orElseThrow()).containsEntry("result", 0);
+        }
+    }
+
     @Test
     void keepsDistinctBranchesWhoseReadableJavaNamesWouldCollide() {
-        ProcessEngineConfig config = ProcessEngineConfig.builder().discoverPlugins(false).build();
+        ProcessEngineConfig config = ProcessEngineConfig.builder().build();
 
         try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
             ProcessResult<Map<String, Object>> left = engine.execute(DEFINITION, Map.of("left", true));

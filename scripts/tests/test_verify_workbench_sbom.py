@@ -1,4 +1,4 @@
-"""Fixture regressions for executable Workbench JAR SBOM completeness."""
+"""Fixture regressions for executable Workbench JAR SBOM and notice completeness."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import warnings
 import zipfile
 
@@ -20,6 +21,15 @@ VERSION = "2.0.0"
 BOOT = "4.1.1"
 LOADER = "org/springframework/boot/loader/"
 CLASS = b"\xca\xfe\xba\xbe\x00\x00\x00\x3d"
+NOTICE_DIRECTORY = (Path(__file__).resolve().parents[2] / "compileflow-workbench" / "server"
+                    / "src/main/resources/META-INF/third-party")
+NOTICE_COORDINATES = (
+    ("org.antlr", "antlr4-runtime", "4.13.2"),
+    ("com.sun.istack", "istack-commons-runtime", "4.1.2"),
+    ("ch.qos.logback", "logback-classic", "1.5.38"),
+    ("ch.qos.logback", "logback-core", "1.5.38"),
+    ("org.ow2.asm", "asm", "9.11.1"),
+)
 
 
 def archive(entries: list[tuple[str, bytes]]) -> bytes:
@@ -52,6 +62,21 @@ class VerifyWorkbenchSbomTest(unittest.TestCase):
             "BOOT-INF/lib/other.jar": archive([("two/B.class", CLASS + b"b")]),
             "BOOT-INF/lib/packager-added.jar": archive([("tools/C.class", CLASS + b"c")]),
         }
+        self.notice_index = json.loads((NOTICE_DIRECTORY / "index.json").read_text())
+        self.notice_resources = {path: (NOTICE_DIRECTORY / path).read_bytes() for path in self.notice_index["files"]}
+        for ordinal, (group, name, version) in enumerate(NOTICE_COORDINATES):
+            content = archive([(f"licensed/{name}.class", CLASS + name.encode())])
+            self.libraries[f"BOOT-INF/lib/licensed-{ordinal}.jar"] = content
+            notice = next(item for item in self.notice_index["components"]
+                          if (item["group"], item["name"]) == (group, name))
+            self.assertEqual(version, notice["version"])
+            notice["jarSha256"] = hashlib.sha256(content).hexdigest()
+        self.notice_index_path = Path(self.directory.name) / "notice-index.json"
+        self.notice_resources["index.json"] = json.dumps(self.notice_index).encode()
+        self.notice_index_path.write_bytes(self.notice_resources["index.json"])
+        patcher = patch("scripts.verify_workbench_sbom.NOTICE_INDEX", self.notice_index_path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.manifest = (
             "Manifest-Version: 1.0\r\n"
             f"Implementation-Version: {VERSION}\r\n"
@@ -70,6 +95,8 @@ class VerifyWorkbenchSbomTest(unittest.TestCase):
              "version": "9.0", "bom-ref": f"lib-{i}", "hashes": hashes(content)}
             for i, content in enumerate(self.libraries.values())
         ]
+        for ordinal, (group, name, version) in enumerate(NOTICE_COORDINATES, start=3):
+            components[ordinal].update(group=group, name=name, version=version)
         components.append({
             "type": "library", "group": "org.springframework.boot", "name": "spring-boot-loader",
             "version": BOOT, "bom-ref": "loader", "hashes": hashes(self.loader_jar.read_bytes()),
@@ -78,10 +105,15 @@ class VerifyWorkbenchSbomTest(unittest.TestCase):
             "bomFormat": "CycloneDX", "specVersion": "1.6",
             "metadata": {"component": root}, "components": components,
             "dependencies": [
-                {"ref": "app", "dependsOn": ["lib-0", "loader"]},
+                {"ref": "app", "dependsOn": ["lib-0", "lib-3", "lib-4", "lib-5", "lib-6", "lib-7", "loader"]},
                 {"ref": "lib-0", "dependsOn": ["lib-1"]},
                 {"ref": "lib-1", "dependsOn": ["lib-2"]},
                 {"ref": "lib-2", "dependsOn": []},
+                {"ref": "lib-3", "dependsOn": []},
+                {"ref": "lib-4", "dependsOn": []},
+                {"ref": "lib-5", "dependsOn": []},
+                {"ref": "lib-6", "dependsOn": []},
+                {"ref": "lib-7", "dependsOn": []},
                 {"ref": "loader", "dependsOn": []},
             ],
         }
@@ -91,7 +123,9 @@ class VerifyWorkbenchSbomTest(unittest.TestCase):
         self.jar.write_bytes(archive([
             ("META-INF/MANIFEST.MF", self.manifest),
             ("BOOT-INF/classes/example/Workbench.class", CLASS + b"app"),
-            *self.loader_entries, *self.libraries.items(), *(extra or []),
+            *self.loader_entries, *self.libraries.items(),
+            *(("META-INF/third-party/" + path, content) for path, content in self.notice_resources.items()),
+            *(extra or []),
         ]))
 
     def replace_library(self, content: bytes) -> None:
@@ -105,7 +139,9 @@ class VerifyWorkbenchSbomTest(unittest.TestCase):
 
     def test_accepts_hash_identity_without_filename_coordinate_guessing(self) -> None:
         result = verify_bom(self.bom, self.jar, VERSION, self.loader_jar)
-        self.assertEqual(3, result["libraries"])
+        self.assertEqual(8, result["libraries"])
+        self.assertEqual(5, result["thirdPartyNotices"]["components"])
+        self.assertEqual(7, result["thirdPartyNotices"]["texts"])
         self.assertEqual(2, result["loaderClasses"])
         self.assertEqual("class-hashes", result["loaderVerification"])
 
@@ -269,6 +305,102 @@ class VerifyWorkbenchSbomTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.write_jar([(name, b"irrelevant")])
                 self.reject("ZIP path")
+
+    def test_rejects_notices_in_boot_classes_even_when_root_notices_exist(self) -> None:
+        with zipfile.ZipFile(self.jar) as source:
+            original = [(entry.filename, source.read(entry)) for entry in source.infolist()]
+        for retain_root in (False, True):
+            with self.subTest(retain_root=retain_root):
+                entries = []
+                for name, content in original:
+                    if name.startswith("META-INF/third-party/"):
+                        entries.append(("BOOT-INF/classes/" + name, content))
+                        if retain_root:
+                            entries.append((name, content))
+                    else:
+                        entries.append((name, content))
+                self.jar.write_bytes(archive(entries))
+                self.reject("notices must be at the JAR root")
+
+    def test_rejects_missing_extra_and_duplicate_notice_resources(self) -> None:
+        original = dict(self.notice_resources)
+        for missing in ("index.json", "antlr4-runtime-4.13.2-LICENSE.txt"):
+            with self.subTest(missing=missing):
+                self.notice_resources = {path: data for path, data in original.items() if path != missing}
+                self.write_jar()
+                self.reject("notice resource path set")
+        self.notice_resources = dict(original, **{"unexpected.txt": b"extra"})
+        self.write_jar()
+        self.reject("notice resource path set")
+        self.notice_resources = original
+        self.write_jar([("META-INF/third-party/index.json", original["index.json"])])
+        self.reject("duplicate ZIP")
+
+    def test_rejects_notice_body_and_index_tampering(self) -> None:
+        original = dict(self.notice_resources)
+        for path, shortened in (("index.json", False), ("LGPL-2.1.txt", False), ("LGPL-2.1.txt", True)):
+            with self.subTest(path=path, shortened=shortened):
+                self.notice_resources = dict(original)
+                content = original[path]
+                self.notice_resources[path] = content[:-1] if shortened else b"!" + content[1:]
+                self.write_jar()
+                self.reject("notice byte size" if shortened else "notice SHA-256")
+
+    def test_rejects_notice_component_version_and_identity_drift(self) -> None:
+        for ordinal in range(3, 3 + len(NOTICE_COORDINATES)):
+            component = self.bom["components"][ordinal]
+            for field in ("group", "name", "version"):
+                with self.subTest(component=ordinal, field=field):
+                    saved = component[field]
+                    component[field] = "changed"
+                    self.reject("notice component")
+                    component[field] = saved
+
+    def test_rejects_changed_licensed_binary_even_with_matching_bom_hash(self) -> None:
+        content = archive([("licensed/Changed.class", CLASS + b"changed")])
+        self.libraries["BOOT-INF/lib/licensed-0.jar"] = content
+        self.bom["components"][3]["hashes"] = hashes(content)
+        self.write_jar()
+        self.reject("notice binary SHA-256")
+
+    def test_rejects_notice_component_claim_without_packaged_binary(self) -> None:
+        original = copy.deepcopy(self.bom["components"][3])
+        self.bom["components"][3]["name"] = "another-library"
+        original["bom-ref"] = "not-packaged"
+        original["hashes"] = hashes(b"not a packaged artifact")
+        self.bom["components"].append(original)
+        self.bom["dependencies"][0]["dependsOn"].append("not-packaged")
+        self.reject("notice component must match one packaged library")
+
+    def test_rejects_invalid_reviewed_notice_mappings(self) -> None:
+        variants = []
+        for invalid in (True, 1.0):
+            variant = copy.deepcopy(self.notice_index)
+            variant["formatVersion"] = invalid
+            variants.append(variant)
+        variant = copy.deepcopy(self.notice_index)
+        variant["components"][1] = copy.deepcopy(variant["components"][0])
+        variants.append(variant)
+        variant = copy.deepcopy(self.notice_index)
+        variant["components"][0]["notices"] *= 2
+        variants.append(variant)
+        variant = copy.deepcopy(self.notice_index)
+        variant["components"][0]["sources"]["url"] = "https://repo.maven.apache.org/wrong-version-sources.jar"
+        variants.append(variant)
+        for ordinal, variant in enumerate(variants):
+            with self.subTest(variant=ordinal):
+                content = json.dumps(variant).encode()
+                self.notice_index_path.write_bytes(content)
+                self.notice_resources["index.json"] = content
+                self.write_jar()
+                self.reject("notice")
+
+    def test_rejects_duplicate_json_keys_in_reviewed_notice_index(self) -> None:
+        content = b'{"formatVersion": 1, ' + json.dumps(self.notice_index).encode()[1:]
+        self.notice_index_path.write_bytes(content)
+        self.notice_resources["index.json"] = content
+        self.write_jar()
+        self.reject("duplicate JSON key")
 
     def test_cli_reuses_duplicate_json_rejection(self) -> None:
         bom_path = Path(self.directory.name) / "bom.json"

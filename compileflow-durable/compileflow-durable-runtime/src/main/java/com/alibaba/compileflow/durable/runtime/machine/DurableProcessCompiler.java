@@ -124,6 +124,24 @@ public final class DurableProcessCompiler {
     }
 
     /**
+     * Checks reconcile request mappings before registering a Process definition.
+     */
+    public DurableModelEligibility checkRequestMappings(ProcessSemanticPlan semantics) {
+        return eligibilityChecker.checkRequestMappings(semantics);
+    }
+
+    /**
+     * Verifies named Java inputs on the preparing deployment. Worker restoration and structural decoding
+     * can take place on hosts with a different set of Action providers.
+     *
+     * @param semanticPlan normalized Process with its declared Action contracts
+     * @return signature errors indexed by their owning node
+     */
+    public DurableModelEligibility checkJavaActions(ProcessSemanticPlan semanticPlan) {
+        return eligibilityChecker.checkJavaActions(semanticPlan);
+    }
+
+    /**
      * Compiles the disposable script programs owned by one exact Durable runtime.
      *
      * @param machinePlan lowered semantics for the exact Process version

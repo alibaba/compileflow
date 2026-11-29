@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.action;
 
-import com.alibaba.compileflow.durable.api.validation.DurablePayload;
+import com.alibaba.compileflow.durable.runtime.mapping.DurableValueMappings;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ReconcilePlan;
 import com.alibaba.compileflow.engine.core.runtime.action.ProcessActionInvoker;
@@ -21,6 +21,7 @@ import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,22 +36,17 @@ import java.util.Objects;
  * @author yusu
  */
 public final class DurableActionInvoker {
-    private final ProcessComponentResolver components;
-    private final ScriptExecutorRegistry scripts;
-    private final ClassLoader classLoader;
     private final ProcessActionInvoker delegate;
+    private final DurableValueMappings valueMappings;
 
     public DurableActionInvoker(ProcessComponentResolver components, ScriptExecutorRegistry scripts,
             ClassLoader classLoader) {
-        this(components, scripts, classLoader, Map.of());
+        this(new ProcessActionInvoker(components, scripts, classLoader), null);
     }
 
-    private DurableActionInvoker(ProcessComponentResolver components, ScriptExecutorRegistry scripts,
-            ClassLoader classLoader, Map<ScriptProgramSpec, ScriptProgram> scriptPrograms) {
-        this.components = Objects.requireNonNull(components, "components");
-        this.scripts = Objects.requireNonNull(scripts, "scripts");
-        this.classLoader = Objects.requireNonNull(classLoader, "classLoader");
-        this.delegate = new ProcessActionInvoker(this.components, this.scripts, this.classLoader, scriptPrograms);
+    private DurableActionInvoker(ProcessActionInvoker delegate, DurableValueMappings valueMappings) {
+        this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.valueMappings = valueMappings;
     }
 
     public static DurableActionInvoker unavailable() {
@@ -64,13 +60,40 @@ public final class DurableActionInvoker {
      * loaded Durable program.
      */
     public DurableActionInvoker withScriptPrograms(Map<ScriptProgramSpec, ScriptProgram> scriptPrograms) {
-        return new DurableActionInvoker(components, scripts, classLoader, scriptPrograms);
+        return new DurableActionInvoker(delegate.withScriptPrograms(scriptPrograms), valueMappings);
+    }
+
+    /**
+     * Binds an Effect's authority check to the prepared application invocation boundary.
+     * The guard runs after adapter preparation and before application objects or scripts run.
+     */
+    public DurableActionInvoker withInvocationGuard(Runnable guard) {
+        return new DurableActionInvoker(delegate.withInvocationGuard(guard), valueMappings);
+    }
+
+    public DurableActionInvoker withInvocationBoundary(
+            com.alibaba.compileflow.engine.core.runtime.action.InvocationBoundary boundary) {
+        return new DurableActionInvoker(delegate.withInvocationBoundary(boundary), valueMappings);
+    }
+
+    /**
+     * Binds exact input and output mappings prepared by the owning Process runtime.
+     */
+    public DurableActionInvoker withValueMappings(DurableValueMappings mappings) {
+        return new DurableActionInvoker(delegate, Objects.requireNonNull(mappings, "mappings"));
+    }
+
+    /**
+     * Releases deployment-scoped Java adapters after the engine's Workers have drained.
+     */
+    public void clearJavaBindings() {
+        delegate.clearJavaBindings();
     }
 
     /**
      * Checks only structural prerequisites without entering arbitrary application code.
      *
-     * <p>In particular this method never resolves a Spring bean, constructs a
+     * <p>In particular this method never resolves a host component, constructs a
      * Java target, or invokes a ScriptExecutor. Those operations are beyond the
      * Effect possible-dispatch boundary and every uncertain failure after that
      * boundary must be handled as an UNKNOWN outcome.</p>
@@ -87,9 +110,9 @@ public final class DurableActionInvoker {
     }
 
     /**
-     * Resolves exact detached input values without invoking application code.
+     * Evaluates declared inputs before Action dispatch; the owning codec detaches the resulting values.
      */
-    public Map<String, Object> materializeInput(ActionPlan action, Map<String, Object> state,
+    public Map<String, Object> materializeInput(String nodeId, ActionPlan action, Map<String, Object> state,
             Map<String, Object> lexicalBindings) {
         Objects.requireNonNull(action, "action");
         Map<String, Object> processState = Objects.requireNonNull(state, "state");
@@ -99,31 +122,12 @@ public final class DurableActionInvoker {
             if (mapping.source() instanceof ActionPlan.InputSource.EffectId) {
                 continue;
             }
-            Object raw = resolveInput(mapping, processState, lexical);
-            input.put(mapping.target(), delegate.convertValue(raw, mapping.declaredType()));
+            if (valueMappings == null) {
+                throw new IllegalStateException("Action mappings must be prepared before materialization");
+            }
+            input.put(mapping.target(), valueMappings.mapInput(nodeId, mapping, processState, lexical));
         }
-        return DurablePayload.immutablePayload(input, "action input");
-    }
-
-    private static Object resolveInput(ActionPlan.Input mapping, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
-        if (mapping.source() instanceof ActionPlan.InputSource.Literal literal) {
-            return literal.value();
-        }
-        if (!(mapping.source() instanceof ActionPlan.InputSource.Expression expression)) {
-            throw new IllegalStateException(
-                    "Durable runtime cannot materialize Action input source " + mapping
-                        .source()
-                        .getClass()
-                        .getSimpleName());
-        }
-        if (lexicalBindings.containsKey(expression.value())) {
-            return lexicalBindings.get(expression.value());
-        }
-        if (state.containsKey(expression.value())) {
-            return state.get(expression.value());
-        }
-        throw new IllegalArgumentException("Action input source is unavailable: " + expression.value());
+        return readOnlyPayload(input, "action input");
     }
 
     /**
@@ -131,10 +135,11 @@ public final class DurableActionInvoker {
      */
     public Map<String, Object> invoke(ActionPlan action, Map<String, Object> input, String effectId) throws Exception {
         Objects.requireNonNull(action, "action");
-        Map<String, Object> detachedInput =
-                DurablePayload.immutablePayload(Objects.requireNonNull(input, "input"), "action input");
-        Map<String, Object> output = delegate.invoke(action, detachedInput, effectId);
-        return DurablePayload.immutablePayload(output, "action output");
+        if (action.output() != null && valueMappings == null) {
+            throw new IllegalStateException("Action output mappings must be prepared before invocation");
+        }
+        Map<String, Object> detachedInput = readOnlyPayload(Objects.requireNonNull(input, "input"), "action input");
+        return mapResult(action, delegate.invokeRaw(action, detachedInput, effectId));
     }
 
     /**
@@ -142,8 +147,7 @@ public final class DurableActionInvoker {
      */
     public Object invokeRaw(ActionPlan action, Map<String, Object> input, String effectId) throws Exception {
         Objects.requireNonNull(action, "action");
-        Map<String, Object> detachedInput =
-                DurablePayload.immutablePayload(Objects.requireNonNull(input, "input"), "action input");
+        Map<String, Object> detachedInput = readOnlyPayload(Objects.requireNonNull(input, "input"), "action input");
         return delegate.invokeRaw(action, detachedInput, effectId);
     }
 
@@ -152,16 +156,30 @@ public final class DurableActionInvoker {
      */
     public Object invokeRaw(ReconcilePlan reconcile, Map<String, Object> input, String effectId) throws Exception {
         Objects.requireNonNull(reconcile, "reconcile");
-        Map<String, Object> detachedInput =
-                DurablePayload.immutablePayload(Objects.requireNonNull(input, "input"), "effect input");
+        Map<String, Object> detachedInput = readOnlyPayload(Objects.requireNonNull(input, "input"), "effect input");
         return delegate.invokeRaw(reconcile, detachedInput, effectId);
     }
 
     /**
      * Applies the original Action's declared return mapping to a raw result.
      */
-    public Map<String, Object> mapResult(ActionPlan action, Object result) {
-        Map<String, Object> output = delegate.mapResult(action, result);
-        return DurablePayload.immutablePayload(output, "action output");
+    public Map<String, Object> mapResult(ActionPlan action, Object result) throws Exception {
+        if (action.output() == null) {
+            return Map.of();
+        }
+        if (valueMappings == null) {
+            throw new IllegalStateException("Action output mappings must be prepared before invocation");
+        }
+        Object declaredResult = delegate.convertValue(result, action.output().resultType());
+        Map<String, Object> output = valueMappings.mapResult(action, declaredResult);
+        return readOnlyPayload(output, "action output");
+    }
+
+    /**
+     * Copies only the outer map while preserving the exact business value types.
+     * The owning typed codec detaches value graphs at application/runtime boundaries.
+     */
+    private static Map<String, Object> readOnlyPayload(Map<String, Object> values, String name) {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(values, name)));
     }
 }

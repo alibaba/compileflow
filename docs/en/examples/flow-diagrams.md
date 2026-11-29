@@ -1,7 +1,7 @@
 # Flow diagram examples
 
-The Mermaid files in [`docs/examples/flow-diagrams`](../../examples/flow-diagrams/) illustrate control-flow shapes.
-They are not TBBPM or BPMN definitions and are not parser, code-generation, or runtime test evidence.
+The Mermaid files in [`docs/examples/flow-diagrams`](../../examples/flow-diagrams/) illustrate branches, merges, and
+nested gateways. They are diagrams for reading and discussion, not executable TBBPM or BPMN definitions.
 
 | File                                                                                                  | Shows                          |
 | ----------------------------------------------------------------------------------------------------- | ------------------------------ |
@@ -19,5 +19,5 @@ pnpm dlx @mermaid-js/mermaid-cli@11.17.0 \
   -o sampleBranchMerge.svg
 ```
 
-Executable semantics come from the TBBPM/BPMN specifications, schemas, implementation, and tests. A diagram must not
-be cited as evidence that CompileFlow supports a node or transition.
+When implementing a diagram, check the [node support list](../node-support.md) and
+[process format reference](../specifications/process-formats.md) for supported nodes and transition rules.

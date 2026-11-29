@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.java.compiler;
 
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;

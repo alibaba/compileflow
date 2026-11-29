@@ -13,14 +13,12 @@
  */
 package com.alibaba.compileflow.engine.core.model;
 
-import com.alibaba.compileflow.engine.core.model.extension.AbstractExtensionElement;
-
 /**
  * Abstract base for process definition elements.
  *
  * @author yusu
  */
-public abstract class AbstractElement extends AbstractExtensionElement implements Element {
+public abstract class AbstractElement implements Element {
     private String id;
 
     @Override

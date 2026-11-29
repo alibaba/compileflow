@@ -13,10 +13,8 @@
  */
 package com.alibaba.compileflow.durable.spi.store;
 
-import com.alibaba.compileflow.engine.ProcessText;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import com.alibaba.compileflow.common.codec.Sha256;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.util.Objects;
 
 /**
@@ -37,27 +35,26 @@ public final class DurableDigests {
     /**
      * Calculates the lowercase SHA-256 digest of UTF-8 text.
      *
+     * <p>Textual protocol material is encoded with the same strict Unicode rules
+     * used by structured identity digests.</p>
+     *
      * @param value text to digest
      * @return lowercase SHA-256 digest
      */
     public static String sha256(String value) {
-        return sha256(ProcessText.encodeUtf8(Objects.requireNonNull(value, "value"), "Digest text"));
+        return sha256(UnicodeText.encodeUtf8(Objects.requireNonNull(value, "value"), "Digest text"));
     }
 
     /**
-     * Calculates the lowercase SHA-256 digest of bytes.
+     * Calculates the lowercase SHA-256 digest of exact bytes.
+     *
+     * <p>Providers can use this overload to verify payload and journal fact bytes.</p>
      *
      * @param value bytes to digest
      * @return lowercase SHA-256 digest
      */
     public static String sha256(byte[] value) {
-        try {
-            return HexFormat
-                .of()
-                .formatHex(MessageDigest.getInstance("SHA-256").digest(Objects.requireNonNull(value, "value")));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is required by Java", impossible);
-        }
+        return Sha256.hexDigest(Objects.requireNonNull(value, "value"));
     }
 
     /**
@@ -76,10 +73,10 @@ public final class DurableDigests {
         for (String field : requiredFields) {
             appendField(canonical, Objects.requireNonNull(field, "field"));
         }
-        return sha256(canonical.toString());
+        return Sha256.hexDigest(UnicodeText.encodeUtf8(canonical.toString(), "Digest text"));
     }
 
     private static void appendField(StringBuilder target, String value) {
-        target.append(ProcessText.encodeUtf8(value, "Digest text").length).append(':').append(value).append(';');
+        target.append(UnicodeText.encodeUtf8(value, "Digest text").length).append(':').append(value).append(';');
     }
 }

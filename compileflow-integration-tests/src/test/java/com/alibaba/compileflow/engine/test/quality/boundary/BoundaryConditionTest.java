@@ -62,7 +62,7 @@ class BoundaryConditionTest {
     @DisplayName("should reject null context before execution")
     void shouldRejectNullContextBeforeExecution() {
         assertThatThrownBy(() -> engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.simple_service", "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"),
+                        "bpmn20.features.simple_service", "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"),
                 (Map<String, Object>) null))
             .isInstanceOf(NullPointerException.class)
             .hasMessage("variables");
@@ -72,8 +72,8 @@ class BoundaryConditionTest {
     @DisplayName("should use the sample action's zero defaults for empty input")
     void shouldUseZeroDefaultsWhenContextIsEmpty() {
         ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.simple_" + "service", "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"),
-                Collections.emptyMap());
+                        "bpmn20.features.simple_" + "service",
+                        "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"), Collections.emptyMap());
         assertThat(result.orElseThrow()).containsEntry("serviceTask1Result", 0);
     }
 
@@ -87,8 +87,8 @@ class BoundaryConditionTest {
         context.put("b", 1);
         // Constraint: numeric extremes should not cause runtime crash.
         ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.simple_" + "service", "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"),
-                context);
+                        "bpmn20.features.simple_" + "service",
+                        "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"), context);
         assertThat(result.orElseThrow()).containsEntry("serviceTask1Result", value + 1);
     }
 
@@ -107,7 +107,7 @@ class BoundaryConditionTest {
     @DisplayName("should reject null flow code")
     void shouldRejectNullFlowCode(String flowCode) {
         assertThatThrownBy(() -> ProcessDefinition.classpath(ProcessModelType.BPMN, flowCode,
-                "bpmn20/compat/simple_service.bpmn"))
+                "bpmn20/features/simple_service.bpmn"))
             .isInstanceOf(NullPointerException.class)
             .hasMessage("code");
     }
@@ -119,8 +119,8 @@ class BoundaryConditionTest {
         context.put("a", 1);
         // missing "b"
         ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.simple_" + "service", "bpmn20.compat.simple_service".replace(".", "/") + ".bpmn"),
-                context);
+                        "bpmn20.features.simple_" + "service",
+                        "bpmn20.features.simple_service".replace(".", "/") + ".bpmn"), context);
         assertThat(result.orElseThrow()).containsEntry("serviceTask1Result", 1);
     }
 
@@ -131,7 +131,7 @@ class BoundaryConditionTest {
         // ProcessResult.failure.
         // Therefore we only assert failure result (should not throw exception).
         ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.not_exist", "bpmn20.compat.not_exist".replace(".", "/") + ".bpmn"),
+                        "bpmn20.features.not_exist", "bpmn20.features.not_exist".replace(".", "/") + ".bpmn"),
                 Collections.emptyMap());
         assertThat(result).isNotNull();
         assertThat(result.isSuccess()).isFalse();

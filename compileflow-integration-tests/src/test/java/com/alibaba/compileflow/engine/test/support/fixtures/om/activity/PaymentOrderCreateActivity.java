@@ -21,9 +21,7 @@ public class PaymentOrderCreateActivity extends BaseOmActivity {
     @Override
     protected void doExecute(BusinessContext businessContext) {
         // Create payment order
-        // String orderId = businessContext.getOrderId();
         String orderId = businessContext.getOrderId();
-        // Double amount = businessContext.getOrderAmount();
         Double amount = businessContext.getOrderAmount();
         if (orderId != null && amount != null) {
             businessContext.put("paymentOrderId", "PAY-" + orderId);

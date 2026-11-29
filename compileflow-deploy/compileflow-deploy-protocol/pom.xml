@@ -14,12 +14,11 @@
     <name>CompileFlow Deployment Protocol</name>
     <description>Versioned deployment wire payloads, canonical JSON codecs, and projection keys.</description>
 
-    <properties>
-        <!-- Set the shared baseline version and activate api-compat after the first 2.x release. -->
-        <compileflow.deploy.protocol.compat.skip>true</compileflow.deploy.protocol.compat.skip>
-    </properties>
-
     <dependencies>
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-common</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.alibaba.compileflow</groupId>
             <artifactId>compileflow-api</artifactId>
@@ -82,48 +81,6 @@
                     </execution>
                 </executions>
             </plugin>
-            <plugin>
-                <groupId>com.github.siom79.japicmp</groupId>
-                <artifactId>japicmp-maven-plugin</artifactId>
-                <configuration>
-                    <skip>${compileflow.deploy.protocol.compat.skip}</skip>
-                    <oldVersion>
-                        <dependency>
-                            <groupId>com.alibaba.compileflow</groupId>
-                            <artifactId>compileflow-deploy-protocol</artifactId>
-                            <version>${compileflow.api.baseline.version}</version>
-                        </dependency>
-                    </oldVersion>
-                    <newVersion>
-                        <file>
-                            <path>${project.build.directory}/${project.build.finalName}.${project.packaging}</path>
-                        </file>
-                    </newVersion>
-                    <parameter>
-                        <breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
-                        <breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
-                        <onlyModified>true</onlyModified>
-                    </parameter>
-                </configuration>
-                <executions>
-                    <execution>
-                        <id>deploy-protocol-compat-check</id>
-                        <phase>verify</phase>
-                        <goals>
-                            <goal>cmp</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
         </plugins>
     </build>
-
-    <profiles>
-        <profile>
-            <id>api-compat</id>
-            <properties>
-                <compileflow.deploy.protocol.compat.skip>false</compileflow.deploy.protocol.compat.skip>
-            </properties>
-        </profile>
-    </profiles>
 </project>

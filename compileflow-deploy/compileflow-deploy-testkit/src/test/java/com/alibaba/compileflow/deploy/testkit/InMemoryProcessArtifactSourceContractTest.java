@@ -16,6 +16,7 @@ package com.alibaba.compileflow.deploy.testkit;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.spi.ProcessArtifactSource;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionRecord;
+import java.util.List;
 
 final class InMemoryProcessArtifactSourceContractTest extends ProcessArtifactSourceContract {
     @Override
@@ -28,7 +29,7 @@ final class InMemoryProcessArtifactSourceContractTest extends ProcessArtifactSou
             .version(artifact.getRef().version())
             .processDefinition(artifact.getDefinition())
             .artifactDigest(artifact.getArtifactDigest())
-            .callBindings(java.util.List.copyOf(artifact.getCallBindings().values()))
+            .callBindings(List.copyOf(artifact.getCallBindings().values()))
             .actor("contract-test")
             .createdAt(1L)
             .build());

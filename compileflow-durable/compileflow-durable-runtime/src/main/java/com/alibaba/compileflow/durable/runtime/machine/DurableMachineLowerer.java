@@ -22,6 +22,7 @@ import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.OperationPlan;
@@ -34,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 /**
  * Lowers eligibility-checked Process semantics into the one machine shared by every Durable backend.
@@ -77,12 +79,12 @@ final class DurableMachineLowerer {
         if (node.kind() == ProcessSemanticPlan.NodeKind.BREAK) {
             BoundExpression condition = booleanExpression(semantics, node.id(), node.controlCondition());
             return new DurableMachinePlan.Step.BreakIteration(enclosingIteration(semantics, node), condition,
-                    condition == null ? null : nextAfter(semantics, node));
+                    condition == null ? null : nextAfterLoopControl(semantics, node));
         }
         if (node.kind() == ProcessSemanticPlan.NodeKind.CONTINUE) {
             BoundExpression condition = booleanExpression(semantics, node.id(), node.controlCondition());
             return new DurableMachinePlan.Step.ContinueIteration(enclosingIteration(semantics, node), condition,
-                    condition == null ? null : nextAfter(semantics, node));
+                    condition == null ? null : nextAfterLoopControl(semantics, node));
         }
         if (isGateway(node)) {
             GatewayPlan gateway = structured.requireGatewayPlan(node.id());
@@ -112,8 +114,8 @@ final class DurableMachineLowerer {
                     ? new DurableMachinePlan.Step.Replayable(next)
                     : new DurableMachinePlan.Step.Effect(next);
         }
-        if (operation instanceof AwaitPlan) {
-            return new DurableMachinePlan.Step.Await(next);
+        if (operation instanceof AwaitPlan await) {
+            return new DurableMachinePlan.Step.Await(waitDeadline(semantics, node.id(), await), next);
         }
         if (operation instanceof TimerPlan timer) {
             BoundExpression schedule = switch (timer.kind()) {
@@ -137,8 +139,8 @@ final class DurableMachineLowerer {
         String defaultTarget = null;
         for (int ordinal = 0; ordinal < node.outgoingTransitions().size(); ordinal++) {
             ProcessSemanticPlan.TransitionPlan transition = node.outgoingTransitions().get(ordinal);
-            if (isDefault(transition)) {
-                defaultTarget = uniqueDefault(node.id(), defaultTarget, transition.targetId());
+            if (transition.condition() == null) {
+                defaultTarget = transition.targetId();
             } else {
                 branches.add(
                         new DurableMachinePlan.ConditionalBranch(ordinal,
@@ -150,14 +152,8 @@ final class DurableMachineLowerer {
     }
 
     private DurableMachinePlan.Step forkAll(ProcessSemanticPlan.NodePlan node, GatewayPlan gateway) {
-        for (ProcessSemanticPlan.TransitionPlan transition : node.outgoingTransitions()) {
-            if (transition.condition() != null || transition.defaultFlow()) {
-                throw new IllegalArgumentException(
-                        "Parallel gateway '" + node.id() + "' cannot declare conditional or default flows");
-            }
-        }
         return new DurableMachinePlan.Step.ForkAll(gateway.getConvergenceNodeId(),
-                java.util.stream.IntStream
+                IntStream
                     .range(0, node.outgoingTransitions().size())
                     .mapToObj(ordinal -> new BranchActivation(ordinal,
                             node.outgoingTransitions().get(ordinal).targetId()))
@@ -170,11 +166,7 @@ final class DurableMachineLowerer {
         BranchActivation defaultActivation = null;
         for (int ordinal = 0; ordinal < node.outgoingTransitions().size(); ordinal++) {
             ProcessSemanticPlan.TransitionPlan transition = node.outgoingTransitions().get(ordinal);
-            if (isDefault(transition)) {
-                if (defaultActivation != null) {
-                    throw new IllegalArgumentException(
-                            "Gateway '" + node.id() + "' declares more than one default transition");
-                }
+            if (transition.condition() == null) {
                 defaultActivation = new BranchActivation(ordinal, transition.targetId());
             } else {
                 branches.add(
@@ -208,6 +200,9 @@ final class DurableMachineLowerer {
         if (owner.scopeBoundary() != null) {
             return new DurableMachinePlan.Body.Scope(owner.scopeBoundary().startNodeId());
         }
+        if (owner.operation() instanceof AwaitPlan await) {
+            return new DurableMachinePlan.Body.Operation(waitDeadline(semantics, owner.id(), await));
+        }
         if (!(owner.operation() instanceof TimerPlan timer) || timer.isLiteral()) {
             return new DurableMachinePlan.Body.Operation(null);
         }
@@ -221,6 +216,16 @@ final class DurableMachineLowerer {
         return expression == null
                 ? null
                 : boundExpression(semantics, nodeId, expression, BoundExpression.ResultKind.BOOLEAN);
+    }
+
+    private BoundExpression waitDeadline(ProcessSemanticPlan semantics, String nodeId, AwaitPlan await) {
+        if (!(await.deadline() instanceof WaitDeadline.Expression expression)) {
+            return null;
+        }
+        BoundExpression.ResultKind kind = expression instanceof WaitDeadline.AfterExpression
+                ? BoundExpression.ResultKind.DURATION
+                : BoundExpression.ResultKind.INSTANT;
+        return boundExpression(semantics, nodeId, expression.expression(), kind);
     }
 
     private BoundExpression boundExpression(ProcessSemanticPlan semantics, String nodeId, String expression,
@@ -250,6 +255,19 @@ final class DurableMachineLowerer {
             return new BoundExpression.Binding(name, variable.typeName(), source);
         }).toList();
         return new BoundExpression(expression, resultKind, bindings);
+    }
+
+    private DurableMachinePlan.Next nextAfterLoopControl(ProcessSemanticPlan semantics,
+            ProcessSemanticPlan.NodePlan node) {
+        if (!node.outgoingTransitions().isEmpty()) {
+            return nextAfter(semantics, node);
+        }
+        // An untaken conditional control without an edge completes its immediate scope.
+        ProcessSemanticPlan.NodePlan owner = semantics.requireNode(node.scopeId());
+        if (node.id().equals(owner.scopeBoundary().endNodeId())) {
+            return nextAfter(semantics, node);
+        }
+        return new DurableMachinePlan.Next.Node(owner.scopeBoundary().endNodeId());
     }
 
     private DurableMachinePlan.Next nextAfter(ProcessSemanticPlan semantics, ProcessSemanticPlan.NodePlan source) {
@@ -306,17 +324,6 @@ final class DurableMachineLowerer {
         return node.kind() == ProcessSemanticPlan.NodeKind.EXCLUSIVE_GATEWAY
                 || node.kind() == ProcessSemanticPlan.NodeKind.PARALLEL_GATEWAY
                 || node.kind() == ProcessSemanticPlan.NodeKind.INCLUSIVE_GATEWAY;
-    }
-
-    private static boolean isDefault(ProcessSemanticPlan.TransitionPlan transition) {
-        return transition.defaultFlow() || transition.condition() == null;
-    }
-
-    private static String uniqueDefault(String nodeId, String current, String candidate) {
-        if (current != null) {
-            throw new IllegalArgumentException("Gateway '" + nodeId + "' declares more than one default flow");
-        }
-        return candidate;
     }
 
     private static IllegalStateException unsupported(Object value) {

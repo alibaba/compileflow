@@ -22,6 +22,7 @@ import java.net.JarURLConnection;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLClassLoader;
 import java.net.URLConnection;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,7 +48,11 @@ import javax.tools.StandardLocation;
  * Exposes application-loader class bytes to javac without transferring ownership of that loader.
  *
  * <p>The same file-manager contract is used for generated-class compilation and attributed source
- * analysis. Javac closes closeable loaders returned for annotation processing when a task completes,
+ * analysis. The standard classpath and loader resources discover binary names only; the selected
+ * application loader is the sole authority for their class bytes and visibility. This preserves
+ * multi-release JAR selection and prevents discovery paths from expanding runtime dependencies.
+ *
+ * <p>Javac closes closeable loaders returned for annotation processing when a task completes,
  * so this adapter resolves resources directly and never returns the caller-owned loader.</p>
  *
  * @author yusu
@@ -56,28 +61,53 @@ public final class GeneratedCodeFileManager extends ForwardingJavaFileManager<St
     private final ClassLoader parentClassLoader;
     private final Map<String, BytecodeFileObject> outputs = new LinkedHashMap<>();
 
-    public GeneratedCodeFileManager(StandardJavaFileManager delegate, ClassLoader parentClassLoader) {
+    public GeneratedCodeFileManager(StandardJavaFileManager delegate, ClassLoader parentClassLoader) throws IOException {
         super(delegate);
         this.parentClassLoader = Objects.requireNonNull(parentClassLoader, "parentClassLoader");
+        addLoaderDiscoveryPaths(delegate);
+    }
+
+    private void addLoaderDiscoveryPaths(StandardJavaFileManager delegate) throws IOException {
+        Set<Path> discoveryPaths = new LinkedHashSet<>();
+        Iterable<? extends Path> standardPaths = delegate.getLocationAsPaths(StandardLocation.CLASS_PATH);
+        if (standardPaths != null) {
+            standardPaths.forEach(discoveryPaths::add);
+        }
+        for (ClassLoader loader = parentClassLoader; loader != null; loader = loader.getParent()) {
+            if (!(loader instanceof URLClassLoader urlLoader)) {
+                continue;
+            }
+            for (URL resource : urlLoader.getURLs()) {
+                if (!"file".equalsIgnoreCase(resource.getProtocol())) {
+                    continue;
+                }
+                try {
+                    discoveryPaths.add(Path.of(resource.toURI()));
+                } catch (URISyntaxException invalidUri) {
+                    throw new IOException("Invalid classpath discovery URL: " + resource, invalidUri);
+                }
+            }
+        }
+        delegate.setLocationFromPaths(StandardLocation.CLASS_PATH, discoveryPaths);
     }
 
     private static void collectPackageResources(Enumeration<URL> resources, String packageName, String packagePath,
-            boolean recurse, Set<String> visitedResources, Map<String, ClassLoaderFileObject> files) throws IOException {
+            boolean recurse, Set<String> visitedResources, Set<String> names) throws IOException {
         while (resources.hasMoreElements()) {
             URL resource = resources.nextElement();
             if (!visitedResources.add(resource.toExternalForm())) {
                 continue;
             }
             if ("file".equalsIgnoreCase(resource.getProtocol())) {
-                collectDirectoryClasses(resource, packageName, recurse, files);
+                collectDirectoryClasses(resource, packageName, recurse, names);
             } else {
-                collectArchiveClasses(resource, packagePath, recurse, files);
+                collectArchiveClasses(resource, packagePath, recurse, names);
             }
         }
     }
 
-    private static void collectDirectoryClasses(URL resource, String packageName, boolean recurse,
-            Map<String, ClassLoaderFileObject> files) throws IOException {
+    private static void collectDirectoryClasses(URL resource, String packageName, boolean recurse, Set<String> names)
+            throws IOException {
         Path directory;
         try {
             directory = Path.of(resource.toURI());
@@ -93,20 +123,23 @@ public final class GeneratedCodeFileManager extends ForwardingJavaFileManager<St
         try (Stream<Path> paths = recurse ? Files.walk(directory) : Files.list(directory)) {
             Iterator<Path> candidates = paths
                 .filter(Files::isRegularFile)
-                .filter(path -> path.getFileName().toString().endsWith(JavaFileObject.Kind.CLASS.extension))
+                .filter(path -> {
+                    Path fileName = path.getFileName();
+                    return fileName != null && fileName.toString().endsWith(JavaFileObject.Kind.CLASS.extension);
+                })
                 .iterator();
             while (candidates.hasNext()) {
                 Path path = candidates.next();
                 String relative =
                         directory.relativize(path).toString().replace(path.getFileSystem().getSeparator(), ".");
                 String binaryName = packageName + '.' + stripClassSuffix(relative);
-                files.putIfAbsent(binaryName, new ClassLoaderFileObject(binaryName, path.toUri().toURL()));
+                names.add(binaryName);
             }
         }
     }
 
-    private static void collectArchiveClasses(URL resource, String packagePath, boolean recurse,
-            Map<String, ClassLoaderFileObject> files) throws IOException {
+    private static void collectArchiveClasses(URL resource, String packagePath, boolean recurse, Set<String> names)
+            throws IOException {
         URLConnection connection = resource.openConnection();
         if (!(connection instanceof JarURLConnection archiveConnection)) {
             return;
@@ -135,9 +168,7 @@ public final class GeneratedCodeFileManager extends ForwardingJavaFileManager<St
                     continue;
                 }
                 String binaryName = stripClassSuffix(entryName).replace('/', '.');
-                try (InputStream input = archive.getInputStream(entry)) {
-                    files.putIfAbsent(binaryName, new ClassLoaderFileObject(binaryName, input.readAllBytes()));
-                }
+                names.add(binaryName);
             }
         }
     }
@@ -166,12 +197,10 @@ public final class GeneratedCodeFileManager extends ForwardingJavaFileManager<St
     @Override
     public JavaFileObject getJavaFileForInput(Location location, String className, JavaFileObject.Kind kind)
             throws IOException {
-        JavaFileObject resolved = super.getJavaFileForInput(location, className, kind);
-        if (resolved != null || location != StandardLocation.CLASS_PATH || kind != JavaFileObject.Kind.CLASS) {
-            return resolved;
+        if (location != StandardLocation.CLASS_PATH || kind != JavaFileObject.Kind.CLASS) {
+            return super.getJavaFileForInput(location, className, kind);
         }
-        URL resource = parentClassLoader.getResource(classResourceName(className));
-        return resource == null ? null : new ClassLoaderFileObject(className, resource);
+        return selectedClass(className);
     }
 
     @Override
@@ -183,13 +212,23 @@ public final class GeneratedCodeFileManager extends ForwardingJavaFileManager<St
         }
 
         Map<String, JavaFileObject> filesByName = new LinkedHashMap<>();
+        Set<String> names = new LinkedHashSet<>();
         for (JavaFileObject file : standardFiles) {
-            filesByName.put(inferBinaryName(location, file), file);
+            names.add(inferBinaryName(location, file));
         }
-        for (ClassLoaderFileObject file : listParentClasses(packageName, recurse)) {
-            filesByName.putIfAbsent(file.binaryName, file);
+        names.addAll(listParentClasses(packageName, recurse));
+        for (String name : names) {
+            ClassLoaderFileObject selected = selectedClass(name);
+            if (selected != null) {
+                filesByName.put(name, selected);
+            }
         }
         return List.copyOf(filesByName.values());
+    }
+
+    private ClassLoaderFileObject selectedClass(String binaryName) throws IOException {
+        URL resource = parentClassLoader.getResource(classResourceName(binaryName));
+        return resource == null ? null : new ClassLoaderFileObject(binaryName, resource);
     }
 
     @Override
@@ -211,23 +250,25 @@ public final class GeneratedCodeFileManager extends ForwardingJavaFileManager<St
         return super.inferBinaryName(location, file);
     }
 
-    void writeClasses(ClassOutput output) throws Exception {
+    CompiledClasses compiledClasses() {
+        Map<String, byte[]> classes = new LinkedHashMap<>(outputs.size());
         for (BytecodeFileObject classFile : outputs.values()) {
-            output.writeClass(classFile.binaryName, classFile.copyBytes());
+            classes.put(classFile.binaryName, classFile.copyBytes());
         }
+        return CompiledClasses.copyOf(classes);
     }
 
-    private List<ClassLoaderFileObject> listParentClasses(String packageName, boolean recurse) throws IOException {
+    private Set<String> listParentClasses(String packageName, boolean recurse) throws IOException {
         String packagePath = packageName.replace('.', '/');
         Set<String> visitedResources = new LinkedHashSet<>();
-        Map<String, ClassLoaderFileObject> files = new LinkedHashMap<>();
+        Set<String> names = new LinkedHashSet<>();
         collectPackageResources(parentClassLoader.getResources(packagePath), packageName, packagePath, recurse,
-                visitedResources, files);
+                visitedResources, names);
         collectPackageResources(parentClassLoader.getResources(packagePath + '/'), packageName, packagePath, recurse,
-                visitedResources, files);
+                visitedResources, names);
         collectPackageResources(parentClassLoader.getResources(packagePath + "/package-info.class"), packageName,
-                packagePath, recurse, visitedResources, files);
-        return List.copyOf(files.values());
+                packagePath, recurse, visitedResources, names);
+        return names;
     }
 
     private static final class BytecodeFileObject extends SimpleJavaFileObject {
@@ -265,7 +306,7 @@ public final class GeneratedCodeFileManager extends ForwardingJavaFileManager<St
 
         private static byte[] readResource(URL resource) throws IOException {
             URLConnection connection = resource.openConnection();
-            connection.setUseCaches(true);
+            connection.setUseCaches(false);
             try (InputStream input = connection.getInputStream()) {
                 return input.readAllBytes();
             }

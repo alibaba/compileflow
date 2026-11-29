@@ -23,7 +23,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModelConstants;
  *
  * @author yusu
  */
-public class ContinueParser extends AbstractTbbpmElementParser<ContinueNode> {
+class ContinueParser extends AbstractTbbpmElementParser<ContinueNode> {
     @Override
     protected ContinueNode doParse(XmlSource xmlSource, ParseContext parseContext) throws Exception {
         ContinueNode continueNode = new ContinueNode();

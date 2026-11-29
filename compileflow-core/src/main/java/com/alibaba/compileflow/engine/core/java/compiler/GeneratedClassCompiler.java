@@ -16,11 +16,9 @@ package com.alibaba.compileflow.engine.core.java.compiler;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
-import com.alibaba.compileflow.engine.core.java.naming.JavaNames;
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import com.alibaba.compileflow.engine.core.classloader.ProcessClassLoaderResolver;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -60,44 +58,25 @@ public final class GeneratedClassCompiler {
         return compile(fullClassName, sourceCode, classLoader, Map.of());
     }
 
-    public Class<?> compile(String fullClassName, String sourceCode, ClassLoader classLoader,
-            Map<String, String> debugMetadata) {
-        return compile(fullClassName, sourceCode, List.of(), classLoader, debugMetadata);
-    }
-
     /**
-     * Compiles the generated primary class and definition-owned companion sources atomically.
+     * Compiles one generated source and loads all emitted classes in the same loader.
      *
      * @param fullClassName primary generated class name
-     * @param sourceCode primary generated source
-     * @param additionalSources companion compilation units
+     * @param sourceCode generated source
      * @param classLoader parent application class loader
-     * @param debugMetadata primary-source diagnostic metadata
-     * @return loaded primary class; all emitted classes share the same loader
+     * @param debugMetadata source diagnostic metadata
+     * @return loaded primary class
      */
-    public Class<?> compile(String fullClassName, String sourceCode, List<JavaSource> additionalSources,
-            ClassLoader classLoader, Map<String, String> debugMetadata) {
+    public Class<?> compile(String fullClassName, String sourceCode, ClassLoader classLoader,
+            Map<String, String> debugMetadata) {
         String validatedClassName = JavaNames.requireValidClassName(fullClassName);
         Objects.requireNonNull(sourceCode, "sourceCode must not be null");
         Objects.requireNonNull(debugMetadata, "debugMetadata must not be null");
         try {
             long startedAtNanos = System.nanoTime();
-            LOGGER.debug("Starting generated-source compilation");
+            BestEffortLogging.run(() -> LOGGER.debug("Starting generated-source compilation"));
 
             JavaSource javaSource = JavaSource.of(sourceCode, validatedClassName, debugMetadata);
-            List<JavaSource> companions =
-                    List.copyOf(Objects.requireNonNull(additionalSources, "additionalSources must not be null"));
-            LinkedHashSet<String> sourceNames = new LinkedHashSet<>();
-            sourceNames.add(validatedClassName);
-            for (JavaSource companion : companions) {
-                JavaSource unit = Objects.requireNonNull(companion, "additionalSources must not contain null");
-                if (!sourceNames.add(unit.getTargetFullClassName())) {
-                    throw new IllegalArgumentException("Duplicate Java source unit: " + unit.getTargetFullClassName());
-                }
-            }
-            ArrayList<JavaSource> compilationUnits = new ArrayList<>(companions.size() + 1);
-            compilationUnits.add(javaSource);
-            compilationUnits.addAll(companions);
 
             ClassLoader parentClassLoader =
                     ProcessClassLoaderResolver.resolveEffectiveClassLoader(classLoader, GeneratedClassCompiler.class);
@@ -105,29 +84,29 @@ public final class GeneratedClassCompiler {
             JavaCompileOptions compileOptions =
                     new JavaCompileOptions(compilationConfig.getDebugSymbols(), parentClassLoader);
 
-            MemoryClassOutput classOutput = new MemoryClassOutput(validatedClassName);
-            CompilationDebugExporter.DebugArtifacts debugArtifacts =
-                    debugExporter.open(javaSource, companions, compileOptions);
+            CompilationDebugExporter.DebugArtifacts debugArtifacts = debugExporter.open(javaSource, compileOptions);
 
-            javaCompiler.compile(compilationUnits, classOutput, compileOptions);
-            CompiledClasses compiledClasses = classOutput.finish();
+            CompiledClasses compiledClasses =
+                    Objects.requireNonNull(javaCompiler.compile(javaSource, compileOptions), "compiledClasses");
+            compiledClasses.requirePrimaryClass(validatedClassName);
             debugArtifacts.exportBytecode(compiledClasses);
             if (debugArtifacts.getArtifactId() != null) {
-                LOGGER.info("Compilation debug artifacts exported");
+                BestEffortLogging.run(() -> LOGGER.info("Compilation debug artifacts exported: compilationId={}",
+                        debugArtifacts.getArtifactId()));
             }
             ClassLoader finalClassLoader = new CompiledClassLoader(parentClassLoader, compiledClasses);
 
             Class<?> compiledClass = finalClassLoader.loadClass(validatedClassName);
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAtNanos);
-            LOGGER.info("Compilation successful: durationMs={}", duration);
+            BestEffortLogging.run(() -> LOGGER.info("Compilation successful: durationMs={}", duration));
             return compiledClass;
         } catch (CompileFlowException failure) {
-            LOGGER.error("Compilation failed: errorCode={}, failureType={}", failure.getErrorCode().getCode(),
-                    failureType(failure));
+            BestEffortLogging.run(() -> LOGGER.error("Compilation failed: errorCode={}, failureType={}",
+                    failure.getErrorCode().getCode(), failureType(failure)));
             throw failure;
         } catch (Exception failure) {
-            LOGGER.error("Compilation failed: errorCode={}, failureType={}", ErrorCode.CF_COMPILE_002.getCode(),
-                    failureType(failure));
+            BestEffortLogging.run(() -> LOGGER.error("Compilation failed: errorCode={}, failureType={}",
+                    ErrorCode.CF_COMPILE_002.getCode(), failureType(failure)));
             throw new CompileFlowException(ErrorCode.CF_COMPILE_002,
                     "Failed to compile java code for class: " + validatedClassName, failure);
         }

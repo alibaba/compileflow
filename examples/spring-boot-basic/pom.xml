@@ -20,6 +20,11 @@
     </properties>
 
     <dependencies>
+        <!-- Explicit language dependency for the QLExpress flows exercised here. -->
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-script-qlexpress</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.alibaba.compileflow</groupId>
             <artifactId>compileflow-spring-boot-starter-tbbpm</artifactId>

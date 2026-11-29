@@ -13,8 +13,9 @@
  */
 package com.alibaba.compileflow.engine.core.semantic;
 
+import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
 import com.alibaba.compileflow.engine.core.model.ProcessCallModel;
-import com.alibaba.compileflow.engine.core.model.ProcessVariableContainer;
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
 import com.alibaba.compileflow.engine.core.model.mapping.OutputMapping;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
@@ -52,18 +53,37 @@ public final class SemanticProcessNormalizer {
         return result;
     }
 
+    /**
+     * Normalizes Wait outputs using declared process-variable types.
+     */
+    public static List<StateOutputBinding> waitOutputs(List<OutputMapping> outputs,
+            Map<String, ProcessSemanticPlan.VariablePlan> variables) {
+        return outputs.stream().map(output -> {
+            ProcessSemanticPlan.VariablePlan target = variables.get(output.getTarget());
+            if (target == null) {
+                throw new IllegalArgumentException(
+                        "Wait output target must name a declared process variable: " + output.getTarget());
+            }
+            return new StateOutputBinding(output.getSource(), output.getTarget(), target.dataType());
+        }).toList();
+    }
+
     public static ProcessCallPlan processCall(ProcessCallModel call,
             Map<String, ProcessSemanticPlan.VariablePlan> variables) {
         List<ProcessCallPlan.Input> inputs = call
             .getInputMappings()
             .stream()
-            .map(mapping -> new ProcessCallPlan.Input(mapping.getSource(), mapping.getTarget(),
-                    mapping.getDefaultValue()))
+            .map(mapping -> {
+                if (mapping.getMetadata() != null) {
+                    throw new IllegalArgumentException("Process call input must not declare metadata");
+                }
+                return new ProcessCallPlan.Input(mapping.getSource(), mapping.getTarget(), mapping.getValue());
+            })
             .toList();
-        List<ProcessCallPlan.Output> outputs = call
+        List<StateOutputBinding> outputs = call
             .getOutputMappings()
             .stream()
-            .map(mapping -> new ProcessCallPlan.Output(mapping.getSource(), mapping.getTarget(),
+            .map(mapping -> new StateOutputBinding(mapping.getSource(), mapping.getTarget(),
                     targetType(mapping, variables)))
             .toList();
         ProcessCallTarget target =

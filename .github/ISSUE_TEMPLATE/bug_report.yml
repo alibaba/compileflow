@@ -6,7 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug! Please fill out the information below to help us diagnose and fix the issue.
+        Describe the bug and provide a minimal reproduction. This issue is public.
+        Remove credentials, Wait tokens, personal data, and private business details from all fields and attachments.
+        Report suspected vulnerabilities privately through the [security policy](https://github.com/alibaba/compileflow/security/policy).
 
   - type: checkboxes
     id: prerequisites
@@ -65,17 +67,18 @@ body:
       description: If applicable, provide a minimal code sample that reproduces the issue
       render: java
       placeholder: |
-        ProcessEngine engine = ProcessEngineFactory.create(ProcessEngineConfig.defaults());
-        ProcessResult<Map<String, Object>> result =
-            engine.execute(
-                ProcessDefinition.classpath(ProcessModelType.BPMN, "example.flow", "flows/example.bpmn"),
-                variables);
+        try (ProcessEngine engine = ProcessEngineFactory.create(ProcessEngineConfig.defaults())) {
+            ProcessResult<Map<String, Object>> result =
+                engine.execute(
+                    ProcessDefinition.classpath(ProcessModelType.BPMN, "example.flow", "flows/example.bpmn"),
+                    variables);
+        }
 
   - type: textarea
     id: logs
     attributes:
       label: Error Logs
-      description: If applicable, paste any relevant error logs or stack traces
+      description: Paste relevant error logs or stack traces after removing credentials, Wait tokens, and business payloads.
       render: shell
       placeholder: Paste error logs here
 
@@ -101,11 +104,15 @@ body:
       label: Affected Module
       description: Which area appears to be affected?
       options:
+        - compileflow-common
         - compileflow-api
         - compileflow-core
         - compileflow-bpmn
         - compileflow-tbbpm
+        - compileflow-script-qlexpress
+        - compileflow-script-mvel
         - compileflow-deploy
+        - compileflow-durable
         - compileflow-spring-boot-starter
         - compileflow-spring-boot-starter-tbbpm
         - compileflow-spring-boot-starter-bpmn

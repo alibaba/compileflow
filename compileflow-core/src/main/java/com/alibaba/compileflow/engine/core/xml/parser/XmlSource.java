@@ -29,8 +29,6 @@ public interface XmlSource {
 
     String getNamespaceURI(String prefix);
 
-    String getPrefix();
-
     String getElementText();
 
     String getAttributeLocalName(int index);
@@ -38,8 +36,6 @@ public interface XmlSource {
     String getAttributeValue(int index);
 
     String getAttributeNamespace(int index);
-
-    String getAttributePrefix(int index);
 
     int getAttributeCount();
 

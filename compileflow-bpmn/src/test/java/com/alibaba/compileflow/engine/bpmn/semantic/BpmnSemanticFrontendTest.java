@@ -20,6 +20,7 @@ import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
 import com.alibaba.compileflow.engine.bpmn.model.EndEvent;
 import com.alibaba.compileflow.engine.bpmn.model.ExclusiveGateway;
+import com.alibaba.compileflow.engine.bpmn.model.FlowNode;
 import com.alibaba.compileflow.engine.bpmn.model.IntermediateCatchEvent;
 import com.alibaba.compileflow.engine.bpmn.model.Message;
 import com.alibaba.compileflow.engine.bpmn.model.MessageEventDefinition;
@@ -30,8 +31,7 @@ import com.alibaba.compileflow.engine.bpmn.model.StartEvent;
 import com.alibaba.compileflow.engine.bpmn.model.SubProcess;
 import com.alibaba.compileflow.engine.bpmn.model.TimerEventDefinition;
 import com.alibaba.compileflow.engine.bpmn.model.TimerValue;
-import com.alibaba.compileflow.engine.core.model.ProcessVariableContainer;
-import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
+import com.alibaba.compileflow.engine.core.model.variable.ProcessVariableContainer;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
@@ -73,7 +73,7 @@ class BpmnSemanticFrontendTest {
         assertThat(plan.getNodes().get("script").operation()).isInstanceOf(ActionPlan.class);
         ActionPlan scriptPlan = (ActionPlan) plan.getNodes().get("script").operation();
         assertThat(scriptPlan.invocation()).isEqualTo(new ActionInvocation.Script("groovy", "return value > 0"));
-        assertThat(scriptPlan.execution()).isEqualTo(ActionExecution.REPLAYABLE);
+        assertThat(scriptPlan.execution()).isNull();
     }
 
     @Test
@@ -110,7 +110,7 @@ class BpmnSemanticFrontendTest {
 
         ProcessSemanticPlan plan = new BpmnSemanticFrontend().compile(model(event, message));
 
-        assertThat(plan.requireNode("catch").operation()).isEqualTo(new AwaitPlan("order-received", null));
+        assertThat(plan.requireNode("catch").operation()).isEqualTo(new AwaitPlan("order-received"));
     }
 
     @Test
@@ -142,7 +142,7 @@ class BpmnSemanticFrontendTest {
         return (TimerPlan) new BpmnSemanticFrontend().compile(model(event)).requireNode("timer").operation();
     }
 
-    private static BpmnModel model(com.alibaba.compileflow.engine.bpmn.model.FlowNode flowNode, Message... messages) {
+    private static BpmnModel model(FlowNode flowNode, Message... messages) {
         Process process = new Process();
         process.setId("semantic.bpmn.event");
         process.addNode(flowNode);
@@ -168,7 +168,7 @@ class BpmnSemanticFrontendTest {
         return variable;
     }
 
-    private static <T extends com.alibaba.compileflow.engine.bpmn.model.FlowNode> T node(T node, String id) {
+    private static <T extends FlowNode> T node(T node, String id) {
         node.setId(id);
         return node;
     }

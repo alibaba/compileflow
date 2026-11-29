@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="bpm.trigger.mixedTaskAndTriggerProcess" name="普通任务与触发入口"
+     description="测试从触发入口开始执行下游任务">
+    <var name="processData" dataType="java.lang.String" inOutType="param"/>
+    <var name="external_trigger_data" dataType="java.lang.String" inOutType="param"/>
+    <var name="upstreamResult" dataType="java.lang.String" inOutType="param"/>
+    <var name="externalResult" dataType="java.lang.String" inOutType="param"/>
+    <var name="mixedResult" dataType="java.lang.String" inOutType="return"/>
+
+    <start id="start" name="开始" g="100,50,30,30">
+        <transition to="upstreamTask" g=":-15,20"/>
+    </start>
+
+    <autoTask id="upstreamTask" name="上游任务" g="80,120,88,48">
+        <transition to="waitExternalEvent" g=":-15,20"/>
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                          method="processStep">
+                <input target="input" dataType="java.lang.String" source="processData"/>
+                <output dataType="java.lang.String" target="upstreamResult"/>
+
+        </action>
+    </autoTask>
+
+    <waitTask id="waitExternalEvent" name="等待外部事件" event="externalEventComplete"
+                   g="70,200,120,60">
+        <transition to="combineTriggerInputs" g=":-15,20"/>
+    </waitTask>
+
+    <autoTask id="combineTriggerInputs" name="处理外部结果" g="80,300,88,48">
+        <transition to="combineMixedResults" g=":-15,20"/>
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                          method="combineResults">
+                <input target="payment" dataType="java.lang.String" source="upstreamResult"/>
+                <input target="delivery" dataType="java.lang.String" source="externalResult"/>
+                <output dataType="java.lang.String" target="mixedResult"/>
+
+        </action>
+    </autoTask>
+
+    <autoTask id="combineMixedResults" name="合并混合结果" g="80,400,88,48">
+        <transition to="end" g=":-15,20"/>
+        <action type="class" class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
+                          method="finalizeResult">
+                <input target="path" dataType="java.lang.String" source="mixedResult"/>
+                <output dataType="java.lang.String" target="mixedResult"/>
+
+        </action>
+    </autoTask>
+
+    <end id="end" name="结束" g="100,500,30,30"/>
+</bpm>
+

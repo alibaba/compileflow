@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.kernel;
 
-import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
+import com.alibaba.compileflow.durable.api.validation.DurableScheduleTime;
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import java.time.Duration;
 import java.time.Instant;
@@ -29,19 +29,19 @@ import java.util.Objects;
  * @author yusu
  */
 public record TimerRequest(String boundaryId, ScheduleKind scheduleKind, Duration duration, Instant wakeAt) {
-    private static final Duration MAX_DELAY = Duration.ofDays(36500);
-
     public TimerRequest {
         boundaryId = requireText(boundaryId);
         scheduleKind = Objects.requireNonNull(scheduleKind, "scheduleKind");
         if (scheduleKind == ScheduleKind.AFTER) {
-            duration = Objects.requireNonNull(duration, "duration");
             if (wakeAt != null) {
                 throw new IllegalArgumentException("AFTER Timer requires a duration only");
             }
-            duration = DurableNumbers.requireDurationMillis(duration, MAX_DELAY, "AFTER Timer duration");
-        } else if (wakeAt == null || duration != null) {
-            throw new IllegalArgumentException("AT Timer requires an absolute wakeAt only");
+            duration = DurableScheduleTime.requireDelay(duration, "AFTER Timer duration");
+        } else {
+            if (duration != null) {
+                throw new IllegalArgumentException("AT Timer requires an absolute wakeAt only");
+            }
+            wakeAt = DurableScheduleTime.requireTimerWakeAt(wakeAt, "AT Timer wakeAt");
         }
     }
 

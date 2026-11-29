@@ -13,20 +13,23 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessText;
-import com.alibaba.compileflow.engine.core.lifecycle.OperationGate;
+import com.alibaba.compileflow.common.text.UnicodeText;
+import com.alibaba.compileflow.common.lifecycle.OperationGate;
+import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.core.routing.InstalledVersionState;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
+import com.alibaba.compileflow.deploy.api.runtime.ProcessVersionRuntime;
+import com.alibaba.compileflow.deploy.api.runtime.VersionRuntimeLease;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics.AliasConvergenceReason;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics.AttemptOutcome;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics.RuntimeInstallReason;
 import com.alibaba.compileflow.deploy.runtime.artifact.ProcessArtifactResolver;
-import com.alibaba.compileflow.deploy.runtime.routing.AliasVersionDemand;
 import java.io.Serial;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -41,7 +44,9 @@ import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -52,6 +57,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,10 +71,9 @@ import org.slf4j.LoggerFactory;
  *
  * @author yusu
  */
-public final class VersionRuntimeManager implements AutoCloseable {
+public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(VersionRuntimeManager.class);
     private static final int MAX_FAILURE_REASON_LENGTH = 160;
-    private static final Duration SHUTDOWN_GRACE_PERIOD = Duration.ofSeconds(10);
     private static final Runnable NO_READY_ACTION = () -> {};
     private static final Comparator<ProcessRef.Version> VERSION_ORDER = Comparator
         .comparing(ProcessRef.Version::namespace)
@@ -105,6 +110,12 @@ public final class VersionRuntimeManager implements AutoCloseable {
     private final AtomicLong installationLeaseSequence = new AtomicLong();
     private final Object closeLock = new Object();
     private final OperationGate lifecycleGate = new OperationGate("VersionRuntimeManager");
+    private final FutureTask<Void> closeTask = new FutureTask<>(() -> {
+        closeAfterDrain();
+        return null;
+    });
+    private boolean closeTaskStarted;
+    private volatile Thread cleanupThread;
 
     public VersionRuntimeManager(ProcessArtifactResolver resolver, ProcessArtifactRuntimeLoader loader,
             Executor executor, ScheduledExecutorService retryScheduler, LocalRoutingState localRoutingState,
@@ -126,17 +137,20 @@ public final class VersionRuntimeManager implements AutoCloseable {
         this.resolver = Objects.requireNonNull(resolver, "resolver");
         this.loader = Objects.requireNonNull(loader, "loader");
         this.executor = Objects.requireNonNull(executor, "executor");
-        this.retryScheduler = Objects.requireNonNull(retryScheduler, "retryScheduler");
         this.ownsRetryScheduler = ownsRetryScheduler;
         this.metrics = Objects.requireNonNull(metrics, "metrics");
         Objects.requireNonNull(localRoutingState, "localRoutingState");
         this.installedVersionState = localRoutingState.getInstalledVersionState();
+        this.loader.requireInstalledVersionState(installedVersionState);
         this.failureBackoffMs = requirePositiveMonotonicMillis(failureBackoff, "failureBackoff");
         if (maxInFlight <= 0) {
             throw new IllegalArgumentException("maxInFlight must be positive");
         }
         this.maxInFlight = maxInFlight;
         this.inflightSemaphore = new Semaphore(maxInFlight);
+        this.retryScheduler = ownsRetryScheduler
+                ? newRetryScheduler()
+                : Objects.requireNonNull(retryScheduler, "retryScheduler");
     }
 
     public static VersionRuntimeManager withOwnedRetryScheduler(ProcessArtifactResolver resolver,
@@ -149,8 +163,8 @@ public final class VersionRuntimeManager implements AutoCloseable {
     public static VersionRuntimeManager withOwnedRetryScheduler(ProcessArtifactResolver resolver,
             ProcessArtifactRuntimeLoader loader, Executor executor, LocalRoutingState localRoutingState,
             Duration failureBackoff, int maxInFlight, DeploymentRuntimeMetrics metrics) {
-        return new VersionRuntimeManager(resolver, loader, executor, newRetryScheduler(), true, localRoutingState,
-                failureBackoff, maxInFlight, metrics);
+        return new VersionRuntimeManager(resolver, loader, executor, null, true, localRoutingState, failureBackoff,
+                maxInFlight, metrics);
     }
 
     private static RuntimeInstallReason installFailureReason(Exception failure) {
@@ -181,7 +195,7 @@ public final class VersionRuntimeManager implements AutoCloseable {
         String reason =
                 cause instanceof DeploymentException deploymentFailure ? type + "[" + deploymentFailure.getErrorCode()
                 + "]" : type;
-        return ProcessText.truncateCodePoints(reason, MAX_FAILURE_REASON_LENGTH);
+        return UnicodeText.truncateCodePoints(reason, MAX_FAILURE_REASON_LENGTH);
     }
 
     static long requirePositiveMonotonicMillis(Duration duration, String name) {
@@ -215,23 +229,10 @@ public final class VersionRuntimeManager implements AutoCloseable {
         }
     }
 
-    private static void forwardCompletion(CompletableFuture<Void> source, CompletableFuture<Void> target) {
-        if (target.isDone()) {
-            return;
-        }
-        source.whenComplete((ignored, failure) -> {
-            if (failure == null) {
-                target.complete(null);
-            } else {
-                target.completeExceptionally(failure);
-            }
-        });
-    }
-
     private static ScheduledExecutorService newRetryScheduler() {
         ThreadFactory threadFactory =
                 runnable -> {
-            Thread thread = new Thread(runnable, "compileflow-deploy-runtime-retry");
+            Thread thread = new Thread(null, runnable, "compileflow-deploy-runtime-retry", 0L, false);
             thread.setDaemon(true);
             return thread;
         };
@@ -242,23 +243,35 @@ public final class VersionRuntimeManager implements AutoCloseable {
         return ensureInstalled(decision, NO_READY_ACTION);
     }
 
+    /**
+     * Converges shared Alias demand and returns an independent caller completion.
+     *
+     * <p>Validation and lifecycle rejection before admission are reported synchronously. Once demand
+     * is accepted, installation and publication failures complete the returned future exceptionally,
+     * including failures from an inline executor.
+     *
+     * @param decision desired Alias runtime demand
+     * @param readyAction action publishing the locally ready demand
+     * @return a completion whose cancellation or explicit completion cannot change shared convergence
+     */
     public CompletableFuture<Void> ensureInstalled(AliasVersionDemand decision, Runnable readyAction) {
         Objects.requireNonNull(decision, "decision");
         String ownerId = RuntimeOwnerIds.alias(decision.getNamespace(), decision.getCode(), decision.getAlias());
         return ensureInstalled(ownerId, decision.getDemandedVersions(),
-                Objects.requireNonNull(readyAction, "readyAction"), DemandKind.ALIAS);
+                Objects.requireNonNull(readyAction, "readyAction"), DemandKind.ALIAS)
+            .copy();
     }
 
     /**
      * Materializes and retains one exact runtime for an execution attempt.
      *
-     * <p>This path is independent of current Alias demand. It allows a durable worker to execute a
-     * previously selected immutable version after the Alias has moved or on a node that did not
-     * host the version when the request was accepted.
+     * <p>This path is independent of current Alias demand. It also supports executing a previously
+     * selected immutable version after the Alias has moved.
      *
      * @param root exact root version selected for execution
      * @return future lease completed when the exact runtime is locally ready
      */
+    @Override
     public CompletableFuture<VersionRuntimeLease> acquireInstallation(ProcessRef.Version root) {
         ProcessRef.Version requested = Objects.requireNonNull(root, "root");
         String ownerId = RuntimeOwnerIds.installationLease(installationLeaseSequence.incrementAndGet());
@@ -285,7 +298,17 @@ public final class VersionRuntimeManager implements AutoCloseable {
                 acquired.completeExceptionally(failure);
                 return;
             }
-            VersionRuntimeLease lease = release::run;
+            VersionRuntimeLease lease = new VersionRuntimeLease() {
+                @Override
+                public ProcessRef.Version version() {
+                    return requested;
+                }
+
+                @Override
+                public void close() {
+                    release.run();
+                }
+            };
             if (!acquired.complete(lease)) {
                 lease.close();
             }
@@ -306,21 +329,24 @@ public final class VersionRuntimeManager implements AutoCloseable {
                     throw new IllegalStateException("Runtime owner changed demand kind: " + ownerId);
                 }
                 synchronized (state) {
-                    CompletableFuture<Void> previousCompletion = state.completion;
-                    CompletableFuture<Void> nextCompletion = new CompletableFuture<>();
+                    ConvergenceFuture nextCompletion = new ConvergenceFuture(state.completion);
                     state.generation++;
                     state.demanded = Set.copyOf(demandedVersions);
                     state.readyAction = readyAction;
                     state.completion = nextCompletion;
+                    state.waiting.clear();
                     state.attemptFailed = false;
-                    forwardCompletion(nextCompletion, previousCompletion);
                     convergence.set(nextCompletion);
                 }
                 updated.set(state);
                 return state;
             });
             OwnerState state = updated.get();
-            reconcile(state);
+            if (closed.get()) {
+                convergence.get().completeExceptionally(new IllegalStateException("VersionRuntimeManager is closed"));
+            } else {
+                reconcileAccepted(state, convergence.get(), null);
+            }
             return convergence.get();
         } finally {
             lifecycleGate.exit();
@@ -332,31 +358,46 @@ public final class VersionRuntimeManager implements AutoCloseable {
             return;
         }
         try {
-            ensureInstalled(ownerId, Set.of(), NO_READY_ACTION, DemandKind.EXECUTION);
+            ensureInstalled(ownerId, Set.of(), NO_READY_ACTION, DemandKind.EXECUTION).whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    logInstallationReleaseFailure(ownerId, failure);
+                }
+            });
         } catch (RuntimeException failure) {
-            if (!closed.get()) {
-                LOGGER.warn("Failed to release execution runtime demand: owner={}", ownerId, failure);
-            }
+            logInstallationReleaseFailure(ownerId, failure);
         }
     }
 
+    private void logInstallationReleaseFailure(String ownerId, Throwable failure) {
+        if (!closed.get()) {
+            BestEffortLogging.run(() -> LOGGER.warn("Failed to release execution runtime demand: owner={} reason={}",
+                    ownerId, boundedFailureReason(failure)));
+        }
+    }
+
+    /**
+     * Returns immutable diagnostics whose fields may reflect different concurrent transitions.
+     * This view does not decide runtime admission or ownership.
+     *
+     * @return current diagnostic observations
+     */
     public VersionRuntimeManagerSnapshot snapshot() {
+        // Loader diagnostics may run while an owner holds ownershipLock. Do not acquire
+        // another owner's monitor and invert the owner-to-ownership release lock order.
+        Set<ProcessRef.Version> demandedVersionSet = new TreeSet<>(VERSION_ORDER);
+        for (OwnerState state : ownerStates.values()) {
+            demandedVersionSet.addAll(state.demanded);
+        }
         long nowNanos = System.nanoTime();
         List<ProcessRef.Version> inflightVersions = inflight.keySet().stream().sorted(VERSION_ORDER).toList();
         List<VersionRuntimeManagerSnapshot.BackedOffVersion> backedOffVersions = failures
             .entrySet()
             .stream()
-            .filter(entry -> isDemandedAnywhere(entry.getKey()))
+            .filter(entry -> demandedVersionSet.contains(entry.getKey()))
             .map(entry -> new VersionRuntimeManagerSnapshot.BackedOffVersion(entry.getKey(), entry.getValue().reason,
                     entry.getValue().blockedUntilEpochMillis, entry.getValue().remainingMillis(nowNanos)))
             .sorted(Comparator.comparing(entry -> entry.getKey().toString()))
             .toList();
-        Set<ProcessRef.Version> demandedVersionSet = new TreeSet<>(VERSION_ORDER);
-        for (OwnerState state : ownerStates.values()) {
-            synchronized (state) {
-                demandedVersionSet.addAll(state.demanded);
-            }
-        }
         List<ProcessRef.Version> demandedVersions = List.copyOf(demandedVersionSet);
         List<ProcessRef.Version> pendingReleases;
         int retainedRuntimeCount;
@@ -375,8 +416,26 @@ public final class VersionRuntimeManager implements AutoCloseable {
                     .toList());
     }
 
-    private void reconcile(OwnerState state) {
-        reconcile(state, null);
+    private void reconcileAccepted(OwnerState state) {
+        reconcileAccepted(state, null);
+    }
+
+    private void reconcileAccepted(OwnerState state, ProcessRef.Version excludedKey) {
+        CompletableFuture<Void> completion;
+        synchronized (state) {
+            completion = state.completion;
+        }
+        reconcileAccepted(state, completion, excludedKey);
+    }
+
+    private void reconcileAccepted(OwnerState state, CompletableFuture<Void> completion, ProcessRef.Version excludedKey) {
+        try {
+            reconcile(state, excludedKey);
+        } catch (RuntimeException | Error failure) {
+            // Demand is already accepted. Report against its captured completion so callers cannot
+            // roll back desired state and asynchronous batches can continue with other owners.
+            completion.completeExceptionally(failure);
+        }
     }
 
     private void reconcile(OwnerState state, ProcessRef.Version excludedKey) {
@@ -429,8 +488,10 @@ public final class VersionRuntimeManager implements AutoCloseable {
         FailureBackoffEntry blocked = failures.get(key);
         long nowNanos = System.nanoTime();
         if (blocked != null && blocked.isBlocked(nowNanos)) {
-            LOGGER.debug("Installation retry is delayed: key={} reason={} blockedUntil={}", key, blocked.reason,
-                    blocked.blockedUntilEpochMillis);
+            BestEffortLogging.run(() -> LOGGER.debug("Installation retry is delayed: key={} reason={} blockedUntil={}",
+                    key, blocked.reason, blocked.blockedUntilEpochMillis));
+            long remainingDelayMs = Math.min(failureBackoffMs, blocked.remainingMillis(nowNanos) + 1L);
+            scheduleInstallationRetry(key, remainingDelayMs);
             return;
         }
         if (blocked != null) {
@@ -439,83 +500,164 @@ public final class VersionRuntimeManager implements AutoCloseable {
 
         AtomicReference<CompletableFuture<Void>> created = new AtomicReference<>();
         AtomicReference<CompletableFuture<Void>> active = new AtomicReference<>();
+        AtomicReference<CompletableFuture<Void>> waiterToAttach = new AtomicReference<>();
         AtomicBoolean capacityDenied = new AtomicBoolean(false);
         inflight.compute(key, (ignored, existing) -> {
-            if (existing != null) {
-                active.set(existing);
-                return existing;
+            CompletableFuture<Void> current = existing;
+            if (current == null) {
+                if (!installationNeeded(state, key)) {
+                    return null;
+                }
+                if (!inflightSemaphore.tryAcquire()) {
+                    capacityDenied.set(true);
+                    return null;
+                }
+                current = new CompletableFuture<>();
+                created.set(current);
             }
-            if (!installationNeeded(state, key)) {
-                return null;
+            active.set(current);
+            // Bind the exact attempt before another attempt can replace this inflight entry.
+            if (bindInstallationWaiter(state, key, current)) {
+                waiterToAttach.set(current);
             }
-            if (!inflightSemaphore.tryAcquire()) {
-                capacityDenied.set(true);
-                return null;
-            }
-            CompletableFuture<Void> future = new CompletableFuture<>();
-            created.set(future);
-            active.set(future);
-            return future;
+            return current;
         });
         CompletableFuture<Void> future = active.get();
         if (future == null) {
             if (capacityDenied.get()) {
                 markPending(state);
+                // Capacity may have returned before enqueue. The active drainer's exit recheck
+                // owns the handoff when this call cannot acquire the drain guard.
+                drainPending();
             } else if (acquireInstalledOwnership(state, key)) {
                 pruneIfReady(state);
             }
             return;
         }
-        attachInstallationWaiter(state, key, future);
+        CompletableFuture<Void> waiter = waiterToAttach.get();
+        if (waiter != null) {
+            attachInstallationWaiter(state, key, waiter);
+        }
         if (created.get() == null) {
             return;
         }
 
         future.whenComplete((ignored, failure) -> {
-            if (inflight.remove(key, future)) {
-                inflightSemaphore.release();
-            }
+            retireInstallationAttempt(key, future);
             if (failure == null) {
-                LOGGER.info("Runtime installation completed: key={}", key);
+                BestEffortLogging.run(() -> LOGGER.info("Runtime installation completed: key={}", key));
             } else {
-                LOGGER.error("Runtime installation failed: key={}", key, failure);
+                BestEffortLogging.run(() -> LOGGER.error("Runtime installation failed: key={} reason={}", key,
+                        boundedFailureReason(failure)));
             }
             drainPending();
         });
 
         try {
             executor.execute(() -> runInstallation(key, future));
-        } catch (RejectedExecutionException failure) {
-            metrics.recordRuntimeInstall(AttemptOutcome.FAILURE, RuntimeInstallReason.EXECUTOR_REJECTED);
-            recordFailure(key, failure);
-            future.completeExceptionally(failure);
+        } catch (RuntimeException | Error failure) {
+            try {
+                if (failure instanceof RejectedExecutionException rejected) {
+                    metrics.recordRuntimeInstall(AttemptOutcome.FAILURE, RuntimeInstallReason.EXECUTOR_REJECTED);
+                    recordFailure(key, rejected);
+                }
+            } finally {
+                // Completion callbacks may immediately retry this key; retire this attempt first.
+                retireInstallationAttempt(key, future);
+                future.completeExceptionally(failure);
+            }
+            if (failure instanceof RejectedExecutionException) {
+                scheduleInstallationRetry(key, failureBackoffMs);
+            } else {
+                throw failure;
+            }
+        }
+    }
+
+    private void retireInstallationAttempt(ProcessRef.Version key, CompletableFuture<Void> future) {
+        if (inflight.remove(key, future)) {
+            inflightSemaphore.release();
+        }
+    }
+
+    private boolean bindInstallationWaiter(OwnerState state, ProcessRef.Version key, CompletableFuture<Void> future) {
+        synchronized (state) {
+            if (!state.demanded.contains(key) || state.ownedVersions.contains(key) || state.waiting.get(key) == future) {
+                return false;
+            }
+            state.waiting.put(key, future);
+            return true;
         }
     }
 
     private void attachInstallationWaiter(OwnerState state, ProcessRef.Version key, CompletableFuture<Void> future) {
-        synchronized (state) {
-            if (!state.demanded.contains(key) || state.ownedVersions.contains(key) || !state.waiting.add(key)) {
-                return;
-            }
-        }
         future.whenComplete((ignored, failure) -> {
+            CompletableFuture<Void> failedCompletion = null;
+            boolean acquired = false;
             synchronized (state) {
-                state.waiting.remove(key);
+                if (!state.waiting.remove(key, future)) {
+                    return;
+                }
+                if (!closed.get()) {
+                    if (failure == null) {
+                        acquired = acquireInstalledOwnership(state, key);
+                    } else {
+                        failedCompletion = markInstallationFailure(state, key);
+                    }
+                }
             }
             if (closed.get()) {
                 releaseUnownedRuntime(key);
                 return;
             }
             if (failure == null) {
-                boolean acquired = acquireInstalledOwnership(state, key);
                 if (!acquired && !isDemandedAnywhere(key)) {
                     releaseUnownedRuntime(key);
                 }
-            } else {
-                markAttemptFailed(state, key, failure);
+            } else if (failedCompletion != null) {
+                completeInstallationFailure(state, failedCompletion, failure);
             }
-            reconcile(state, failure == null ? null : key);
+            reconcileAccepted(state, failure == null ? null : key);
         });
+    }
+
+    // Requires the owner state monitor; returns the current demand completion when it first fails.
+    private CompletableFuture<Void> markInstallationFailure(OwnerState state, ProcessRef.Version key) {
+        if (!state.demanded.contains(key) || state.ownedVersions.contains(key) || state.attemptFailed) {
+            return null;
+        }
+        state.attemptFailed = true;
+        return state.completion;
+    }
+
+    private void completeInstallationFailure(OwnerState state, CompletableFuture<Void> completion, Throwable failure) {
+        if (state.demandKind == DemandKind.ALIAS) {
+            metrics.recordAliasConvergence(AttemptOutcome.FAILURE, AliasConvergenceReason.INSTALLATION);
+        }
+        completion.completeExceptionally(failure);
+    }
+
+    private void failRetryWaiters(ProcessRef.Version key, Throwable failure) {
+        List<Runnable> completions = new ArrayList<>();
+        List<OwnerState> affectedOwners = new ArrayList<>();
+        for (OwnerState state : ownerStates.values()) {
+            synchronized (state) {
+                CompletableFuture<Void> installing = state.waiting.get(key);
+                // The exact waiter owns completion even after its future is done, until its callback retires it.
+                if (installing != null) {
+                    continue;
+                }
+                CompletableFuture<Void> completion = markInstallationFailure(state, key);
+                if (completion != null) {
+                    completions.add(() -> completeInstallationFailure(state, completion, failure));
+                    affectedOwners.add(state);
+                }
+            }
+        }
+        // Capture every affected generation before invoking callbacks that can admit another one.
+        completions.forEach(Runnable::run);
+        // Notify all observers before cleanup can fail or invoke another owner callback.
+        affectedOwners.forEach(state -> reconcileAccepted(state, key));
     }
 
     private boolean installationNeeded(OwnerState state, ProcessRef.Version key) {
@@ -530,20 +672,35 @@ public final class VersionRuntimeManager implements AutoCloseable {
             return;
         }
         try {
-            boolean installed;
-            if (closed.get() || !isDemandedAnywhere(key)) {
-                installed = false;
-            } else {
-                installed = install(key);
+            Set<ProcessRef.Version> rootReservation = Set.of(key);
+            reserveDependencies(rootReservation);
+            try {
+                boolean installed;
+                if (closed.get() || !isDemandedAnywhere(key)) {
+                    installed = false;
+                } else {
+                    installed = install(key);
+                }
+                if (installed) {
+                    metrics.recordRuntimeInstall(AttemptOutcome.SUCCESS, RuntimeInstallReason.NONE);
+                }
+                future.complete(null);
+            } finally {
+                synchronized (ownershipLock) {
+                    releaseDependencyReservations(rootReservation);
+                }
+                releaseUnownedRuntime(key);
             }
-            if (installed) {
-                metrics.recordRuntimeInstall(AttemptOutcome.SUCCESS, RuntimeInstallReason.NONE);
-            }
-            future.complete(null);
         } catch (Exception failure) {
-            recordFailure(key, failure);
-            future.completeExceptionally(failure);
+            try {
+                recordFailure(key, failure);
+            } finally {
+                retireInstallationAttempt(key, future);
+                future.completeExceptionally(failure);
+            }
+            scheduleInstallationRetry(key, failureBackoffMs);
         } catch (Error failure) {
+            retireInstallationAttempt(key, future);
             future.completeExceptionally(failure);
             throw failure;
         } finally {
@@ -576,14 +733,12 @@ public final class VersionRuntimeManager implements AutoCloseable {
             if (result != ProcessArtifactRuntimeLoader.ReleaseResult.FAILED) {
                 managedVersions.remove(key);
                 pendingReleaseVersions.remove(key);
-                if (result == ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED) {
-                    installedVersionState.markUninstalled(key.namespace(), key.code(), key.version());
-                }
                 releasedDependencies = releaseDependencyEdges(key);
-                LOGGER.info("Released superseded unowned runtime: key={} result={}", key, result);
+                BestEffortLogging.run(() -> LOGGER.info("Released superseded unowned runtime: key={} result={}", key,
+                        result));
             } else {
                 pendingReleaseVersions.add(key);
-                LOGGER.warn("Unowned runtime release failed: key={} result={}", key, result);
+                BestEffortLogging.run(() -> LOGGER.warn("Unowned runtime release failed: key={} result={}", key, result));
                 releaseFailed = true;
             }
         }
@@ -591,7 +746,7 @@ public final class VersionRuntimeManager implements AutoCloseable {
             scheduleOrphanRelease(key);
             return;
         }
-        releasedDependencies.forEach(this::releaseUnownedRuntime);
+        releasedDependencies.forEach(dependency -> releaseUnownedRuntime(dependency, retry));
     }
 
     private boolean install(ProcessRef.Version key) throws Exception {
@@ -602,7 +757,7 @@ public final class VersionRuntimeManager implements AutoCloseable {
         }
         List<ProcessRef.Version> installedThisAttempt = new ArrayList<>();
         try {
-            installGraph(key, new LinkedHashSet<>(), installedThisAttempt);
+            installGraph(key, new LinkedHashSet<>(), installedThisAttempt, new ExpansionBudget(loader.graphLimits()));
         } catch (Exception failure) {
             metrics.recordRuntimeInstall(AttemptOutcome.FAILURE, installFailureReason(failure));
             for (int index = installedThisAttempt.size() - 1; index >= 0; index--) {
@@ -621,7 +776,7 @@ public final class VersionRuntimeManager implements AutoCloseable {
     }
 
     private void installGraph(ProcessRef.Version key, Set<ProcessRef.Version> visiting,
-            List<ProcessRef.Version> installedThisAttempt) throws Exception {
+            List<ProcessRef.Version> installedThisAttempt, ExpansionBudget budget) throws Exception {
         if (!visiting.add(key)) {
             throw DeploymentException.fromRef(DeploymentErrorCode.INVALID_ARGUMENT,
                     "Published Process dependency cycle contains " + key, key);
@@ -632,34 +787,33 @@ public final class VersionRuntimeManager implements AutoCloseable {
                     return;
                 }
             }
+            budget.requireDepth(key, visiting.size());
             ProcessArtifact artifact = resolveArtifact(key);
+            budget.countCallSites(artifact);
             Set<ProcessRef.Version> dependencies = artifact
                 .getCallBindings()
                 .values()
                 .stream()
                 .map(binding -> binding.target())
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+                .collect(Collectors.toCollection(LinkedHashSet::new));
             reserveDependencies(dependencies);
             boolean committed = false;
             try {
                 for (ProcessRef.Version dependency : dependencies) {
-                    installGraph(dependency, visiting, installedThisAttempt);
+                    installGraph(dependency, visiting, installedThisAttempt, budget);
                 }
-                boolean newlyInstalled;
+                // A retained but unprepared runtime is not proof of the resolved artifact's identity.
+                // Revalidate the exact binding before any attempt can publish graph readiness.
+                try {
+                    loader.load(artifact);
+                } catch (RuntimeException failure) {
+                    throw new RuntimeLoadFailure(failure);
+                }
                 synchronized (ownershipLock) {
-                    newlyInstalled = !managedVersions.contains(key);
-                }
-                if (newlyInstalled) {
-                    try {
-                        loader.load(artifact);
-                    } catch (RuntimeException failure) {
-                        throw new RuntimeLoadFailure(failure);
+                    if (managedVersions.add(key)) {
+                        installedThisAttempt.add(key);
                     }
-                    synchronized (ownershipLock) {
-                        managedVersions.add(key);
-                        pendingReleaseVersions.remove(key);
-                    }
-                    installedThisAttempt.add(key);
+                    pendingReleaseVersions.remove(key);
                 }
                 try {
                     loader.prepare(key);
@@ -685,6 +839,39 @@ public final class VersionRuntimeManager implements AutoCloseable {
             }
         } finally {
             visiting.remove(key);
+        }
+    }
+
+    /**
+     * Bounds work in one installation attempt; the engine still validates the complete graph.
+     */
+    private static final class ExpansionBudget {
+        private final ProcessExecutionGraphPreparer.Limits limits;
+        private final Set<ProcessRef.Version> countedCallers = new LinkedHashSet<>();
+        private int callSites;
+
+        private ExpansionBudget(ProcessExecutionGraphPreparer.Limits limits) {
+            this.limits = Objects.requireNonNull(limits, "graphLimits");
+        }
+
+        private void requireDepth(ProcessRef.Version key, int depth) {
+            if (depth > limits.maxCallDepth()) {
+                throw DeploymentException.fromRef(DeploymentErrorCode.CONVERGENCE_FAILED,
+                        "Process dependency expansion exceeds the engine maximum depth of " + limits.maxCallDepth(), key);
+            }
+        }
+
+        private void countCallSites(ProcessArtifact artifact) {
+            if (!countedCallers.add(artifact.getRef())) {
+                return;
+            }
+            int declared = artifact.getCallBindings().size();
+            if (declared > limits.maxCallSites() - callSites) {
+                throw DeploymentException.fromRef(DeploymentErrorCode.CONVERGENCE_FAILED,
+                        "Process dependency expansion exceeds the engine maximum of " + limits.maxCallSites() + " call sites",
+                        artifact.getRef());
+            }
+            callSites += declared;
         }
     }
 
@@ -749,12 +936,24 @@ public final class VersionRuntimeManager implements AutoCloseable {
         long blockedUntilEpochMillis = addSaturated(System.currentTimeMillis(), failureBackoffMs);
         long blockedUntilNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(failureBackoffMs);
         failures.put(key, new FailureBackoffEntry(reason, blockedUntilEpochMillis, blockedUntilNanos));
-        if (!retryScheduled.add(key)) {
+    }
+
+    private void scheduleInstallationRetry(ProcessRef.Version key, long delayMs) {
+        if (closed.get() || (!failures.containsKey(key) && !isDemandedAnywhere(key)) || !retryScheduled.add(key)) {
             return;
         }
         try {
             scheduleTracked(() -> {
+                // Release the timer claim before reading a possibly newer failure deadline.
                 retryScheduled.remove(key);
+                FailureBackoffEntry currentFailure = failures.get(key);
+                long nowNanos = System.nanoTime();
+                if (currentFailure != null && currentFailure.isBlocked(nowNanos)) {
+                    // remainingMillis floors fractions; keep the next wakeup beyond the deadline.
+                    long remainingDelayMs = Math.min(failureBackoffMs, currentFailure.remainingMillis(nowNanos) + 1L);
+                    scheduleInstallationRetry(key, remainingDelayMs);
+                    return;
+                }
                 List<OwnerState> waitingOwners =
                         ownerStates
                     .values()
@@ -762,35 +961,33 @@ public final class VersionRuntimeManager implements AutoCloseable {
                     .filter(current -> isDemanded(current, key))
                     .toList();
                 if (waitingOwners.isEmpty()) {
-                    failures.remove(key);
+                    if (currentFailure != null) {
+                        failures.remove(key, currentFailure);
+                    }
                     return;
                 }
                 for (OwnerState current : waitingOwners) {
                     synchronized (current) {
+                        CompletableFuture<Void> waiting = current.waiting.get(key);
+                        if (waiting != null && waiting.isDone()) {
+                            current.waiting.remove(key, waiting);
+                        }
                         current.attemptFailed = false;
                     }
-                    reconcile(current);
+                    reconcileAccepted(current);
                 }
-            });
-        } catch (RejectedExecutionException schedulingFailure) {
+            }, delayMs);
+        } catch (RuntimeException | Error schedulingFailure) {
             retryScheduled.remove(key);
-            LOGGER.warn("Failed to schedule runtime installation retry: key={}", key, schedulingFailure);
-        }
-    }
-
-    private void markAttemptFailed(OwnerState state, ProcessRef.Version key, Throwable failure) {
-        CompletableFuture<Void> completion;
-        synchronized (state) {
-            if (!state.demanded.contains(key) || state.attemptFailed) {
-                return;
+            if (!closed.get()) {
+                failRetryWaiters(key, schedulingFailure);
             }
-            state.attemptFailed = true;
-            completion = state.completion;
+            if (!(schedulingFailure instanceof RejectedExecutionException)) {
+                throw schedulingFailure;
+            }
+            BestEffortLogging.run(() -> LOGGER.warn("Failed to schedule runtime installation retry: key={} reason={}",
+                    key, boundedFailureReason(schedulingFailure)));
         }
-        if (state.demandKind == DemandKind.ALIAS) {
-            metrics.recordAliasConvergence(AttemptOutcome.FAILURE, AliasConvergenceReason.INSTALLATION);
-        }
-        completion.completeExceptionally(failure);
     }
 
     private void pruneIfReady(OwnerState state) {
@@ -821,6 +1018,10 @@ public final class VersionRuntimeManager implements AutoCloseable {
                 return;
             }
             publishReadyAttempt(state, attempt);
+        } catch (RuntimeException | Error failure) {
+            // A superseded caller can publish the current generation; fail that exact attempt first.
+            attempt.completion().completeExceptionally(failure);
+            throw failure;
         } finally {
             lifecycleGate.exit();
         }
@@ -869,7 +1070,7 @@ public final class VersionRuntimeManager implements AutoCloseable {
             removeIfIdle(state);
         }
         if (reconcileSupersedingGeneration) {
-            reconcile(state);
+            reconcileAccepted(state);
         }
     }
 
@@ -889,7 +1090,7 @@ public final class VersionRuntimeManager implements AutoCloseable {
         }
         if (completion == null) {
             if (reconcileSupersedingGeneration) {
-                reconcile(state);
+                reconcileAccepted(state);
             }
             return;
         }
@@ -897,8 +1098,8 @@ public final class VersionRuntimeManager implements AutoCloseable {
         if (state.demandKind == DemandKind.ALIAS) {
             metrics.recordAliasConvergence(AttemptOutcome.FAILURE, AliasConvergenceReason.PUBLICATION);
         }
-        LOGGER.error("Local-ready publication failed; retained the previous ownership: owner={} reason={}",
-                state.ownerId, boundedFailureReason(failure), failure);
+        BestEffortLogging.run(() -> LOGGER.error("Local-ready publication failed; retained the previous ownership: "
+                + "owner={} reason={}", state.ownerId, boundedFailureReason(failure)));
         scheduleReconciliation(state);
     }
 
@@ -915,11 +1116,14 @@ public final class VersionRuntimeManager implements AutoCloseable {
     private void pruneOwnedVersions(OwnerState state, List<ProcessRef.Version> versions) {
         for (ProcessRef.Version key : versions) {
             if (releaseOwnership(state, key)) {
-                LOGGER.info("Runtime ownership released: key={} owner={}", key, state.ownerId);
+                BestEffortLogging.run(() -> LOGGER.info("Runtime ownership released: key={} owner={}", key,
+                        state.ownerId));
             } else if (closed.get()) {
-                LOGGER.warn("Runtime ownership release failed during close: key={} owner={}", key, state.ownerId);
+                BestEffortLogging.run(() -> LOGGER.warn("Runtime ownership release failed during close: key={} owner={}",
+                        key, state.ownerId));
             } else {
-                LOGGER.warn("Runtime ownership release failed and will be retried: key={} owner={}", key, state.ownerId);
+                BestEffortLogging.run(() -> LOGGER.warn("Runtime ownership release failed and will be retried: key={}"
+                        + " owner={}", key, state.ownerId));
                 scheduleReconciliation(state);
             }
         }
@@ -953,9 +1157,6 @@ public final class VersionRuntimeManager implements AutoCloseable {
             managedVersions.remove(key);
             pendingReleaseVersions.remove(key);
             state.ownedVersions.remove(key);
-            if (result == ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED) {
-                installedVersionState.markUninstalled(key.namespace(), key.code(), key.version());
-            }
             releasedDependencies = releaseDependencyEdges(key);
         }
         releasedDependencies.forEach(this::releaseUnownedRuntime);
@@ -968,7 +1169,8 @@ public final class VersionRuntimeManager implements AutoCloseable {
                     loader.release(key.namespace(), key.code(), key.version());
             return result == null ? ProcessArtifactRuntimeLoader.ReleaseResult.FAILED : result;
         } catch (RuntimeException failure) {
-            LOGGER.warn("Runtime ownership release raised an exception: key={}", key, failure);
+            BestEffortLogging.run(() -> LOGGER.warn("Runtime ownership release raised an exception: key={} reason={}",
+                    key, boundedFailureReason(failure)));
             return ProcessArtifactRuntimeLoader.ReleaseResult.FAILED;
         }
     }
@@ -999,12 +1201,16 @@ public final class VersionRuntimeManager implements AutoCloseable {
                     synchronized (current) {
                         current.attemptFailed = false;
                     }
-                    reconcile(current);
+                    reconcileAccepted(current);
                 }
             });
-        } catch (RejectedExecutionException failure) {
+        } catch (RuntimeException | Error failure) {
             reconciliationScheduled.remove(ownerId);
-            LOGGER.warn("Failed to schedule runtime reconciliation: owner={}", ownerId, failure);
+            if (!(failure instanceof RejectedExecutionException)) {
+                throw failure;
+            }
+            BestEffortLogging.run(() -> LOGGER.warn("Failed to schedule runtime reconciliation: owner={} reason={}",
+                    ownerId, boundedFailureReason(failure)));
         }
     }
 
@@ -1017,15 +1223,23 @@ public final class VersionRuntimeManager implements AutoCloseable {
                 orphanReleaseScheduled.remove(key);
                 retryUnownedRuntime(key);
             });
-        } catch (RejectedExecutionException failure) {
+        } catch (RuntimeException | Error failure) {
             orphanReleaseScheduled.remove(key);
-            LOGGER.warn("Failed to schedule unowned runtime release retry: key={}", key, failure);
+            if (!(failure instanceof RejectedExecutionException)) {
+                throw failure;
+            }
+            BestEffortLogging.run(() -> LOGGER.warn("Failed to schedule unowned runtime release retry: key={} reason={}",
+                    key, boundedFailureReason(failure)));
         }
     }
 
     private void scheduleTracked(Runnable action) {
+        scheduleTracked(action, failureBackoffMs);
+    }
+
+    private void scheduleTracked(Runnable action, long delayMs) {
         TrackedScheduledTask task = new TrackedScheduledTask(action);
-        ScheduledFuture<?> future = retryScheduler.schedule(task, failureBackoffMs, TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> future = retryScheduler.schedule(task, delayMs, TimeUnit.MILLISECONDS);
         task.bind(future);
     }
 
@@ -1049,7 +1263,7 @@ public final class VersionRuntimeManager implements AutoCloseable {
                     pendingOwnerIds.remove(ownerId);
                     OwnerState state = ownerStates.get(ownerId);
                     if (state != null) {
-                        reconcile(state);
+                        reconcileAccepted(state);
                     }
                 }
             } finally {
@@ -1074,32 +1288,81 @@ public final class VersionRuntimeManager implements AutoCloseable {
         }
     }
 
+    /**
+     * Checks whether this thread may change the lifecycle of this manager or a composition that owns it.
+     *
+     * <p>Composition owners must check this before acquiring their lifecycle monitor or changing
+     * lifecycle state. The check does not stop admission or release resources.
+     *
+     * @throws IllegalStateException if called from managed work or cleanup
+     */
+    public void requireLifecycleTransitionAllowed() {
+        if (lifecycleGate.isEnteredByCurrentThread() || Thread.currentThread() == cleanupThread) {
+            throw new IllegalStateException(
+                    "VersionRuntimeManager lifecycle cannot be changed from an active lifecycle operation or cleanup");
+        }
+    }
+
+    /**
+     * Stops admission and waits for active installation, publication, and cleanup to physically finish.
+     *
+     * <p>Returning from this method is the boundary after which the host may close borrowed
+     * artifact providers, runtime services, and executors. Providers must bound their own I/O;
+     * a provider that does not return keeps shutdown waiting. Interruption does not abandon the
+     * drain, and the caller's interrupt status is restored before this method returns or fails.
+     *
+     * @throws IllegalStateException if invoked from an active lifecycle operation or cleanup
+     */
     @Override
     public void close() {
+        requireLifecycleTransitionAllowed();
         synchronized (closeLock) {
-            if (lifecycleGate.isEnteredByCurrentThread()) {
-                throw new IllegalStateException(
-                        "VersionRuntimeManager cannot be closed from an active lifecycle operation");
+            if (!closeTaskStarted) {
+                closed.set(true);
+                lifecycleGate.stopAdmission();
+                Thread cleanup = new Thread(null, closeTask, "compileflow-deploy-runtime-cleanup", 0L, false);
+                cleanup.setDaemon(true);
+                cleanupThread = cleanup;
+                cleanup.start();
+                closeTaskStarted = true;
             }
-            if (!closed.compareAndSet(false, true)) {
-                return;
-            }
-            OperationGate.DrainResult drain = lifecycleGate.beginCloseAndAwaitDrained(SHUTDOWN_GRACE_PERIOD);
-            try {
-                closeState();
-                if (drain == OperationGate.DrainResult.DRAINED) {
-                    releaseOwnedVersionsOnClose();
-                } else {
-                    LOGGER.warn("VersionRuntimeManager did not drain before shutdown cleanup; "
-                            + "result={}, active={}, retainedRuntimes={}", drain, lifecycleGate.activeOperations(),
-                            managedRuntimeCount());
+        }
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    closeTask.get();
+                    break;
+                } catch (InterruptedException ignored) {
+                    interrupted = true;
                 }
-            } finally {
-                if (ownsRetryScheduler) {
-                    retryScheduler.shutdownNow();
-                }
-                lifecycleGate.finishClose();
             }
+        } catch (ExecutionException failed) {
+            Throwable failure = failed.getCause();
+            if (failure instanceof RuntimeException runtimeFailure) {
+                throw runtimeFailure;
+            }
+            if (failure instanceof Error error) {
+                throw error;
+            }
+            throw new IllegalStateException("VersionRuntimeManager cleanup failed", failure);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void closeAfterDrain() {
+        closeState();
+        lifecycleGate.awaitDrained();
+        try {
+            releaseOwnedVersionsOnClose();
+        } finally {
+            if (ownsRetryScheduler) {
+                retryScheduler.shutdownNow();
+            }
+            lifecycleGate.finishClose();
         }
     }
 
@@ -1113,18 +1376,14 @@ public final class VersionRuntimeManager implements AutoCloseable {
         pendingOwners.clear();
         IllegalStateException failure = new IllegalStateException("VersionRuntimeManager is closed");
         for (OwnerState state : ownerStates.values()) {
+            CompletableFuture<Void> completion;
             synchronized (state) {
-                boolean completionFailed = state.completion.completeExceptionally(failure);
-                if (state.demandKind == DemandKind.ALIAS && completionFailed) {
-                    metrics.recordAliasConvergence(AttemptOutcome.FAILURE, AliasConvergenceReason.SHUTDOWN);
-                }
+                completion = state.completion;
             }
-        }
-    }
-
-    private int managedRuntimeCount() {
-        synchronized (ownershipLock) {
-            return managedVersions.size();
+            boolean completionFailed = completion.completeExceptionally(failure);
+            if (state.demandKind == DemandKind.ALIAS && completionFailed) {
+                metrics.recordAliasConvergence(AttemptOutcome.FAILURE, AliasConvergenceReason.SHUTDOWN);
+            }
         }
     }
 
@@ -1147,7 +1406,8 @@ public final class VersionRuntimeManager implements AutoCloseable {
                 .sorted(VERSION_ORDER)
                 .toList();
         }
-        unowned.forEach(this::releaseUnownedRuntime);
+        // Delayed cleanup was cancelled; retry the remaining unowned dependency graphs before returning.
+        unowned.forEach(this::retryUnownedRuntime);
     }
 
     private enum DemandKind {
@@ -1155,16 +1415,50 @@ public final class VersionRuntimeManager implements AutoCloseable {
         EXECUTION
     }
 
+    /**
+     * Keeps superseded callers independent while completing their waiters without recursive callbacks.
+     */
+    private static final class ConvergenceFuture extends CompletableFuture<Void> {
+        private final AtomicReference<ConvergenceFuture> previous;
+
+        private ConvergenceFuture(ConvergenceFuture previous) {
+            this.previous = new AtomicReference<>(previous == null || previous.isDone() ? null : previous);
+            whenComplete((ignored, failure) -> completePrevious(failure));
+        }
+
+        private static ConvergenceFuture completed() {
+            ConvergenceFuture completion = new ConvergenceFuture(null);
+            completion.complete(null);
+            return completion;
+        }
+
+        private void completePrevious(Throwable failure) {
+            ConvergenceFuture current = previous.getAndSet(null);
+            while (current != null) {
+                // Its callback must see an empty link before completion invokes user continuations.
+                ConvergenceFuture next = current.previous.getAndSet(null);
+                boolean completed = failure == null ? current.complete(null) : current.completeExceptionally(failure);
+                if (!completed) {
+                    // A concurrent manager completion owns this predecessor's actual outcome.
+                    failure = current
+                        .handle((ignored, actualFailure) -> actualFailure)
+                        .join();
+                }
+                current = next;
+            }
+        }
+    }
+
     private static final class OwnerState {
         private final String ownerId;
         private final DemandKind demandKind;
         private final Set<ProcessRef.Version> ownedVersions = new LinkedHashSet<>();
-        private final Set<ProcessRef.Version> waiting = new LinkedHashSet<>();
+        private final Map<ProcessRef.Version, CompletableFuture<Void>> waiting = new HashMap<>();
         private long generation;
-        private Set<ProcessRef.Version> demanded = new LinkedHashSet<>();
+        private volatile Set<ProcessRef.Version> demanded = Set.of();
         private Set<ProcessRef.Version> localReady = new LinkedHashSet<>();
         private Runnable readyAction = NO_READY_ACTION;
-        private CompletableFuture<Void> completion = CompletableFuture.completedFuture(null);
+        private ConvergenceFuture completion = ConvergenceFuture.completed();
         private boolean attemptFailed;
         private boolean publicationInProgress;
 

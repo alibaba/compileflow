@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.AliasRoutingOptions;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
@@ -21,12 +22,11 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessError;
 import com.alibaba.compileflow.engine.ProcessExecution;
-import com.alibaba.compileflow.engine.ProcessExecutionException;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.ProcessRuntimeManager;
-import com.alibaba.compileflow.engine.ProcessToolingService;
+import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.ProcessTrigger;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
@@ -34,16 +34,18 @@ import com.alibaba.compileflow.engine.config.ProcessObservabilityConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.java.codegen.JavaProcessCodeGenerator;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEligibilityChecker;
-import com.alibaba.compileflow.engine.core.classloader.ProcessClassLoaderResolver;
 import com.alibaba.compileflow.engine.core.assembly.EngineDependencies;
+import com.alibaba.compileflow.common.extension.ExtensionException;
+import com.alibaba.compileflow.common.extension.ExtensionManager;
+import com.alibaba.compileflow.engine.spi.event.ProcessEventListener;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallContract;
 import com.alibaba.compileflow.engine.core.semantic.SemanticText;
 import com.alibaba.compileflow.engine.core.event.ProcessEventPublisher;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessExecutorMetrics;
-import com.alibaba.compileflow.engine.core.lifecycle.OperationGate;
-import com.alibaba.compileflow.engine.core.observability.tracing.TraceIds;
+import com.alibaba.compileflow.common.lifecycle.OperationGate;
+import com.alibaba.compileflow.engine.core.observability.TraceIds;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
@@ -74,12 +76,14 @@ import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionScope;
 import com.alibaba.compileflow.engine.core.runtime.context.ProcessCallInvoker;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
 import com.alibaba.compileflow.engine.core.runtime.resolution.ProcessRuntimeResolver;
-import com.alibaba.compileflow.engine.core.runtime.resolution.ProcessRuntimeResolution;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptProgramCatalog;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
+import com.alibaba.compileflow.engine.core.routing.InstalledVersionState;
 import com.alibaba.compileflow.engine.core.routing.AliasSelection;
+import com.alibaba.compileflow.engine.core.routing.AliasAdmission;
 import com.alibaba.compileflow.engine.core.routing.AliasSelectionExecutor;
+import com.alibaba.compileflow.common.diagnostics.SafeFailureDiagnostics;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightOptions;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
@@ -89,8 +93,10 @@ import com.alibaba.compileflow.engine.spi.execution.RetryPolicy;
 import com.alibaba.compileflow.engine.spi.observability.TraceIdProvider;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
+import java.lang.invoke.MethodType;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -102,8 +108,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.ArrayUtils;
 import org.slf4j.Logger;
@@ -115,13 +126,14 @@ import org.slf4j.LoggerFactory;
  * @author yusu
  */
 public final class DefaultProcessEngine
-        implements ProcessEngine, ProcessRuntimeManager, ProcessToolingService, ProcessRuntimeOwnership,
-        ProcessCallInspector, ProcessExecutionGraphPreparer, AliasSelectionExecutor, ProcessCallInvoker {
+        implements ProcessEngine, ProcessRuntimeOwnership, ProcessCallInspector, ProcessExecutionGraphPreparer,
+        AliasSelectionExecutor, ProcessCallInvoker {
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultProcessEngine.class);
     private static final String RUNTIME_MANAGER_OWNER = ProcessRuntimeManager.class.getName();
     private static final int VARIABLE_DIAGNOSTIC_LIMIT = 8;
     private static final int MAX_PROCESS_CALL_SITES = 4_096;
     private final ProcessEngineConfig configuration;
+    private final ExtensionManager extensions;
     private final ProcessEngineExecutors executors;
     private final ProcessEventPublisher eventPublisher;
     private final ProcessComponentResolver componentResolver;
@@ -143,34 +155,56 @@ public final class DefaultProcessEngine
     private final ProcessRuntimeLoader runtimeLoader;
     private final ProcessRuntimeResolver processRuntimeResolver;
     private final LocalRoutingState localRoutingState;
+    private final AliasAdmission aliasAdmission;
     private final ProcessPreflightService preflightService;
     private final OperationGate lifecycleGate = new OperationGate("ProcessEngine");
+    private final ProcessRuntimeManager runtimeView = new RuntimeView();
+    private final ProcessTooling toolingView = new ToolingView();
+    private final Object closeMonitor = new Object();
+    private final FutureTask<Void> closeTask = new FutureTask<>(() -> {
+        closeAfterDrain();
+        return null;
+    });
+    private boolean closeTaskStarted;
+    private volatile Thread cleanupThread;
 
     public DefaultProcessEngine(ProcessEngineConfig config, EngineDependencies dependencies) {
-        this.configuration = Objects.requireNonNull(config, "config");
         Objects.requireNonNull(dependencies, "dependencies");
-        this.semanticCompilers = new ProcessSemanticCompilerRegistry(config.getClassLoader());
-        this.runtimeLoadMaxConcurrency = config.getExecutorConfig().getRuntimeLoadMaxConcurrency();
-        this.maxProcessCallDepth = config.getMaxCallDepth();
-        this.classLoader = config.getClassLoader();
-        JavaDiagnosticsConfig javaDiagnostics = config.getJavaDiagnostics();
-        this.observabilityConfig = config.getObservabilityConfig();
-        this.traceIdProvider = config.getTraceIdProvider();
-        this.componentResolver = dependencies.componentResolver();
-        this.dataMapper = dependencies.dataMapper();
-        this.scriptExecutors = dependencies.scriptExecutors();
-        this.retryPolicies = config.getRetryPolicies();
-        this.failureHandlers = config.getFailureHandlers();
-        this.contextPropagator = config.getContextPropagator();
-        this.processCallGraphs = CacheBuilder.newBuilder().maximumSize(config.getMaxResidentRuntimes()).build();
+        this.extensions = dependencies.extensions();
         ProcessEngineExecutors createdExecutors = null;
         ProcessRuntimeCache createdRuntimeCache = null;
         ProcessRuntimeLoader createdProcessRuntimeLoader = null;
         try {
+            this.configuration = Objects.requireNonNull(config, "config");
+            this.semanticCompilers = new ProcessSemanticCompilerRegistry(config.getClassLoader());
+            this.runtimeLoadMaxConcurrency = config.getExecutorConfig().getRuntimeLoadMaxConcurrency();
+            this.maxProcessCallDepth = config.getMaxCallDepth();
+            this.classLoader = config.getClassLoader();
+            JavaDiagnosticsConfig javaDiagnostics = config.getJavaDiagnostics();
+            this.observabilityConfig = config.getObservabilityConfig();
+            this.traceIdProvider = extensions.getExtension(TraceIdProvider.EXT_CODE, TraceIdProvider.class);
+            this.componentResolver = dependencies.componentResolver();
+            this.dataMapper = extensions.getExtension(ProcessDataMapper.EXT_CODE, ProcessDataMapper.class);
+            if (dataMapper == null) {
+                throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001,
+                        "No ProcessDataMapper is available to the engine class loader");
+            }
+            this.scriptExecutors = dependencies.scriptExecutors();
+            this.retryPolicies = extensions.getNamedExtensions(RetryPolicy.EXT_CODE, RetryPolicy.class, policy -> {
+                return RetryPolicy.requireCanonicalName(policy.name());
+            });
+            this.failureHandlers = extensions.getNamedExtensions(FailureHandler.EXT_CODE, FailureHandler.class, handler -> {
+                return FailureHandler.requireCanonicalName(handler.name());
+            });
+            ProcessContextPropagator propagator =
+                    extensions.getExtension(ProcessContextPropagator.EXT_CODE, ProcessContextPropagator.class);
+            this.contextPropagator = propagator == null ? ProcessContextPropagator.none() : propagator;
+            this.processCallGraphs = CacheBuilder.newBuilder().maximumSize(config.getMaxResidentRuntimes()).build();
             createdExecutors = ProcessEngineExecutors.create(config.getExecutorConfig(), config.getObservabilityConfig(),
                     config.getShutdownTimeout());
             ProcessEventPublisher createdEventPublisher = new ProcessEventPublisher(config.getObservabilityConfig(),
-                    config.getEventListeners(), createdExecutors.event());
+                    extensions.getExtensions(ProcessEventListener.EXT_CODE, ProcessEventListener.class),
+                    createdExecutors.event());
             createdRuntimeCache = new DefaultProcessRuntimeCache(config.getMaxResidentRuntimes());
             ProcessRuntimeFactory runtimeFactory = config.getRuntimeMode() == ProcessRuntimeMode.INTERPRETED
                     ? new InterpretedProcessRuntimeFactory(dependencies.javaCompiler(), javaDiagnostics,
@@ -183,7 +217,7 @@ public final class DefaultProcessEngine
             ProcessRuntimeResolver createdRuntimeResolver = new ProcessRuntimeResolver(createdRuntimeCache,
                     createdProcessRuntimeLoader, dependencies.localRoutingState(), dependencies.aliasAdmission());
             ProcessPreflightService createdPreflightService = new ProcessPreflightService(createdProcessRuntimeLoader,
-                    source -> this.semanticCompilers.compile(source), createdExecutors.preflight());
+                    this.semanticCompilers::compile, createdExecutors.preflight());
 
             this.executors = createdExecutors;
             this.eventPublisher = createdEventPublisher;
@@ -191,10 +225,16 @@ public final class DefaultProcessEngine
             this.runtimeLoader = createdProcessRuntimeLoader;
             this.processRuntimeResolver = createdRuntimeResolver;
             this.localRoutingState = dependencies.localRoutingState();
+            this.aliasAdmission = dependencies.aliasAdmission();
             this.preflightService = createdPreflightService;
         } catch (RuntimeException | Error startupFailure) {
             closeAfterFailedConstruction(createdProcessRuntimeLoader, createdRuntimeCache, createdExecutors,
                     startupFailure);
+            closeAfterFailedConstruction(extensions, startupFailure);
+            if (startupFailure instanceof ExtensionException) {
+                throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_001,
+                        startupFailure.getMessage(), startupFailure);
+            }
             throw startupFailure;
         }
     }
@@ -203,12 +243,41 @@ public final class DefaultProcessEngine
         return configuration;
     }
 
+    /**
+     * Returns the named targeting policies bound to this engine's Alias admission.
+     *
+     * @return immutable names used by deployment readiness validation
+     */
+    public Set<String> aliasTargetingPolicyNames() {
+        return aliasAdmission.targetingPolicyNames();
+    }
+
+    /**
+     * Admits an Alias through this engine's route authority and declared targeting policies.
+     *
+     * @param alias requested published Alias
+     * @param options request-scoped targeting and cohort inputs
+     * @return authoritative selection for a subsequent preselected execution
+     */
+    public AliasSelection admitAlias(ProcessRef.Alias alias, AliasRoutingOptions options) {
+        enterOperation();
+        try {
+            return aliasAdmission.admit(alias, options);
+        } finally {
+            lifecycleGate.exit();
+        }
+    }
+
     public ProcessExecutorMetrics getRuntimeLoadMetrics() {
         return executors.runtimeLoadMetrics();
     }
 
     public ProcessExecutorMetrics getActionTimeoutMetrics() {
         return executors.actionMetrics();
+    }
+
+    public ProcessExecutorMetrics getParallelCoordinatorMetrics() {
+        return executors.parallelCoordinatorMetrics();
     }
 
     public ProcessExecutorMetrics getEventDeliveryMetrics() {
@@ -233,7 +302,9 @@ public final class DefaultProcessEngine
         try {
             resource.close();
         } catch (Exception | Error closeFailure) {
-            startupFailure.addSuppressed(closeFailure);
+            if (closeFailure != startupFailure) {
+                startupFailure.addSuppressed(closeFailure);
+            }
         }
     }
 
@@ -264,11 +335,14 @@ public final class DefaultProcessEngine
         try {
             closeAction.run();
         } catch (Throwable failure) {
-            LOGGER.error("Failed to close ProcessEngine resource [{}]", resource, failure);
+            BestEffortLogging.run(() -> LOGGER.error("Failed to close ProcessEngine resource [{}]: diagnostic={}",
+                    resource, SafeFailureDiagnostics.summarize(failure)));
             if (priorFailure == null) {
                 return failure;
             }
-            priorFailure.addSuppressed(failure);
+            if (failure != priorFailure) {
+                priorFailure.addSuppressed(failure);
+            }
         }
         return priorFailure;
     }
@@ -310,26 +384,26 @@ public final class DefaultProcessEngine
     public <I, O> ProcessResult<O> execute(ProcessRef ref, I input, Class<O> outputType,
             ProcessExecutionOptions options) {
         ProcessRuntimeRequest request = ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref"));
-        return executeTyped(request, input, outputType, options);
+        return invokeTyped(request, input, outputType, options, null);
     }
 
     @Override
     public <I, O> ProcessResult<O> execute(ProcessDefinition definition, I input, Class<O> outputType,
             ProcessExecutionOptions options) {
         ProcessRuntimeRequest request = ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition"));
-        return executeTyped(request, input, outputType, options);
+        return invokeTyped(request, input, outputType, options, null);
     }
 
     @Override
-    public ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, Object> variables,
+    public ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> variables,
             ProcessExecutionOptions options) {
-        return executeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")), variables, options);
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")), variables, options, null);
     }
 
     @Override
     public ProcessResult<Map<String, Object>> execute(ProcessRef.Alias alias, AliasSelection selection,
-            Map<String, Object> variables, ProcessExecutionOptions options) {
-        return executeRequest(ProcessRuntimeRequest.forAliasSelection(alias, selection), variables, options);
+            Map<String, ?> variables, ProcessExecutionOptions options) {
+        return invokeRequest(ProcessRuntimeRequest.forAliasSelection(alias, selection), variables, options, null);
     }
 
     @Override
@@ -337,85 +411,118 @@ public final class DefaultProcessEngine
             Map<String, Object> variables) {
         Objects.requireNonNull(callGraph, "callGraph");
         ProcessCallGraph.ProcessNode processNode = Objects.requireNonNull(target, "target");
-        lifecycleGate.enter();
+        EngineExecutionContext parent = EngineExecutionContextHolder.current();
+        if (parent != null && parent.ownedBy(this) && parent.admission() != null) {
+            lifecycleGate.enter(parent.admission());
+        } else {
+            lifecycleGate.enter();
+        }
         try {
             ProcessRuntimeRequest request =
                     ProcessRuntimeRequest.forProcessIdentity(processNode.namespace(), processNode.code(),
                             processNode.version());
             ProcessExecutionTarget executionTarget = new ProcessExecutionTarget(callGraph, processNode, null);
-            return executeInOperation(request, Objects.requireNonNull(variables, "variables"), ProcessExecutionOptions.defaults(), () -> executionTarget);
+            return invokeInOperation(request, Objects.requireNonNull(variables, "variables"), ProcessExecutionOptions.defaults(), null, () -> executionTarget);
         } finally {
             lifecycleGate.exit();
         }
     }
 
     @Override
-    public ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, Object> variables,
+    public ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> variables,
             ProcessExecutionOptions options) {
-        return executeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")), variables,
-                options);
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")), variables,
+                options, null);
     }
 
-    private ProcessResult<Map<String, Object>> executeRequest(ProcessRuntimeRequest request,
-            Map<String, Object> variables, ProcessExecutionOptions options) {
+    private void enterOperation() {
+        EngineExecutionContext parent = EngineExecutionContextHolder.current();
+        if (parent != null && parent.ownedBy(this) && parent.admission() != null
+                && lifecycleGate.tryEnter(parent.admission())) {
+            return;
+        }
+        lifecycleGate.enter();
+    }
+
+    private ProcessResult<Map<String, Object>> invokeRequest(ProcessRuntimeRequest request, Map<String, ?> variables,
+            ProcessExecutionOptions options, ProcessTrigger trigger) {
         Objects.requireNonNull(variables, "variables");
         ProcessExecutionOptions requestOptions = prepareExecutionOptions(request, options);
         ProcessRuntimeRequest admissionRequest = request.withAliasRouting(requestOptions.getAliasRouting());
-        lifecycleGate.enter();
+        enterOperation();
         try {
-            return executeInOperation(admissionRequest, variables, requestOptions);
+            return invokeInOperation(admissionRequest, variables, requestOptions, trigger);
         } finally {
             lifecycleGate.exit();
         }
     }
 
-    private ProcessResult<Map<String, Object>> executeInOperation(ProcessRuntimeRequest request,
-            Map<String, Object> variables, ProcessExecutionOptions options) {
-        return executeInOperation(request, variables, options, () -> resolveExecutionTarget(request));
+    private ProcessResult<Map<String, Object>> invokeInOperation(ProcessRuntimeRequest request, Map<String, ?> variables,
+            ProcessExecutionOptions options, ProcessTrigger trigger) {
+        return invokeInOperation(request, variables, options, trigger, () -> resolveExecutionTarget(request));
     }
 
-    private ProcessResult<Map<String, Object>> executeInOperation(ProcessRuntimeRequest request,
-            Map<String, Object> variables, ProcessExecutionOptions options,
-            Supplier<ProcessExecutionTarget> targetResolver) {
+    // A null trigger denotes a fresh execution. Both entry modes share the same admission,
+    // context, target binding, result construction and failure classification.
+    private ProcessResult<Map<String, Object>> invokeInOperation(ProcessRuntimeRequest request, Map<String, ?> variables,
+            ProcessExecutionOptions options, ProcessTrigger trigger, Supplier<ProcessExecutionTarget> targetResolver) {
         String processCode = request.getCode();
         EngineExecutionScope executionScope = setupExecutionContext(request, options);
         EngineExecutionContext executionContext = executionScope.context();
 
         try {
             executionContext.validateProcessCallDepth();
-            eventPublisher.publishExecutionStarted(request.getNamespace(), processCode, executionContext.invocationId());
+            if (trigger == null) {
+                eventPublisher.publishExecutionStarted(request.getNamespace(), processCode,
+                        executionContext.invocationId(), executionContext.traceId());
+            } else {
+                eventPublisher.publishTriggerStarted(request.getNamespace(), processCode,
+                        executionContext.invocationId(), executionContext.traceId(), trigger);
+            }
 
             ProcessExecutionTarget target = targetResolver.get();
             executionContext.bindInvocation(target.callGraph(), target.processNode(), target.aliasSelection());
             ProcessRuntime runtime = target.processNode().runtimeEntry().getRuntime();
-            validateProcessInput(runtime.getSemanticPlan(), variables);
-            Map<String, Object> result = runtime.execute(variables);
+            ProcessRuntime.Outcome result;
+            if (trigger == null) {
+                validateProcessInput(runtime.getSemanticPlan(), variables);
+                result = runtime.execute(variables);
+            } else {
+                validateTriggerableProcess(request, trigger.nodeId(), runtime);
+                validateTriggerState(runtime.getSemanticPlan(), variables);
+                result = runtime.trigger(trigger, variables);
+            }
 
             long durationMs = executionContext.duration();
-            ProcessExecution execution = executionContext.processExecution();
-            eventPublisher.publishExecutionCompleted(execution, executionContext.executionAttribution(), durationMs);
-            return ProcessResult.success(result, execution);
+            ProcessExecution execution = executionContext.processExecution(result.reachedTrigger());
+            if (trigger == null) {
+                eventPublisher.publishExecutionCompleted(execution, executionContext.executionAttribution(), durationMs);
+            } else {
+                eventPublisher.publishTriggerCompleted(execution, executionContext.executionAttribution(), trigger,
+                        durationMs);
+            }
+            return ProcessResult.success(result.output(), execution);
         } catch (Exception failure) {
             long durationMs = executionContext.duration();
             ProcessExecution execution = executionContext.processExecution();
-            if (failure instanceof ProcessExecutionException nestedFailure) {
-                ProcessError nestedError = nestedFailure.getError();
-                LOGGER.error("Nested process execution failed: durationMs={}, errorCode={}, failureType={}", durationMs,
-                        nestedError.getCode(), failureType(nestedFailure));
-                eventPublisher.publishExecutionFailed(execution, executionContext.executionAttribution(), durationMs,
-                        nestedError);
-                return ProcessResult.failure(nestedError, execution);
-            }
-            CompileFlowException classifiedFailure = ProcessFailureClassifier
-                .classify(failure)
-                .withContext("processCode", processCode)
-                .withContext("durationMs", durationMs)
-                .withContext("traceId", executionContext.traceId());
-            LOGGER.error("Process execution failed: durationMs={}, errorCode={}, failureType={}", durationMs,
-                    classifiedFailure.getErrorCode().getCode(), failureType(classifiedFailure));
+            CompileFlowException classifiedFailure = ProcessFailureClassifier.classify(failure);
             ProcessError processError = ProcessFailureClassifier.toProcessError(classifiedFailure);
-            eventPublisher.publishExecutionFailed(execution, executionContext.executionAttribution(), durationMs,
-                    processError);
+            if (trigger == null) {
+                BestEffortLogging.run(() -> LOGGER.error("Process execution failed: durationMs={}, errorCode={}, failureType={}, invocationId={},"
+                        + " diagnostic={}", durationMs, classifiedFailure.getErrorCode().getCode(),
+                        failureType(classifiedFailure), executionContext.invocationId(),
+                        SafeFailureDiagnostics.summarize(failure)));
+                eventPublisher.publishExecutionFailed(execution, executionContext.executionAttribution(), durationMs,
+                        processError);
+            } else {
+                BestEffortLogging.run(() -> LOGGER.error("Process trigger failed: code={}, nodeId={}, event={}, durationMs={}, errorCode={}, "
+                        + "failureType={}, invocationId={}, diagnostic={}", processCode, trigger.nodeId(),
+                        trigger.event(), durationMs, classifiedFailure.getErrorCode().getCode(),
+                        failureType(classifiedFailure), executionContext.invocationId(),
+                        SafeFailureDiagnostics.summarize(failure)));
+                eventPublisher.publishTriggerFailed(execution, executionContext.executionAttribution(), trigger,
+                        durationMs, processError);
+            }
             return ProcessResult.failure(processError, execution);
         } finally {
             executionScope.close();
@@ -426,108 +533,38 @@ public final class DefaultProcessEngine
     public <I, O> ProcessResult<O> trigger(ProcessRef ref, ProcessTrigger trigger, I input, Class<O> outputType,
             ProcessExecutionOptions options) {
         ProcessRuntimeRequest request = ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref"));
-        return triggerTyped(request, Objects.requireNonNull(trigger, "trigger"), input, outputType, options);
+        return invokeTyped(request, input, outputType, options, Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
     public <I, O> ProcessResult<O> trigger(ProcessDefinition definition, ProcessTrigger trigger, I input,
             Class<O> outputType, ProcessExecutionOptions options) {
         ProcessRuntimeRequest request = ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition"));
-        return triggerTyped(request, Objects.requireNonNull(trigger, "trigger"), input, outputType, options);
+        return invokeTyped(request, input, outputType, options, Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
-    public ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger,
-            Map<String, Object> variables, ProcessExecutionOptions options) {
-        return triggerRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")),
-                Objects.requireNonNull(trigger, "trigger"), variables, options);
+    public ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> variables,
+            ProcessExecutionOptions options) {
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")), variables, options,
+                Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
     public ProcessResult<Map<String, Object>> trigger(ProcessDefinition definition, ProcessTrigger trigger,
-            Map<String, Object> variables, ProcessExecutionOptions options) {
-        return triggerRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")),
-                Objects.requireNonNull(trigger, "trigger"), variables, options);
-    }
-
-    private ProcessResult<Map<String, Object>> triggerRequest(ProcessRuntimeRequest request, ProcessTrigger trigger,
-            Map<String, Object> variables, ProcessExecutionOptions options) {
-        Objects.requireNonNull(variables, "variables");
-        ProcessExecutionOptions requestOptions = prepareExecutionOptions(request, options);
-        ProcessRuntimeRequest admissionRequest = request.withAliasRouting(requestOptions.getAliasRouting());
-        lifecycleGate.enter();
-        try {
-            return triggerInOperation(admissionRequest, trigger, variables, requestOptions);
-        } finally {
-            lifecycleGate.exit();
-        }
-    }
-
-    private ProcessResult<Map<String, Object>> triggerInOperation(ProcessRuntimeRequest request, ProcessTrigger trigger,
-            Map<String, Object> variables, ProcessExecutionOptions options) {
-        String processCode = request.getCode();
-        String nodeId = trigger.nodeId();
-        String event = trigger.event();
-        EngineExecutionScope executionScope = setupExecutionContext(request, options);
-        EngineExecutionContext executionContext = executionScope.context();
-
-        try {
-            executionContext.validateProcessCallDepth();
-            eventPublisher.publishTriggerStarted(request.getNamespace(), processCode, executionContext.invocationId(),
-                    trigger);
-
-            ProcessRuntimeResolution resolution = resolveProcessRuntime(request);
-            ProcessCallGraph graph = resolveProcessCallGraph(request, resolution.entry(), resolution.version());
-            executionContext.bindInvocation(graph, graph.root(), resolution.aliasSelection());
-            ProcessRuntime runtime = resolution.entry().getRuntime();
-            validateTriggerableProcess(request, nodeId, runtime);
-            validateTriggerState(runtime.getSemanticPlan(), variables);
-            Map<String, Object> result = runtime.trigger(trigger, variables);
-
-            long durationMs = executionContext.duration();
-            ProcessExecution execution = executionContext.processExecution();
-            eventPublisher.publishTriggerCompleted(execution, executionContext.executionAttribution(), trigger,
-                    durationMs);
-            return ProcessResult.success(result, execution);
-        } catch (Exception failure) {
-            long durationMs = executionContext.duration();
-            ProcessExecution execution = executionContext.processExecution();
-            if (failure instanceof ProcessExecutionException nestedFailure) {
-                ProcessError nestedError = nestedFailure.getError();
-                LOGGER.error("Nested process trigger failed: code={}, nodeId={}, event={}, durationMs={}, "
-                        + "errorCode={}, failureType={}", processCode, nodeId, event, durationMs, nestedError.getCode(),
-                        failureType(nestedFailure));
-                eventPublisher.publishTriggerFailed(execution, executionContext.executionAttribution(), trigger,
-                        durationMs, nestedError);
-                return ProcessResult.failure(nestedError, execution);
-            }
-            CompileFlowException classifiedFailure = ProcessFailureClassifier
-                .classify(failure)
-                .withContext("processCode", processCode)
-                .withContext("durationMs", durationMs)
-                .withContext("traceId", executionContext.traceId())
-                .withContext("nodeId", nodeId)
-                .withContext("event", event);
-            LOGGER.error("Process trigger failed: code={}, nodeId={}, event={}, durationMs={}, errorCode={}, "
-                    + "failureType={}", processCode, nodeId, event, durationMs,
-                    classifiedFailure.getErrorCode().getCode(), failureType(classifiedFailure));
-            ProcessError processError = ProcessFailureClassifier.toProcessError(classifiedFailure);
-            eventPublisher.publishTriggerFailed(execution, executionContext.executionAttribution(), trigger, durationMs,
-                    processError);
-            return ProcessResult.failure(processError, execution);
-        } finally {
-            executionScope.close();
-        }
+            Map<String, ?> variables, ProcessExecutionOptions options) {
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")), variables,
+                options, Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
     public ProcessRuntimeManager runtime() {
-        return this;
+        return runtimeView;
     }
 
     @Override
-    public ProcessToolingService tooling() {
-        return this;
+    public ProcessTooling tooling() {
+        return toolingView;
     }
 
     @Override
@@ -535,53 +572,139 @@ public final class DefaultProcessEngine
         closeWithin(executors.shutdownTimeout());
     }
 
-    private void closeWithin(Duration gracefulBudget) {
-        Duration budget = Objects.requireNonNull(gracefulBudget, "gracefulBudget");
-        if (budget.isNegative()) {
-            throw new IllegalArgumentException("gracefulBudget must not be negative");
+    /**
+     * Closes this internal engine and joins its physical shutdown before the host releases borrowed resources.
+     *
+     * <p>This owner barrier joins the same cleanup task as {@link #close()}, including after a bounded close
+     * timed out or was interrupted. Interruption is restored after the wait. Host callbacks must be bounded
+     * or cooperative: work that never returns keeps this owner barrier waiting.
+     */
+    public void closeAndAwaitTermination() {
+        beginClose();
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    closeTask.get();
+                    return;
+                } catch (InterruptedException ignored) {
+                    interrupted = true;
+                } catch (ExecutionException failed) {
+                    rethrowCloseFailure(failed.getCause());
+                    return;
+                }
+            }
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
+    }
+
+    private void closeWithin(Duration shutdownBudget) {
+        Duration budget = Objects.requireNonNull(shutdownBudget, "shutdownBudget");
+        if (budget.isNegative()) {
+            throw new IllegalArgumentException("shutdownBudget must not be negative");
+        }
+        long startedAtNanos = System.nanoTime();
+        beginClose();
+        try {
+            closeTask.get(remaining(budget, startedAtNanos).toNanos(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException timeout) {
+            throw new IllegalStateException("ProcessEngine shutdown did not complete within the shutdown budget; "
+                    + "cleanup continues after active work exits", timeout);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while closing ProcessEngine; cleanup continues after active "
+                    + "work exits", interrupted);
+        } catch (ExecutionException failed) {
+            rethrowCloseFailure(failed.getCause());
+        }
+    }
+
+    private void beginClose() {
         EngineExecutionContext currentContext = EngineExecutionContextHolder.current();
-        if ((currentContext != null && currentContext.ownedBy(this)) || executors.ownsCurrentThread()) {
+        if (lifecycleGate.isEnteredByCurrentThread() || (currentContext != null && currentContext.ownedBy(this))
+                || executors.ownsCurrentThread() || Thread.currentThread() == cleanupThread) {
             throw new IllegalStateException(
                     "ProcessEngine cannot be closed from an active operation or engine callback");
         }
-        long startedAtNanos = System.nanoTime();
-        OperationGate.DrainResult drain = lifecycleGate.beginCloseAndAwaitDrained(budget);
-        if (!drain.cleanupOwner()) {
-            return;
-        }
-        Throwable failure = null;
-        try {
-            LOGGER.info("Shutting down ProcessEngine...");
-            int cacheSize = (int) runtimeCache.size();
-            if (drain != OperationGate.DrainResult.DRAINED) {
-                LOGGER.warn("ProcessEngine operation drain did not complete before forced cleanup: result={}, active={}",
-                        drain, lifecycleGate.activeOperations());
+        synchronized (closeMonitor) {
+            if (!closeTaskStarted) {
+                lifecycleGate.stopAdmission();
+                Thread cleanup =
+                        new Thread(null, closeTask, "compileflow-" + executors.engineId() + "-cleanup", 0L, false);
+                cleanup.setDaemon(true);
+                cleanup.start();
+                // Starting may fail; leave this false so a later close can start the same task.
+                closeTaskStarted = true;
             }
-            failure = closeStep("runtime loader", runtimeLoader::close, failure);
-            failure = closeStep("engine executors", () -> executors.close(remaining(budget, startedAtNanos)), failure);
-            failure = closeStep("runtime cache", runtimeCache::invalidateAll, failure);
-            invalidateProcessCallGraphs();
-            failure = closeStep("script executors", scriptExecutors::close, failure);
-
-            LOGGER.info("ProcessEngine shutdown completed in {}ms (cached={})", elapsedMillis(startedAtNanos), cacheSize);
-        } finally {
-            lifecycleGate.finishClose();
         }
-        rethrowCloseFailure(failure);
     }
 
-    @Override
-    public void warmUp(ProcessDefinition... definitions) {
+    private void closeAfterDrain() {
+        lifecycleGate.awaitDrained();
+        cleanupThread = Thread.currentThread();
+        try {
+            // Timed-out actions, asynchronous listeners, and runtime loads may outlive their
+            // public operation. None may retain engine resources when final cleanup starts.
+            // If termination cannot be established, retain resources and publish that failure.
+            executors.closeAndAwaitTermination();
+            Throwable failure = closeStep("runtime loader", runtimeLoader::close, null);
+            failure = closeStep("runtime cache", runtimeCache::invalidateAll, failure);
+            failure = closeStep("process call graphs", this::invalidateProcessCallGraphs, failure);
+            failure = closeStep("extensions", extensions::close, failure);
+            rethrowCloseFailure(failure);
+            BestEffortLogging.run(() -> LOGGER.info("ProcessEngine shutdown completed"));
+        } finally {
+            cleanupThread = null;
+            lifecycleGate.finishClose();
+        }
+    }
+
+    private final class RuntimeView implements ProcessRuntimeManager {
+        @Override
+        public void warmUp(ProcessDefinition... definitions) {
+            DefaultProcessEngine.this.warmUp(definitions);
+        }
+
+        @Override
+        public void load(ProcessRef.Version ref, ProcessDefinition definition) {
+            DefaultProcessEngine.this.load(ref, definition);
+        }
+
+        @Override
+        public void unload(ProcessRef.Version... refs) {
+            DefaultProcessEngine.this.unload(refs);
+        }
+    }
+
+    private final class ToolingView implements ProcessTooling {
+        @Override
+        public ProcessPreflightReport preflight(ProcessDefinition definition, ProcessPreflightOptions options) {
+            return DefaultProcessEngine.this.preflight(definition, options);
+        }
+
+        @Override
+        public String generateJavaCode(ProcessDefinition definition) {
+            return DefaultProcessEngine.this.generateJavaCode(definition);
+        }
+    }
+
+    private void warmUp(ProcessDefinition... definitions) {
         ProcessDefinition[] sources = Objects.requireNonNull(definitions, "definitions");
         ProcessRuntimeRequest[] requests =
                 Arrays.stream(sources).map(ProcessRuntimeRequest::from).toArray(ProcessRuntimeRequest[]::new);
         warmUpRequests(requests);
     }
 
-    @Override
-    public void load(ProcessRef.Version ref, ProcessDefinition definition) {
+    private void load(ProcessRef.Version ref, ProcessDefinition definition) {
         loadRequest(RUNTIME_MANAGER_OWNER, ProcessRuntimeRequest.versioned(ref, definition), true);
+    }
+
+    @Override
+    public boolean usesInstalledVersionState(InstalledVersionState state) {
+        return localRoutingState.getInstalledVersionState() == state;
     }
 
     @Override
@@ -590,27 +713,20 @@ public final class DefaultProcessEngine
     }
 
     @Override
-    public boolean retainOwned(String ownerId, ProcessRef.Version ref) {
-        ProcessRef.Version versionRef = Objects.requireNonNull(ref, "ref");
-        lifecycleGate.enter();
-        try {
-            return runtimeCache.retain(RuntimeCacheKeys.forProcess(versionRef.namespace(), versionRef.code(),
-                            versionRef.version()), requireOwnerId(ownerId));
-        } finally {
-            lifecycleGate.exit();
-        }
-    }
-
-    @Override
     public ReleaseOutcome releaseOwned(String ownerId, ProcessRef.Version ref) {
         ProcessRef.Version versionRef = Objects.requireNonNull(ref, "ref");
-        lifecycleGate.enter();
+        String owner = requireOwnerId(ownerId);
         try {
-            ProcessRuntimeCache.ReleaseResult result = runtimeCache.release(RuntimeCacheKeys.forProcess(versionRef.namespace(),
-                            versionRef.code(), versionRef.version()), requireOwnerId(ownerId));
+            enterOperation();
+        } catch (IllegalStateException rejected) {
+            if (shutdownCompletedSuccessfully()) {
+                return ReleaseOutcome.NOT_OWNED;
+            }
+            throw rejected;
+        }
+        try {
+            ProcessRuntimeCache.ReleaseResult result = releaseRuntime(versionRef, owner);
             if (result == ProcessRuntimeCache.ReleaseResult.INVALIDATED) {
-                invalidateProcessCallGraphs();
-                markRuntimeUndeployed(versionRef);
                 return ReleaseOutcome.REMOVED;
             }
             return result == ProcessRuntimeCache.ReleaseResult.RETAINED
@@ -621,27 +737,42 @@ public final class DefaultProcessEngine
         }
     }
 
-    private void loadRequest(String ownerId, ProcessRuntimeRequest request, boolean recordLocalInstallation) {
-        lifecycleGate.enter();
+    private boolean shutdownCompletedSuccessfully() {
+        if (!closeTask.isDone()) {
+            return false;
+        }
         try {
-            LOGGER.info("Loading process runtime: code={}", request.getCode());
+            closeTask.get();
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (ExecutionException | CancellationException failed) {
+            return false;
+        }
+    }
+
+    private void loadRequest(String ownerId, ProcessRuntimeRequest request, boolean recordLocalInstallation) {
+        enterOperation();
+        try {
+            BestEffortLogging.run(() -> LOGGER.info("Loading process runtime: code={}", request.getCode()));
             long startedAtNanos = System.nanoTime();
-            ClassLoader effectiveClassLoader = resolveEffectiveClassLoader(null);
             try {
-                runtimeLoader.loadBatch(ownerId, effectiveClassLoader, request);
+                runtimeLoader.loadBatch(ownerId, classLoader, request);
                 ProcessRuntimeEntry entry = runtimeCache.getIfPresent(bindingKey(request));
                 if (entry == null) {
                     throw new IllegalStateException(
                             "Retained runtime disappeared after loading: " + bindingKey(request));
                 }
                 if (recordLocalInstallation) {
-                    markInstalled(request);
+                    markInstalled(request, entry);
                 }
-                LOGGER.info("Process runtime loaded: code={} digest={} durationMs={}", request.getCode(),
-                        entry.getDigest(), elapsedMillis(startedAtNanos));
+                BestEffortLogging.run(() -> LOGGER.info("Process runtime loaded: code={} digest={} durationMs={}",
+                        request.getCode(), entry.getDigest(), elapsedMillis(startedAtNanos)));
             } catch (Exception failure) {
-                LOGGER.error("Process runtime load failed: code={} failureType={}", request.getCode(),
-                        failureType(failure));
+                BestEffortLogging.run(() -> LOGGER.error("Process runtime load failed: code={} failureType={}, "
+                        + "diagnostic={}", request.getCode(), failureType(failure),
+                        SafeFailureDiagnostics.summarize(failure)));
                 throw failure;
             }
         } finally {
@@ -650,95 +781,87 @@ public final class DefaultProcessEngine
     }
 
     private void warmUpRequests(ProcessRuntimeRequest... requests) {
-        lifecycleGate.enter();
+        enterOperation();
         try {
             if (ArrayUtils.isEmpty(requests)) {
                 return;
             }
-            LOGGER.info("Warming {} exact process runtimes: codes={}", requests.length,
-                    Arrays.stream(requests).map(ProcessRuntimeRequest::getCode).collect(Collectors.joining(", ")));
+            BestEffortLogging.run(() -> LOGGER.info("Warming {} exact process runtimes: codes={}", requests.length,
+                    Arrays.stream(requests).map(ProcessRuntimeRequest::getCode).collect(Collectors.joining(", "))));
             long startedAtNanos = System.nanoTime();
-            ClassLoader effectiveClassLoader = resolveEffectiveClassLoader(null);
             if (runtimeLoadMaxConcurrency > 1 && requests.length > 1) {
-                runtimeLoader.loadExactBatch(effectiveClassLoader, requests);
+                runtimeLoader.loadExactBatch(classLoader, requests);
             } else {
                 for (ProcessRuntimeRequest request : requests) {
-                    runtimeLoader.loadExactSync(request, effectiveClassLoader);
+                    runtimeLoader.loadExactSync(request, classLoader);
                 }
             }
-            LOGGER.info("Warmed {} exact process runtimes in {}ms", requests.length, elapsedMillis(startedAtNanos));
+            BestEffortLogging.run(() -> LOGGER.info("Warmed {} exact process runtimes in {}ms", requests.length,
+                    elapsedMillis(startedAtNanos)));
         } finally {
             lifecycleGate.exit();
         }
     }
 
-    @Override
-    public void unload(ProcessRef.Version... refs) {
-        lifecycleGate.enter();
+    private void unload(ProcessRef.Version... refs) {
+        ProcessRef.Version[] requested = Objects.requireNonNull(refs, "refs").clone();
+        for (int index = 0; index < requested.length; index++) {
+            Objects.requireNonNull(requested[index], "refs[" + index + "]");
+        }
+        enterOperation();
         try {
-            if (ArrayUtils.isEmpty(refs)) {
+            if (requested.length == 0) {
                 return;
             }
 
-            LOGGER.info("Unloading {} processes: codes={}", refs.length,
-                    Arrays.stream(refs).filter(Objects::nonNull).map(ProcessRef::code).collect(Collectors.joining(", ")));
+            BestEffortLogging.run(() -> LOGGER.info("Unloading {} processes: codes={}", requested.length,
+                    Arrays.stream(requested).map(ProcessRef::code).collect(Collectors.joining(", "))));
 
-            for (int index = 0; index < refs.length; index++) {
-                ProcessRef.Version ref = Objects.requireNonNull(refs[index], "refs[" + index + "]");
-                String bindingKey = RuntimeCacheKeys.forProcess(ref.namespace(), ref.code(), ref.version());
-                ProcessRuntimeCache.ReleaseResult released = runtimeCache.release(bindingKey, RUNTIME_MANAGER_OWNER);
-                boolean invalidated = released == ProcessRuntimeCache.ReleaseResult.INVALIDATED
-                        || released == ProcessRuntimeCache.ReleaseResult.NOT_RETAINED
-                        && runtimeCache.invalidateIfUnretained(bindingKey);
-                if (invalidated) {
-                    invalidateProcessCallGraphs();
-                    markRuntimeUndeployed(ref);
-                }
+            for (ProcessRef.Version ref : requested) {
+                releaseRuntime(ref, RUNTIME_MANAGER_OWNER);
             }
         } finally {
             lifecycleGate.exit();
         }
     }
 
-    @Override
-    public ProcessPreflightReport preflight(ProcessDefinition definition, ProcessPreflightOptions options) {
-        lifecycleGate.enter();
+    private ProcessPreflightReport preflight(ProcessDefinition definition, ProcessPreflightOptions options) {
+        enterOperation();
         try {
-            ClassLoader effectiveClassLoader = resolveEffectiveClassLoader(null);
-            return preflightService.preflight(effectiveClassLoader, Objects.requireNonNull(definition, "definition"),
+            return preflightService.preflight(classLoader, Objects.requireNonNull(definition, "definition"),
                     Objects.requireNonNull(options, "options"));
         } finally {
             lifecycleGate.exit();
         }
     }
 
-    private void markInstalled(ProcessRuntimeRequest request) {
-        if (request.getVersion() == null) {
-            return;
-        }
+    private void markInstalled(ProcessRuntimeRequest request, ProcessRuntimeEntry entry) {
+        String key = bindingKey(request);
         localRoutingState
             .getInstalledVersionState()
-            .markInstalled(request.getNamespace(), request.getCode(), request.getVersion());
+            .markInstalledIf(request.getNamespace(), request.getCode(), request.getVersion(), () -> runtimeCache.getIfPresent(
+                    key) == entry && runtimeCache.retain(key, RUNTIME_MANAGER_OWNER));
     }
 
-    @Override
-    public String generateJavaCode(ProcessDefinition definition) {
+    private String generateJavaCode(ProcessDefinition definition) {
         ProcessDefinition requestedDefinition = Objects.requireNonNull(definition, "definition");
-        lifecycleGate.enter();
+        enterOperation();
         try {
-            ClassLoader effectiveClassLoader = resolveEffectiveClassLoader(null);
-            ProcessDefinitionSnapshot snapshot =
-                    runtimeLoader.resolve(ProcessRuntimeRequest.from(requestedDefinition), effectiveClassLoader);
-            ProcessSemanticCompiler.ProcessSemanticCompilation compilation = semanticCompilers.compile(snapshot);
-            ProcessRuntimeEligibilityChecker.validate(compilation.semanticPlan(), compilation.structuredPlan());
-            ScriptProgramCatalog.validate(compilation.semanticPlan(), scriptExecutors);
-            return new JavaProcessCodeGenerator(compilation.semanticPlan(), compilation.structuredPlan(),
-                    compilation.nodeNames())
-                .generateCode();
+            return withCompilationClassLoader(effectiveClassLoader -> {
+                ProcessDefinitionSnapshot snapshot =
+                        runtimeLoader.resolve(ProcessRuntimeRequest.from(requestedDefinition), effectiveClassLoader);
+                ProcessSemanticCompiler.ProcessSemanticCompilation compilation = semanticCompilers.compile(snapshot);
+                ProcessRuntimeEligibilityChecker.validate(compilation.semanticPlan(), compilation.structuredPlan());
+                ScriptProgramCatalog.validate(compilation.semanticPlan(), scriptExecutors);
+                return new JavaProcessCodeGenerator(compilation.semanticPlan(), compilation.structuredPlan(),
+                        compilation.nodeNames(), effectiveClassLoader)
+                    .generateCode();
+            });
         } catch (CompileFlowException classified) {
             throw classified;
         } catch (Exception failure) {
-            LOGGER.error("Failed to generate Java code: code={}", requestedDefinition.code(), failure);
+            BestEffortLogging.run(() -> LOGGER.error("Failed to generate Java code: code={} diagnostic={}",
+                    requestedDefinition.code(), SafeFailureDiagnostics.summarize(failure)));
             throw new CompileFlowException(ErrorCode.CF_COMPILE_002, "Failed to generate Java code", failure);
         } finally {
             lifecycleGate.exit();
@@ -748,27 +871,45 @@ public final class DefaultProcessEngine
     @Override
     public List<ProcessCallInspector.DeclaredProcessCall> inspectProcessCalls(ProcessDefinition definition) {
         ProcessDefinition requested = Objects.requireNonNull(definition, "definition");
-        lifecycleGate.enter();
+        enterOperation();
         try {
-            ProcessDefinitionSnapshot source =
-                    runtimeLoader.resolve(ProcessRuntimeRequest.from(requested), resolveEffectiveClassLoader(null));
-            ProcessSemanticPlan plan = semanticCompilers.compile(source).semanticPlan();
-            List<ProcessCallInspector.DeclaredProcessCall> calls = new ArrayList<>();
-            for (ProcessSemanticPlan.NodePlan node : plan.getNodes().values()) {
-                if (node.operation() instanceof ProcessCallPlan call) {
-                    calls.add(new ProcessCallInspector.DeclaredProcessCall(node.id(), call.code(), call.target()));
+            return withCompilationClassLoader(effectiveClassLoader -> {
+                ProcessDefinitionSnapshot source =
+                        runtimeLoader.resolve(ProcessRuntimeRequest.from(requested), effectiveClassLoader);
+                ProcessSemanticPlan plan = semanticCompilers.compile(source).semanticPlan();
+                List<ProcessCallInspector.DeclaredProcessCall> calls = new ArrayList<>();
+                for (ProcessSemanticPlan.NodePlan node : plan.getNodes().values()) {
+                    if (node.operation() instanceof ProcessCallPlan call) {
+                        calls.add(new ProcessCallInspector.DeclaredProcessCall(node.id(), call.code(), call.target()));
+                    }
                 }
-            }
-            return List.copyOf(calls);
+                return List.copyOf(calls);
+            });
         } finally {
             lifecycleGate.exit();
         }
     }
 
+    private <T> T withCompilationClassLoader(Function<ClassLoader, T> operation) {
+        Thread thread = Thread.currentThread();
+        ClassLoader previousClassLoader = thread.getContextClassLoader();
+        try {
+            thread.setContextClassLoader(classLoader);
+            return operation.apply(classLoader);
+        } finally {
+            thread.setContextClassLoader(previousClassLoader);
+        }
+    }
+
+    @Override
+    public ProcessExecutionGraphPreparer.Limits graphLimits() {
+        return new ProcessExecutionGraphPreparer.Limits(maxProcessCallDepth, MAX_PROCESS_CALL_SITES);
+    }
+
     @Override
     public ProcessCallGraph prepareExact(ProcessRef.Version root) {
         ProcessRef.Version exact = Objects.requireNonNull(root, "root");
-        lifecycleGate.enter();
+        enterOperation();
         try {
             ProcessRuntimeRequest request = ProcessRuntimeRequest.from(exact);
             ProcessRuntimeEntry entry =
@@ -783,14 +924,11 @@ public final class DefaultProcessEngine
         }
     }
 
-    private ProcessRuntimeResolution resolveProcessRuntime(ProcessRuntimeRequest request) {
-        return processRuntimeResolver.resolve(resolveEffectiveClassLoader(classLoader), request);
-    }
-
     private ProcessExecutionTarget resolveExecutionTarget(ProcessRuntimeRequest request) {
-        ProcessRuntimeResolution resolution = resolveProcessRuntime(request);
-        ProcessCallGraph callGraph = resolveProcessCallGraph(request, resolution.entry(), resolution.version());
-        return new ProcessExecutionTarget(callGraph, callGraph.root(), resolution.aliasSelection());
+        return processRuntimeResolver.resolve(classLoader, request, resolution -> {
+            ProcessCallGraph callGraph = resolveProcessCallGraph(request, resolution.entry(), resolution.version());
+            return new ProcessExecutionTarget(callGraph, callGraph.root(), resolution.aliasSelection());
+        });
     }
 
     private ProcessCallGraph resolveProcessCallGraph(ProcessRuntimeRequest request, ProcessRuntimeEntry rootEntry,
@@ -809,8 +947,7 @@ public final class DefaultProcessEngine
         Map<ProcessCallGraph.CallSite, ProcessCallGraph.ProcessNode> calls = new LinkedHashMap<>();
         Map<String, ProcessCallGraph.ProcessNode> nodes = new LinkedHashMap<>();
         nodes.put(root.id(), root);
-        resolveProcessCalls(root, calls, nodes, new HashSet<>(), new LinkedHashSet<>(),
-                resolveEffectiveClassLoader(classLoader));
+        resolveProcessCalls(root, calls, nodes, new HashSet<>(), new LinkedHashSet<>(), classLoader);
         validateProcessCallDepth(root, calls, nodes);
         ProcessCallGraph resolved = new ProcessCallGraph(root, calls);
         if (rootVersion != null && calls.values().stream().allMatch(node -> node.version() != null)) {
@@ -902,7 +1039,7 @@ public final class DefaultProcessEngine
         Map<String, List<String>> paths = new LinkedHashMap<>();
         depths.put(root.id(), 1);
         paths.put(root.id(), List.of(root.code()));
-        java.util.ArrayDeque<ProcessCallGraph.ProcessNode> ready = new java.util.ArrayDeque<>();
+        ArrayDeque<ProcessCallGraph.ProcessNode> ready = new ArrayDeque<>();
         for (ProcessCallGraph.ProcessNode node : nodes.values()) {
             if (!incoming.containsKey(node.id())) {
                 ready.addLast(node);
@@ -960,29 +1097,33 @@ public final class DefaultProcessEngine
                     .getRuntimeIdentity()
                     .getModelType(), call.code(), classpath.resourcePath()));
         ProcessRuntimeEntry entry = runtimeLoader.loadExactSync(request, effectiveClassLoader);
-        validateResolvedCall(call, callSiteId, entry);
+        validateResolvedCall(caller, call, callSiteId, entry);
         return processNode(caller.namespace(), call.code(), null, entry);
     }
 
     private ProcessCallGraph.ProcessNode resolveVersionCall(ProcessCallGraph.ProcessNode caller, String callSiteId,
             ProcessCallPlan call, ProcessCallTarget.Version version) {
         ProcessRef.Version target = ProcessRef.version(caller.namespace(), call.code(), version.version());
-        ProcessRuntimeEntry entry =
-                runtimeCache.getIfPresent(RuntimeCacheKeys.forProcess(target.namespace(), target.code(),
-                        target.version()));
+        String key = RuntimeCacheKeys.forProcess(target.namespace(), target.code(), target.version());
+        ProcessRuntimeEntry entry = localRoutingState
+            .getInstalledVersionState()
+            .getIfInstalled(target.namespace(), target.code(), target.version(), () -> runtimeCache.getIfPresent(key));
         if (entry == null) {
             throw new CompileFlowException(ErrorCode.CF_EXEC_012,
                     "Versioned Process call target is not ready: caller=" + caller.id() + ", callSiteId=" + callSiteId
                     + ", target=" + target.namespace() + '/' + target.code() + '@' + target.version());
         }
-        validateResolvedCall(call, callSiteId, entry);
+        validateResolvedCall(caller, call, callSiteId, entry);
         return processNode(target.namespace(), target.code(), target, entry);
     }
 
-    private static void validateResolvedCall(ProcessCallPlan call, String callSiteId, ProcessRuntimeEntry entry) {
+    private static void validateResolvedCall(ProcessCallGraph.ProcessNode caller, ProcessCallPlan call,
+            String callSiteId, ProcessRuntimeEntry entry) {
         try {
             ProcessCallContract.validate(callSiteId, call, entry.getRuntime().getSemanticPlan(),
                     entry.getRuntimeIdentity().getClassLoader());
+            ProcessCallContract.validateInputs(callSiteId, call, caller.runtimeEntry().getRuntime().getSemanticPlan(),
+                    entry.getRuntime().getSemanticPlan(), entry.getRuntimeIdentity().getClassLoader());
         } catch (IllegalArgumentException failure) {
             throw new CompileFlowException(ErrorCode.CF_EXEC_014, failure.getMessage(), failure);
         }
@@ -1018,15 +1159,8 @@ public final class DefaultProcessEngine
      * outputs and internal state remain definition- and execution-owned even when the caller uses
      * the untyped Map API.</p>
      */
-    private static void validateProcessInput(ProcessSemanticPlan plan, Map<String, Object> variables) {
-        Set<String> parameters = plan
-            .getVariables()
-            .values()
-            .stream()
-            .filter(variable -> variable.role() == ProcessSemanticPlan.VariableRole.PARAM)
-            .map(ProcessSemanticPlan.VariablePlan::name)
-            .collect(Collectors.toSet());
-        validateVariableKeys(parameters, variables, "Process input", "parameter");
+    private static void validateProcessInput(ProcessSemanticPlan plan, Map<String, ?> variables) {
+        validateVariableKeys(plan.getVariables(), variables, true);
     }
 
     /**
@@ -1036,16 +1170,17 @@ public final class DefaultProcessEngine
      * may seed any root state field declared by the Process. It must still reject undeclared keys
      * instead of silently discarding caller mistakes.</p>
      */
-    private static void validateTriggerState(ProcessSemanticPlan plan, Map<String, Object> variables) {
-        validateVariableKeys(plan.getVariables().keySet(), variables, "Trigger state", "declared");
+    private static void validateTriggerState(ProcessSemanticPlan plan, Map<String, ?> variables) {
+        validateVariableKeys(plan.getVariables(), variables, false);
     }
 
-    private static void validateVariableKeys(Set<String> allowedNames, Map<String, Object> variables, String boundary,
-            String allowedKind) {
+    private static void validateVariableKeys(Map<String, ProcessSemanticPlan.VariablePlan> declaredVariables,
+            Map<String, ?> variables, boolean parametersOnly) {
         int rejectedCount = 0;
         Set<String> rejectedNames = new TreeSet<>();
         for (Object candidate : variables.keySet()) {
-            if (candidate instanceof String name && allowedNames.contains(name)) {
+            ProcessSemanticPlan.VariablePlan variable = candidate instanceof String name ? declaredVariables.get(name) : null;
+            if (variable != null && (!parametersOnly || variable.role() == ProcessSemanticPlan.VariableRole.PARAM)) {
                 continue;
             }
             rejectedCount++;
@@ -1060,12 +1195,25 @@ public final class DefaultProcessEngine
         List<String> diagnostics = new ArrayList<>(rejectedNames);
         String omitted =
                 rejectedCount > diagnostics.size() ? " and " + (rejectedCount - diagnostics.size()) + " more" : "";
+        String boundary = parametersOnly ? "Process input" : "Trigger state";
+        String allowedKind = parametersOnly ? "parameter" : "declared";
         throw new CompileFlowException.ValidationException("variables",
                 boundary + " contains non-" + allowedKind + " variables: " + diagnostics + omitted);
     }
 
-    private void markRuntimeUndeployed(ProcessRef.Version ref) {
-        localRoutingState.getInstalledVersionState().markUninstalled(ref.namespace(), ref.code(), ref.version());
+    private ProcessRuntimeCache.ReleaseResult releaseRuntime(ProcessRef.Version ref, String ownerId) {
+        String key = RuntimeCacheKeys.forProcess(ref.namespace(), ref.code(), ref.version());
+        ProcessRuntimeCache.ReleaseResult[] released = new ProcessRuntimeCache.ReleaseResult[1];
+        localRoutingState
+            .getInstalledVersionState()
+            .markUninstalledIf(ref.namespace(), ref.code(), ref.version(), () -> {
+                // Retire graph snapshots before a released binding can be replaced.
+                invalidateProcessCallGraphs();
+                ProcessRuntimeCache.ReleaseResult result = runtimeCache.release(key, ownerId);
+                released[0] = result;
+                return result == ProcessRuntimeCache.ReleaseResult.INVALIDATED;
+            });
+        return released[0];
     }
 
     private static void validateTriggerableProcess(ProcessRuntimeRequest request, String nodeId, ProcessRuntime runtime) {
@@ -1087,43 +1235,24 @@ public final class DefaultProcessEngine
                 "Process '" + request.getCode() + "' does not have a trigger entry with id '" + nodeId + "'.");
     }
 
-    private <I, O> ProcessResult<O> executeTyped(ProcessRuntimeRequest request, I input, Class<O> outputType,
-            ProcessExecutionOptions options) {
+    private <I, O> ProcessResult<O> invokeTyped(ProcessRuntimeRequest request, I input, Class<O> outputType,
+            ProcessExecutionOptions options, ProcessTrigger trigger) {
         Objects.requireNonNull(input, "input");
         Class<O> targetType = Objects.requireNonNull(outputType, "outputType");
         ProcessExecutionOptions requestOptions = prepareExecutionOptions(request, options);
         ProcessRuntimeRequest admissionRequest = request.withAliasRouting(requestOptions.getAliasRouting());
-        lifecycleGate.enter();
+        enterOperation();
         try {
             Map<String, Object> variables;
             try {
                 variables = requireMappedVariables(dataMapper.toVariables(input));
             } catch (RuntimeException failure) {
-                return mappingFailure(admissionRequest, requestOptions, "Process input could not be mapped to variables",
-                        failure);
+                String message = trigger == null
+                        ? "Process input could not be mapped to variables"
+                        : "Trigger input could not be mapped to variables";
+                return mappingFailure(admissionRequest, requestOptions, message, failure);
             }
-            return convertResult(executeInOperation(admissionRequest, variables, requestOptions), targetType);
-        } finally {
-            lifecycleGate.exit();
-        }
-    }
-
-    private <I, O> ProcessResult<O> triggerTyped(ProcessRuntimeRequest request, ProcessTrigger trigger, I input,
-            Class<O> outputType, ProcessExecutionOptions options) {
-        Objects.requireNonNull(input, "input");
-        Class<O> targetType = Objects.requireNonNull(outputType, "outputType");
-        ProcessExecutionOptions requestOptions = prepareExecutionOptions(request, options);
-        ProcessRuntimeRequest admissionRequest = request.withAliasRouting(requestOptions.getAliasRouting());
-        lifecycleGate.enter();
-        try {
-            Map<String, Object> variables;
-            try {
-                variables = requireMappedVariables(dataMapper.toVariables(input));
-            } catch (RuntimeException failure) {
-                return mappingFailure(admissionRequest, requestOptions, "Trigger input could not be mapped to variables",
-                        failure);
-            }
-            return convertResult(triggerInOperation(admissionRequest, trigger, variables, requestOptions), targetType);
+            return convertResult(invokeInOperation(admissionRequest, variables, requestOptions, trigger), targetType);
         } finally {
             lifecycleGate.exit();
         }
@@ -1138,19 +1267,25 @@ public final class DefaultProcessEngine
                 return ProcessResult.success(outputType.cast(result.getOutput()), result.getExecution());
             }
             O output = dataMapper.fromVariables(result.getOutput(), outputType);
+            // A generic mapper's return type is erased. Validate its actual result here, before
+            // publishing a successful typed result. Primitive class tokens represent boxed values.
+            Class<?> resultType =
+                    outputType.isPrimitive() ? MethodType.methodType(outputType).wrap().returnType() : outputType;
+            resultType.cast(output);
             return ProcessResult.success(output, result.getExecution());
         } catch (RuntimeException failure) {
-            LOGGER.warn("Process completed, but its result could not be mapped to {}; mapperFailure={}",
-                    outputType.getName(), failure.getClass().getName());
+            BestEffortLogging.run(() -> LOGGER.warn("Invocation completed, but its result could not be mapped to {}; "
+                    + "mapperFailure={}", outputType.getName(), failure.getClass().getName()));
             return ProcessResult.failure(new ProcessError(ErrorCode.CF_EXEC_009.getCode(),
-                            "Process completed, but its result could not be mapped to " + outputType.getName()
-                            + "; process side effects may already have occurred"), result.getExecution());
+                            "Invocation completed, but its result could not be mapped; " + "process side effects may already have occurred"),
+                    result.getExecution());
         }
     }
 
     private <O> ProcessResult<O> mappingFailure(ProcessRuntimeRequest request, ProcessExecutionOptions options,
             String message, RuntimeException failure) {
-        LOGGER.warn("{}: code={}, mapperFailure={}", message, request.getCode(), failure.getClass().getName());
+        BestEffortLogging.run(() -> LOGGER.warn("{}: code={}, mapperFailure={}", message, request.getCode(),
+                failure.getClass().getName()));
         Instant now = Instant.now();
         return ProcessResult.failure(new ProcessError(ErrorCode.CF_EXEC_010.getCode(), message),
                 ProcessExecution
@@ -1186,6 +1321,7 @@ public final class DefaultProcessEngine
                             request.getAlias()))
             .modelType(request.getDefinition() == null ? null : request.getDefinition().modelType())
             .processCallInvoker(this)
+            .admission(lifecycleGate.currentAdmission())
             .executors(executors)
             .componentResolver(componentResolver)
             .scriptExecutors(scriptExecutors)
@@ -1199,10 +1335,5 @@ public final class DefaultProcessEngine
     private EngineExecutionScope setupExecutionContext(ProcessRuntimeRequest request, ProcessExecutionOptions options) {
         EngineExecutionContext executionContext = createExecutionContext(request, options);
         return EngineExecutionScope.open(executionContext);
-    }
-
-    private ClassLoader resolveEffectiveClassLoader(ClassLoader override) {
-        ClassLoader provided = (override != null) ? override : this.classLoader;
-        return ProcessClassLoaderResolver.resolveEffectiveClassLoader(provided, DefaultProcessEngine.class);
     }
 }

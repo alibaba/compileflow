@@ -56,7 +56,19 @@ public final class ProcessStateSchema {
         return field;
     }
 
-    public Map<String, Object> validate(Map<String, Object> source) {
+    /**
+     * Validates a materialized execution state against every declared field.
+     * Missing fields are not equivalent to explicit null values.
+     */
+    public Map<String, Object> validateCompleteState(Map<String, Object> source) {
+        Map<String, Object> state = validateFields(source);
+        if (!state.keySet().equals(fieldsByName.keySet())) {
+            throw new IllegalArgumentException("Process state must contain every declared field");
+        }
+        return state;
+    }
+
+    private Map<String, Object> validateFields(Map<String, Object> source) {
         Map<String, Object> state = Objects.requireNonNull(source, "state");
         Map<String, Object> copy = new LinkedHashMap<>();
         for (Map.Entry<String, Object> entry : state.entrySet()) {
@@ -64,6 +76,9 @@ public final class ProcessStateSchema {
             ProcessStateField field = requireField(name);
             if (entry.getValue() == null && !field.nullable()) {
                 throw new IllegalArgumentException("Process state field is not nullable: " + name);
+            }
+            if (copy.containsKey(name)) {
+                throw new IllegalArgumentException("Duplicate process state field: " + name);
             }
             copy.put(name, entry.getValue());
         }
@@ -74,7 +89,7 @@ public final class ProcessStateSchema {
      * Validates caller-owned Run admission input against Process parameter variables only.
      */
     public Map<String, Object> validateStartInput(Map<String, Object> source) {
-        Map<String, Object> input = validate(source);
+        Map<String, Object> input = validateFields(source);
         for (String name : input.keySet()) {
             if (!requireField(name).startInput()) {
                 throw new IllegalArgumentException("Process variable is not a Start input: " + name);

@@ -13,32 +13,27 @@
  */
 package com.alibaba.compileflow.durable.runtime;
 
+import com.alibaba.compileflow.common.extension.ExtensionResources;
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
 import com.alibaba.compileflow.durable.runtime.kernel.MultiInstanceState;
 import com.alibaba.compileflow.durable.spi.admission.DurableAliasStateSource;
 import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
-import com.alibaba.compileflow.durable.spi.outbox.DurableOutboxSink;
+import com.alibaba.compileflow.durable.spi.store.ClaimSelector;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
-import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.engine.config.ProcessDefinitionConfig;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
-import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
-import com.alibaba.compileflow.engine.spi.routing.ProcessAliasTargetingPolicy;
-import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import com.alibaba.compileflow.durable.api.run.ProcessStopPolicy;
 import java.util.Objects;
 
 /**
  * Immutable construction settings for one node-local Durable engine.
  *
- * <p>Every supplied collaborator is borrowed and remains application-owned. The engine closes only
- * resources created by its factory. Definitions own their semantic model type.
+ * <p>The Store and definition sources remain application-owned. Extensions are declared through
+ * the common extension framework. Definitions own their semantic model type.
  *
  * @author yusu
  */
@@ -46,16 +41,12 @@ public final class DurableProcessEngineConfig {
     private static final Duration DEFAULT_SHUTDOWN_TIMEOUT = Duration.ofSeconds(15);
     private final DurableStore store;
     private final ClassLoader classLoader;
+    private final ExtensionResources extensionResources;
     private final ProcessDefinitionConfig definitionConfig;
     private final JavaDiagnosticsConfig javaDiagnostics;
     private final ProcessRuntimeMode runtimeMode;
-    private final ProcessComponentResolver componentResolver;
-    private final List<ScriptExecutor> scriptExecutors;
-    private final Map<String, ProcessAliasTargetingPolicy> aliasTargetingPolicies;
     private final DurableVersionDefinitionSource versionDefinitionSource;
     private final DurableAliasStateSource aliasStateSource;
-    private final DurableWaitDescriptionProvider waitDescriptionProvider;
-    private final DurableOutboxSink outboxSink;
     private final int maxCallDepth;
     private final int cacheMaxSize;
     private final Duration shutdownTimeout;
@@ -63,22 +54,19 @@ public final class DurableProcessEngineConfig {
     private final Outbox outbox;
     private final Maintenance maintenance;
     private final Retention retention;
+    private final ProcessStopPolicy stopPolicy;
 
     private DurableProcessEngineConfig(Builder builder) {
         store = builder.store;
         classLoader = Objects.requireNonNull(builder.classLoader, "classLoader");
+        extensionResources = builder.extensionResources;
         definitionConfig = builder.definitionConfig;
         DurableNumbers.requireRange(definitionConfig.getMaxBytes(), 1, DurableStore.MAX_DEFINITION_BYTES,
                 "definition.maxBytes");
         javaDiagnostics = builder.javaDiagnostics;
         runtimeMode = builder.runtimeMode;
-        componentResolver = builder.componentResolver;
-        scriptExecutors = List.copyOf(builder.scriptExecutors.values());
-        aliasTargetingPolicies = Map.copyOf(builder.aliasTargetingPolicies);
         versionDefinitionSource = builder.versionDefinitionSource;
         aliasStateSource = builder.aliasStateSource;
-        waitDescriptionProvider = builder.waitDescriptionProvider;
-        outboxSink = builder.outboxSink;
         maxCallDepth = DurableNumbers.requireRange(builder.maxCallDepth, 1, 256, "maxCallDepth");
         cacheMaxSize = DurableNumbers.requireRange(builder.cacheMaxSize, 1, 10000, "cacheMaxSize");
         shutdownTimeout = DurableNumbers.requirePositiveDurationMillis(builder.shutdownTimeout, Duration.ofDays(1),
@@ -87,6 +75,11 @@ public final class DurableProcessEngineConfig {
         outbox = builder.outbox;
         maintenance = builder.maintenance;
         retention = builder.retention;
+        stopPolicy = builder.stopPolicy;
+    }
+
+    public ProcessStopPolicy getStopPolicy() {
+        return stopPolicy;
     }
 
     public static Builder builder(DurableStore store) {
@@ -99,6 +92,13 @@ public final class DurableProcessEngineConfig {
 
     public ClassLoader getClassLoader() {
         return classLoader;
+    }
+
+    /**
+     * @return immutable collaborators borrowed by this engine's discovered extensions
+     */
+    public ExtensionResources getExtensionResources() {
+        return extensionResources;
     }
 
     /**
@@ -117,32 +117,12 @@ public final class DurableProcessEngineConfig {
         return runtimeMode;
     }
 
-    public ProcessComponentResolver getComponentResolver() {
-        return componentResolver;
-    }
-
-    public List<ScriptExecutor> getScriptExecutors() {
-        return scriptExecutors;
-    }
-
-    public Map<String, ProcessAliasTargetingPolicy> getAliasTargetingPolicies() {
-        return aliasTargetingPolicies;
-    }
-
     public DurableVersionDefinitionSource getVersionDefinitionSource() {
         return versionDefinitionSource;
     }
 
     public DurableAliasStateSource getAliasStateSource() {
         return aliasStateSource;
-    }
-
-    public DurableWaitDescriptionProvider getWaitDescriptionProvider() {
-        return waitDescriptionProvider;
-    }
-
-    public DurableOutboxSink getOutboxSink() {
-        return outboxSink;
     }
 
     public int getMaxCallDepth() {
@@ -181,12 +161,30 @@ public final class DurableProcessEngineConfig {
     }
 
     /**
-     * Scheduling capacity, independent of definition semantics.
+     * Scheduling capacity, independent of definition semantics. Dispatch and recovery have
+     * separate, non-borrowable capacities; total Effect capacity is their sum.
      */
     public record Worker(boolean enabled, String id, Duration leaseDuration, Duration idlePollDelay,
             Duration turnFaultBackoff, int turnMaxSteps, int maxActiveIterations, int turnConcurrency,
-            int effectConcurrency) {
+            int effectDispatchConcurrency, int effectRecoveryConcurrency, ClaimSelector claimSelector) {
+        public Worker(boolean enabled, String id, Duration leaseDuration, Duration idlePollDelay,
+                Duration turnFaultBackoff, int turnMaxSteps, int maxActiveIterations, int turnConcurrency,
+                int effectDispatchConcurrency, int effectRecoveryConcurrency) {
+            this(enabled, id, leaseDuration, idlePollDelay, turnFaultBackoff, turnMaxSteps, maxActiveIterations,
+                    turnConcurrency, effectDispatchConcurrency, effectRecoveryConcurrency, ClaimSelector.untagged());
+        }
+
+        /**
+         * Returns a Worker configuration with an explicit claim selector and unchanged capacity and timing.
+         * Configure the resulting Worker as one value through {@link Builder#worker(Worker)}.
+         */
+        public Worker withClaimSelector(ClaimSelector selector) {
+            return new Worker(enabled, id, leaseDuration, idlePollDelay, turnFaultBackoff, turnMaxSteps,
+                    maxActiveIterations, turnConcurrency, effectDispatchConcurrency, effectRecoveryConcurrency, selector);
+        }
+
         public Worker {
+            Objects.requireNonNull(claimSelector, "claimSelector");
             if (id != null) {
                 id = DurableIdentifiers.requireIdentity(id, "workerId", 96);
             }
@@ -203,13 +201,14 @@ public final class DurableProcessEngineConfig {
             DurableNumbers.requireRange(maxActiveIterations, 1, MultiInstanceState.ABSOLUTE_MAX_ACTIVE,
                     "maxActiveIterations");
             DurableNumbers.requireRange(turnConcurrency, 1, 256, "turnConcurrency");
-            DurableNumbers.requireRange(effectConcurrency, 1, 256, "effectConcurrency");
+            DurableNumbers.requireRange(effectDispatchConcurrency, 1, 256, "effectDispatchConcurrency");
+            DurableNumbers.requireRange(effectRecoveryConcurrency, 1, 256, "effectRecoveryConcurrency");
         }
 
         public static Worker defaults() {
             TurnBudget budget = TurnBudget.defaults();
             return new Worker(true, null, Duration.ofSeconds(30), Duration.ofMillis(100), Duration.ofSeconds(1),
-                    budget.maxSteps(), budget.maxActiveIterations(), 2, 8);
+                    budget.maxSteps(), budget.maxActiveIterations(), 2, 8, 1);
         }
     }
 
@@ -284,16 +283,12 @@ public final class DurableProcessEngineConfig {
     public static final class Builder {
         private final DurableStore store;
         private ClassLoader classLoader = defaultClassLoader();
+        private ExtensionResources extensionResources = ExtensionResources.empty();
         private ProcessDefinitionConfig definitionConfig = ProcessDefinitionConfig.defaults();
         private JavaDiagnosticsConfig javaDiagnostics = JavaDiagnosticsConfig.defaults();
         private ProcessRuntimeMode runtimeMode = ProcessRuntimeMode.COMPILED;
-        private ProcessComponentResolver componentResolver = ProcessComponentResolver.disabled();
-        private final Map<String, ScriptExecutor> scriptExecutors = new LinkedHashMap<>();
-        private final Map<String, ProcessAliasTargetingPolicy> aliasTargetingPolicies = new LinkedHashMap<>();
         private DurableVersionDefinitionSource versionDefinitionSource = DurableVersionDefinitionSource.empty();
         private DurableAliasStateSource aliasStateSource;
-        private DurableWaitDescriptionProvider waitDescriptionProvider = DurableWaitDescriptionProvider.defaults();
-        private DurableOutboxSink outboxSink;
         private int maxCallDepth = 32;
         private int cacheMaxSize = 256;
         private Duration shutdownTimeout = DEFAULT_SHUTDOWN_TIMEOUT;
@@ -301,6 +296,7 @@ public final class DurableProcessEngineConfig {
         private Outbox outbox = Outbox.defaults();
         private Maintenance maintenance = Maintenance.defaults();
         private Retention retention = Retention.defaults();
+        private ProcessStopPolicy stopPolicy = ProcessStopPolicy.waitConfirmed();
 
         private Builder(DurableStore store) {
             this.store = Objects.requireNonNull(store, "store");
@@ -313,6 +309,16 @@ public final class DurableProcessEngineConfig {
 
         public Builder classLoader(ClassLoader value) {
             classLoader = Objects.requireNonNull(value, "classLoader");
+            return this;
+        }
+
+        /**
+         * Supplies borrowed resources without registering extension implementations.
+         * @param resources immutable application-owned collaborators
+         * @return this builder
+         */
+        public Builder extensionResources(ExtensionResources resources) {
+            extensionResources = Objects.requireNonNull(resources, "extensionResources");
             return this;
         }
 
@@ -339,11 +345,6 @@ public final class DurableProcessEngineConfig {
             return this;
         }
 
-        public Builder componentResolver(ProcessComponentResolver value) {
-            componentResolver = Objects.requireNonNull(value, "componentResolver");
-            return this;
-        }
-
         public Builder versionDefinitionSource(DurableVersionDefinitionSource value) {
             versionDefinitionSource = Objects.requireNonNull(value, "versionDefinitionSource");
             return this;
@@ -351,16 +352,6 @@ public final class DurableProcessEngineConfig {
 
         public Builder aliasStateSource(DurableAliasStateSource value) {
             aliasStateSource = value;
-            return this;
-        }
-
-        public Builder waitDescriptionProvider(DurableWaitDescriptionProvider value) {
-            waitDescriptionProvider = Objects.requireNonNull(value, "waitDescriptionProvider");
-            return this;
-        }
-
-        public Builder outboxSink(DurableOutboxSink value) {
-            outboxSink = value;
             return this;
         }
 
@@ -400,26 +391,16 @@ public final class DurableProcessEngineConfig {
             return this;
         }
 
+        /**
+         * Sets trusted admission policy for new Runs; existing Runs retain their original policy.
+         */
+        public Builder stopPolicy(ProcessStopPolicy stopPolicy) {
+            this.stopPolicy = Objects.requireNonNull(stopPolicy, "stopPolicy");
+            return this;
+        }
+
         public Builder retention(Retention value) {
             retention = Objects.requireNonNull(value, "retention");
-            return this;
-        }
-
-        public Builder scriptExecutor(ScriptExecutor value) {
-            Objects.requireNonNull(value, "scriptExecutor");
-            String name = ScriptExecutor.requireCanonicalName(value.name());
-            if (scriptExecutors.putIfAbsent(name, value) != null) {
-                throw new IllegalArgumentException("Duplicate script executor: " + name);
-            }
-            return this;
-        }
-
-        public Builder aliasTargetingPolicy(ProcessAliasTargetingPolicy policy) {
-            Objects.requireNonNull(policy, "aliasTargetingPolicy");
-            String name = ProcessAliasTargetingPolicy.requireCanonicalName(policy.name());
-            if (aliasTargetingPolicies.putIfAbsent(name, policy) != null) {
-                throw new IllegalArgumentException("Duplicate Alias targeting policy: " + name);
-            }
             return this;
         }
 

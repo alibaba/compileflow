@@ -4,10 +4,12 @@ on:
   push:
     branches: [ master ]
     paths:
+      - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-deploy/compileflow-deploy-api/**'
       - 'compileflow-deploy/compileflow-deploy-protocol/**'
       - 'compileflow-core/**'
+      - 'compileflow-scripts/**'
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'examples/**'
@@ -15,17 +17,18 @@ on:
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
-      - 'checkstyle.xml'
-      - 'checkstyle-javadoc.xml'
+      - 'config/**'
       - 'scripts/verify_spotbugs_reports.py'
       - 'pom.xml'
   pull_request:
     branches: [ master ]
     paths:
+      - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-deploy/compileflow-deploy-api/**'
       - 'compileflow-deploy/compileflow-deploy-protocol/**'
       - 'compileflow-core/**'
+      - 'compileflow-scripts/**'
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'examples/**'
@@ -33,8 +36,7 @@ on:
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
-      - 'checkstyle.xml'
-      - 'checkstyle-javadoc.xml'
+      - 'config/**'
       - 'scripts/verify_spotbugs_reports.py'
       - 'pom.xml'
 
@@ -55,11 +57,11 @@ jobs:
         java: [ '17', '21', '25' ]
 
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: ${{ matrix.java }}
           distribution: 'temurin'
@@ -68,7 +70,7 @@ jobs:
       - name: Build core module artifacts
         run: |
           ./mvnw install \
-            -pl compileflow-core,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
+            -pl compileflow-core,compileflow-scripts/compileflow-script-qlexpress,compileflow-scripts/compileflow-script-mvel,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
             -am -DskipTests \
             -B -V --no-transfer-progress
 
@@ -76,35 +78,38 @@ jobs:
         if: matrix.java == '17'
         run: |
           ./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' \
-            com.diffplug.spotless:spotless-maven-plugin:3.9.0:check \
+            com.diffplug.spotless:spotless-maven-plugin:3.10.4:check \
             -B -V --no-transfer-progress
 
       - name: Run core checkstyle
-        if: matrix.java == '17'
+        if: matrix.java == '21'
         run: |
           ./mvnw checkstyle:check \
-            -pl compileflow-core,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
+            -pl compileflow-core,compileflow-scripts/compileflow-script-qlexpress,compileflow-scripts/compileflow-script-mvel,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
             -am \
             -B -V --no-transfer-progress
 
       - name: Run public API Javadoc style
-        if: matrix.java == '17'
+        if: matrix.java == '21'
         run: |
           ./mvnw checkstyle:check \
-            -pl compileflow-api,compileflow-deploy/compileflow-deploy-api,compileflow-deploy/compileflow-deploy-protocol \
-            -Dcheckstyle.config.location=checkstyle-javadoc.xml \
+            -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api,compileflow-deploy/compileflow-deploy-protocol \
+            -Dcheckstyle.config.location=config/checkstyle-javadoc.xml \
             -B -V --no-transfer-progress
 
       - name: Run core SpotBugs
         if: matrix.java == '17'
         run: |
           ./mvnw spotbugs:check \
-            -pl compileflow-core,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
+            -pl compileflow-core,compileflow-scripts/compileflow-script-qlexpress,compileflow-scripts/compileflow-script-mvel,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
             -am \
             -B -V --no-transfer-progress
           python3 scripts/verify_spotbugs_reports.py \
+            compileflow-common \
             compileflow-api \
             compileflow-core \
+            compileflow-scripts/compileflow-script-qlexpress \
+            compileflow-scripts/compileflow-script-mvel \
             compileflow-tbbpm \
             compileflow-bpmn \
             compileflow-deploy/compileflow-deploy-api \
@@ -114,14 +119,14 @@ jobs:
         if: matrix.java == '17'
         run: |
           ./mvnw javadoc:javadoc \
-            -pl compileflow-api,compileflow-deploy/compileflow-deploy-api,compileflow-deploy/compileflow-deploy-protocol \
+            -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api,compileflow-deploy/compileflow-deploy-protocol \
             -B -V --no-transfer-progress
 
       - name: Run core tests
         if: matrix.java == '17'
         run: |
           ./mvnw test \
-            -pl compileflow-core,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
+            -pl compileflow-core,compileflow-scripts/compileflow-script-qlexpress,compileflow-scripts/compileflow-script-mvel,compileflow-tbbpm,compileflow-bpmn,compileflow-deploy/compileflow-deploy-protocol \
             -am \
             -B -V --no-transfer-progress
 
@@ -130,7 +135,7 @@ jobs:
         run: |
           ./mvnw test \
             -pl compileflow-core -am \
-            -Dtest=ProcessEngineExecutorsTest,ParallelExecutorTest,ActionExecutorTest \
+            -Dtest=ProcessEngineExecutorsTest,CoordinatorThreadPoolExecutorTest,ParallelExecutorTest,ParallelCoordinatorTest,ActionExecutorTest,OperationGateTest \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
 
@@ -139,17 +144,19 @@ jobs:
         run: |
           ./mvnw test \
             -pl compileflow-core -am \
-            -Dtest=JavaSourceScriptExecutorTest,GeneratedCodeCompilerTest,InMemoryCompilationTest \
+            -Dtest=JavaSourceScriptExecutorTest,JavaSourceCommentTest,GeneratedClassCompilerTest,InMemoryCompilationTest,ProcessActionInvokerTest,RuntimeExpressionCompilerTest \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
 
       - name: Upload test reports
         if: always() && matrix.java == '17'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: java-core-surefire-jdk-${{ matrix.java }}
           path: |
             compileflow-core/target/surefire-reports/
+            compileflow-scripts/compileflow-script-qlexpress/target/surefire-reports/
+            compileflow-scripts/compileflow-script-mvel/target/surefire-reports/
             compileflow-tbbpm/target/surefire-reports/
             compileflow-bpmn/target/surefire-reports/
           retention-days: 7
@@ -164,11 +171,11 @@ jobs:
     # resolves the latest snapshot.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           java-version: '17'
           distribution: 'temurin'

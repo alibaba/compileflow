@@ -24,11 +24,9 @@ class InMemoryCompilationTest {
     void compiledClassesExposeDefensiveSnapshots() {
         String className = "com.example.Generated";
         byte[] bytes = new byte[] {1, 2, 3};
-        MemoryClassOutput output = new MemoryClassOutput(className);
+        CompiledClasses compiledClasses = CompiledClasses.copyOf(Map.of(className, bytes));
 
-        output.writeClass(className, bytes);
         bytes[0] = 9;
-        CompiledClasses compiledClasses = output.finish();
         Map<String, byte[]> firstSnapshot = compiledClasses.copyClassBytes();
 
         assertThat(firstSnapshot.get(className)).containsExactly(1, 2, 3);
@@ -39,35 +37,32 @@ class InMemoryCompilationTest {
     }
 
     @Test
-    void classOutputEnforcesNamesBytesDuplicatesAndLifecycle() {
+    void compiledClassesRequireValidNamesAndNonemptyBytecode() {
         String className = "com.example.Generated";
-        MemoryClassOutput output = new MemoryClassOutput(className);
 
-        assertThatThrownBy(() -> output.writeClass("com/example/Generated", new byte[] {1}))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Invalid Java class name");
-        assertThatThrownBy(() -> output.writeClass(className, new byte[0]))
+        assertThatThrownBy(() -> CompiledClasses.copyOf(Map.of()))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("must not be empty");
-
-        output.writeClass(className, new byte[] {1});
-        assertThatThrownBy(() -> output.writeClass(className, new byte[] {2}))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("Duplicate compiled class");
-        output.finish();
-        assertThatThrownBy(() -> output.writeClass("com.example.Other", new byte[] {3}))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("already finished");
+        assertThatThrownBy(() -> CompiledClasses.copyOf(Map.of("com/example/Generated", new byte[] {1})))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Invalid Java class name");
+        assertThatThrownBy(() -> CompiledClasses.copyOf(Map.of(className, new byte[0])))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("must not be empty");
     }
 
     @Test
-    void classOutputRequiresThePrimaryClass() {
-        MemoryClassOutput output = new MemoryClassOutput("com.example.Generated");
-        output.writeClass("com.example.Generated$Nested", new byte[] {1});
+    void generatedClassCompilerRequiresThePrimaryClass() {
+        String className = "com.example.Generated";
+        GeneratedClassCompiler compiler =
+                new GeneratedClassCompiler(JavaDiagnosticsConfig.defaults(), (source, options) -> {
+            return CompiledClasses.copyOf(Map.of(className + "$Nested", new byte[] {1}));
+        });
 
-        assertThatThrownBy(output::finish)
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("did not emit primary class");
+        assertThatThrownBy(() -> compiler.compile(className, "package com.example; public class Generated {}",
+                getClass().getClassLoader()))
+            .hasCauseInstanceOf(IllegalStateException.class)
+            .hasRootCauseMessage("Compiler did not emit primary class: " + className);
     }
 
     @Test
@@ -79,10 +74,7 @@ class InMemoryCompilationTest {
                 + "    static class Nested { int value() { return 42; } }\n" + "}\n";
         JavaCompileOptions options =
                 new JavaCompileOptions(JavaDiagnosticsConfig.DebugSymbols.LINES, getClass().getClassLoader());
-        MemoryClassOutput output = new MemoryClassOutput(className);
-
-        new JdkJavaCompiler().compile(JavaSource.of(source, className), output, options);
-        CompiledClasses compiledClasses = output.finish();
+        CompiledClasses compiledClasses = new JdkJavaCompiler().compile(JavaSource.of(source, className), options);
         CompiledClassLoader classLoader = new CompiledClassLoader(getClass().getClassLoader(), compiledClasses);
         Class<?> compiledClass = classLoader.loadClass(className);
         Object instance = compiledClass.getDeclaredConstructor().newInstance();

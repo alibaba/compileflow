@@ -18,8 +18,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
-import com.alibaba.compileflow.engine.ProcessToolingService;
+import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import java.util.ArrayList;
@@ -33,8 +32,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 
@@ -44,15 +41,12 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 @Tag("integration")
 @Tag("bpmn")
 public class BpmnLoopTest {
-    private static final Logger LOGGER = LoggerFactory.getLogger(BpmnLoopTest.class);
     protected ProcessEngine engine;
-    private ProcessRuntimeManager runtimeManager;
-    private ProcessToolingService toolingService;
+    private ProcessTooling toolingService;
 
     @BeforeEach
     void setUp() {
         engine = ProcessEngineTestFactory.create();
-        runtimeManager = engine.runtime();
         toolingService = engine.tooling();
     }
 
@@ -67,7 +61,7 @@ public class BpmnLoopTest {
     @DisplayName("should execute standard loop with iteration counter when initial values are provided")
     void shouldExecuteStandardLoopWhenInitialValuesAreProvided() {
         // Given: Standard loop flow with initial counter and message
-        String standardLoopFlowCode = "bpmn20.compat.standard_loop";
+        String standardLoopFlowCode = "bpmn20.features.standard_loop";
         Map<String, Object> loopContext = new HashMap<>();
         loopContext.put("i", 0);
         loopContext.put("msg", "hello");
@@ -80,16 +74,14 @@ public class BpmnLoopTest {
             .as("Standard loop should produce processedMessage")
             .isNotNull()
             .containsKey("processedMessage");
-        assertThat((String) executionResult.getOutput().get("processedMessage"))
-            .as("processedMessage should be derived from msg")
-            .isNotBlank();
+        assertThat(executionResult.getOutput()).containsEntry("processedMessage", "processed_hello");
     }
 
     @Test
     @DisplayName("should execute multi-instance loop processing each element when collection is provided")
     void shouldExecuteMultiInstanceLoopWhenCollectionIsProvided() {
         // Given: Multi-instance loop flow with collection
-        String multiInstanceLoopFlowCode = "bpmn20.compat.multi_instance_loop";
+        String multiInstanceLoopFlowCode = "bpmn20.features.multi_instance_loop";
         Map<String, Object> multiInstanceContext = new HashMap<>();
         multiInstanceContext.put("pList", Arrays.asList("A", "B", "C"));
         // When: Execute the flow
@@ -102,10 +94,9 @@ public class BpmnLoopTest {
             .as("Multi-instance loop should produce processedMessage")
             .isNotNull()
             .containsKey("processedMessage");
-        assertThat((String) executionResult.getOutput().get("processedMessage"))
-            .as("processedMessage should be derived from elements")
-            .isNotBlank()
-            .startsWith("processed_");
+        assertThat(executionResult.getOutput())
+            .containsEntry("processedMessage", "processed_C")
+            .containsEntry("visited", "A->B->C");
     }
 
     @Test
@@ -178,7 +169,7 @@ public class BpmnLoopTest {
     @DisplayName("should execute nested multi-instance loops when outer and inner collections are provided")
     void shouldExecuteNestedMultiInstanceLoopsWhenOuterAndInnerCollectionsAreProvided() {
         // Given: Nested multi-instance loop flow with outer and inner collections
-        String nestedMultiInstanceFlowCode = "bpmn20.compat.nested_multi_instance";
+        String nestedMultiInstanceFlowCode = "bpmn20.features.nested_multi_instance";
         Map<String, Object> nestedLoopContext = new HashMap<>();
         nestedLoopContext.put("pList", Arrays.asList("A", "B"));
         nestedLoopContext.put("subList", Arrays.asList(1, 2, 3));
@@ -192,10 +183,9 @@ public class BpmnLoopTest {
             .as("Nested multi-instance loop should produce processedMessage")
             .isNotNull()
             .containsKey("processedMessage");
-        assertThat((String) executionResult.getOutput().get("processedMessage"))
-            .as("processedMessage should be derived from nested loop elements")
-            .isNotBlank()
-            .startsWith("processed_");
+        assertThat(executionResult.getOutput())
+            .containsEntry("processedMessage", "processed_B")
+            .containsEntry("visited", "A1->A2->A3->B1->B2->B3");
     }
 
     @Test
@@ -205,8 +195,8 @@ public class BpmnLoopTest {
         context.put("msg", "nested");
 
         ProcessResult<Map<String, Object>> result = engine.execute(ProcessDefinition.classpath(ProcessModelType.BPMN,
-                        "bpmn20.compat.nested_" + "standard_loop",
-                        "bpmn20.compat.nested_standard_loop".replace(".", "/") + ".bpmn"), context);
+                        "bpmn20.features.nested_" + "standard_loop",
+                        "bpmn20.features.nested_standard_loop".replace(".", "/") + ".bpmn"), context);
 
         assertThat(result.isSuccess()).isTrue();
         assertThat(result.getOutput()).containsEntry("processedMessage", "processed_nested");
@@ -298,7 +288,7 @@ public class BpmnLoopTest {
                   <startEvent id="inner_start"/>
                   <serviceTask id="append">
                     <extensionElements>
-                      <cf:action type="java"
+                      <cf:action type="class"
                             class="com.alibaba.compileflow.engine.test.support.mocks.MockJavaService"
                             method="appendStep">
                           <cf:input target="path" dataType="java.lang.String"
@@ -308,7 +298,7 @@ public class BpmnLoopTest {
                           <cf:output dataType="java.lang.String"
                               target="result"/>
 
-                        <cf:invocationPolicy maxAttempts="1"/>
+                        <cf:invocationPolicy maxAttempts="2"/>
                       </cf:action>
                     </extensionElements>
                   </serviceTask>
@@ -326,6 +316,11 @@ public class BpmnLoopTest {
               </process>
             </definitions>
             """);
+
+        String source = toolingService.generateJavaCode(definition);
+        assertThat(source)
+            .as("The lexical binding test must exercise the invocation policy path")
+            .contains("ActionExecutor.callAndCommit(", "_cf$attempt");
 
         ProcessResult<Map<String, Object>> result = engine.execute(definition, Map.of("items", List.of("A", "B")));
 
@@ -351,10 +346,13 @@ public class BpmnLoopTest {
                 parallelGatewayMultiInstanceContext);
 
         assertThat(source)
-            .contains("LoopSemantics.<String>snapshot(this.pList, \"branch1\"",
-                    "LoopSemantics.<Integer>snapshot(this.subList, \"branch2\"");
+            .contains("LoopSemantics.<java.lang.String>snapshot(this._cf$state.pList, \"branch1\"",
+                    "LoopSemantics.<java.lang.Integer>snapshot(this._cf$state.subList, \"branch2\"");
         assertThat(executionResult.isSuccess())
             .as("Each branch frame must own its subprocess iteration state: %s", executionResult.getError())
             .isTrue();
+        assertThat(executionResult.getOutput())
+            .containsEntry("branch1Visited", "X->Y")
+            .containsEntry("branch2Visited", "10->20");
     }
 }

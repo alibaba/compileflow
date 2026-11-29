@@ -9,7 +9,7 @@ ROOT="$(cd "$WORKBENCH/.." && pwd)"
 : "${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required}"
 : "${COMPILEFLOW_E2E_SERVER_API_KEY:?COMPILEFLOW_E2E_SERVER_API_KEY is required}"
 
-bundled_jars=("$ROOT"/compileflow-workbench-server/target/compileflow-workbench-all-in-one-*.jar)
+bundled_jars=("$ROOT"/compileflow-workbench/server/target/compileflow-workbench-all-in-one-*.jar)
 if [[ "${#bundled_jars[@]}" -ne 1 || ! -f "${bundled_jars[0]}" ]]; then
   echo "Expected exactly one bundled Workbench JAR; run pnpm verify:delivery --assembly-only first" >&2
   exit 1

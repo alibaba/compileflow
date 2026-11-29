@@ -1,9 +1,9 @@
 # Loopback-only gateway used by the split Docker Compose evaluation topology.
-FROM nginx:1.30.4-alpine3.24@sha256:97d490c12ba55b4946b01546d1c3ed324e8d41ab1c9fcb2a616aa470620e5b46
-RUN chown -R nginx:nginx \
+FROM nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+RUN sed -i 's|/run/nginx.pid|/var/cache/nginx/nginx.pid|' /etc/nginx/nginx.conf && \
+    chown -R nginx:nginx \
     /etc/nginx/conf.d \
     /var/cache/nginx \
-    /var/run \
     /var/log/nginx
 COPY docker/nginx.local-gateway.conf.template /etc/nginx/templates/default.conf.template
 USER nginx

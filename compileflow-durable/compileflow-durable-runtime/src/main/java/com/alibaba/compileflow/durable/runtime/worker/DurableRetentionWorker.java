@@ -60,8 +60,8 @@ public final class DurableRetentionWorker {
     }
 
     public RetentionSweep runSlice() {
-        int terminalRuns =
-                terminalRunRetention == null ? 0 : store.purgeTerminalRuns(terminalRunRetention, DELETE_SLICE_SIZE);
+        int terminalRunRows =
+                terminalRunRetention == null ? 0 : store.purgeTerminalRunRows(terminalRunRetention, DELETE_SLICE_SIZE);
         int consumedOccurrences = consumedOccurrenceRetention == null
                 ? 0
                 : store.purgeConsumedOccurrences(consumedOccurrenceRetention, DELETE_SLICE_SIZE);
@@ -69,12 +69,12 @@ public final class DurableRetentionWorker {
                 unusedProcessRetention == null
                 ? 0
                 : store.purgeUnusedProcesses(unusedProcessRetention, DELETE_SLICE_SIZE);
-        int purged = terminalRuns + consumedOccurrences + unusedProcesses;
+        int purged = terminalRunRows + consumedOccurrences + unusedProcesses;
         if (purged > 0) {
             metrics.record(Operation.RETENTION, Outcome.SUCCESS, purged);
         }
         return new RetentionSweep(purged,
-                terminalRuns >= DELETE_SLICE_SIZE || consumedOccurrences >= DELETE_SLICE_SIZE
+                terminalRunRows >= DELETE_SLICE_SIZE || consumedOccurrences >= DELETE_SLICE_SIZE
                 || unusedProcesses >= DELETE_SLICE_SIZE);
     }
 

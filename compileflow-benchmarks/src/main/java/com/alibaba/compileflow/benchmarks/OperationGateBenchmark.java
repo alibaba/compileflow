@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.benchmarks;
 
-import com.alibaba.compileflow.engine.core.lifecycle.OperationGate;
+import com.alibaba.compileflow.common.lifecycle.OperationGate;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -111,7 +111,7 @@ public class OperationGateBenchmark {
     }
 
     /**
-     * Measures the former single-word exact admission counter.
+     * Measures a single-word exact admission counter.
      *
      * @return the counter used by the operation
      */
@@ -126,7 +126,7 @@ public class OperationGateBenchmark {
     }
 
     /**
-     * Measures the former fair read-lock lifecycle strategy.
+     * Measures a fair read-lock lifecycle strategy.
      *
      * @return the lifecycle lock used by the operation
      */
@@ -142,7 +142,7 @@ public class OperationGateBenchmark {
     }
 
     /**
-     * Benchmark copy of the former packed atomic hot path. Shutdown methods are intentionally
+     * Benchmark implementation of the packed atomic admission path. Shutdown methods are
      * omitted because this benchmark measures steady-state admission only.
      */
     public static final class PackedAtomicCounter {

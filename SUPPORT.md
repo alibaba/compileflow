@@ -5,7 +5,7 @@ maintainers can triage it quickly.
 
 ## Support Scope
 
-Community support covers the documented Supported surfaces in the current `2.x` line. See
+Community support covers the documented features of the current `2.x` release line. See
 [Supported Surfaces](docs/en/architecture/supported-surfaces.md) for product boundaries and
 [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
@@ -28,8 +28,8 @@ in [SECURITY.md](SECURITY.md).
 2. Check the relevant documentation under [docs/](docs/README.md).
 3. Include the CompileFlow version or commit, Java version, operating system, process format, and the smallest
    reproduction you can provide.
-4. For Workbench or server issues, include relevant browser errors, server logs, API mode, and the command or Docker
-   profile used.
+4. For Workbench or Server issues, include the relevant browser errors, sanitized Server logs, execution target, and command or Docker profile used.
+5. Before posting, remove credentials, Wait tokens, routing keys, personal data, and business payloads from logs, configuration, screenshots, and example definitions. Use synthetic values to reproduce the problem. Report suspected vulnerabilities privately.
 
 ## Response Expectations
 

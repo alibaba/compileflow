@@ -13,14 +13,14 @@
  */
 package com.alibaba.compileflow.durable.runtime.codec;
 
-import com.alibaba.compileflow.engine.ProcessText;
+import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
+import com.alibaba.compileflow.durable.runtime.kernel.InvalidDurableStateException;
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierId;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation.ProcessInvocation;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation.ProcessCallSite;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation.ReturnAddress;
-import com.alibaba.compileflow.durable.runtime.program.DurableProcessRuntime;
-import com.alibaba.compileflow.durable.runtime.program.DurableProcessRuntimeCache;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -30,12 +30,15 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Opaque persisted encoding of a same-Run Process-call continuation.
@@ -47,9 +50,23 @@ public final class RunContinuationCodec {
     private static final int MAGIC = 0x43465243;
     private static final int FORMAT_VERSION = 1;
 
-    public byte[] encode(RunContinuation continuation, Function<UUID, DurableProcessRuntime> programResolver) {
+    public byte[] encode(RunContinuation continuation, Function<UUID, DurableValueSerializer> schemaResolver) {
+        Function<UUID, DurableValueSerializer> schemas = Objects.requireNonNull(schemaResolver, "schemaResolver");
+        return encodeMembers(continuation, invocation -> requireSchema(schemas, invocation.processId())
+            .encode(invocation.continuation()));
+    }
+
+    /**
+     * Writes the initial root from one captured input snapshot, without a second user-value encoding.
+     */
+    public byte[] encodeStart(UUID rootProcessId, Map<ProcessCallSite, UUID> callTargets, byte[] rootContinuation) {
+        Objects.requireNonNull(rootContinuation, "rootContinuation");
+        RunContinuation start = RunContinuation.start(rootProcessId, ContinuationSnapshot.start(Map.of()), callTargets);
+        return encodeMembers(start, ignored -> rootContinuation);
+    }
+
+    private byte[] encodeMembers(RunContinuation continuation, Function<ProcessInvocation, byte[]> encoder) {
         RunContinuation value = Objects.requireNonNull(continuation, "continuation");
-        Function<UUID, DurableProcessRuntime> loaded = Objects.requireNonNull(programResolver, "programResolver");
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             DataOutputStream output = new DataOutputStream(bytes);
@@ -82,16 +99,13 @@ public final class RunContinuationCodec {
                     writeText(output, returnAddress.frontierId().value());
                     writeText(output, returnAddress.elementId());
                 }
-                byte[] memberContinuation =
-                        requireProgram(loaded, invocation.processId())
-                    .valueSerializer()
-                    .encode(invocation.continuation());
+                byte[] memberContinuation = encoder.apply(invocation);
                 writeBytes(output, memberContinuation);
             }
             output.flush();
             byte[] encoded = bytes.toByteArray();
-            if (encoded.length == 0 || encoded.length > DurableStore.MAX_ENVELOPE_BYTES) {
-                throw new IllegalArgumentException("Run continuation exceeds the Durable envelope limit");
+            if (encoded.length == 0 || encoded.length > DurableStore.Envelope.MAX_PAYLOAD_BYTES) {
+                throw new DurableEncodingLimitException("Run continuation exceeds the Durable envelope limit");
             }
             return encoded;
         } catch (IOException impossible) {
@@ -99,77 +113,143 @@ public final class RunContinuationCodec {
         }
     }
 
-    public RunContinuation decode(byte[] source, DurableProcessRuntimeCache programs) {
-        Objects.requireNonNull(programs, "programs");
-        return decode(source, processId -> programs.get(processId).orElse(null));
-    }
-
-    public RunContinuation decode(byte[] source, Function<UUID, DurableProcessRuntime> programResolver) {
-        byte[] bytes = Objects.requireNonNull(source, "source").clone();
-        if (bytes.length == 0 || bytes.length > DurableStore.MAX_ENVELOPE_BYTES) {
-            throw new IllegalArgumentException("Run continuation byte length is invalid");
+    /**
+     * Decodes retained state for the claimed root Process. The resolver supplies the exact
+     * persisted value schema for each active invocation; executable programs are not required.
+     */
+    public RunContinuation decode(byte[] source, UUID expectedRootProcessId,
+            Function<UUID, DurableValueSerializer> schemaResolver) {
+        UUID rootProcessId = Objects.requireNonNull(expectedRootProcessId, "expectedRootProcessId");
+        Objects.requireNonNull(source, "source");
+        if (source.length == 0 || source.length > DurableStore.Envelope.MAX_PAYLOAD_BYTES) {
+            throw new InvalidDurableStateException("Run continuation byte length is invalid");
         }
-        Function<UUID, DurableProcessRuntime> loaded = Objects.requireNonNull(programResolver, "programResolver");
+        byte[] bytes = source.clone();
+        Function<UUID, DurableValueSerializer> schemas = Objects.requireNonNull(schemaResolver, "schemaResolver");
         try {
             DataInputStream input = new DataInputStream(new ByteArrayInputStream(bytes));
             if (input.readInt() != MAGIC) {
-                throw new IllegalArgumentException("Run continuation format is unsupported");
+                throw new InvalidDurableStateException("Run continuation format is unsupported");
             }
             if (input.readInt() != FORMAT_VERSION) {
-                throw new IllegalArgumentException("Run continuation format is unsupported");
+                throw new InvalidDurableStateException("Run continuation format is unsupported");
             }
             Map<ProcessCallSite, UUID> processCallTargets = new LinkedHashMap<>();
             int callCount = readNonNegativeCount(input, RunContinuation.MAX_PROCESS_CALL_TARGETS);
             for (int index = 0; index < callCount; index++) {
-                ProcessCallSite site = new ProcessCallSite(readUuid(input), readText(input, 128));
+                UUID callerProcessId = readUuid(input);
+                String callSiteId = readText(input, 128);
+                ProcessCallSite site = structural(() -> new ProcessCallSite(callerProcessId, callSiteId));
                 UUID calledProcessId = readUuid(input);
-                requireProgram(loaded, calledProcessId);
                 if (processCallTargets.putIfAbsent(site, calledProcessId) != null) {
-                    throw new IllegalArgumentException("Run continuation contains duplicate Process call bindings");
+                    throw new InvalidDurableStateException("Run continuation contains duplicate Process call bindings");
                 }
             }
             long nextInvocationId = input.readLong();
             int invocationCount = readCount(input, RunContinuation.MAX_INVOCATIONS);
-            List<ProcessInvocation> invocations = new ArrayList<>(invocationCount);
+            List<EncodedInvocation> encoded = new ArrayList<>(invocationCount);
+            Map<Long, EncodedInvocation> byId = new LinkedHashMap<>();
             for (int index = 0; index < invocationCount; index++) {
                 long invocationId = input.readLong();
                 UUID processId = readUuid(input);
-                ReturnAddress returnAddress = null;
-                if (input.readBoolean()) {
-                    returnAddress = new ReturnAddress(input.readLong(), new FrontierId(readText(input, 128)),
-                            readText(input, 128));
+                if (invocationId < 0 || invocationId >= nextInvocationId || byId.containsKey(invocationId)) {
+                    throw new InvalidDurableStateException("Process invocation identities must be unique and allocated");
                 }
-                byte[] memberContinuation = readBytes(input, DurableStore.MAX_ENVELOPE_BYTES);
-                invocations.add(
-                        new ProcessInvocation(invocationId, processId,
-                                requireProgram(loaded, processId).valueSerializer().decode(memberContinuation),
-                                returnAddress));
+                if (invocationId == 0 && !rootProcessId.equals(processId)) {
+                    throw new InvalidDurableStateException("Run continuation root does not match the claimed Process");
+                }
+                ReturnAddress returnAddress = null;
+                int returnAddressPresent = input.readUnsignedByte();
+                if (returnAddressPresent > 1) {
+                    throw new InvalidDurableStateException("Run continuation return address marker is invalid");
+                }
+                if (returnAddressPresent == 1) {
+                    long parentInvocationId = input.readLong();
+                    String parentFrontierId = readText(input, 128);
+                    String elementId = readText(input, 128);
+                    returnAddress = structural(() -> new ReturnAddress(parentInvocationId,
+                            new FrontierId(parentFrontierId), elementId));
+                }
+                if ((invocationId == 0) != (returnAddress == null)) {
+                    throw new InvalidDurableStateException("Only the root Process invocation omits a return address");
+                }
+                byte[] memberContinuation = readBytes(input, DurableStore.Envelope.MAX_PAYLOAD_BYTES);
+                EncodedInvocation member =
+                        new EncodedInvocation(invocationId, processId, returnAddress, memberContinuation);
+                encoded.add(member);
+                byId.put(invocationId, member);
+            }
+            if (!byId.containsKey(0L)) {
+                throw new InvalidDurableStateException("Run continuation must contain the root Process invocation");
             }
             if (input.read() != -1) {
-                throw new IllegalArgumentException("Run continuation contains trailing bytes");
+                throw new InvalidDurableStateException("Run continuation contains trailing bytes");
             }
-            return new RunContinuation(nextInvocationId, invocations, processCallTargets);
+            // Reject invalid call ownership and bindings before loading any schemas or application values.
+            // Parent frontier checkpoints are validated by the complete kernel continuation after decoding.
+            validateEncodedReturnAddresses(encoded, byId, processCallTargets);
+            List<ProcessInvocation> invocations = new ArrayList<>(invocationCount);
+            for (EncodedInvocation member : encoded) {
+                ContinuationSnapshot decoded = requireSchema(schemas, member.processId()).decode(member.payload());
+                invocations.add(
+                        structural(() -> new ProcessInvocation(member.invocationId(), member.processId(), decoded,
+                                member.returnAddress())));
+            }
+            return structural(() -> new RunContinuation(nextInvocationId, invocations, processCallTargets));
         } catch (EOFException truncated) {
-            throw new IllegalArgumentException("Run continuation is truncated", truncated);
+            throw new InvalidDurableStateException("Run continuation is truncated", truncated);
         } catch (IllegalStateException unavailable) {
             throw unavailable;
         } catch (IllegalArgumentException invalid) {
             throw invalid;
-        } catch (IOException | RuntimeException failure) {
+        } catch (IOException failure) {
+            throw new InvalidDurableStateException("Run continuation cannot be decoded", failure);
+        } catch (RuntimeException failure) {
             throw new IllegalArgumentException("Run continuation cannot be decoded", failure);
         }
     }
 
-    private static DurableProcessRuntime requireProgram(Function<UUID, DurableProcessRuntime> programs, UUID processId) {
-        DurableProcessRuntime loaded = programs.apply(processId);
-        if (loaded == null) {
-            throw new IllegalStateException("Stored Process is not loaded: " + processId);
+    private static void validateEncodedReturnAddresses(List<EncodedInvocation> invocations,
+            Map<Long, EncodedInvocation> byId, Map<ProcessCallSite, UUID> processCallTargets) {
+        Set<ReturnAddress> activeCalls = new HashSet<>();
+        for (EncodedInvocation invocation : invocations) {
+            ReturnAddress address = invocation.returnAddress();
+            if (address == null) {
+                continue;
+            }
+            EncodedInvocation parent = byId.get(address.invocationId());
+            if (parent == null || parent.invocationId() >= invocation.invocationId()) {
+                throw new InvalidDurableStateException("Process return address must target an ancestor invocation");
+            }
+            UUID expected = processCallTargets.get(new ProcessCallSite(parent.processId(), address.elementId()));
+            if (!invocation.processId().equals(expected)) {
+                throw new InvalidDurableStateException("Process invocation does not match its exact call target");
+            }
+            if (!activeCalls.add(address)) {
+                throw new InvalidDurableStateException(
+                        "Process return address has more than one active child invocation");
+            }
         }
-        if (!processId.equals(loaded.processId())) {
-            throw new IllegalStateException("Loaded Process ID does not match the requested Process: " + processId);
-        }
-        return loaded;
     }
+
+    // Only kernel-owned constructors belong here, never runtime loading or application value codecs.
+    private static <T> T structural(Supplier<T> constructor) {
+        try {
+            return constructor.get();
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidDurableStateException("Run continuation structure is invalid", invalid);
+        }
+    }
+
+    private static DurableValueSerializer requireSchema(Function<UUID, DurableValueSerializer> schemas, UUID processId) {
+        DurableValueSerializer schema = schemas.apply(processId);
+        if (schema == null) {
+            throw new IllegalStateException("Stored Process value schema is not loaded: " + processId);
+        }
+        return schema;
+    }
+
+    private record EncodedInvocation(long invocationId, UUID processId, ReturnAddress returnAddress, byte[] payload) {}
 
     private static void writeUuid(DataOutputStream output, UUID value) throws IOException {
         output.writeLong(value.getMostSignificantBits());
@@ -181,18 +261,30 @@ public final class RunContinuationCodec {
     }
 
     private static void writeText(DataOutputStream output, String value) throws IOException {
-        writeBytes(output, ProcessText.encodeUtf8(value, "Run continuation text"));
+        writeBytes(output, UnicodeText.encodeUtf8(value, "Run continuation text"));
     }
 
     private static void writeBytes(DataOutputStream output, byte[] value) throws IOException {
+        if (value.length == 0) {
+            throw new IllegalArgumentException("Run continuation field must not be empty");
+        }
+        if (value.length > DurableStore.Envelope.MAX_PAYLOAD_BYTES - output.size() - Integer.BYTES) {
+            throw new DurableEncodingLimitException("Run continuation exceeds the Durable envelope limit");
+        }
         output.writeInt(value.length);
         output.write(value);
     }
 
     private static String readText(DataInputStream input, int maxCharacters) throws IOException {
-        String value = ProcessText.decodeUtf8(readBytes(input, maxCharacters * 4), "Run continuation text");
+        byte[] bytes = readBytes(input, maxCharacters * 4);
+        final String value;
+        try {
+            value = UnicodeText.decodeUtf8(bytes, "Run continuation text");
+        } catch (IllegalArgumentException invalid) {
+            throw new InvalidDurableStateException(invalid.getMessage(), invalid);
+        }
         if (value.isEmpty() || value.codePointCount(0, value.length()) > maxCharacters) {
-            throw new IllegalArgumentException("Run continuation text length is invalid");
+            throw new InvalidDurableStateException("Run continuation text length is invalid");
         }
         return value;
     }
@@ -200,7 +292,7 @@ public final class RunContinuationCodec {
     private static byte[] readBytes(DataInputStream input, int maxBytes) throws IOException {
         int length = input.readInt();
         if (length <= 0 || length > maxBytes) {
-            throw new IllegalArgumentException("Run continuation field length is invalid");
+            throw new InvalidDurableStateException("Run continuation field length is invalid");
         }
         byte[] value = input.readNBytes(length);
         if (value.length != length) {
@@ -220,7 +312,7 @@ public final class RunContinuationCodec {
     private static int readCount(DataInputStream input, int minimum, int max) throws IOException {
         int count = input.readInt();
         if (count < minimum || count > max) {
-            throw new IllegalArgumentException("Run continuation item count is invalid");
+            throw new InvalidDurableStateException("Run continuation item count is invalid");
         }
         return count;
     }

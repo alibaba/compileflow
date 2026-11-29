@@ -39,20 +39,12 @@ REQUIRED_CASES: frozenset[TestIdentity] = frozenset(
             "compileflow-workbench-server integration › operations health endpoints expose deployment, runtime, and async state",
         ),
         (
-            "server-api.spec.ts",
-            "compileflow-workbench-server integration › dead-letter requeue operations return refreshed health snapshots",
-        ),
-        (
-            "server-api.spec.ts",
-            "compileflow-workbench-server integration › execution-log purge returns bounded progress",
-        ),
-        (
             "workbench-deployment-lifecycle.spec.ts",
             "publishes, canaries, promotes, rolls back, and executes the effective versions",
         ),
         (
             "workbench-operations.spec.ts",
-            "bundled Workbench loads and operates through the trusted edge",
+            "bundled Workbench monitors through the trusted edge and cancels global maintenance",
         ),
         (
             "workbench-runtime-chain.spec.ts",

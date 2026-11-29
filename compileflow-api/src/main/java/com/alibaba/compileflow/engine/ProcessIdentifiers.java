@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine;
 
+import com.alibaba.compileflow.common.text.UnicodeText;
 import java.util.regex.Pattern;
 
 /**
@@ -184,8 +185,8 @@ public final class ProcessIdentifiers {
         if (maxLength <= 0) {
             throw new IllegalArgumentException("maxLength must be positive");
         }
-        String candidate = ProcessText.requireNonBlank(value, name);
-        if (!candidate.equals(ProcessText.strip(candidate))) {
+        String candidate = UnicodeText.requireNonBlank(value, name);
+        if (!candidate.equals(UnicodeText.strip(candidate))) {
             throw new IllegalArgumentException(name + " must not contain surrounding whitespace");
         }
         if (candidate.codePoints().anyMatch(ProcessIdentifiers::isProhibitedIdentityCharacter)) {

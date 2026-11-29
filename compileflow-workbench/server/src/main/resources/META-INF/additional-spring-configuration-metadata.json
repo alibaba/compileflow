@@ -1,0 +1,83 @@
+{
+  "properties": [
+    {
+      "name": "compileflow.workbench.server.preview-execution.enabled",
+      "defaultValue": false
+    },
+    {
+      "name": "compileflow.workbench.execution.target",
+      "description": "Explicit host execution target: PROCESS or DURABLE.",
+      "defaultValue": "PROCESS"
+    },
+    {
+      "name": "compileflow.workbench.execution.environment",
+      "description": "PRODUCTION or physically isolated PREVIEW environment.",
+      "defaultValue": "PRODUCTION"
+    },
+    {
+      "name": "compileflow.workbench.execution.admission-enabled",
+      "description": "Allow new Durable Run admission; existing Runs continue.",
+      "defaultValue": true
+    },
+    {
+      "name": "compileflow.workbench.execution.results-enabled",
+      "description": "Allow explicit Durable result payload reads.",
+      "defaultValue": false
+    },
+    {
+      "name": "compileflow.workbench.execution.operator-enabled",
+      "description": "Allow native Durable control and reconciliation commands.",
+      "defaultValue": false
+    },
+    {
+      "name": "compileflow.workbench.execution.admission-concurrency",
+      "description": "Maximum concurrent Durable admissions, 1 through 256; no queue.",
+      "defaultValue": 4
+    },
+    {
+      "name": "compileflow.workbench.execution.preflight-concurrency",
+      "description": "Maximum concurrent Durable graph preparations, 1 through 256.",
+      "defaultValue": 2
+    },
+    {
+      "name": "compileflow.workbench.execution.query-concurrency",
+      "description": "Maximum concurrent Durable reads, 1 through 256.",
+      "defaultValue": 16
+    },
+    {
+      "name": "compileflow.workbench.execution.operator-concurrency",
+      "description": "Maximum concurrent Durable operations, 1 through 256.",
+      "defaultValue": 4
+    },
+    {
+      "name": "compileflow.workbench.preview.max-run-age",
+      "description": "Age before cooperative cancellation on isolated Durable PREVIEW hosts.",
+      "defaultValue": "1h"
+    },
+    {
+      "name": "compileflow.workbench.preview.sweep-interval",
+      "description": "Interval between bounded preview expiry sweeps.",
+      "defaultValue": "30s"
+    },
+    {
+      "name": "compileflow.workbench.preview.page-size",
+      "description": "Maximum Runs inspected per preview expiry sweep, 1 through 200.",
+      "defaultValue": 100
+    }
+  ],
+  "hints": [
+    {
+      "name": "compileflow.workbench.server.authentication.mode",
+      "values": [
+        {
+          "value": "API_KEY",
+          "description": "Require the configured server-side API key."
+        },
+        {
+          "value": "DISABLED",
+          "description": "Disable built-in authentication; accepted only with the explicit dev or test profile."
+        }
+      ]
+    }
+  ]
+}

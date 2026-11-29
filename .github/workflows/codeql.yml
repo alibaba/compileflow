@@ -5,24 +5,18 @@ on:
     branches: [ master ]
     paths:
       - 'compileflow-*/**'
-      - 'compileflow-deploy/**'
-      - 'compileflow-workbench/**'
       - 'examples/**'
       - 'scripts/**'
       - 'pom.xml'
       - '.github/workflows/**'
-      - '.github/workflows/codeql.yml'
   pull_request:
     branches: [ master ]
     paths:
       - 'compileflow-*/**'
-      - 'compileflow-deploy/**'
-      - 'compileflow-workbench/**'
       - 'examples/**'
       - 'scripts/**'
       - 'pom.xml'
       - '.github/workflows/**'
-      - '.github/workflows/codeql.yml'
   schedule:
     - cron: '15 3 * * 2'
   workflow_dispatch: { }
@@ -49,18 +43,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@7211b7c8077ea37d8641b6271f6a365a22a5fbfa
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-and-quality
 
       - name: Analyze
-        uses: github/codeql-action/analyze@7211b7c8077ea37d8641b6271f6a365a22a5fbfa
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
         with:
           category: /language:${{ matrix.language }}

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:cf="http://www.compileflow.org" targetNamespace="urn:compileflow:standalone">
+    <process id="standalone.quote.bpmn" name="Standalone quote" isExecutable="true">
+        <extensionElements>
+            <cf:var name="units" dataType="java.lang.Integer" inOutType="param"/>
+            <cf:var name="unitPriceCents" dataType="java.lang.Integer" inOutType="param"/>
+            <cf:var name="discountPercent" dataType="java.lang.Integer" inOutType="param"/>
+            <cf:var name="totalCents" dataType="java.lang.Integer" inOutType="return"/>
+        </extensionElements>
+        <startEvent id="start"/>
+        <serviceTask id="quote" name="Quote">
+            <extensionElements>
+                <cf:action type="class"
+                           class="com.alibaba.compileflow.examples.standalone.PricingService" method="quote">
+                    <cf:input target="units" dataType="java.lang.Integer" source="units"/>
+                    <cf:input target="unitPriceCents" dataType="java.lang.Integer" source="unitPriceCents"/>
+                    <cf:input target="discountPercent" dataType="java.lang.Integer" source="discountPercent"/>
+                    <cf:output dataType="java.lang.Integer" target="totalCents"/>
+                </cf:action>
+            </extensionElements>
+        </serviceTask>
+        <endEvent id="end"/>
+        <sequenceFlow id="to_quote" sourceRef="start" targetRef="quote"/>
+        <sequenceFlow id="to_end" sourceRef="quote" targetRef="end"/>
+    </process>
+</definitions>

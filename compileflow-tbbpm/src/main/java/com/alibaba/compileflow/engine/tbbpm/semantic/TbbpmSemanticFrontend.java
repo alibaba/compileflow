@@ -24,9 +24,9 @@ import com.alibaba.compileflow.engine.core.model.LoopControlElement;
 import com.alibaba.compileflow.engine.core.model.ParallelGatewayElement;
 import com.alibaba.compileflow.engine.core.model.ProcessCallModel;
 import com.alibaba.compileflow.engine.core.model.StartElement;
-import com.alibaba.compileflow.engine.core.model.TriggerEntryElement;
 import com.alibaba.compileflow.engine.core.model.action.HasAction;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.OperationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
@@ -38,9 +38,7 @@ import com.alibaba.compileflow.engine.tbbpm.model.StructuredScopeNode;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmModel;
 import com.alibaba.compileflow.engine.tbbpm.model.TbbpmNodeContainer;
 import com.alibaba.compileflow.engine.tbbpm.model.TimerTaskNode;
-import com.alibaba.compileflow.engine.tbbpm.model.WaitEventTaskNode;
 import com.alibaba.compileflow.engine.tbbpm.model.WaitTaskNode;
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.LinkedHashMap;
@@ -125,7 +123,7 @@ public final class TbbpmSemanticFrontend {
             .getOutgoingTransitions()
             .stream()
             .map(transition -> new ProcessSemanticPlan.TransitionPlan(transition.getTarget(), transition.getCondition(),
-                    conditionalGateway && !text(transition.getCondition())))
+                    conditionalGateway && transition.getCondition() == null))
             .toList();
     }
 
@@ -139,12 +137,12 @@ public final class TbbpmSemanticFrontend {
         if (node instanceof HasAction actionOwner && actionOwner.getAction() != null) {
             return SemanticActionNormalizer.normalize(actionOwner.getAction(), variables);
         }
-        if (node instanceof TriggerEntryElement) {
-            String event = node instanceof WaitEventTaskNode waitEvent ? waitEvent.getEvent() : null;
-            String timeout = node instanceof WaitEventTaskNode waitEvent
-                    ? waitEvent.getTimeout()
-                    : node instanceof WaitTaskNode wait ? wait.getTimeout() : null;
-            return new AwaitPlan(event, timeout == null ? null : Duration.parse(timeout));
+        if (node instanceof WaitTaskNode wait) {
+            String event = wait.getEvent();
+            WaitDeadline deadline = WaitDeadline.from(wait.getTimeout(), wait.getTimeoutExpression(),
+                    wait.getDeadlineAt(), wait.getDeadlineAtExpression());
+            return new AwaitPlan(event, deadline, wait.getOutcomeVariable(), wait.getResolvedAtVariable(),
+                    SemanticProcessNormalizer.waitOutputs(wait.getOutputMappings(), variables));
         }
         if (node instanceof TimerTaskNode timer) {
             if (text(timer.getDuration())) {
@@ -152,6 +150,9 @@ public final class TbbpmSemanticFrontend {
             }
             if (text(timer.getDurationExpression())) {
                 return new TimerPlan(TimerPlan.Kind.DURATION_EXPRESSION, timer.getDurationExpression());
+            }
+            if (text(timer.getWakeAt())) {
+                return new TimerPlan(TimerPlan.Kind.WAKE_AT_LITERAL, timer.getWakeAt());
             }
             return new TimerPlan(TimerPlan.Kind.WAKE_AT_EXPRESSION, timer.getWakeAtExpression());
         }

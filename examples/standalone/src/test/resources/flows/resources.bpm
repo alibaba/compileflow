@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="standalone.resources" name="Standalone resource ownership">
+    <var name="timedResult" dataType="java.lang.Integer" inOutType="return"/>
+    <var name="parallelResult" dataType="java.lang.Integer" inOutType="return"/>
+    <start id="start"><transition to="fork"/></start>
+    <parallel id="fork"><transition to="timed"/><transition to="parallel"/></parallel>
+    <autoTask id="timed">
+        <action type="bean" bean="resources"
+                class="com.alibaba.compileflow.examples.standalone.ResourceActions" method="timed">
+            <output dataType="java.lang.Integer" target="timedResult"/>
+            <invocationPolicy attemptTimeout="PT15S" maxAttempts="1" retryOn="never" onFailure="propagate"/>
+        </action>
+        <transition to="join"/>
+    </autoTask>
+    <autoTask id="parallel">
+        <action type="bean" bean="resources"
+                class="com.alibaba.compileflow.examples.standalone.ResourceActions" method="parallel">
+            <output dataType="java.lang.Integer" target="parallelResult"/>
+        </action>
+        <transition to="join"/>
+    </autoTask>
+    <parallel id="join"><transition to="end"/></parallel>
+    <end id="end"/>
+</bpm>
