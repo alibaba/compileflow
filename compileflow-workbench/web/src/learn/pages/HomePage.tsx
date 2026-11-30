@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 
 import { HeroBanner } from '@/shared/components/HeroBanner'
 import { HubFeature, HubFeatureRail, HubSection, HubSurface } from '@/shared/components/page'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { createLearnExamplesPath, ROUTES } from '@/shared/navigation/routes'
 
@@ -78,21 +79,23 @@ const HomePage = () => {
 
       <HubSection title={t('home.features')} description={t('home.featuresDesc')}>
         <HubFeatureRail>
-          {workspaces.map((item) => (
-            <HubFeature
-              key={item.key}
-              index={item.index}
-              accent={item.accent}
-              title={t(item.titleKey)}
-              description={t(item.descKey)}
-              action={
-                <>
-                  {t(item.actionKey)} <ArrowRightOutlined />
-                </>
-              }
-              onClick={item.onClick}
-            />
-          ))}
+          {workspaces
+            .filter((item) => !isStandaloneMode() || item.key !== 'operate')
+            .map((item) => (
+              <HubFeature
+                key={item.key}
+                index={item.index}
+                accent={item.accent}
+                title={t(item.titleKey)}
+                description={t(item.descKey)}
+                action={
+                  <>
+                    {t(item.actionKey)} <ArrowRightOutlined />
+                  </>
+                }
+                onClick={item.onClick}
+              />
+            ))}
         </HubFeatureRail>
       </HubSection>
     </HubSurface>

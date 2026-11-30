@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const WB_ROOT = join(__dirname, '..')
 const CATALOG_PATH = join(WB_ROOT, 'server/src/main/resources/learn/examples-catalog.json')
-const MOCK_DATA_MODULE = join(WB_ROOT, 'web/src/shared/api/exampleMockData.ts')
+const MOCK_DATA_MODULE = join(WB_ROOT, 'web/src/shared/api/builtInExamples.ts')
 
 function normalizeJson(data) {
   return `${JSON.stringify(data, null, 2)}\n`
@@ -22,7 +22,7 @@ function normalizeJson(data) {
 async function loadExamples() {
   const moduleUrl = pathToFileURL(MOCK_DATA_MODULE).href
   const mod = await import(moduleUrl)
-  return mod.listMockExamples()
+  return mod.listBuiltInExamples()
 }
 
 const checkOnly = process.argv.includes('--check')
@@ -39,7 +39,7 @@ if (checkOnly) {
   }
   if (currentContent !== nextContent) {
     console.error(
-      'examples-catalog.json is out of sync with web/src/shared/api/exampleMockData.ts.\n' +
+      'examples-catalog.json is out of sync with web/src/shared/api/builtInExamples.ts.\n' +
         'Run: pnpm sync:examples-catalog'
     )
     process.exit(1)

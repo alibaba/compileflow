@@ -14,6 +14,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { LEARN_CATEGORIES } from '@/shared/constants'
 import { useSidebar } from '@/shared/contexts/SidebarContext'
 import { isHubRootPath } from '@/shared/navigation/hubRoots'
@@ -27,7 +28,7 @@ type MenuClickInfo = Parameters<NonNullable<MenuProps['onClick']>>[0]
 const detectDomain = (pathname: string): SidebarDomain | null => {
   if (isHubRootPath(pathname)) return null
   if (isRouteWithin(pathname, ROUTES.LEARN)) return 'learn'
-  if (isRouteWithin(pathname, ROUTES.OPERATE)) return 'operate'
+  if (!isStandaloneMode() && isRouteWithin(pathname, ROUTES.OPERATE)) return 'operate'
   return null
 }
 

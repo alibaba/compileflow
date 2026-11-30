@@ -1,4 +1,15 @@
 const zhCommon = {
+  'standalone.serverRequired': '此功能需要 Workbench Server',
+  'standalone.serverDescription':
+    '版本管理、真实执行及运行记录需要自部署 Workbench Server。独立工作台在当前浏览器运行。',
+  'standalone.backToBuild': '打开本地工作空间',
+  'standalone.deploy': '部署指南',
+  'standalone.localData':
+    '独立工作台 · 流程保存在当前浏览器，请定期导出工作空间备份。Java 执行和运维需要 Server。',
+  'standalone.simulationTitle': '浏览器模拟',
+  'standalone.simulationDescription':
+    '在设计器打开示例，选择调试来模拟支持的节点。模拟不等同于 Java 引擎执行；不支持的动作和表达式将明确提示。',
+
   'common.loading': '加载中…',
   'common.skipToContent': '跳转到主要内容',
 

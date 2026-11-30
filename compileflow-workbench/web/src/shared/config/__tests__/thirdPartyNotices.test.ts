@@ -354,6 +354,27 @@ describe('third-party distribution notices', () => {
     ).toThrow('excerpt mismatch')
   })
 
+  it('permits explicitly excluded supplemental identities only when they are not bundled', () => {
+    const root = fixture()
+    const alpha = dependency(root, 'alpha')
+    const beta = dependency(root, 'beta', false)
+    file(root, 'licenses/sources.json', JSON.stringify({ 'beta@1.0.0': [] }))
+    const excluded = createThirdPartyNotices(root, [], ['beta@1.0.0'])
+    invoke(excluded.main, 'buildStart', [])
+    const assets: Asset[] = []
+    invoke(excluded.main, 'generateBundle', assets, {}, bundle(path.join(alpha, 'index.js')))
+    expect(index(assets).packages.map((item) => item.name)).toEqual(['alpha'])
+    expect(() =>
+      invoke(excluded.main, 'generateBundle', [], {}, bundle(path.join(beta, 'index.js')))
+    ).toThrow('Missing own license')
+
+    const strict = createThirdPartyNotices(root, [])
+    invoke(strict.main, 'buildStart', [])
+    expect(() =>
+      invoke(strict.main, 'generateBundle', [], {}, bundle(path.join(alpha, 'index.js')))
+    ).toThrow('Unused supplemental notices: beta@1.0.0')
+  })
+
   it('requires exact supplemental version, original text hash and confined relative files', () => {
     const root = fixture()
     const alpha = dependency(root, 'alpha', false)

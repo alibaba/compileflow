@@ -1,10 +1,10 @@
 import type { TFunction } from 'i18next'
 import { describe, expect, it } from 'vitest'
 
-import { findMockExample } from '@/shared/api/exampleMockData'
+import { findBuiltInExample } from '@/shared/api/builtInExamples'
 import { localizeExample } from '@/shared/examples/localizeExample'
 
-const sourceExample = findMockExample('learn.tbbpm.greeting')!
+const sourceExample = findBuiltInExample('learn.tbbpm.greeting')!
 
 describe('localizeExample', () => {
   it('uses canonical source content for English even when i18next would fall back to Chinese', () => {

@@ -1,4 +1,15 @@
 const enCommon = {
+  'standalone.serverRequired': 'Workbench Server required',
+  'standalone.serverDescription':
+    'Version management, execution and operational records require a self-hosted Workbench Server. The standalone Workbench runs locally in your browser.',
+  'standalone.backToBuild': 'Open local workspace',
+  'standalone.deploy': 'Deployment guide',
+  'standalone.localData':
+    'Standalone · Flows are stored in this browser. Export a workspace backup to keep a copy. Java execution and Operate require a Server.',
+  'standalone.simulationTitle': 'Browser simulation',
+  'standalone.simulationDescription':
+    'Open this example in the designer and select Debug to simulate the supported nodes. Simulation is not Java engine execution; unsupported actions and expressions are reported.',
+
   'common.loading': 'Loading…',
   'common.skipToContent': 'Skip to main content',
 

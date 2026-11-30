@@ -1,0 +1,38 @@
+---
+import '../styles/site.css'
+import release from '../generated/release.json'
+interface Props { title: string; description: string; lang: 'en' | 'zh'; alternate: string }
+const { title, description, lang, alternate } = Astro.props
+const zh = lang === 'zh'
+const prefix = zh ? '/zh' : ''
+---
+<!doctype html>
+<html lang={zh ? 'zh-CN' : 'en'}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} | CompileFlow</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={new URL(Astro.url.pathname === '/404/' ? '/404.html' : Astro.url.pathname, 'https://compileflow.github.io')} />
+    <link rel="alternate" hreflang={zh ? 'en' : 'zh-CN'} href={new URL(alternate, 'https://compileflow.github.io')} />
+    <link rel="icon" href="/brand/compileflow-logo.png" />
+  </head>
+  <body>
+    <a class="skip" href="#main">{zh ? '跳至主要内容' : 'Skip to content'}</a>
+    <header><div class="nav-shell">
+      <a class="wordmark" href={prefix + '/'}><img src="/brand/compileflow-logo.png" alt="" width="40" height="40" />CompileFlow</a>
+      <nav aria-label={zh ? '主导航' : 'Main navigation'}>
+        <a href={prefix + '/docs/'}>{zh ? '文档' : 'Docs'}</a>
+        <a href="/workbench/">{zh ? '工作台' : 'Workbench'}</a>
+        <a href={prefix + '/community/'}>{zh ? '社区' : 'Community'}</a>
+        <a href={alternate} lang={zh ? 'en' : 'zh-CN'}>{zh ? 'EN' : '中文'}</a>
+        <a href="https://github.com/alibaba/compileflow">GitHub ↗</a>
+      </nav>
+    </div></header>
+    <main id="main"><slot /></main>
+    <footer class="wrap footer">
+      <div><strong>CompileFlow</strong><p>{zh ? '由 CompileFlow 作者与社区共同维护。' : 'Maintained by the CompileFlow authors and community.'}</p></div>
+      <div class="links"><a href="/LICENSE">Apache 2.0</a><a href="/NOTICE">Notice</a><a href={'https://github.com/alibaba/compileflow/tree/' + release.commit}>{release.version} · {release.channel}</a></div>
+    </footer>
+  </body>
+</html>

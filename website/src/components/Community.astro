@@ -1,0 +1,21 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro'
+import release from '../generated/release.json'
+interface Props { lang: 'en' | 'zh' }
+const { lang } = Astro.props
+const zh = lang === 'zh'
+const policies = [['Contributing', '贡献指南', 'CONTRIBUTING.md'], ['Maintainers', '维护者', 'MAINTAINERS.md'], ['Security', '安全政策', 'SECURITY.md'], ['Support', '支持政策', 'SUPPORT.md'], ['Code of conduct', '行为准则', 'CODE_OF_CONDUCT.md']]
+---
+<SiteLayout title={zh ? '社区' : 'Community'} description={zh ? '参与 CompileFlow 开源社区。' : 'Contribute to CompileFlow.'} lang={lang} alternate={zh ? '/community/' : '/zh/community/'}>
+  <section class="wrap section community">
+    <p class="eyebrow">OPEN SOURCE</p><h1>{zh ? '参与 CompileFlow' : 'Build CompileFlow together.'}</h1>
+    <p class="lead">{zh ? '通过使用反馈、代码、文档和测试帮助项目演进。' : 'Help the project evolve through feedback, code, documentation, and tests.'}</p>
+    <h2>{zh ? '维护者与治理' : 'Maintainers & governance'}</h2>
+    <p><a href="https://github.com/ohyusu">@ohyusu</a> · {zh ? '主要维护者' : 'Primary maintainer'}</p>
+    <p>{zh ? '项目治理以仓库中的维护者文档为准。' : 'The repository maintainer document is the authoritative record.'}</p>
+    <h2>{zh ? '参与贡献' : 'Contribute'}</h2>
+    <div class="links"><a href="https://github.com/alibaba/compileflow/issues">Issues ↗</a><a href="https://github.com/alibaba/compileflow/pulls">Pull requests ↗</a><a href="https://github.com/alibaba/compileflow/releases">Releases ↗</a></div>
+    <h2>{zh ? '项目政策' : 'Project policies'}</h2>
+    <ul>{policies.map(([en, cn, path]) => <li><a href={'https://github.com/alibaba/compileflow/blob/' + release.commit + '/' + path}>{zh ? cn : en} ↗</a></li>)}</ul>
+  </section>
+</SiteLayout>

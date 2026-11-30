@@ -1,6 +1,6 @@
 import type { Example } from '@/shared/contracts'
 
-const mockExamples: readonly Example[] = [
+const builtInExamples: readonly Example[] = [
   {
     id: 'learn.tbbpm.greeting',
     name: 'TBBPM Greeting',
@@ -214,10 +214,10 @@ const mockExamples: readonly Example[] = [
   },
 ]
 
-export function findMockExample(id: string): Example | undefined {
-  return mockExamples.find((example) => example.id === id)
+export function findBuiltInExample(id: string): Example | undefined {
+  return builtInExamples.find((example) => example.id === id)
 }
 
-export function listMockExamples(): Example[] {
-  return [...mockExamples]
+export function listBuiltInExamples(): Example[] {
+  return [...builtInExamples]
 }

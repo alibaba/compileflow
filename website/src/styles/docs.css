@@ -1,0 +1,11 @@
+:root {
+  --sl-color-accent-low: #143a36;
+  --sl-color-accent: #0d9488;
+  --sl-color-accent-high: #b4efe6;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #e1f3ef;
+  --sl-color-accent: #08766d;
+  --sl-color-accent-high: #124b45;
+}
+.sl-markdown-content img { max-width: 100%; height: auto; }

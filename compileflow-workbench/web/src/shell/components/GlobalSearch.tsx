@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import type { ProcessModelType } from '@/shared/contracts'
 import type { Example } from '@/shared/contracts'
 import { filterExamplesByText } from '@/shared/examples/exampleSearch'
@@ -390,7 +391,9 @@ function QuickLinks({
       >
         {searchValue.trim() ? t('search.noMatch') : t('search.quickNav')}
       </Text>
-      {QUICK_LINKS.map((link) => (
+      {QUICK_LINKS.filter(
+        (link) => !isStandaloneMode() || !link.path.startsWith(ROUTES.OPERATE)
+      ).map((link) => (
         <SearchRow key={link.path} onClick={() => onQuickLink(link.path)}>
           <Space>
             <NodeIndexOutlined style={{ color: 'var(--text-tertiary)', fontSize: 14 }} />

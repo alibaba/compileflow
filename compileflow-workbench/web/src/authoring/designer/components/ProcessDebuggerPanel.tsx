@@ -36,6 +36,7 @@ import {
 } from '@/authoring/designer/simulation/ProcessSimulationEngine'
 import { formatSimulationError } from '@/authoring/designer/simulation/simulationErrors'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { toError } from '@/shared/errors'
 import { usePaginationItemRender } from '@/shared/hooks/usePaginationItemRender'
 import { formatTime } from '@/shared/i18n/dateTime'
@@ -714,19 +715,21 @@ const ProcessDebuggerPanel = React.memo(function ProcessDebuggerPanel({
 
   return (
     <div className="flow-debugger-panel">
-      <div className="flow-debugger-mode-switch">
-        <Segmented<DebugMode>
-          size="small"
-          value={debugMode}
-          onChange={setDebugMode}
-          options={[
-            { label: t('designer.debug.modeSimulation'), value: 'simulation' },
-            { label: t('designer.debug.modeEngine'), value: 'engine' },
-          ]}
-        />
-      </div>
+      {!isStandaloneMode() && (
+        <div className="flow-debugger-mode-switch">
+          <Segmented<DebugMode>
+            size="small"
+            value={debugMode}
+            onChange={setDebugMode}
+            options={[
+              { label: t('designer.debug.modeSimulation'), value: 'simulation' },
+              { label: t('designer.debug.modeEngine'), value: 'engine' },
+            ]}
+          />
+        </div>
+      )}
 
-      {debugMode === 'engine' ? (
+      {debugMode === 'engine' && !isStandaloneMode() ? (
         <EngineDebugSection
           processCode={flowDefinition.code}
           modelType={flowDefinition.type}

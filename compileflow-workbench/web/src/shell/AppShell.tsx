@@ -5,6 +5,7 @@ import { Outlet, useLocation } from 'react-router-dom'
 
 import ContextualSidebar from '@/shared/components/ContextualSidebar'
 import MockBanner from '@/shared/components/MockBanner'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { useSidebar } from '@/shared/contexts/SidebarContext'
 import { isHubRootPath } from '@/shared/navigation/hubRoots'
 import { ROUTES } from '@/shared/navigation/routes'
@@ -42,6 +43,16 @@ function RouteContent() {
   )
 }
 
+function StandaloneNotice({ visible }: { visible: boolean }) {
+  const { t } = useTranslation()
+  if (!visible || !isStandaloneMode()) return null
+  return (
+    <div className={styles.standaloneNotice} role="status">
+      {t('standalone.localData')}
+    </div>
+  )
+}
+
 function AppShell({ loadExamples, loadProcesses }: AppBarProps) {
   const { t } = useTranslation()
   const { isSidebarVisible, sidebarWidth } = useSidebar()
@@ -55,10 +66,18 @@ function AppShell({ loadExamples, loadProcesses }: AppBarProps) {
     <Layout
       className={`${styles.shell} ${isHubRoot ? styles.shellHub : ''} ${isDesignerPage ? styles.shellDesigner : ''}`}
     >
-      <a className={styles.skipLink} href="#main-content">
+      <a
+        className={styles.skipLink}
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('main-content')?.focus()
+        }}
+      >
         {t('common.skipToContent')}
       </a>
       <AppBar loadExamples={loadExamples} loadProcesses={loadProcesses} />
+      <StandaloneNotice visible={isHubRoot} />
       <Layout className={styles.innerLayout}>
         {!isDesignerPage && <ContextualSidebar />}
         <Content
