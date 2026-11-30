@@ -13,7 +13,7 @@ ProcessResult<Map<String, Object>> result =
     engine.execute(ref, variables, options);
 ```
 
-For DTO input, `ProcessDataMapper` converts the input to a Map before execution. After a successful execution, it converts
+For DTO input, `ProcessDataMapper` converts the input to a Map before execution. After a successful invocation (including one that stops at a Wait), it converts
 the output Map to the requested type. An input conversion failure returns `CF_EXEC_010` before any process action runs.
 An output conversion failure returns `CF_EXEC_009` after the process has run; it does not undo action side effects.
 
@@ -77,7 +77,7 @@ Alias resolution and runtime acquisition must agree on the selected route:
 - Before execution, the engine binds and retains the selected root and every statically reachable child runtime.
 - Root and child acquisition share the single handoff retry budget. Once binding succeeds, later Alias revisions do not change the call graph. Exact versions and already fixed Alias selections are not eligible for handoff retry.
 
-A target outside the observed route, or an unavailable named targeting policy, makes the request fail. If the route is
+A target outside the observed route, or an unavailable named targeting policy when a candidate exists, makes the request fail. A route without a candidate selects the stable version without consulting a targeting policy. If the route is
 still available, the one allowed re-selection evaluates that route using its configured policy. It does not guess a latest version,
 return to a previous version, or choose a fallback at random.
 
@@ -176,8 +176,7 @@ Before business code starts, the engine prepares and retains the entire static p
 the child versions declared at their call sites; direct calls use their specified Classpath or Version targets. A route
 update may release an old deployment's ownership, but the current invocation keeps every runtime it needs until it ends.
 
-The engine's operation gate tracks direct `execute`, Alias requests, nested calls, and `trigger` from route selection
-until execution ends, so shutdown can wait for them. Shutdown rejects new work, then waits within the configured budget for accepted calls, owned executor
+The engine's operation gate tracks direct `execute`, Alias requests, nested calls, and `trigger` until execution ends, including typed input and output mapping. Calling `close()` from an active engine operation or engine callback is rejected before shutdown starts; close the engine from its owner instead. Shutdown rejects new work, then waits within the configured budget for accepted calls, owned executor
 tasks, and resource cleanup. If that wait times out or is interrupted, one cleanup task keeps waiting for active work to
 exit before releasing resources. Repeated `close()` calls wait for the same cleanup, each with its own budget. See
 [Resource Management](../resource-management.md#4-capacity-and-shutdown).
@@ -207,7 +206,7 @@ process-instance persistence, resume, external message correlation, or crash rec
 
 ## 12. Local Admin Flow
 
-`engine.runtime()` returns a `ProcessRuntimeManager` for the engine's local runtimes:
+`engine.runtime()` returns a `ProcessRuntimeOperations` for the engine's local runtimes:
 
 - `warmUp(ProcessDefinition...)` prepares runtimes for the supplied root definitions and puts them in the local cache without creating process-code or Version bindings;
 - `load(ProcessRef.Version, ProcessDefinition)` creates an immutable local Version binding and acquires runtime ownership;
@@ -215,7 +214,7 @@ process-instance persistence, resume, external message correlation, or crash rec
 
 Warm-up shares the engine's bounded runtime-load capacity; it has no separate parallelism setting. Loading or warming a local runtime neither writes a published version nor changes an Alias. Publish through `ProcessDeploymentService.publish` to save a published version.
 
-`ProcessTooling.preflight(...)` validates the root definition. With `runtimeCheckEnabled`, it calls `runtimeCheckSync` and reports a `RUNTIME_CHECK` result for the selected `COMPILED` or `INTERPRETED` backend.
+`ProcessTooling.preflight(...)` validates the root definition. With `runtimeCheckEnabled`, it calls `prepareForPreflight` and reports a `RUNTIME_CHECK` result for the selected `COMPILED` or `INTERPRETED` backend.
 It may reuse a matching cached runtime. On a cache miss, it prepares the runtime for checking but does not cache the result, bind a Version, or retain ownership. It does not run actions, publish a version, or change a route.
 
 ## 13. Sensitive Data Boundary

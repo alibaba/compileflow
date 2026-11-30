@@ -27,7 +27,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import java.io.Serial;
 import java.lang.reflect.Field;
 import java.time.Duration;
@@ -50,7 +50,7 @@ class VersionRuntimeManagerPendingHandoffTest {
     void capacityReleasedBeforeEnqueueStillInstallsPendingDemand(boolean pauseDrainerBeforeExit) throws Exception {
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         ProcessRef.Version firstKey = key("v1");

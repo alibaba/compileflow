@@ -175,7 +175,7 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
             });
         });
 
-        var page = createWaitStore(interleaved).emissions(run.runId(), 0, 256);
+        var page = createWaitStore(interleaved).listEmissions(run.runId(), 0, 256);
         assertThat(purged).isTrue();
         assertThat(store().findRun(run.runId())).isEmpty();
         assertThat(page.status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
@@ -680,7 +680,7 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
                 .isOne();
         }
         var first = claimRun();
-        assertThat(store().releaseRunFault(first.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
+        assertThat(store().releaseRunAfterFault(first.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
         var retrying = store().findRun(run.runId()).orElseThrow();
         assertThat(retrying.updatedAt()).isBefore(retrying.createdAt());
         assertThat(retrying.retry().observedAt()).isBefore(retrying.createdAt());
@@ -692,7 +692,7 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
         assertThat(cancelled.status()).isEqualTo(ProcessRunStatus.CANCELLED);
         assertThat(cancelled.termination().requestedAt()).isBefore(cancelled.createdAt());
         assertThat(cancelled.completedAt()).isBefore(cancelled.createdAt());
-        assertThat(store().releaseRunFault(first.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isFalse();
+        assertThat(store().releaseRunAfterFault(first.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isFalse();
     }
 
     @ParameterizedTest

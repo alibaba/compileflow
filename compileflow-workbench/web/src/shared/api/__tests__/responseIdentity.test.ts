@@ -14,7 +14,7 @@ import {
   duplicateProcess,
   getAsyncInvocation,
   getProcessByCode,
-  getProcessVersions,
+  listProcessVersions,
   listAsyncInvocationAttempts,
   publishProcess,
   requeueAsyncInvocation,
@@ -61,7 +61,7 @@ it('binds draft snapshots and publication to the requested process identity', as
     hasMore: false,
     nextCursor: null,
   })
-  await expect(getProcessVersions('flow.requested')).rejects.toThrow('Process response identity')
+  await expect(listProcessVersions('flow.requested')).rejects.toThrow('Process response identity')
 })
 
 it('binds invocation detail, attempt history and requeue acknowledgement to the requested identity', async () => {

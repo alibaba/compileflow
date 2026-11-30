@@ -133,7 +133,7 @@ PublishedProcessVersion published = deploymentService.publish(
 而非发布元数据或单纯的 XML 字节。
 
 发布元数据保存为不可变快照：最多 64 项，键最长 128 个 Unicode 码点，值最长 2,048 个 Unicode 码点，所有键和值的 UTF-8 字节数合计不超过 32 KiB。
-不允许 null 值、非法 Unicode、NUL 或重复键，但允许空字符串值。自定义元数据应使用应用自己的键；`compileflow.` 为保留前缀（支持 `ReleaseMetadataKeys.CHANGELOG`）。
+键不得为空白，不得包含首尾空白、控制字符或 Unicode 格式字符。不允许 null 值、非法 Unicode、NUL 或重复键，但允许空字符串值。自定义元数据应使用应用自己的键；`compileflow.` 为保留前缀（支持 `ReleaseMetadataKeys.CHANGELOG`）。
 
 ### 首次创建别名
 
@@ -169,7 +169,7 @@ ProcessRollout rollout = deploymentService.createRollout(CreateRolloutCommand.ca
     .build());
 ```
 
-权重单位是基点，`1_000` 表示 10%。这是百分比分桶的配置值，有限样本中的实际请求比例可能不同。如果指定了定向策略，且策略返回 `STABLE` 或 `CANDIDATE`，则直接使用对应版本；未配置策略或策略返回空结果时，才按权重分桶。选择规则见[版本路由](architecture/version-routing.md#定向策略与百分比分组)。
+权重单位是基点，`1_000` 表示 10%。这是百分比分桶的配置值，有限样本中的实际请求比例可能不同。如果指定了定向策略，且策略返回 `STABLE` 或 `CANDIDATE`，则直接使用对应版本；未配置策略或策略返回空结果时，按权重分桶。指定的策略不存在时，选版失败；策略返回 `null`、抛出运行时异常或链接错误时，回退到稳定版本。选择规则见[版本路由](architecture/version-routing.md#定向策略与百分比分组)。
 
 Core 执行节点应先确认目标节点已经就绪；Durable 则检查新启动的 Run 所选版本。随后按事先约定的样本数、观察时长和指标评估灰度，满足继续发布的条件后，再提高到 50%：
 
@@ -208,8 +208,7 @@ ProcessRollout retired = deploymentService.retireAlias(new RetireAliasCommand(
 每次创建发布都需要稳定的幂等键和预期别名修订号。幂等键按命名空间、流程、别名和操作类型区分；
 在同一范围内，以不同请求字段或操作人复用该键会产生冲突。修改灰度还需提供当前发布修订号，并检查别名前置条件。
 修订号不匹配时命令失败，不会覆盖其他操作的变更。
-相同意图的重试返回原发布记录的当前状态，不再次准备其历史目标制品。新的发布或回滚仍需在提交前确认制品可用；
-Store 在同一事务内再次检查幂等请求与修订号前置条件。
+相同意图的重试返回原发布记录的当前状态，不再次准备其历史目标制品。新的发布或回滚要求目标版本已经发布；在 `PROJECTION_STORE` 模式下，还需在提交前成功检查或修复制品投影。这不代表运行时已经就绪。Store 在同一事务内再次检查幂等请求与修订号前置条件。
 
 ### 提交结果与重试
 
@@ -304,7 +303,7 @@ engine.execute(updated, variables).orElseThrow();
 
 `warmUp` 只填充当前引擎的缓存，不创建流程编码或 Version 绑定。执行 `ProcessDefinition` 时仍会读取它指定的来源。
 要使用预热结果，应执行同一份流程定义，或用 `load` 将内容绑定到精确的 `ProcessRef.Version`。
-预热不会发布版本，也不会修改其他节点的路由。
+这两个操作均不安装完整的传递流程调用图，所引用的子流程版本需另行准备。预热的运行时仍可能被缓存淘汰。预热不会发布版本，也不会修改其他节点的路由。
 
 继续阅读[配置指南](configuration.md)、[分布式集成](hot-deploy-integration.md)和
 [运维手册](operations-playbook.md)。

@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability;
 
-import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeObservation;
+import com.alibaba.compileflow.durable.runtime.DurableRuntimeObservation;
 import com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewer.LaneHealth;
 import com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewer.RenewalHealth;
 import java.util.LinkedHashMap;

@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.api.rollout;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.time.Instant;
 import java.util.Objects;
@@ -68,8 +68,8 @@ public final class ProcessRollout {
         this.idempotencyKey = RolloutConstraints.requireIdempotencyKey(builder.idempotencyKey);
         this.operationKind = Objects.requireNonNull(builder.operationKind, "operationKind");
         this.requestFingerprint = RolloutConstraints.requireSha256(builder.requestFingerprint, "requestFingerprint");
-        this.createdBy = DeploymentAudit.requireActor(builder.createdBy);
-        this.notes = DeploymentAudit.optionalNotes(builder.notes, "notes");
+        this.createdBy = DeploymentAuditConstraints.requireActor(builder.createdBy);
+        this.notes = DeploymentAuditConstraints.optionalNotes(builder.notes, "notes");
         this.createdAt = Objects.requireNonNull(builder.createdAt, "createdAt");
         this.updatedAt = Objects.requireNonNull(builder.updatedAt, "updatedAt");
         this.completedAt = builder.completedAt;

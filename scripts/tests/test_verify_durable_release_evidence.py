@@ -366,7 +366,7 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
     def test_release_policy_retains_reviewed_minimums(self) -> None:
         minimums = {
             "durable-kernel": (None, 250, 165, False),
-            "postgres-contract": (15, 50, 50, True),
+            "postgres-contract": (16, 50, 50, True),
             "mysql-contract": (5, 45, 45, True),
             "durable-postgres-example": (1, 5, 5, True),
         }

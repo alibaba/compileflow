@@ -20,7 +20,7 @@ import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.ve
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.core.runtime.NoOpProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
@@ -98,7 +98,7 @@ class ClassLoaderScopeTest {
 
     @Test
     void publicRuntimeOperationsUseTheEngineClassLoader() {
-        for (Class<?> api : List.of(ProcessRuntimeManager.class, ProcessTooling.class)) {
+        for (Class<?> api : List.of(ProcessRuntimeOperations.class, ProcessTooling.class)) {
             assertThat(api.getMethods()).noneMatch(method -> Arrays
                 .asList(method.getParameterTypes())
                 .contains(ClassLoader.class));
@@ -119,11 +119,11 @@ class ClassLoaderScopeTest {
         public ProcessRuntimeEntry loadExactSync(ProcessRuntimeRequest request, ClassLoader cl) {
             syncCount.incrementAndGet();
             lastSyncClassLoader = cl;
-            return entry(resolve(request, cl), cl);
+            return entry(resolveDefinition(request, cl), cl);
         }
 
         @Override
-        public ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader cl) {
+        public ProcessDefinitionSnapshot resolveDefinition(ProcessRuntimeRequest request, ClassLoader cl) {
             String content =
                     request.getDefinition() instanceof ProcessDefinition.Inline inline ? inline.content() : "<"
                     + "flow/>";
@@ -132,7 +132,7 @@ class ClassLoaderScopeTest {
         }
 
         @Override
-        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader cl,
+        public ProcessRuntimeEntry prepareForPreflight(ProcessDefinitionSnapshot definition, ClassLoader cl,
                 ProcessSemanticCompilation preparedCompilation) {
             return entry(definition, cl);
         }

@@ -534,7 +534,7 @@ This transaction integration is specific to PostgreSQL; the `DurableProcessEngin
 
 ### Let the integration manage the transaction
 
-To let the integration manage the transaction, call `admission.inTransaction(work)`. It obtains a connection from the bound Store and invokes the synchronous callback at most once, without automatic retries. A setup failure may prevent the callback from running. It returns `PgAdmissionResult`: `Committed`, `RolledBack`, or `OutcomeUnknown`. Connection cleanup is reported separately; a cleanup failure does not undo a confirmed commit. An unknown outcome returns no candidate value and must be checked using the original request ID.
+To let the integration manage the transaction, call `admission.inTransaction(work)`. It obtains a connection from the bound Store and invokes the synchronous callback at most once, without automatic retries. A setup failure may prevent the callback from running. It returns `PostgresAdmissionResult`: `Committed`, `RolledBack`, or `OutcomeUnknown`. Connection cleanup is reported separately; a cleanup failure does not undo a confirmed commit. An unknown outcome returns no candidate value and must be checked using the original request ID.
 
 The callback must not commit or roll back, reconfigure or close the connection, or perform external I/O. Engine close waits for the entire `inTransaction` call, including transaction completion. With caller-managed `stage`, it waits only for the method call to finish.
 
@@ -615,7 +615,7 @@ PostgreSQL also supports execution requirements, execution holds governed by the
 
 ### Stop publication early on PostgreSQL
 
-`DurableTurnEmissionSource.sealEmissions(...)` returns `false` by default. Returning `true` on PostgreSQL commits a publication seal with the continuation and candidate emissions, under the original Run lease. If the lease is stale, the continuation cannot commit, or the transaction rolls back, neither the candidates nor the seal are visible. A cancellation committed earlier is handled before candidate publication.
+`DurableTurnEmissionSource.shouldSealEmissions(...)` returns `false` by default. Returning `true` on PostgreSQL commits a publication seal with the continuation and candidate emissions, under the original Run lease. If the lease is stale, the continuation cannot commit, or the transaction rolls back, neither the candidates nor the seal are visible. A cancellation committed earlier is handled before candidate publication.
 
 The first seal sets `sealedSequence` to the number of accepted emissions and `sealedAt` to database time; when no emissions have been accepted, the sequence is zero. Later Turns can continue settling the Run without adding emissions. Repeating the seal preserves its original sequence and time. Both Store and direct SQL insertions are rejected after sealing. Insertion and sealing are serialized by the same Run row lock; startup requires the insertion guard to remain `ENABLE ALWAYS`.
 

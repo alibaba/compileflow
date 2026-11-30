@@ -508,7 +508,8 @@ public abstract class DurableWaitBackendContract {
                         store.claimRun(new DurableStore.RunClaimRequest("outcome-origin-proof", LEASE)).orElseThrow();
                 assertThat(claim.lease().runId()).isEqualTo(runId);
                 original = (DurableStore.WaitResult) claim.occurrenceResults().get(0);
-                assertThat(store.releaseRunFault(claim.lease(), Duration.ofMillis(1), RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
+                assertThat(store.releaseRunAfterFault(claim.lease(), Duration.ofMillis(1),
+                        RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
             }
             Thread.sleep(2);
             store = reopenStore();

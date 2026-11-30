@@ -71,7 +71,7 @@ class PostgresDurableResultReadTest {
         try (DefaultDurableProcessEngine engine = engine(jdbc)) {
             PostgresDurableAdmission admission =
                     PostgresDurableAdmission.bind(AdmissionCapabilityTestSupport.engineView(engine, forwarding));
-            PgAdmissionResult<ProcessRunResult> outcome = admission.inTransaction(connection -> {
+            PostgresAdmissionResult<ProcessRunResult> outcome = admission.inTransaction(connection -> {
                 ProcessRunResult result = admission.result(connection, RUN_ID);
                 assertThat(result).isEqualTo(new ProcessRunResult.NotFound(RUN_ID));
                 assertThat(jdbc.borrowed).hasValue(1);
@@ -83,7 +83,7 @@ class PostgresDurableResultReadTest {
                 return result;
             });
             assertThat(jdbc.borrowAttempts).as("Only the outer admission may borrow a connection").hasValue(1);
-            assertThat(outcome).isInstanceOf(PgAdmissionResult.Committed.class);
+            assertThat(outcome).isInstanceOf(PostgresAdmissionResult.Committed.class);
             assertThat(jdbc.borrowed).hasValue(1);
             assertThat(jdbc.queries).hasValue(1);
             assertThat(jdbc.commits).hasValue(1);
@@ -98,10 +98,10 @@ class PostgresDurableResultReadTest {
         jdbc.row = successfulRow();
         try (DefaultDurableProcessEngine engine = engine(jdbc)) {
             PostgresDurableAdmission admission = PostgresDurableAdmission.bind(engine);
-            PgAdmissionResult<ProcessRunResult> outcome =
+            PostgresAdmissionResult<ProcessRunResult> outcome =
                     admission.inTransaction(connection -> admission.result(connection, RUN_ID));
-            assertThat(outcome).isInstanceOf(PgAdmissionResult.Committed.class);
-            ProcessRunResult result = ((PgAdmissionResult.Committed<ProcessRunResult>) outcome).value();
+            assertThat(outcome).isInstanceOf(PostgresAdmissionResult.Committed.class);
+            ProcessRunResult result = ((PostgresAdmissionResult.Committed<ProcessRunResult>) outcome).value();
             assertThat(result).isInstanceOfSatisfying(ProcessRunResult.Succeeded.class, success -> {
                 assertThat(success.output())
                     .containsExactlyInAnyOrderEntriesOf(Map.of("count", 9007199254740993L, "amount",
@@ -231,7 +231,7 @@ class PostgresDurableResultReadTest {
             assertThatThrownBy(() -> closing.get(100, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             releaseTransaction.countDown();
             assertThat(transaction.get(5, TimeUnit.SECONDS))
-                .isInstanceOfSatisfying(PgAdmissionResult.Committed.class, committed -> assertThat(committed.value())
+                .isInstanceOfSatisfying(PostgresAdmissionResult.Committed.class, committed -> assertThat(committed.value())
                     .isEqualTo(new ProcessRunResult.NotFound(RUN_ID)));
             closing.get(5, TimeUnit.SECONDS);
             assertThat(jdbc.borrowAttempts).hasValue(1);

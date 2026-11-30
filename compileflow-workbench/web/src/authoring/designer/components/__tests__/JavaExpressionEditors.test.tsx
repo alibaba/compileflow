@@ -1,10 +1,43 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { App } from 'antd'
 import { expect, test, vi } from 'vitest'
 
 import ConditionExpressionEditor from '@/authoring/designer/components/ConditionExpressionEditor'
 import { ExpressionBuilder } from '@/authoring/designer/components/ExpressionBuilder'
 import i18n, { i18nReady } from '@/shared/i18n'
+
+test('visual insertion permits the same variable on both sides of a comparison', async () => {
+  await i18nReady
+  await i18n.changeLanguage('en')
+  const onChange = vi.fn()
+  render(
+    <App>
+      <ExpressionBuilder
+        variables={[{ name: 'amount', type: 'java.lang.Integer' }]}
+        onChange={onChange}
+      />
+    </App>
+  )
+  const user = userEvent.setup()
+  await user.click(screen.getByText(i18n.t('designer.expr.modeVisual')))
+  const chooseAmount = async () => {
+    await user.click(screen.getByRole('combobox'))
+    await user.click(
+      await screen.findByText('amount', { selector: '.ant-select-item-option-content span' })
+    )
+  }
+  await chooseAmount()
+  const input = screen.getByRole('textbox') as HTMLTextAreaElement
+  expect(input).toHaveValue('amount')
+  fireEvent.change(input, { target: { value: 'amount == ' } })
+  input.setSelectionRange(10, 10)
+
+  await chooseAmount()
+
+  expect(input).toHaveValue('amount == amount')
+  expect(onChange).toHaveBeenLastCalledWith('amount == amount')
+})
 
 test('String equality template emits null-safe Java value comparison', async () => {
   await i18nReady

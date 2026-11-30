@@ -17,7 +17,11 @@ import { parseBpmnXml } from '@/authoring/designer/serialization/bpmnXmlCodec'
 import { generateProcessXml } from '@/authoring/designer/serialization/flowXml'
 import { parseTbbpmXml } from '@/authoring/designer/serialization/tbbpmXmlCodec'
 import type { ParseWarning } from '@/authoring/designer/serialization/xmlTypes'
-import { getProcessByCode, updateProcess as updateOperateProcess } from '@/shared/api/processes'
+import {
+  deleteProcess as deleteOperateProcess,
+  getProcessByCode,
+  updateProcess as updateOperateProcess,
+} from '@/shared/api/processes'
 import type { ProcessModelType } from '@/shared/contracts'
 
 import { processConflict, type ProcessConflict } from '../api/processConflict'
@@ -516,10 +520,16 @@ export const deleteProcess = createAsyncThunk<
   async (id, { getState, rejectWithValue }) => {
     const editor = getEditorState(getState() as EditorRootState)
     try {
-      if (editor.currentProcess?.id !== id || editor.operateBinding)
-        throw new Error('Draft is not the active local document')
-      const storage = await loadProcessStorage()
-      await storage.deleteProcess(id, editor.localRevision ?? '')
+      if (editor.currentProcess?.id !== id) throw new Error('Draft is not the active document')
+      if (editor.operateBinding) {
+        await deleteOperateProcess(
+          editor.operateBinding.processCode,
+          editor.operateBinding.revision
+        )
+      } else {
+        const storage = await loadProcessStorage()
+        await storage.deleteProcess(id, editor.localRevision ?? '')
+      }
       return id
     } catch (error) {
       return rejectWithValue({

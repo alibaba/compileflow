@@ -85,7 +85,7 @@ final class CapturingTurnStore {
             }
             case "commitRunTermination" -> mutate(method.getName(), null, null, null);
             case "releaseRunAfterCapabilityLoss" -> mutate(method.getName(), null, arguments[1], null);
-            case "releaseRunFault" -> mutate(method.getName(), null, arguments[1], arguments[2]);
+            case "releaseRunAfterFault" -> mutate(method.getName(), null, arguments[1], arguments[2]);
             case "toString" -> "CapturingTurnStore";
             default -> throw new AssertionError("Unexpected Store call: " + method.getName());
         };

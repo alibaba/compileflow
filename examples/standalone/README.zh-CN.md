@@ -9,7 +9,7 @@
 
 ## 从当前仓库验证
 
-下面的命令会构建并运行完整示例。在仓库根目录执行：
+下面的命令会构建 SDK，并运行打包后的报价示例和资源生命周期探针。在仓库根目录执行（脚本会执行 Maven `clean`，如果有其他构建正在运行，请使用独立检出目录）：
 
 ```bash
 python3 scripts/verify_bom_consumers.py --case standalone --output /tmp/cf-standalone-evidence
@@ -31,7 +31,7 @@ CF_STANDALONE_SUCCESS cases=4 invalidPreflights=2 closedRejections=2 actions=32
 ```
 
 TBBPM 和 BPMN 分别使用编译模式（`COMPILED`）与解释模式（`INTERPRETED`）运行，共四种组合。每种组合先验证 `totalCents=1350`，再检查另外五个合法金额和两个最终金额超过 `Integer.MAX_VALUE` 的失败结果，覆盖大额中间小计、百分比乘法、全额折扣和不足一分的金额截断，共执行 32 次业务调用。
-检查结束后，应用关闭引擎并退出。验证还会确认：无论流程定义是否有效，预检和预热都不会调用业务组件。每次正式执行只调用一次业务组件并通知一次监听器，关闭引擎后不能再执行。
+检查结束后，应用关闭引擎并退出。验证还会确认：对有效或无效定义的预检，以及对有效定义的预热，都不会调用示例的报价动作。每次正式执行只调用一次业务组件并通知一次监听器，关闭引擎后不能再执行。
 
 ## 在独立应用中使用 SDK
 
@@ -67,7 +67,7 @@ java -cp "target/standalone.jar:$(cat runtime-classpath.txt)" \
 程序检查 `COMPILED`、`INTERPRETED` 两种模式，全部通过后输出 `CF_BORROWED_COMPONENT_SUCCESS`。
 
 程序只使用公共 API，不需要 Spring 容器。这些业务对象不是扩展，不写入 Common 扩展服务文件。
-报价示例的验证命令不包含这项检查，需要按上面的命令单独运行。
+报价示例的验证命令不运行本程序，也不运行下文的会员报价示例。请分别按本文中的命令执行。
 
 ## 完整的会员订单报价流程
 

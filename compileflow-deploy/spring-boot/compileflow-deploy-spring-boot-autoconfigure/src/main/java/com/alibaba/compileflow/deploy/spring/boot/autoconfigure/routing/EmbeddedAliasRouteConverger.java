@@ -62,7 +62,7 @@ public final class EmbeddedAliasRouteConverger implements AliasRouteConverger {
 
     private Optional<DesiredRoutingState> resolve(ProcessRef.Alias requested) {
         return aliasRepository
-            .resolve(requested.namespace(), requested.code(), requested.alias())
+            .findAlias(requested.namespace(), requested.code(), requested.alias())
             .map(record -> {
                 if (!requested.namespace().equals(record.getNamespace()) || !requested.code().equals(record.getCode())
                         || !requested.alias().equals(record.getAlias())) {

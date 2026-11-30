@@ -9,12 +9,12 @@ import DeploymentWizard from '@/operate/pages/DeploymentWizard'
 import {
   createMockProcess,
   deleteMockProcess,
-  getMockProcesses,
-  getMockPublishedProcesses,
-  getMockProcessVersions,
+  listMockProcesses,
+  listMockPublishedProcesses,
+  listMockProcessVersions,
   publishMockProcess,
 } from '@/shared/api/mockProcessData'
-import { getPublishedProcesses, getProcessVersions } from '@/shared/api/processes'
+import { listPublishedProcesses, listProcessVersions } from '@/shared/api/processes'
 import i18n from '@/shared/i18n'
 
 vi.mock('@/operate/api/deployments', () => ({
@@ -23,8 +23,8 @@ vi.mock('@/operate/api/deployments', () => ({
 }))
 
 vi.mock('@/shared/api/processes', () => ({
-  getPublishedProcesses: vi.fn(),
-  getProcessVersions: vi.fn(),
+  listPublishedProcesses: vi.fn(),
+  listProcessVersions: vi.fn(),
 }))
 
 const message = { error: vi.fn() } as unknown as MessageInstance
@@ -40,7 +40,7 @@ vi.mock('antd', async (importOriginal) => {
   }
 })
 
-const processes = getMockProcesses({ page: 1, pageSize: 20 })
+const processes = listMockProcesses({ page: 1, pageSize: 20 })
 const catalog = {
   codes: processes.data.map((process) => process.code),
   hasMore: false,
@@ -86,8 +86,8 @@ function deploymentProblem(status: number, code: string): Error {
 
 async function reachDeploymentConfirmation() {
   const process = processes.data[0]
-  vi.mocked(getPublishedProcesses).mockResolvedValue(catalog)
-  vi.mocked(getProcessVersions).mockResolvedValue({
+  vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+  vi.mocked(listProcessVersions).mockResolvedValue({
     data: [
       {
         processCode: process.code,
@@ -101,7 +101,7 @@ async function reachDeploymentConfirmation() {
     nextCursor: null,
   })
   renderWizard(`/operate/deploy-wizard?processCode=${process.code}`)
-  await waitFor(() => expect(getProcessVersions).toHaveBeenCalled())
+  await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
   const version = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
   fireEvent.keyDown(version, { key: 'ArrowDown', keyCode: 40 })
   await screen.findByRole('option', { name: 'v2' })
@@ -132,8 +132,8 @@ describe('DeploymentWizard recovery', () => {
 
   it('advances only one step when Next is clicked twice during validation', async () => {
     const process = processes.data[0]
-    vi.mocked(getPublishedProcesses).mockResolvedValue(catalog)
-    vi.mocked(getProcessVersions).mockResolvedValue({
+    vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+    vi.mocked(listProcessVersions).mockResolvedValue({
       data: [
         {
           processCode: process.code,
@@ -147,7 +147,7 @@ describe('DeploymentWizard recovery', () => {
       nextCursor: null,
     })
     renderWizard(`/operate/deploy-wizard?processCode=${process.code}`)
-    await waitFor(() => expect(getProcessVersions).toHaveBeenCalled())
+    await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
     const version = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
     fireEvent.keyDown(version, { key: 'ArrowDown', keyCode: 40 })
     await screen.findByRole('option', { name: 'v2' })
@@ -166,8 +166,8 @@ describe('DeploymentWizard recovery', () => {
     'preserves deployment intent identity for %s after an uncertain response',
     async (nextAction) => {
       const process = processes.data[0]
-      vi.mocked(getPublishedProcesses).mockResolvedValue(catalog)
-      vi.mocked(getProcessVersions).mockResolvedValue({
+      vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+      vi.mocked(listProcessVersions).mockResolvedValue({
         data: [
           {
             processCode: process.code,
@@ -193,7 +193,7 @@ describe('DeploymentWizard recovery', () => {
         .mockResolvedValueOnce({ ...route, revision: '2' })
       vi.mocked(createDeployment).mockRejectedValue(new Error('response lost'))
       renderWizard(`/operate/deploy-wizard?processCode=${process.code}`)
-      await waitFor(() => expect(getProcessVersions).toHaveBeenCalled())
+      await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
       const versionInput = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
       fireEvent.keyDown(versionInput, { key: 'ArrowDown', keyCode: 40 })
       await screen.findByRole('option', { name: 'v2' })
@@ -357,7 +357,7 @@ describe('DeploymentWizard recovery', () => {
   })
 
   it('keeps process-source failures visible until retry succeeds', async () => {
-    vi.mocked(getPublishedProcesses)
+    vi.mocked(listPublishedProcesses)
       .mockRejectedValueOnce(new Error('unavailable'))
       .mockResolvedValueOnce(catalog)
 
@@ -368,13 +368,13 @@ describe('DeploymentWizard recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/i }))
 
     await waitFor(() => expect(alert).not.toBeInTheDocument())
-    expect(getPublishedProcesses).toHaveBeenCalledTimes(2)
+    expect(listPublishedProcesses).toHaveBeenCalledTimes(2)
   })
 
   it('keeps version-source failures visible until retry succeeds', async () => {
     const process = processes.data[0]
-    vi.mocked(getPublishedProcesses).mockResolvedValue(catalog)
-    vi.mocked(getProcessVersions)
+    vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+    vi.mocked(listProcessVersions)
       .mockRejectedValueOnce(new Error('unavailable'))
       .mockResolvedValueOnce({ data: [], hasMore: false, nextCursor: null })
 
@@ -385,7 +385,7 @@ describe('DeploymentWizard recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/i }))
 
     await waitFor(() => expect(alert).not.toBeInTheDocument())
-    expect(getProcessVersions).toHaveBeenCalledTimes(2)
+    expect(listProcessVersions).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a published process selectable after its editable draft is deleted', async () => {
@@ -397,15 +397,15 @@ describe('DeploymentWizard recovery', () => {
     })
     const version = publishMockProcess(draft.code, draft.revision, 'publish-before-delete')
     deleteMockProcess(draft.code, draft.revision)
-    vi.mocked(getPublishedProcesses).mockImplementation(async (params) =>
-      getMockPublishedProcesses(params)
+    vi.mocked(listPublishedProcesses).mockImplementation(async (params) =>
+      listMockPublishedProcesses(params)
     )
-    vi.mocked(getProcessVersions).mockImplementation(async (code, params) =>
-      getMockProcessVersions(code, params)
+    vi.mocked(listProcessVersions).mockImplementation(async (code, params) =>
+      listMockProcessVersions(code, params)
     )
     renderWizard(`/operate/deploy-wizard?processCode=${draft.code}`)
     await waitFor(() =>
-      expect(getProcessVersions).toHaveBeenCalledWith(draft.code, expect.any(Object))
+      expect(listProcessVersions).toHaveBeenCalledWith(draft.code, expect.any(Object))
     )
     const selector = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
     fireEvent.mouseDown(selector)
@@ -414,12 +414,12 @@ describe('DeploymentWizard recovery', () => {
   })
 
   it('removes a missing process deep link and keeps the process picker usable', async () => {
-    vi.mocked(getProcessVersions).mockResolvedValue({
+    vi.mocked(listProcessVersions).mockResolvedValue({
       data: [],
       hasMore: false,
       nextCursor: null,
     })
-    vi.mocked(getPublishedProcesses).mockImplementation(async (params) =>
+    vi.mocked(listPublishedProcesses).mockImplementation(async (params) =>
       params?.codePrefix === 'missing-process'
         ? { codes: [], hasMore: false, nextCursor: null }
         : catalog

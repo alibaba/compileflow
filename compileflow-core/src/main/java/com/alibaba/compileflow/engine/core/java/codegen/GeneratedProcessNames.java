@@ -26,7 +26,7 @@ final class GeneratedProcessNames {
     private GeneratedProcessNames() {
     }
 
-    static String className(String processCode) {
+    static String qualifiedClassName(String processCode) {
         if (processCode == null) {
             throw new IllegalArgumentException("Process code cannot be null.");
         }

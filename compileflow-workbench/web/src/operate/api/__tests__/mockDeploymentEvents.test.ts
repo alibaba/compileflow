@@ -28,7 +28,7 @@ describe('mock deployment event history', () => {
 
   it('records the current canary phase and appends weight and promotion transitions', async () => {
     const { api, canary, request } = await createCanary()
-    const started = (await api.getDeploymentEvents(canary.id)).data
+    const started = (await api.listDeploymentEvents(canary.id)).data
     expect(started).toEqual([
       expect.objectContaining({
         type: 'CANARY_STARTED',
@@ -39,10 +39,10 @@ describe('mock deployment event history', () => {
       }),
     ])
     await api.createDeployment(request)
-    expect((await api.getDeploymentEvents(canary.id)).data).toEqual(started)
+    expect((await api.listDeploymentEvents(canary.id)).data).toEqual(started)
     const weighted = await api.updateCanaryWeightBps(canary.id, 3000, canary.revision)
     await api.promoteCanary(canary.id, weighted.revision)
-    const events = (await api.getDeploymentEvents(canary.id)).data
+    const events = (await api.listDeploymentEvents(canary.id)).data
     expect(events[0]).toEqual(started[0])
     expect(events.slice(1)).toEqual([
       expect.objectContaining({
@@ -65,11 +65,11 @@ describe('mock deployment event history', () => {
 
   it('appends abort reason and does not append for rejected stale mutations', async () => {
     const { api, canary } = await createCanary()
-    const started = (await api.getDeploymentEvents(canary.id)).data
+    const started = (await api.listDeploymentEvents(canary.id)).data
     await expect(api.abortCanary(canary.id, '0', 'stale')).rejects.toThrow(/revision/i)
-    expect((await api.getDeploymentEvents(canary.id)).data).toEqual(started)
+    expect((await api.listDeploymentEvents(canary.id)).data).toEqual(started)
     await api.abortCanary(canary.id, canary.revision, 'operator stopped canary')
-    expect((await api.getDeploymentEvents(canary.id)).data).toEqual([
+    expect((await api.listDeploymentEvents(canary.id)).data).toEqual([
       ...started,
       expect.objectContaining({
         type: 'ABORTED',
@@ -84,29 +84,29 @@ describe('mock deployment event history', () => {
 
   it('returns isolated history copies and seeds existing fixture phase accurately', async () => {
     const { api, canary } = await createCanary()
-    const first = (await api.getDeploymentEvents(canary.id)).data
+    const first = (await api.listDeploymentEvents(canary.id)).data
     first[0].reason = 'caller mutation'
     first.length = 0
-    expect((await api.getDeploymentEvents(canary.id)).data).toEqual([
+    expect((await api.listDeploymentEvents(canary.id)).data).toEqual([
       expect.objectContaining({ type: 'CANARY_STARTED', reason: null }),
     ])
-    const fixtureHistory = (await api.getDeploymentEvents('deploy-002')).data
+    const fixtureHistory = (await api.listDeploymentEvents('deploy-002')).data
     expect(fixtureHistory[fixtureHistory.length - 1]?.toPhase).toBe('in_progress')
-    expect((await api.getDeploymentEvents('missing')).data).toEqual([])
+    expect((await api.listDeploymentEvents('missing')).data).toEqual([])
   })
 
   it('records rollback completion once and leaves source history untouched', async () => {
     const { api, canary } = await createCanary()
     const promoted = await api.promoteCanary(canary.id, canary.revision)
-    const sourceHistory = (await api.getDeploymentEvents(canary.id)).data
+    const sourceHistory = (await api.listDeploymentEvents(canary.id)).data
     const rollback = await api.rollbackDeployment(canary.id, promoted.routeRevision, 'rollback')
-    const history = (await api.getDeploymentEvents(rollback.id)).data
+    const history = (await api.listDeploymentEvents(rollback.id)).data
     expect(history).toEqual([
       expect.objectContaining({ type: 'COMPLETED', toPhase: 'completed', sequence: '1' }),
     ])
     await api.rollbackDeployment(canary.id, promoted.routeRevision, 'rollback')
-    expect((await api.getDeploymentEvents(rollback.id)).data).toEqual(history)
-    expect((await api.getDeploymentEvents(canary.id)).data).toEqual(sourceHistory)
+    expect((await api.listDeploymentEvents(rollback.id)).data).toEqual(history)
+    expect((await api.listDeploymentEvents(canary.id)).data).toEqual(sourceHistory)
   })
   it('bounds pages and continues by immutable sequence when new events are appended', async () => {
     const { api, canary } = await createCanary()
@@ -114,13 +114,13 @@ describe('mock deployment event history', () => {
     for (let index = 0; index < 100; index += 1) {
       current = await api.updateCanaryWeightBps(canary.id, 1001 + index, current.revision)
     }
-    const first = await api.getDeploymentEvents(canary.id, { limit: 100 })
+    const first = await api.listDeploymentEvents(canary.id, { limit: 100 })
     expect(first.data).toHaveLength(100)
     expect(first.data[0].sequence).toBe('1')
     expect(first.data[99].sequence).toBe('100')
     expect(first.hasMore).toBe(true)
     expect(first.nextAfterSequence).toBe('100')
-    const acrossDigitBoundary = await api.getDeploymentEvents(canary.id, {
+    const acrossDigitBoundary = await api.listDeploymentEvents(canary.id, {
       afterSequence: '2',
       limit: 8,
     })
@@ -136,16 +136,16 @@ describe('mock deployment event history', () => {
     ])
     expect(acrossDigitBoundary.nextAfterSequence).toBe('10')
     await api.updateCanaryWeightBps(canary.id, 2000, current.revision)
-    const last = await api.getDeploymentEvents(canary.id, {
+    const last = await api.listDeploymentEvents(canary.id, {
       afterSequence: first.nextAfterSequence ?? undefined,
       limit: 100,
     })
     expect(last.data.map((event) => event.sequence)).toEqual(['101', '102'])
     expect(last.hasMore).toBe(false)
     expect(last.nextAfterSequence).toBeNull()
-    expect((await api.getDeploymentEvents(canary.id)).data).toHaveLength(20)
+    expect((await api.listDeploymentEvents(canary.id)).data).toHaveLength(20)
     expect(
-      await api.getDeploymentEvents(canary.id, {
+      await api.listDeploymentEvents(canary.id, {
         afterSequence: '9223372036854775807',
       })
     ).toEqual({ data: [], hasMore: false, nextAfterSequence: null })
@@ -154,10 +154,10 @@ describe('mock deployment event history', () => {
   it('rejects unsupported page sizes and noncanonical cursors in mock mode', async () => {
     const { api, canary } = await createCanary()
     for (const limit of [0, 101, 1.5]) {
-      await expect(api.getDeploymentEvents(canary.id, { limit })).rejects.toThrow(/limit/)
+      await expect(api.listDeploymentEvents(canary.id, { limit })).rejects.toThrow(/limit/)
     }
     for (const afterSequence of ['-1', '01', ' 1', '9223372036854775808']) {
-      await expect(api.getDeploymentEvents(canary.id, { afterSequence })).rejects.toThrow(
+      await expect(api.listDeploymentEvents(canary.id, { afterSequence })).rejects.toThrow(
         /canonical/
       )
     }

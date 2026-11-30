@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import static org.mockito.Mockito.mock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,8 +46,8 @@ class ProcessArtifactRuntimeLoaderReleaseTest {
 
     @BeforeEach
     void setUp() {
-        loader = new ProcessArtifactRuntimeLoader(ownership, ignored -> List.of(),
-                mock(ProcessExecutionGraphPreparer.class), new DeploymentRuntimeMetrics());
+        loader = new ProcessArtifactRuntimeLoader(ownership, ignored -> List.of(), mock(ProcessCallGraphPreparer.class),
+                new DeploymentRuntimeMetrics());
     }
 
     @Test

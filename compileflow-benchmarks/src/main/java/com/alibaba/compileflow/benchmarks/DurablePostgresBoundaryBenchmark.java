@@ -559,7 +559,7 @@ public class DurablePostgresBoundaryBenchmark {
         @TearDown(Level.Invocation)
         public void tearDown() {
             if (claim != null) {
-                requireSuccess(database.store.requireEffectReview(claim.lease(), "benchmark-complete"),
+                requireSuccess(database.store.requestEffectReview(claim.lease(), "benchmark-complete"),
                         "Reconciliation settlement");
                 claim = null;
             }

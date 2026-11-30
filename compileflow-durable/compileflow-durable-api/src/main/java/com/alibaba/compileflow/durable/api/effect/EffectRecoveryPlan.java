@@ -95,7 +95,7 @@ public record EffectRecoveryPlan(Mode mode, int maxAttempts, int maxReconcileAtt
     }
 
     private static Duration boundedPositive(Duration value, Duration maximum, String name) {
-        return value == null ? null : DurableNumbers.requirePositiveDurationMillis(value, maximum, name);
+        return value == null ? null : DurableNumbers.requirePositiveWholeMilliseconds(value, maximum, name);
     }
 
     /**

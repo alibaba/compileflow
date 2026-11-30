@@ -25,7 +25,7 @@ import com.alibaba.compileflow.engine.ProcessExecution;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.ProcessTrigger;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
@@ -34,34 +34,33 @@ import com.alibaba.compileflow.engine.config.ProcessObservabilityConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.java.codegen.JavaProcessCodeGenerator;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEligibilityChecker;
-import com.alibaba.compileflow.engine.core.assembly.EngineDependencies;
 import com.alibaba.compileflow.common.extension.ExtensionException;
 import com.alibaba.compileflow.common.extension.ExtensionManager;
 import com.alibaba.compileflow.engine.spi.event.ProcessEventListener;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallContract;
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import com.alibaba.compileflow.engine.core.event.ProcessEventPublisher;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessExecutorMetrics;
 import com.alibaba.compileflow.common.lifecycle.OperationGate;
-import com.alibaba.compileflow.engine.core.observability.TraceIds;
+import com.alibaba.compileflow.engine.core.runtime.context.TraceIds;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.preflight.ProcessPreflightService;
-import com.alibaba.compileflow.engine.core.runtime.CompiledProcessRuntimeFactory;
-import com.alibaba.compileflow.engine.core.runtime.InterpretedProcessRuntimeFactory;
-import com.alibaba.compileflow.engine.core.runtime.ProcessFailureClassifier;
-import com.alibaba.compileflow.engine.core.runtime.ProcessCallDepthException;
+import com.alibaba.compileflow.engine.core.runtime.compiled.CompiledProcessRuntimeFactory;
+import com.alibaba.compileflow.engine.core.runtime.interpreted.InterpretedProcessRuntimeFactory;
+import com.alibaba.compileflow.engine.core.runtime.failure.ProcessFailureClassifier;
+import com.alibaba.compileflow.engine.core.runtime.failure.ProcessCallDepthException;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeFactory;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
-import com.alibaba.compileflow.engine.core.runtime.ProcessCallGraph;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraph;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler;
 import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompilerRegistry;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
@@ -73,7 +72,7 @@ import com.alibaba.compileflow.engine.core.runtime.loading.DefaultProcessRuntime
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContext;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionContextHolder;
 import com.alibaba.compileflow.engine.core.runtime.context.EngineExecutionScope;
-import com.alibaba.compileflow.engine.core.runtime.context.ProcessCallInvoker;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallInvoker;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
 import com.alibaba.compileflow.engine.core.runtime.resolution.ProcessRuntimeResolver;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptProgramCatalog;
@@ -126,10 +125,10 @@ import org.slf4j.LoggerFactory;
  * @author yusu
  */
 public final class DefaultProcessEngine
-        implements ProcessEngine, ProcessRuntimeOwnership, ProcessCallInspector, ProcessExecutionGraphPreparer,
+        implements ProcessEngine, ProcessRuntimeOwnership, ProcessCallInspector, ProcessCallGraphPreparer,
         AliasSelectionExecutor, ProcessCallInvoker {
     private static final Logger LOGGER = LoggerFactory.getLogger(DefaultProcessEngine.class);
-    private static final String RUNTIME_MANAGER_OWNER = ProcessRuntimeManager.class.getName();
+    private static final String RUNTIME_VIEW_OWNER = ProcessRuntimeOperations.class.getName();
     private static final int VARIABLE_DIAGNOSTIC_LIMIT = 8;
     private static final int MAX_PROCESS_CALL_SITES = 4_096;
     private final ProcessEngineConfig configuration;
@@ -158,7 +157,7 @@ public final class DefaultProcessEngine
     private final AliasAdmission aliasAdmission;
     private final ProcessPreflightService preflightService;
     private final OperationGate lifecycleGate = new OperationGate("ProcessEngine");
-    private final ProcessRuntimeManager runtimeView = new RuntimeView();
+    private final ProcessRuntimeOperations runtimeView = new RuntimeView();
     private final ProcessTooling toolingView = new ToolingView();
     private final Object closeMonitor = new Object();
     private final FutureTask<Void> closeTask = new FutureTask<>(() -> {
@@ -190,12 +189,12 @@ public final class DefaultProcessEngine
                         "No ProcessDataMapper is available to the engine class loader");
             }
             this.scriptExecutors = dependencies.scriptExecutors();
-            this.retryPolicies = extensions.getNamedExtensions(RetryPolicy.EXT_CODE, RetryPolicy.class, policy -> {
-                return RetryPolicy.requireCanonicalName(policy.name());
-            });
-            this.failureHandlers = extensions.getNamedExtensions(FailureHandler.EXT_CODE, FailureHandler.class, handler -> {
-                return FailureHandler.requireCanonicalName(handler.name());
-            });
+            Function<RetryPolicy, String> retryName = policy -> RetryPolicy.requireCanonicalName(policy.name());
+            this.retryPolicies = extensions.getNamedExtensions(RetryPolicy.EXT_CODE, RetryPolicy.class, retryName);
+            Function<FailureHandler, String> failureName =
+                    handler -> FailureHandler.requireCanonicalName(handler.name());
+            this.failureHandlers = extensions.getNamedExtensions(FailureHandler.EXT_CODE, FailureHandler.class,
+                    failureName);
             ProcessContextPropagator propagator =
                     extensions.getExtension(ProcessContextPropagator.EXT_CODE, ProcessContextPropagator.class);
             this.contextPropagator = propagator == null ? ProcessContextPropagator.none() : propagator;
@@ -395,15 +394,15 @@ public final class DefaultProcessEngine
     }
 
     @Override
-    public ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> variables,
+    public ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> input,
             ProcessExecutionOptions options) {
-        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")), variables, options, null);
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")), input, options, null);
     }
 
     @Override
     public ProcessResult<Map<String, Object>> execute(ProcessRef.Alias alias, AliasSelection selection,
-            Map<String, ?> variables, ProcessExecutionOptions options) {
-        return invokeRequest(ProcessRuntimeRequest.forAliasSelection(alias, selection), variables, options, null);
+            Map<String, ?> input, ProcessExecutionOptions options) {
+        return invokeRequest(ProcessRuntimeRequest.forAliasSelection(alias, selection), input, options, null);
     }
 
     @Override
@@ -429,9 +428,9 @@ public final class DefaultProcessEngine
     }
 
     @Override
-    public ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> variables,
+    public ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> input,
             ProcessExecutionOptions options) {
-        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")), variables,
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")), input,
                 options, null);
     }
 
@@ -530,35 +529,35 @@ public final class DefaultProcessEngine
     }
 
     @Override
-    public <I, O> ProcessResult<O> trigger(ProcessRef ref, ProcessTrigger trigger, I input, Class<O> outputType,
+    public <I, O> ProcessResult<O> trigger(ProcessRef ref, ProcessTrigger trigger, I stateSeed, Class<O> outputType,
             ProcessExecutionOptions options) {
         ProcessRuntimeRequest request = ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref"));
-        return invokeTyped(request, input, outputType, options, Objects.requireNonNull(trigger, "trigger"));
+        return invokeTyped(request, stateSeed, outputType, options, Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
-    public <I, O> ProcessResult<O> trigger(ProcessDefinition definition, ProcessTrigger trigger, I input,
+    public <I, O> ProcessResult<O> trigger(ProcessDefinition definition, ProcessTrigger trigger, I stateSeed,
             Class<O> outputType, ProcessExecutionOptions options) {
         ProcessRuntimeRequest request = ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition"));
-        return invokeTyped(request, input, outputType, options, Objects.requireNonNull(trigger, "trigger"));
+        return invokeTyped(request, stateSeed, outputType, options, Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
-    public ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> variables,
+    public ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> stateSeed,
             ProcessExecutionOptions options) {
-        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")), variables, options,
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(ref, "ref")), stateSeed, options,
                 Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
     public ProcessResult<Map<String, Object>> trigger(ProcessDefinition definition, ProcessTrigger trigger,
-            Map<String, ?> variables, ProcessExecutionOptions options) {
-        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")), variables,
+            Map<String, ?> stateSeed, ProcessExecutionOptions options) {
+        return invokeRequest(ProcessRuntimeRequest.from(Objects.requireNonNull(definition, "definition")), stateSeed,
                 options, Objects.requireNonNull(trigger, "trigger"));
     }
 
     @Override
-    public ProcessRuntimeManager runtime() {
+    public ProcessRuntimeOperations runtime() {
         return runtimeView;
     }
 
@@ -622,13 +621,24 @@ public final class DefaultProcessEngine
         }
     }
 
-    private void beginClose() {
+    /**
+     * Checks whether the current thread may close this engine without starting shutdown.
+     *
+     * <p>Hosting adapters must call this before acquiring an owner shutdown lock or changing ownership.
+     *
+     * @throws IllegalStateException if the current thread is an active operation or engine callback
+     */
+    public void requireCloseAllowed() {
         EngineExecutionContext currentContext = EngineExecutionContextHolder.current();
         if (lifecycleGate.isEnteredByCurrentThread() || (currentContext != null && currentContext.ownedBy(this))
                 || executors.ownsCurrentThread() || Thread.currentThread() == cleanupThread) {
             throw new IllegalStateException(
                     "ProcessEngine cannot be closed from an active operation or engine callback");
         }
+    }
+
+    private void beginClose() {
+        requireCloseAllowed();
         synchronized (closeMonitor) {
             if (!closeTaskStarted) {
                 lifecycleGate.stopAdmission();
@@ -662,7 +672,7 @@ public final class DefaultProcessEngine
         }
     }
 
-    private final class RuntimeView implements ProcessRuntimeManager {
+    private final class RuntimeView implements ProcessRuntimeOperations {
         @Override
         public void warmUp(ProcessDefinition... definitions) {
             DefaultProcessEngine.this.warmUp(definitions);
@@ -699,7 +709,7 @@ public final class DefaultProcessEngine
     }
 
     private void load(ProcessRef.Version ref, ProcessDefinition definition) {
-        loadRequest(RUNTIME_MANAGER_OWNER, ProcessRuntimeRequest.versioned(ref, definition), true);
+        loadRequest(RUNTIME_VIEW_OWNER, ProcessRuntimeRequest.versioned(ref, definition), true);
     }
 
     @Override
@@ -818,7 +828,7 @@ public final class DefaultProcessEngine
                     Arrays.stream(requested).map(ProcessRef::code).collect(Collectors.joining(", "))));
 
             for (ProcessRef.Version ref : requested) {
-                releaseRuntime(ref, RUNTIME_MANAGER_OWNER);
+                releaseRuntime(ref, RUNTIME_VIEW_OWNER);
             }
         } finally {
             lifecycleGate.exit();
@@ -840,7 +850,7 @@ public final class DefaultProcessEngine
         localRoutingState
             .getInstalledVersionState()
             .markInstalledIf(request.getNamespace(), request.getCode(), request.getVersion(), () -> runtimeCache.getIfPresent(
-                    key) == entry && runtimeCache.retain(key, RUNTIME_MANAGER_OWNER));
+                    key) == entry && runtimeCache.retain(key, RUNTIME_VIEW_OWNER));
     }
 
     private String generateJavaCode(ProcessDefinition definition) {
@@ -849,7 +859,8 @@ public final class DefaultProcessEngine
         try {
             return withCompilationClassLoader(effectiveClassLoader -> {
                 ProcessDefinitionSnapshot snapshot =
-                        runtimeLoader.resolve(ProcessRuntimeRequest.from(requestedDefinition), effectiveClassLoader);
+                        runtimeLoader.resolveDefinition(ProcessRuntimeRequest.from(requestedDefinition),
+                                effectiveClassLoader);
                 ProcessSemanticCompiler.ProcessSemanticCompilation compilation = semanticCompilers.compile(snapshot);
                 ProcessRuntimeEligibilityChecker.validate(compilation.semanticPlan(), compilation.structuredPlan());
                 ScriptProgramCatalog.validate(compilation.semanticPlan(), scriptExecutors);
@@ -875,7 +886,7 @@ public final class DefaultProcessEngine
         try {
             return withCompilationClassLoader(effectiveClassLoader -> {
                 ProcessDefinitionSnapshot source =
-                        runtimeLoader.resolve(ProcessRuntimeRequest.from(requested), effectiveClassLoader);
+                        runtimeLoader.resolveDefinition(ProcessRuntimeRequest.from(requested), effectiveClassLoader);
                 ProcessSemanticPlan plan = semanticCompilers.compile(source).semanticPlan();
                 List<ProcessCallInspector.DeclaredProcessCall> calls = new ArrayList<>();
                 for (ProcessSemanticPlan.NodePlan node : plan.getNodes().values()) {
@@ -902,8 +913,8 @@ public final class DefaultProcessEngine
     }
 
     @Override
-    public ProcessExecutionGraphPreparer.Limits graphLimits() {
-        return new ProcessExecutionGraphPreparer.Limits(maxProcessCallDepth, MAX_PROCESS_CALL_SITES);
+    public ProcessCallGraphPreparer.Limits graphLimits() {
+        return new ProcessCallGraphPreparer.Limits(maxProcessCallDepth, MAX_PROCESS_CALL_SITES);
     }
 
     @Override

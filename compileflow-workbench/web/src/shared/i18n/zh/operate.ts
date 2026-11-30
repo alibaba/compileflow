@@ -111,6 +111,8 @@ const zhOperate = {
     '这里展示根流程。子流程可能使用相同的元素名称；请通过执行分支与发生序号，或 Effect ID，识别具体工作项。',
   'durable.occurrence': '工作项 · 执行分支 / 发生序号',
   'durable.reviewRevision': '复核修订号',
+  'durable.controlRevision': '控制修订号',
+  'durable.operationViewChanged': '确认期间运行状态已变化，请查看当前状态后重新发起操作。',
 
   // 流程管理
 

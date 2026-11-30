@@ -69,7 +69,7 @@ public final class DurableProcessEngineConfig {
         aliasStateSource = builder.aliasStateSource;
         maxCallDepth = DurableNumbers.requireRange(builder.maxCallDepth, 1, 256, "maxCallDepth");
         cacheMaxSize = DurableNumbers.requireRange(builder.cacheMaxSize, 1, 10000, "cacheMaxSize");
-        shutdownTimeout = DurableNumbers.requirePositiveDurationMillis(builder.shutdownTimeout, Duration.ofDays(1),
+        shutdownTimeout = DurableNumbers.requirePositiveWholeMilliseconds(builder.shutdownTimeout, Duration.ofDays(1),
                 "shutdownTimeout");
         worker = builder.worker;
         outbox = builder.outbox;
@@ -188,14 +188,14 @@ public final class DurableProcessEngineConfig {
             if (id != null) {
                 id = DurableIdentifiers.requireIdentity(id, "workerId", 96);
             }
-            leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+            leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                     "leaseDuration");
             if (leaseDuration.toMillis() < 2L) {
                 throw new IllegalArgumentException("leaseDuration must be at least 2ms to allow renewal before expiry");
             }
-            idlePollDelay = DurableNumbers.requirePositiveDurationMillis(idlePollDelay, Duration.ofMinutes(1),
+            idlePollDelay = DurableNumbers.requirePositiveWholeMilliseconds(idlePollDelay, Duration.ofMinutes(1),
                     "idlePollDelay");
-            turnFaultBackoff = DurableNumbers.requirePositiveDurationMillis(turnFaultBackoff, Duration.ofHours(1),
+            turnFaultBackoff = DurableNumbers.requirePositiveWholeMilliseconds(turnFaultBackoff, Duration.ofHours(1),
                     "turnFaultBackoff");
             DurableNumbers.requireRange(turnMaxSteps, 1, TurnBudget.ABSOLUTE_MAX_STEPS, "turnMaxSteps");
             DurableNumbers.requireRange(maxActiveIterations, 1, MultiInstanceState.ABSOLUTE_MAX_ACTIVE,
@@ -218,9 +218,9 @@ public final class DurableProcessEngineConfig {
     public record Outbox(int concurrency, Duration initialDelay, Duration maxDelay, int maxAttempts) {
         public Outbox {
             DurableNumbers.requireRange(concurrency, 1, 256, "outboxConcurrency");
-            initialDelay = DurableNumbers.requirePositiveDurationMillis(initialDelay, Duration.ofHours(1),
+            initialDelay = DurableNumbers.requirePositiveWholeMilliseconds(initialDelay, Duration.ofHours(1),
                     "initialDelay");
-            maxDelay = DurableNumbers.requirePositiveDurationMillis(maxDelay, Duration.ofHours(1), "maxDelay");
+            maxDelay = DurableNumbers.requirePositiveWholeMilliseconds(maxDelay, Duration.ofHours(1), "maxDelay");
             if (maxDelay.compareTo(initialDelay) < 0) {
                 throw new IllegalArgumentException("maxDelay must be greater than or equal to initialDelay");
             }
@@ -238,7 +238,8 @@ public final class DurableProcessEngineConfig {
      */
     public record Maintenance(Duration interval, int batchSize) {
         public Maintenance {
-            interval = DurableNumbers.requirePositiveDurationMillis(interval, Duration.ofHours(1), "maintenanceInterval");
+            interval = DurableNumbers.requirePositiveWholeMilliseconds(interval, Duration.ofHours(1),
+                    "maintenanceInterval");
             DurableNumbers.requireRange(batchSize, 1, 1000, "maintenanceBatchSize");
         }
 
@@ -254,18 +255,18 @@ public final class DurableProcessEngineConfig {
             Duration interval) {
         public Retention {
             if (terminalRun != null) {
-                terminalRun = DurableNumbers.requirePositiveDurationMillis(terminalRun, Duration.ofDays(3650),
+                terminalRun = DurableNumbers.requirePositiveWholeMilliseconds(terminalRun, Duration.ofDays(3650),
                         "terminalRun");
             }
             if (unusedProcess != null) {
-                unusedProcess = DurableNumbers.requirePositiveDurationMillis(unusedProcess, Duration.ofDays(3650),
+                unusedProcess = DurableNumbers.requirePositiveWholeMilliseconds(unusedProcess, Duration.ofDays(3650),
                         "unusedProcess");
             }
             if (consumedOccurrence != null) {
-                consumedOccurrence = DurableNumbers.requirePositiveDurationMillis(consumedOccurrence,
+                consumedOccurrence = DurableNumbers.requirePositiveWholeMilliseconds(consumedOccurrence,
                         Duration.ofDays(3650), "consumedOccurrence");
             }
-            interval = DurableNumbers.requirePositiveDurationMillis(interval, Duration.ofDays(1), "retentionInterval");
+            interval = DurableNumbers.requirePositiveWholeMilliseconds(interval, Duration.ofDays(1), "retentionInterval");
         }
 
         public boolean enabled() {

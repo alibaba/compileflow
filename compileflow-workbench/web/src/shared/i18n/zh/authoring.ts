@@ -191,6 +191,11 @@ const zhAuthoring = {
   'designer.status.local': '本地',
 
   'designer.xmlEditor.dirtyHint': '点击「应用到画布」，用 XML 修改更新画布。',
+  'designer.xmlEditor.conflictTitle': 'XML 与画布均已修改',
+  'designer.xmlEditor.conflictHint':
+    '开始编辑 XML 后，画布又发生了修改。两边的内容均已保留，请选择保留画布或明确用 XML 覆盖画布。「导出 XML」可备份当前输入。',
+  'designer.xmlEditor.keepCanvas': '保留画布并放弃 XML 修改',
+  'designer.xmlEditor.overwrite': '用 XML 覆盖画布',
 
   'designer.xmlEditor.parseError': 'XML 解析错误',
 
@@ -879,7 +884,8 @@ const zhAuthoring = {
 
   'designer.props.node.parallel.title': '并行网关',
 
-  'designer.props.node.parallel.desc': '分叉时激活所有出边并行执行；汇聚时等待所有入边完成后继续',
+  'designer.props.node.parallel.desc':
+    '分叉时激活所有出分支；汇合时等待匹配分叉本次激活的逻辑分支完成',
 
   'designer.props.node.parallel.noConfig': '无需额外配置',
 
@@ -1050,7 +1056,7 @@ const zhAuthoring = {
   'designer.props.node.exclusiveGateway.title': '排他网关（XOR）',
 
   'designer.props.node.exclusiveGateway.desc':
-    '只有一条出边条件为真时执行对应分支。条件在出边（连接线）上配置。',
+    '选择首个条件为真的出边，执行对应分支。条件在出边（连接线）上配置。',
 
   'designer.props.node.inclusiveGateway.title': '包容网关（OR）',
 
@@ -1141,6 +1147,8 @@ const zhAuthoring = {
 
   'designer.validation.property.node.inapplicableProperty':
     '属性「{{property}}」不适用于 TBBPM 节点类型「{{nodeType}}」',
+
+  'designer.validation.property.condition.invalidType': '条件必须是文本形式的 Java 表达式',
 
   'designer.validation.property.condition.directMutation':
     'Java 表达式必须只读，不允许直接修改状态「{{operator}}」',

@@ -54,10 +54,10 @@ class PostgresAdmissionTransactionContractTest {
     void aNullCallbackValueIsStillAnExplicitCommittedResult() {
         JdbcDouble jdbc = new JdbcDouble();
 
-        PgAdmissionResult.Committed<?> result = committed(jdbc.execute(connection -> null));
+        PostgresAdmissionResult.Committed<?> result = committed(jdbc.execute(connection -> null));
 
         assertThat(result.value()).isNull();
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.RETURNED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.RETURNED);
         assertThat(jdbc.count("commit")).isOne();
         assertThat(jdbc.workCalls).isOne();
     }
@@ -67,7 +67,7 @@ class PostgresAdmissionTransactionContractTest {
         JdbcDouble jdbc = new JdbcDouble();
         Object candidate = new Object();
 
-        PgAdmissionResult<?> result = jdbc.execute(connection -> {
+        PostgresAdmissionResult<?> result = jdbc.execute(connection -> {
             assertThat(connection).isSameAs(jdbc.connection);
             assertThat(jdbc.autoCommit).isFalse();
             assertThat(jdbc.readOnly).isFalse();
@@ -79,7 +79,7 @@ class PostgresAdmissionTransactionContractTest {
         });
 
         assertThat(committed(result).value()).isSameAs(candidate);
-        assertThat(committed(result).cleanup().disposition()).isEqualTo(PgConnectionDisposition.RETURNED);
+        assertThat(committed(result).cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.RETURNED);
         assertThat(committed(result).cleanup().diagnostic()).isNull();
         assertThat(jdbc.calls)
             .containsSubsequence("acquire", "getAutoCommit", "setAutoCommit:false", "work", "commit", "close");
@@ -99,12 +99,12 @@ class PostgresAdmissionTransactionContractTest {
         Throwable failure = failure(kind, "acquire");
         jdbc.fail("acquire", failure);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.ACQUIRE);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.ACQUIRE);
         assertThat(result.failure().cause()).isSameAs(failure);
         assertThat(result.failure().sqlState()).isEqualTo(kind.equals("SQL") ? "08006" : null);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.NOT_ACQUIRED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.NOT_ACQUIRED);
         assertThat(jdbc.calls).containsExactly("acquire");
         assertThat(jdbc.workCalls).isZero();
     }
@@ -127,10 +127,10 @@ class PostgresAdmissionTransactionContractTest {
         jdbc.autoCommit = false;
         jdbc.pendingWork = true;
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.CONFIGURE);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.ABORTED_AND_CLOSED);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.CONFIGURE);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.ABORTED_AND_CLOSED);
         assertThat(result.cleanup().diagnostic()).isNull();
         assertThat(jdbc.calls).containsExactly("acquire", "getAutoCommit", "abort", "close");
         assertThat(jdbc.workCalls).isZero();
@@ -147,11 +147,11 @@ class PostgresAdmissionTransactionContractTest {
         Throwable failure = failure(kind, "unknown autocommit");
         jdbc.fail("getAutoCommit", failure);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.CONFIGURE);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.CONFIGURE);
         assertThat(result.failure().cause()).isSameAs(failure);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.ABORTED_AND_CLOSED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.ABORTED_AND_CLOSED);
         assertThat(jdbc.calls).containsExactly("acquire", "getAutoCommit", "abort", "close");
         assertThat(jdbc.workCalls).isZero();
         assertUnownedLoanDiscarded(jdbc);
@@ -184,13 +184,13 @@ class PostgresAdmissionTransactionContractTest {
         Throwable close = failure(kind, "release failed");
         jdbc.fail("close", close);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.CONFIGURE);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.CONFIGURE);
         assertThat(result.failure().cause()).isInstanceOf(SQLException.class).hasMessageContaining("idle auto-commit");
         assertThat(result.failure().cause().getSuppressed()).containsExactly(close);
         assertThat(result.cleanup().diagnostic()).isSameAs(close);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.DISPOSITION_UNCONFIRMED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED);
         assertThat(jdbc.calls).containsExactly("acquire", "getAutoCommit", "abort", "close");
         assertThat(jdbc.workCalls).isZero();
         assertUnownedLoanDiscarded(jdbc);
@@ -207,12 +207,12 @@ class PostgresAdmissionTransactionContractTest {
         jdbc.fail("getAutoCommit", inspection);
         jdbc.fail("close", close);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
         assertThat(result.failure().cause()).isSameAs(inspection);
         assertThat(inspection.getSuppressed()).containsExactly(close);
         assertThat(result.cleanup().diagnostic()).isSameAs(close);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.DISPOSITION_UNCONFIRMED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED);
         assertThat(jdbc.calls).containsExactly("acquire", "getAutoCommit", "abort", "close");
         assertThat(jdbc.workCalls).isZero();
         assertUnownedLoanDiscarded(jdbc);
@@ -246,7 +246,7 @@ class PostgresAdmissionTransactionContractTest {
         jdbc.fail("getAutoCommit", shared);
         jdbc.fail("close", shared);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
         assertThat(result.failure().cause()).isSameAs(shared);
         assertThat(shared.getSuppressed()).isEmpty();
@@ -267,9 +267,9 @@ class PostgresAdmissionTransactionContractTest {
         }
         jdbc.fail("abort", abort);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.CONFIGURE);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.CONFIGURE);
         if (inspectionFails) {
             assertThat(result.failure().cause()).isSameAs(inspection);
         } else {
@@ -278,7 +278,7 @@ class PostgresAdmissionTransactionContractTest {
         }
         assertThat(result.failure().cause().getSuppressed()).containsExactly(abort);
         assertThat(result.cleanup().diagnostic()).isSameAs(abort);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.DISPOSITION_UNCONFIRMED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED);
         assertThat(jdbc.calls).containsExactly("acquire", "getAutoCommit", "abort");
         assertThat(jdbc.workCalls).isZero();
         assertThat(jdbc.pendingWork).isTrue();
@@ -305,9 +305,9 @@ class PostgresAdmissionTransactionContractTest {
         SQLException failure = new SQLException("configuration failure", "08006");
         jdbc.fail(point, failure);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> "unreachable"));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.CONFIGURE);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.CONFIGURE);
         assertThat(result.failure().cause()).isSameAs(failure);
         assertThat(jdbc.count(point)).isPositive();
         assertThat(jdbc.workCalls).isZero();
@@ -321,14 +321,14 @@ class PostgresAdmissionTransactionContractTest {
         JdbcDouble jdbc = new JdbcDouble();
         Throwable failure = failure(kind, "body failure");
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> {
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> {
             throwBody(failure);
             return null;
         }));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.BODY);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.BODY);
         assertThat(result.failure().cause()).isSameAs(failure);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.RETURNED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.RETURNED);
         assertThat(jdbc.calls).containsSubsequence("work", "rollback", "close");
         assertThat(jdbc.count("rollback")).isOne();
         assertThat(jdbc.count("commit")).isZero();
@@ -394,11 +394,12 @@ class PostgresAdmissionTransactionContractTest {
         Throwable failure = failure(kind, "commit acknowledgement lost");
         jdbc.fail("commit", failure);
 
-        PgAdmissionResult.OutcomeUnknown<?> result = unknown(jdbc.execute(connection -> "candidate must not escape"));
+        PostgresAdmissionResult.OutcomeUnknown<?> result =
+                unknown(jdbc.execute(connection -> "candidate must not escape"));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.COMMIT);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.COMMIT);
         assertThat(result.failure().cause()).isSameAs(failure);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.ABORTED_AND_CLOSED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.ABORTED_AND_CLOSED);
         assertThat(jdbc.calls).containsSubsequence("work", "commit", "rollback", "abort", "close");
         assertThat(jdbc.committedWork).isOne();
         assertThat(jdbc.workCalls).isOne();
@@ -427,14 +428,14 @@ class PostgresAdmissionTransactionContractTest {
         SQLException rollback = new SQLException("rollback", "08006");
         jdbc.fail("rollback", rollback);
 
-        PgAdmissionResult.OutcomeUnknown<?> result = unknown(jdbc.execute(connection -> {
+        PostgresAdmissionResult.OutcomeUnknown<?> result = unknown(jdbc.execute(connection -> {
             throw body;
         }));
 
-        assertThat(result.failure().phase()).isIn(PgAdmissionPhase.BODY, PgAdmissionPhase.ROLLBACK);
+        assertThat(result.failure().phase()).isIn(PostgresAdmissionPhase.BODY, PostgresAdmissionPhase.ROLLBACK);
         assertEvidence(result.failure().cause(), body);
         assertEvidence(result.failure().cause(), rollback);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.ABORTED_AND_CLOSED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.ABORTED_AND_CLOSED);
         assertThat(jdbc.calls).containsSubsequence("work", "rollback", "abort", "close");
         assertNoResetAfterUncertainty(jdbc);
     }
@@ -447,9 +448,9 @@ class PostgresAdmissionTransactionContractTest {
         jdbc.fail("commit", commit);
         jdbc.fail("abort", abort);
 
-        PgAdmissionResult.OutcomeUnknown<?> result = unknown(jdbc.execute(connection -> "candidate"));
+        PostgresAdmissionResult.OutcomeUnknown<?> result = unknown(jdbc.execute(connection -> "candidate"));
 
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.DISPOSITION_UNCONFIRMED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED);
         assertEvidence(result.cleanup().diagnostic(), abort);
         assertThat(jdbc.calls).containsSubsequence("commit", "rollback", "abort");
         assertThat(jdbc.count("close")).isZero();
@@ -479,11 +480,11 @@ class PostgresAdmissionTransactionContractTest {
         jdbc.fail(point, reset);
         Object candidate = new Object();
 
-        PgAdmissionResult.Committed<?> result = committed(jdbc.execute(connection -> candidate));
+        PostgresAdmissionResult.Committed<?> result = committed(jdbc.execute(connection -> candidate));
 
         assertThat(result.value()).isSameAs(candidate);
         assertEvidence(result.cleanup().diagnostic(), reset);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.ABORTED_AND_CLOSED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.ABORTED_AND_CLOSED);
         assertThat(jdbc.calls).containsSubsequence("commit", point, "abort", "close");
         assertThat(jdbc.count("commit")).isOne();
         assertThat(jdbc.count("rollback")).isZero();
@@ -495,11 +496,11 @@ class PostgresAdmissionTransactionContractTest {
         SQLException close = new SQLException("pool close acknowledgement lost", "08006");
         jdbc.fail("close", close);
 
-        PgAdmissionResult.Committed<?> result = committed(jdbc.execute(connection -> "committed"));
+        PostgresAdmissionResult.Committed<?> result = committed(jdbc.execute(connection -> "committed"));
 
         assertThat(result.value()).isEqualTo("committed");
         assertEvidence(result.cleanup().diagnostic(), close);
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.DISPOSITION_UNCONFIRMED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED);
         assertThat(jdbc.count("rollback")).isZero();
         assertThat(jdbc.count("abort")).isZero();
         assertThat(jdbc.count("close")).isOne();
@@ -512,9 +513,9 @@ class PostgresAdmissionTransactionContractTest {
         jdbc.fail("commit", new SQLException("commit", "08006"));
         jdbc.fail("close", new SQLException("close", "08006"));
 
-        PgAdmissionResult.OutcomeUnknown<?> result = unknown(jdbc.execute(connection -> "candidate"));
+        PostgresAdmissionResult.OutcomeUnknown<?> result = unknown(jdbc.execute(connection -> "candidate"));
 
-        assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.DISPOSITION_UNCONFIRMED);
+        assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED);
         assertThat(jdbc.count("abort")).isOne();
         assertThat(jdbc.count("close")).isOne();
         assertThat(jdbc.calls.get(jdbc.calls.size() - 1)).isEqualTo("close");
@@ -529,16 +530,18 @@ class PostgresAdmissionTransactionContractTest {
         SQLException cleanup = new SQLException("cleanup", "08006");
         jdbc.fail(point, cleanup);
 
-        PgAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> {
+        PostgresAdmissionResult.RolledBack<?> result = rolledBack(jdbc.execute(connection -> {
             throw body;
         }));
 
-        assertThat(result.failure().phase()).isEqualTo(PgAdmissionPhase.BODY);
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.BODY);
         assertThat(result.failure().cause()).isSameAs(body);
         assertEvidence(result.cleanup().diagnostic(), cleanup);
         assertThat(result.cleanup().disposition())
             .isEqualTo(
-                    point.equals("close") ? PgConnectionDisposition.DISPOSITION_UNCONFIRMED : PgConnectionDisposition.ABORTED_AND_CLOSED);
+                    point.equals("close")
+                    ? PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED
+                    : PostgresConnectionDisposition.ABORTED_AND_CLOSED);
         assertThat(jdbc.count("rollback")).isOne();
         assertThat(jdbc.count("commit")).isZero();
         assertThat(jdbc.calls).containsSubsequence("rollback", point);
@@ -599,19 +602,19 @@ class PostgresAdmissionTransactionContractTest {
         assertThat(jdbc.count("close")).isZero();
     }
 
-    private static PgAdmissionResult.Committed<?> committed(PgAdmissionResult<?> result) {
-        assertThat(result).isInstanceOf(PgAdmissionResult.Committed.class);
-        return (PgAdmissionResult.Committed<?>) result;
+    private static PostgresAdmissionResult.Committed<?> committed(PostgresAdmissionResult<?> result) {
+        assertThat(result).isInstanceOf(PostgresAdmissionResult.Committed.class);
+        return (PostgresAdmissionResult.Committed<?>) result;
     }
 
-    private static PgAdmissionResult.RolledBack<?> rolledBack(PgAdmissionResult<?> result) {
-        assertThat(result).isInstanceOf(PgAdmissionResult.RolledBack.class);
-        return (PgAdmissionResult.RolledBack<?>) result;
+    private static PostgresAdmissionResult.RolledBack<?> rolledBack(PostgresAdmissionResult<?> result) {
+        assertThat(result).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+        return (PostgresAdmissionResult.RolledBack<?>) result;
     }
 
-    private static PgAdmissionResult.OutcomeUnknown<?> unknown(PgAdmissionResult<?> result) {
-        assertThat(result).isInstanceOf(PgAdmissionResult.OutcomeUnknown.class);
-        return (PgAdmissionResult.OutcomeUnknown<?>) result;
+    private static PostgresAdmissionResult.OutcomeUnknown<?> unknown(PostgresAdmissionResult<?> result) {
+        assertThat(result).isInstanceOf(PostgresAdmissionResult.OutcomeUnknown.class);
+        return (PostgresAdmissionResult.OutcomeUnknown<?>) result;
     }
 
     private static Throwable failure(String kind, String message) {
@@ -710,7 +713,7 @@ class PostgresAdmissionTransactionContractTest {
             return new PostgresTransactionExecutor(source);
         }
 
-        private <T> PgAdmissionResult<T> execute(PgAdmissionWork<T> work) {
+        private <T> PostgresAdmissionResult<T> execute(PostgresAdmissionWork<T> work) {
             return executor().inAdmissionTransaction(borrowed -> {
                 calls.add("work");
                 workCalls++;

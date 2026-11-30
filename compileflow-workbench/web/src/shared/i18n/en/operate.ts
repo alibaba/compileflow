@@ -121,6 +121,9 @@ const enOperate = {
     'This is the stored root Process. Work in called Processes can reuse the same element names; identify an occurrence by its frontier and sequence, or its Effect ID.',
   'durable.occurrence': 'Occurrence · frontier / sequence',
   'durable.reviewRevision': 'Review revision',
+  'durable.controlRevision': 'Control revision',
+  'durable.operationViewChanged':
+    'Run details changed during confirmation. Review the current state and open the operation again.',
 
   // Process management
 

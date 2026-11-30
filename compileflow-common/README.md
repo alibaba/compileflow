@@ -39,8 +39,8 @@ Named lookups, all-candidate lookups and broadcasts initialize their candidate s
 One successfully initialized instance per implementation class is reused across operations.
 Candidates are ordered by descending priority, then by ascending implementation binary name. Fixed single and named
 selection require a unique highest-priority winner; explicit first-match traversal and broadcasts retain the candidate order.
-A failed initialization closes its own closeable instance without closing other initialized instances or falling back.
-The component that creates the manager owns it. Closing the manager closes its initialized `AutoCloseable` instances
+A failed initialization closes its own closeable instance without closing other initialized instances or falling back. A later lookup may retry construction and initialization.
+The component that creates the manager owns it and must stop using its extensions before closing it. Closing the manager closes its initialized `AutoCloseable` instances
 once, in reverse initialization order. Bound resources remain application-owned and must stay usable until the manager has
 finished closing its extensions; neither the manager nor its extensions close borrowed resources.
 The operation code selects candidates; the typed callback performs the invocation.

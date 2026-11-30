@@ -281,8 +281,8 @@ public class DurableExtensionAssemblyTest {
         static final AtomicInteger CLOSED = new AtomicInteger();
 
         @Override
-        public List<DurableStore.Emission> emissions(ProcessRunId run, UUID process, List<Map<String, Object>> oldState,
-                List<Map<String, Object>> newState, Map<String, Object> output) {
+        public List<DurableStore.Emission> deriveEmissions(ProcessRunId run, UUID process,
+                List<Map<String, Object>> oldState, List<Map<String, Object>> newState, Map<String, Object> output) {
             return List.of();
         }
 
@@ -403,8 +403,8 @@ public class DurableExtensionAssemblyTest {
         }
 
         @Override
-        public List<DurableStore.Emission> emissions(ProcessRunId run, UUID process, List<Map<String, Object>> oldState,
-                List<Map<String, Object>> newState, Map<String, Object> output) {
+        public List<DurableStore.Emission> deriveEmissions(ProcessRunId run, UUID process,
+                List<Map<String, Object>> oldState, List<Map<String, Object>> newState, Map<String, Object> output) {
             return List.of();
         }
 
@@ -421,8 +421,8 @@ public class DurableExtensionAssemblyTest {
         }
 
         @Override
-        public List<DurableStore.Emission> emissions(ProcessRunId run, UUID process, List<Map<String, Object>> oldState,
-                List<Map<String, Object>> newState, Map<String, Object> output) {
+        public List<DurableStore.Emission> deriveEmissions(ProcessRunId run, UUID process,
+                List<Map<String, Object>> oldState, List<Map<String, Object>> newState, Map<String, Object> output) {
             throw new AssertionError("An unconstructed source cannot produce emissions");
         }
     }

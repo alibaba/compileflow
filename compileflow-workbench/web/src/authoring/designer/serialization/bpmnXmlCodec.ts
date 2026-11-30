@@ -1127,15 +1127,12 @@ function generateBpmnNodeXml(
       }
     }
   }
-  if (node.properties.loopCharacteristics) {
+  if (node.properties.loopCharacteristics !== undefined) {
     childLines.push(
       generateLoopCharacteristicsXml(node.properties.loopCharacteristics, indent + indentUnit)
     )
   }
-  if (node.type === 'bpmn:ScriptTask' && node.properties.script) {
-    const script = escapeXml(String(node.properties.script))
-    childLines.push(`${indent}${indentUnit}<bpmn:script>${script}</bpmn:script>`)
-  }
+  appendScriptTaskCode(childLines, node, indent + indentUnit)
   if (node.type === 'bpmn:SubProcess') {
     ;(nodesByContainer.get(node.id) || []).forEach((child) => {
       childLines.push(
@@ -1163,6 +1160,13 @@ function generateBpmnNodeXml(
   ].join('\n')
 }
 
+function appendScriptTaskCode(lines: string[], node: BpmnNode, indent: string): void {
+  if (node.type !== 'bpmn:ScriptTask' || node.properties.script === undefined) return
+  const script = node.properties.script
+  if (typeof script !== 'string') throw new Error('BPMN script must be a string')
+  if (script) lines.push(`${indent}<bpmn:script>${escapeXml(script)}</bpmn:script>`)
+}
+
 function appendNodeAttributes(attributes: string[], node: BpmnNode): void {
   const properties = node.properties
   if (node.type.endsWith('Gateway')) {
@@ -1172,11 +1176,18 @@ function appendNodeAttributes(attributes: string[], node: BpmnNode): void {
     (node.type === 'bpmn:ExclusiveGateway' || node.type === 'bpmn:InclusiveGateway') &&
     properties.default !== undefined
   ) {
-    attributes.push(`default="${escapeXml(String(properties.default))}"`)
+    appendOptionalAttribute(attributes, 'default', properties.default)
   }
   if (node.type === 'bpmn:ScriptTask') {
-    attributes.push(`scriptFormat="${escapeXml(String(properties.scriptFormat || ''))}"`)
+    appendOptionalAttribute(
+      attributes,
+      'scriptFormat',
+      properties.scriptFormat === undefined ? '' : properties.scriptFormat
+    )
     if (properties.execution !== undefined) {
+      if (properties.execution !== 'replayable' && properties.execution !== 'effect') {
+        throw new Error('BPMN scriptTask cf:execution must be replayable or effect')
+      }
       attributes.push(`cf:execution="${properties.execution}"`)
     }
   }
@@ -1222,12 +1233,12 @@ function appendScriptTaskPolicies(
   indentUnit: string
 ): void {
   if (node.type !== 'bpmn:ScriptTask') return
-  if (node.properties.invocationPolicy) {
+  if (node.properties.invocationPolicy !== undefined) {
     extensions.push(
       generateInvocationPolicyXml(node.properties.invocationPolicy, indent, BPMN_ACTION_XML)
     )
   }
-  if (node.properties.effectPolicy) {
+  if (node.properties.effectPolicy !== undefined) {
     extensions.push(
       generateEffectPolicyXml(node.properties.effectPolicy, indent, indentUnit, BPMN_ACTION_XML)
     )
@@ -1240,7 +1251,7 @@ function appendServiceAction(
   indent: string,
   indentUnit: string
 ): void {
-  if (node.type !== 'bpmn:ServiceTask' || !node.properties.action) return
+  if (node.type !== 'bpmn:ServiceTask' || node.properties.action === undefined) return
   extensions.push(
     generateActionElementXml(node.properties.action, indent, indentUnit, BPMN_ACTION_XML)
   )
@@ -1248,7 +1259,7 @@ function appendServiceAction(
 
 function appendMappedVariables(extensions: string[], node: BpmnNode, indent: string): void {
   if (node.type === 'bpmn:ReceiveTask') {
-    for (const output of node.properties.waitOutputs ?? []) {
+    for (const output of orderedVariableMappings(node.properties.waitOutputs)) {
       if (output.direction !== 'output') throw new Error('Wait only accepts output mappings')
       extensions.push(generateMappedVariableXml(output, indent, BPMN_ACTION_XML, true))
     }
@@ -1269,10 +1280,37 @@ function generateLoopCharacteristicsXml(loop: LoopCharacteristics, indent: strin
   throw new Error('Unsupported BPMN loop characteristic')
 }
 
+function requireSupportedLoopProperties(
+  loop: LoopCharacteristics,
+  allowedProperties: readonly string[]
+): void {
+  const allowed = new Set(['type', ...allowedProperties])
+  const unsupported = Object.entries(loop)
+    .filter(([name, value]) => value !== undefined && !allowed.has(name))
+    .map(([name]) => name)
+  if (unsupported.length > 0) {
+    throw new Error(
+      `BPMN ${loop.type} loop contains unsupported properties: ${unsupported.join(', ')}`
+    )
+  }
+}
+
 function generateMultiInstanceLoopXml(
   loop: MultiInstanceLoopCharacteristics,
   indent: string
 ): string {
+  requireSupportedLoopProperties(loop, [
+    'isSequential',
+    'collection',
+    'item',
+    'itemType',
+    'index',
+    'target',
+    'source',
+  ])
+  if (typeof loop.isSequential !== 'boolean') {
+    throw new Error('BPMN multi-instance isSequential must be a boolean')
+  }
   const attributes = [
     `isSequential="${loop.isSequential}"`,
     `cf:collection="${escapeXml(loop.collection)}"`,
@@ -1286,15 +1324,19 @@ function generateMultiInstanceLoopXml(
 }
 
 function generateStandardLoopXml(loop: StandardLoopCharacteristics, indent: string): string {
+  requireSupportedLoopProperties(loop, ['testBefore', 'loopMaximum', 'loopCondition'])
   const loopCondition = loop.loopCondition
   if (loop.loopMaximum !== undefined && !Number.isSafeInteger(loop.loopMaximum)) {
     throw new Error('BPMN standard loopMaximum must use a safe integer')
   }
   const attributes: string[] = []
   if (loop.testBefore !== undefined) {
+    if (typeof loop.testBefore !== 'boolean') {
+      throw new Error('BPMN standard loop testBefore must be a boolean')
+    }
     attributes.push(`testBefore="${loop.testBefore}"`)
   }
-  appendOptionalAttribute(attributes, 'loopMaximum', loop.loopMaximum)
+  appendOptionalAttribute(attributes, 'loopMaximum', loop.loopMaximum, 'number')
   const suffix = attributes.length ? ` ${attributes.join(' ')}` : ''
   if (loopCondition === undefined) {
     return `${indent}<bpmn:standardLoopCharacteristics${suffix}/>`
@@ -1733,10 +1775,17 @@ function finiteNumberAttribute(element: Element, name: string): number {
   return value
 }
 
-function appendOptionalAttribute(attributes: string[], name: string, value: unknown): void {
-  if (value !== undefined && value !== null) {
-    attributes.push(`${name}="${escapeXml(String(value))}"`)
+function appendOptionalAttribute(
+  attributes: string[],
+  name: string,
+  value: unknown,
+  expectedType: 'string' | 'number' = 'string'
+): void {
+  if (value === undefined) return
+  if (typeof value !== expectedType) {
+    throw new Error(`BPMN ${name} must be a ${expectedType}`)
   }
+  attributes.push(`${name}="${escapeXml(String(value))}"`)
 }
 
 function requiredMapValue<K, V>(map: ReadonlyMap<K, V>, key: K): V {

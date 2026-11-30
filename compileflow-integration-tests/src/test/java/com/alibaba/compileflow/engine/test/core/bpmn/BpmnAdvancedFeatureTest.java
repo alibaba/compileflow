@@ -20,7 +20,7 @@ import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
@@ -51,7 +51,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("bpmn")
 public class BpmnAdvancedFeatureTest {
     protected ProcessEngine engine;
-    private ProcessRuntimeManager runtimeManager;
+    private ProcessRuntimeOperations runtimeOperations;
     private ProcessTooling toolingService;
     @Autowired
     private KtvService ktvService;
@@ -64,7 +64,7 @@ public class BpmnAdvancedFeatureTest {
     void setUp() {
         engine = ProcessEngineTestFactory.create(ProcessEngineTestFactory.config(),
                 ProcessEngineTestFactory.componentResolver(componentResolver("ktvService", ktvService)));
-        runtimeManager = engine.runtime();
+        runtimeOperations = engine.runtime();
         toolingService = engine.tooling();
     }
 
@@ -134,7 +134,7 @@ public class BpmnAdvancedFeatureTest {
 
         String v2XmlContent = v1XmlContent.replace("calculatePrice", "calculatePriceForHotDeploy");
         // Warm V2 and execute the exact definition.
-        runtimeManager.warmUp(ProcessDefinition.inline(ProcessModelType.BPMN, bpmnKtvFlowCode, v2XmlContent));
+        runtimeOperations.warmUp(ProcessDefinition.inline(ProcessModelType.BPMN, bpmnKtvFlowCode, v2XmlContent));
         ProcessResult<Map<String, Object>> v2Result =
                 engine.execute(ProcessDefinition.inline(ProcessModelType.BPMN, bpmnKtvFlowCode, v2XmlContent),
                         ktvContext);

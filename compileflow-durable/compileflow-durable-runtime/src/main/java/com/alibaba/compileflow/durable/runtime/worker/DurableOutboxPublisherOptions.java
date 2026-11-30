@@ -35,9 +35,10 @@ public record DurableOutboxPublisherOptions(String workerId, Duration initialRet
     public DurableOutboxPublisherOptions {
         Objects.requireNonNull(claimSelector, "claimSelector");
         workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
-        initialRetryDelay = DurableNumbers.requirePositiveDurationMillis(initialRetryDelay, Duration.ofHours(1),
+        initialRetryDelay = DurableNumbers.requirePositiveWholeMilliseconds(initialRetryDelay, Duration.ofHours(1),
                 "initialRetryDelay");
-        maxRetryDelay = DurableNumbers.requirePositiveDurationMillis(maxRetryDelay, Duration.ofHours(1), "maxRetryDelay");
+        maxRetryDelay = DurableNumbers.requirePositiveWholeMilliseconds(maxRetryDelay, Duration.ofHours(1),
+                "maxRetryDelay");
         if (maxRetryDelay.compareTo(initialRetryDelay) < 0) {
             throw new IllegalArgumentException("maxRetryDelay must be greater than or equal to initialRetryDelay");
         }

@@ -16,7 +16,7 @@ package com.alibaba.compileflow.deploy.api.command;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.release.ReleaseMetadata;
 import java.util.Map;
 import java.util.Objects;
@@ -64,7 +64,7 @@ public final class PublishProcessVersionCommand {
             throw new IllegalArgumentException("Version reference and definition code must match");
         }
         this.expectedArtifactDigest = ProcessIdentifiers.optionalSha256(expectedArtifactDigest, "expectedArtifactDigest");
-        this.actor = DeploymentAudit.requireActor(actor);
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
         this.metadata = ReleaseMetadata.immutableCopy(metadata);
     }
 

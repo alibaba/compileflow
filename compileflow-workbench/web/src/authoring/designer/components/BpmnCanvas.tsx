@@ -336,11 +336,14 @@ const BpmnCanvas = memo(function BpmnCanvas({ onGraphReady }: BpmnCanvasProps) {
         node.size?.width ?? nodeConfig?.width ?? 100,
         node.size?.height ?? nodeConfig?.height ?? 80
       )
-      cell.setData({
-        label: node.name,
-        ...node.properties,
-        [PARENT_ID_DATA_KEY]: node.parentId,
-      })
+      // The definition owns the complete cell data; merging would retain removed fields.
+      cell.replaceData(
+        structuredClone({
+          label: node.name,
+          ...node.properties,
+          [PARENT_ID_DATA_KEY]: node.parentId,
+        })
+      )
     },
     checkEdgeChanged: (edge, conn) => {
       const currentData = edge.getData() as Record<string, unknown>
@@ -356,7 +359,7 @@ const BpmnCanvas = memo(function BpmnCanvas({ onGraphReady }: BpmnCanvasProps) {
       )
     },
     syncEdgeToCell: (edge, conn) => {
-      edge.setData({ condition: conn.condition })
+      edge.replaceData({ condition: conn.condition })
       edge.setLabels(conn.name ? [{ attrs: { label: { text: conn.name } } }] : [])
       edge.setSource({ cell: conn.sourceId, port: conn.sourcePort })
       edge.setTarget({ cell: conn.targetId, port: conn.targetPort })

@@ -370,7 +370,7 @@ public class LocalPostgresDurableBpmnCrashMatrixTest {
         for (ProcessRef.Version process : processes) {
             var stored = recovered.manager().register(process);
             assertThat(stored.processVersion()).isEqualTo(process);
-            assertThat(recovered.manager().requireRuntime(stored.processId()).processId()).isEqualTo(stored.processId());
+            assertThat(recovered.manager().loadRuntime(stored.processId()).processId()).isEqualTo(stored.processId());
         }
         return recovered;
     }
@@ -386,7 +386,7 @@ public class LocalPostgresDurableBpmnCrashMatrixTest {
                                 process.code(), xml), callBindings));
         var stored = runtime.manager().register(process);
         assertThat(stored.processVersion()).isEqualTo(process);
-        assertThat(runtime.manager().requireRuntime(stored.processId()).processId()).isEqualTo(stored.processId());
+        assertThat(runtime.manager().loadRuntime(stored.processId()).processId()).isEqualTo(stored.processId());
     }
 
     private boolean runTurn(RuntimeContext runtime, String waitToken, int maxSteps) {

@@ -15,12 +15,12 @@ package com.alibaba.compileflow.engine.tbbpm.validation;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.core.java.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.variable.Variable;
 import com.alibaba.compileflow.engine.core.validation.AbstractFlowModelValidator;
 import com.alibaba.compileflow.engine.core.validation.ExecutableModelValidation;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
-import com.alibaba.compileflow.engine.core.semantic.ProtocolDuration;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProtocolDuration;
 import com.alibaba.compileflow.engine.core.model.AbruptCompletionElement;
 import com.alibaba.compileflow.engine.core.model.EndElement;
 import com.alibaba.compileflow.engine.core.model.ForEachElement;

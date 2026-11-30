@@ -4,16 +4,16 @@ import type { PropsWithChildren } from 'react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { exportLogs, getLogById, getLogs, purgeLogs } from '@/operate/api/logs'
+import { exportLogs, getLogById, listLogs, purgeLogs } from '@/operate/api/logs'
 import { mockLogs } from '@/operate/api/mockLogData'
 import { useLogsPageState } from '@/operate/pages/Logs'
 import { useProcessManagementData } from '@/operate/pages/ProcessManagement'
-import { getMockProcesses } from '@/shared/api/mockProcessData'
+import { listMockProcesses } from '@/shared/api/mockProcessData'
 import {
   createProcess,
   deleteProcess,
   duplicateProcess,
-  getProcesses,
+  listProcesses,
   importProcessXml,
   publishProcess,
 } from '@/shared/api/processes'
@@ -28,7 +28,7 @@ vi.mock('@/shared/config/buildConfig', async (original) => ({
 vi.mock('@/operate/api/logs', () => ({
   exportLogs: vi.fn(),
   getLogById: vi.fn(),
-  getLogs: vi.fn(),
+  listLogs: vi.fn(),
   purgeLogs: vi.fn(),
 }))
 
@@ -36,7 +36,7 @@ vi.mock('@/shared/api/processes', () => ({
   createProcess: vi.fn(),
   deleteProcess: vi.fn(),
   duplicateProcess: vi.fn(),
-  getProcesses: vi.fn(),
+  listProcesses: vi.fn(),
   importProcessXml: vi.fn(),
   publishProcess: vi.fn(),
 }))
@@ -79,7 +79,7 @@ describe('latest request ordering', () => {
   it.each(['BPMN', 'TBBPM'] as const)(
     'creates %s XML with the requested process identity',
     async (type) => {
-      vi.mocked(getProcesses).mockResolvedValue(getMockProcesses())
+      vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
       const { result } = renderHook(() => useProcessManagementData(translate, vi.fn()), {
         wrapper: routerWrapper,
       })
@@ -97,8 +97,8 @@ describe('latest request ordering', () => {
   )
 
   it('does not issue a delete from a retained confirmation after leaving the page', async () => {
-    const source = getMockProcesses().data[0]
-    vi.mocked(getProcesses).mockResolvedValue(getMockProcesses())
+    const source = listMockProcesses().data[0]
+    vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
     vi.mocked(deleteProcess).mockResolvedValueOnce(undefined)
     const { result, unmount } = renderHook(() => useProcessManagementData(translate, vi.fn()), {
       wrapper: routerWrapper,
@@ -115,7 +115,7 @@ describe('latest request ordering', () => {
   })
 
   it('does not navigate back into a late creation after unmount', async () => {
-    vi.mocked(getProcesses).mockResolvedValue(getMockProcesses())
+    vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
     const creation = deferred<Awaited<ReturnType<typeof createProcess>>>()
     vi.mocked(createProcess).mockReturnValueOnce(creation.promise)
     const navigate = vi.fn()
@@ -128,7 +128,7 @@ describe('latest request ordering', () => {
     })
     unmount()
     await act(async () => {
-      creation.resolve({ ...getMockProcesses().data[0], xml: '<bpm/>' })
+      creation.resolve({ ...listMockProcesses().data[0], xml: '<bpm/>' })
       await creating
     })
     expect(navigate).not.toHaveBeenCalled()
@@ -139,8 +139,8 @@ describe('latest request ordering', () => {
     'explains safe preflight failures in %s and reuses the snapshot publication intent',
     async (language) => {
       const translateFailure = i18n.getFixedT(language)
-      const source = getMockProcesses().data[0]
-      vi.mocked(getProcesses).mockResolvedValue(getMockProcesses())
+      const source = listMockProcesses().data[0]
+      vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
       const diagnostic = 'Process RUNTIME_CHECK stage failed.'
       vi.mocked(publishProcess).mockRejectedValue({
         isAxiosError: true,
@@ -176,8 +176,8 @@ describe('latest request ordering', () => {
   )
 
   it('does not attach host preflight guidance to a revision conflict', async () => {
-    const source = getMockProcesses().data[0]
-    vi.mocked(getProcesses).mockResolvedValue(getMockProcesses())
+    const source = listMockProcesses().data[0]
+    vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
     const diagnostic = 'Process revision mismatch'
     vi.mocked(publishProcess).mockRejectedValue({
       isAxiosError: true,
@@ -199,8 +199,8 @@ describe('latest request ordering', () => {
   })
 
   it('allows only one process mutation at a time', async () => {
-    const source = getMockProcesses().data[0]
-    vi.mocked(getProcesses).mockResolvedValue(getMockProcesses())
+    const source = listMockProcesses().data[0]
+    vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
     const creation = deferred<Awaited<ReturnType<typeof createProcess>>>()
     const deletion = deferred<void>()
     vi.mocked(createProcess).mockReturnValue(creation.promise)
@@ -246,10 +246,10 @@ describe('latest request ordering', () => {
       const deletion = deferred<void>()
       vi.mocked(deleteProcess).mockReturnValueOnce(deletion.promise)
       const processes = Array.from({ length: 20 }, (_, index) => ({
-        ...getMockProcesses().data[0],
+        ...listMockProcesses().data[0],
         code: `process-${index}`,
       }))
-      vi.mocked(getProcesses).mockImplementation(async (params) => {
+      vi.mocked(listProcesses).mockImplementation(async (params) => {
         const page = params?.page ?? 1
         return {
           data: processes.slice((page - 1) * 10, page * 10),
@@ -269,18 +269,18 @@ describe('latest request ordering', () => {
       if (change === 'page change') {
         act(() => result.current.setPage(2))
         await waitFor(() =>
-          expect(getProcesses).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+          expect(listProcesses).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
         )
       } else unmount()
-      vi.mocked(getProcesses).mockClear()
+      vi.mocked(listProcesses).mockClear()
       await act(async () => {
         deletion.resolve()
         await deleting
       })
       if (change === 'page change') {
-        expect(getProcesses).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
+        expect(listProcesses).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }))
       } else {
-        expect(getProcesses).not.toHaveBeenCalled()
+        expect(listProcesses).not.toHaveBeenCalled()
         expect(message.success).not.toHaveBeenCalled()
       }
     }
@@ -288,8 +288,8 @@ describe('latest request ordering', () => {
 
   it('does not recover an obsolete process query during URL filter debounce', async () => {
     const previous = deferred<ProcessListResponse>()
-    const current = { ...getMockProcesses({ page: 2, pageSize: 1 }), total: 11, pageSize: 10 }
-    vi.mocked(getProcesses).mockReturnValueOnce(previous.promise).mockResolvedValue(current)
+    const current = { ...listMockProcesses({ page: 2, pageSize: 1 }), total: 11, pageSize: 10 }
+    vi.mocked(listProcesses).mockReturnValueOnce(previous.promise).mockResolvedValue(current)
     const { result } = renderHook(
       () => {
         const navigate = useNavigate()
@@ -305,7 +305,7 @@ describe('latest request ordering', () => {
         ),
       }
     )
-    await waitFor(() => expect(getProcesses).toHaveBeenCalledOnce())
+    await waitFor(() => expect(listProcesses).toHaveBeenCalledOnce())
 
     await act(() => result.current.navigate('/?page=2&keyword=new'))
     await act(async () => {
@@ -316,7 +316,7 @@ describe('latest request ordering', () => {
     expect(new URLSearchParams(result.current.location.search).get('page')).toBe('2')
     expect(new URLSearchParams(result.current.location.search).get('keyword')).toBe('new')
     await waitFor(() =>
-      expect(getProcesses).toHaveBeenLastCalledWith(
+      expect(listProcesses).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 2, keyword: 'new' })
       )
     )
@@ -326,7 +326,7 @@ describe('latest request ordering', () => {
   it('does not recover an obsolete log query during URL filter debounce', async () => {
     const previous = deferred<LogListResponse>()
     const current = { data: [mockLogs[1]], total: 21, page: 2, pageSize: 20 }
-    vi.mocked(getLogs).mockReturnValueOnce(previous.promise).mockResolvedValue(current)
+    vi.mocked(listLogs).mockReturnValueOnce(previous.promise).mockResolvedValue(current)
     const { result } = renderHook(
       () => ({
         state: useLogsPageState(translate),
@@ -339,7 +339,7 @@ describe('latest request ordering', () => {
         ),
       }
     )
-    await waitFor(() => expect(getLogs).toHaveBeenCalledOnce())
+    await waitFor(() => expect(listLogs).toHaveBeenCalledOnce())
 
     await act(() => result.current.navigate('/?page=2&keyword=new'))
     await act(async () => {
@@ -350,7 +350,9 @@ describe('latest request ordering', () => {
     expect(new URLSearchParams(result.current.location.search).get('page')).toBe('2')
     expect(new URLSearchParams(result.current.location.search).get('keyword')).toBe('new')
     await waitFor(() =>
-      expect(getLogs).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, keyword: 'new' }))
+      expect(listLogs).toHaveBeenLastCalledWith(
+        expect.objectContaining({ page: 2, keyword: 'new' })
+      )
     )
     await waitFor(() => expect(result.current.state.logs).toEqual(current.data))
   })
@@ -359,14 +361,14 @@ describe('latest request ordering', () => {
     const first = deferred<LogListResponse>()
     const oldLog = { ...mockLogs[0], id: 'old-log' }
     const newLog = { ...mockLogs[1], id: 'new-log' }
-    vi.mocked(getLogs)
+    vi.mocked(listLogs)
       .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce({ data: [newLog], total: 1, page: 2, pageSize: 20 })
 
     const { result } = renderHook(() => useLogsPageState(translate), {
       wrapper: routerWrapper,
     })
-    await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(listLogs).toHaveBeenCalledTimes(1))
 
     act(() => result.current.setPage(2))
     await waitFor(() => expect(result.current.logs).toEqual([newLog]))
@@ -381,11 +383,11 @@ describe('latest request ordering', () => {
   })
 
   it('debounces natural typing into one log query with the final text filters', async () => {
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
     const { result } = renderHook(() => useLogsPageState(translate), {
       wrapper: routerWrapper,
     })
-    await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(listLogs).toHaveBeenCalledTimes(1))
 
     for (const value of ['o', 'or', 'ord', 'orde', 'order']) {
       await act(async () => {
@@ -394,16 +396,16 @@ describe('latest request ordering', () => {
       })
     }
 
-    expect(getLogs).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(getLogs).toHaveBeenCalledTimes(2), { timeout: 1_000 })
-    expect(getLogs).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'order' }))
+    expect(listLogs).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(listLogs).toHaveBeenCalledTimes(2), { timeout: 1_000 })
+    expect(listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'order' }))
   })
 
   it('keeps the newest log detail after rapid row selection', async () => {
     const first = deferred<ExecutionLog>()
     const oldLog = { ...mockLogs[0], id: 'old-detail' }
     const newLog = { ...mockLogs[1], id: 'new-detail' }
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
     vi.mocked(getLogById).mockReturnValueOnce(first.promise).mockResolvedValueOnce(newLog)
 
     const { result } = renderHook(() => useLogsPageState(translate), {
@@ -437,7 +439,7 @@ describe('latest request ordering', () => {
       value: vi.fn(),
     })
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
 
     const { result } = renderHook(() => useLogsPageState(translate), {
       wrapper: routerWrapper,
@@ -464,7 +466,7 @@ describe('latest request ordering', () => {
     const exportRequest = deferred<Blob>()
     const createObjectUrl = vi.fn(() => 'blob:logs')
     vi.mocked(exportLogs).mockReturnValue(exportRequest.promise)
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
     Object.defineProperty(window.URL, 'createObjectURL', {
       configurable: true,
       value: createObjectUrl,
@@ -491,7 +493,7 @@ describe('latest request ordering', () => {
 
   it('purges every bounded batch once and reloads the active query', async () => {
     const firstBatch = deferred<{ deletedCount: number; hasMore: boolean; purgedAt: string }>()
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
     vi.mocked(purgeLogs)
       .mockReturnValueOnce(firstBatch.promise)
       .mockResolvedValueOnce({ deletedCount: 1, hasMore: false, purgedAt: '2026-09-08T00:00:01Z' })
@@ -509,7 +511,9 @@ describe('latest request ordering', () => {
     expect(purgeLogs).toHaveBeenCalledTimes(1)
     act(() => result.current.updateFilter('keyword', 'latest-query'))
     await waitFor(() =>
-      expect(getLogs).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'latest-query' }))
+      expect(listLogs).toHaveBeenLastCalledWith(
+        expect.objectContaining({ keyword: 'latest-query' })
+      )
     )
 
     await act(async () => {
@@ -522,13 +526,13 @@ describe('latest request ordering', () => {
     })
 
     expect(purgeLogs).toHaveBeenCalledTimes(2)
-    expect(getLogs).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'latest-query' }))
+    expect(listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ keyword: 'latest-query' }))
     expect(message.success).toHaveBeenCalledWith(expect.stringContaining('3'))
     expect(result.current.purging).toBe(false)
   })
 
   it('reports purge failure without converting it into success', async () => {
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
     vi.mocked(purgeLogs).mockRejectedValue(new Error('purge unavailable'))
     const { result } = renderHook(() => useLogsPageState(translate), {
       wrapper: routerWrapper,
@@ -546,7 +550,7 @@ describe('latest request ordering', () => {
 
   it('ignores a purge response that arrives after leaving the page', async () => {
     const purgeRequest = deferred<{ deletedCount: number; hasMore: boolean; purgedAt: string }>()
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
     vi.mocked(purgeLogs).mockReturnValue(purgeRequest.promise)
     const { result, unmount } = renderHook(() => useLogsPageState(translate), {
       wrapper: routerWrapper,
@@ -561,20 +565,20 @@ describe('latest request ordering', () => {
     purgeRequest.resolve({ deletedCount: 2, hasMore: false, purgedAt: '2026-09-08T00:00:00Z' })
     await expect(purging).resolves.toBe(false)
 
-    expect(getLogs).toHaveBeenCalledTimes(1)
+    expect(listLogs).toHaveBeenCalledTimes(1)
     expect(message.success).not.toHaveBeenCalled()
   })
 
   it('keeps the newest process page when an older page responds last', async () => {
     const first = deferred<ProcessListResponse>()
-    const oldPage = getMockProcesses({ page: 1, pageSize: 1 })
-    const newPage = getMockProcesses({ page: 2, pageSize: 1 })
-    vi.mocked(getProcesses).mockReturnValueOnce(first.promise).mockResolvedValueOnce(newPage)
+    const oldPage = listMockProcesses({ page: 1, pageSize: 1 })
+    const newPage = listMockProcesses({ page: 2, pageSize: 1 })
+    vi.mocked(listProcesses).mockReturnValueOnce(first.promise).mockResolvedValueOnce(newPage)
 
     const { result } = renderHook(() => useProcessManagementData(translate, vi.fn()), {
       wrapper: routerWrapper,
     })
-    await waitFor(() => expect(getProcesses).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(listProcesses).toHaveBeenCalledTimes(1))
 
     act(() => result.current.setPage(2))
     await waitFor(() => expect(result.current.processes).toEqual(newPage.data))
@@ -590,7 +594,7 @@ describe('latest request ordering', () => {
 
   it('keeps log load failures visible until a retry succeeds', async () => {
     const recovered = { data: [mockLogs[0]], total: 1, page: 1, pageSize: 20 }
-    vi.mocked(getLogs)
+    vi.mocked(listLogs)
       .mockRejectedValueOnce(new Error('unavailable'))
       .mockResolvedValueOnce(recovered)
 
@@ -608,8 +612,8 @@ describe('latest request ordering', () => {
   })
 
   it('keeps process load failures visible until a retry succeeds', async () => {
-    const recovered = getMockProcesses({ page: 1, pageSize: 20 })
-    vi.mocked(getProcesses)
+    const recovered = listMockProcesses({ page: 1, pageSize: 20 })
+    vi.mocked(listProcesses)
       .mockRejectedValueOnce(new Error('unavailable'))
       .mockResolvedValueOnce(recovered)
 

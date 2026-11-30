@@ -3,8 +3,6 @@ import { expect, test, type Page } from '@playwright/test'
 type DraftIdentity = { id: string; revision: string }
 
 const storageModule = '/src/authoring/designer/api/processStorage.ts'
-const editorModule = '/src/authoring/designer/store/editorSlice.ts'
-const storeModule = '/src/app/store.ts'
 
 async function storedNameAndRevision(page: Page, id: string) {
   return page.evaluate(
@@ -163,22 +161,21 @@ test('a real editor preserves conflicting edits, exports/copies them and reloads
   const second = await context.newPage()
   await second.goto(page.url())
   await expect(second.locator('.x6-graph')).toBeVisible()
-  await page.evaluate(
-    async ({ editorModule, storeModule }) => {
-      const [{ store }, actions] = await Promise.all([import(storeModule), import(editorModule)])
-      store.dispatch(actions.updateProcessInfo({ name: 'Saved elsewhere' }))
-      await store.dispatch(actions.saveProcess()).unwrap()
-    },
-    { editorModule, storeModule }
-  )
-  await second.evaluate(
-    async ({ editorModule, storeModule }) => {
-      const [{ store }, actions] = await Promise.all([import(storeModule), import(editorModule)])
-      store.dispatch(actions.updateProcessInfo({ name: 'My preserved edits' }))
-      await store.dispatch(actions.saveProcess())
-    },
-    { editorModule, storeModule }
-  )
+  // Exercise the mounted editor through its controls, including blur and save readiness.
+  await page.getByRole('button', { name: '重命名流程', exact: true }).click()
+  await page.getByRole('searchbox', { name: '重命名流程', exact: true }).fill('Saved elsewhere')
+  await page.getByRole('searchbox', { name: '重命名流程', exact: true }).press('Enter')
+  await page.locator('.designer-header').getByRole('button', { name: /^保存/ }).click()
+  await expect(
+    page.locator('.designer-header').getByRole('button', { name: '已保存', exact: true })
+  ).toBeVisible()
+
+  await second.getByRole('button', { name: '重命名流程', exact: true }).click()
+  await second
+    .getByRole('searchbox', { name: '重命名流程', exact: true })
+    .fill('My preserved edits')
+  await second.getByRole('searchbox', { name: '重命名流程', exact: true }).press('Enter')
+  await second.locator('.designer-header').getByRole('button', { name: /^保存/ }).click()
   await expect(second.getByText('已保留当前编辑，自动保存已暂停')).toBeVisible()
   const download = second.waitForEvent('download')
   await second.getByRole('button', { name: '导出当前编辑' }).click()
@@ -187,41 +184,26 @@ test('a real editor preserves conflicting edits, exports/copies them and reloads
   await expect(
     second.getByText(/已将“My preserved edits（恢复副本）”保存到本地工作区/)
   ).toBeVisible()
-  const copied = await second.evaluate(
-    async ({ storageModule, storeModule }) => {
-      const [{ processStorage }, { store }] = await Promise.all([
-        import(storageModule),
-        import(storeModule),
-      ])
-      return {
-        names: (await processStorage.listProcesses())
-          .map((record: { name: string }) => record.name)
-          .sort(),
-        name: store.getState().editor.present.currentProcess.name,
-        dirty: store.getState().editor.present.isModified,
-      }
-    },
-    { storageModule, storeModule }
+  const copiedNames = await second.evaluate(async (modulePath) => {
+    const { processStorage } = await import(modulePath)
+    return (await processStorage.listProcesses())
+      .map((record: { name: string }) => record.name)
+      .sort()
+  }, storageModule)
+  expect(copiedNames).toEqual(['My preserved edits（恢复副本）', 'Saved elsewhere'])
+  await expect(second.getByRole('button', { name: '重命名流程', exact: true })).toContainText(
+    'My preserved edits'
   )
-  expect(copied).toEqual({
-    names: ['My preserved edits（恢复副本）', 'Saved elsewhere'],
-    name: 'My preserved edits',
-    dirty: true,
-  })
+  await expect(second.locator('.modified-indicator')).toBeVisible()
   await second.getByRole('button', { name: '加载最新版本' }).click()
   const dialog = second.getByRole('dialog')
   await expect(dialog).toContainText('这将替换当前所有编辑')
+  await expect(dialog).not.toHaveClass(/ant-zoom-(appear|enter)/)
   await dialog.getByRole('button', { name: '加载最新版本' }).click()
+  await expect(dialog).toBeHidden()
   await expect(second.getByText('已保留当前编辑，自动保存已暂停')).toHaveCount(0)
-  await expect
-    .poll(() =>
-      second.evaluate(async (modulePath) => {
-        const { store } = await import(modulePath)
-        return {
-          name: store.getState().editor.present.currentProcess.name,
-          dirty: store.getState().editor.present.isModified,
-        }
-      }, storeModule)
-    )
-    .toEqual({ name: 'Saved elsewhere', dirty: false })
+  await expect(second.getByRole('button', { name: '重命名流程', exact: true })).toContainText(
+    'Saved elsewhere'
+  )
+  await expect(second.locator('.modified-indicator')).toHaveCount(0)
 })

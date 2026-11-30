@@ -55,7 +55,7 @@ class MonitoringControllerTest {
         assertThat(response.getBody().scope()).isEqualTo("workbench_server");
         assertThat(response.getBody().successExecutions()).isEqualTo(6L);
         assertThat(response.getBody().failedExecutions()).isEqualTo(2L);
-        assertThat(response.getBody().avgExecutionTime()).isEqualTo(10L);
+        assertThat(response.getBody().averageDurationMs()).isEqualTo(10L);
         assertThat(response.getBody().processesWithAliases()).isEqualTo(7L);
         assertThat(response.getBody().timeRange()).isEqualTo("6h");
         assertThat(response.getBody().windowEnd()).isEqualTo(NOW.toString());

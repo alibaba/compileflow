@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.durable.runtime.machine;
 
 import com.alibaba.compileflow.engine.core.java.JavaNames;
-import com.alibaba.compileflow.engine.core.java.compiler.GeneratedCodeFileManager;
+import com.alibaba.compileflow.engine.core.java.compiler.ClassLoaderJavaFileManager;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionSource;
 import com.sun.source.tree.BinaryTree;
 import com.sun.source.tree.ClassTree;
@@ -142,7 +142,7 @@ final class DurableJavaExpressionValidator implements DurableExpressionValidator
         List<String> problems = new ArrayList<>();
         try (StandardJavaFileManager files =
                 compiler.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
-            GeneratedCodeFileManager applicationFiles = new GeneratedCodeFileManager(files, contextClassLoader());
+            ClassLoaderJavaFileManager applicationFiles = new ClassLoaderJavaFileManager(files, contextClassLoader());
             JavacTask task = (JavacTask) compiler.getTask(null, applicationFiles, diagnostics,
                     List.of("--release", "17", "-proc:none", "-Xlint:none"), null, List.of(source));
             List<CompilationUnitTree> units = new ArrayList<>();

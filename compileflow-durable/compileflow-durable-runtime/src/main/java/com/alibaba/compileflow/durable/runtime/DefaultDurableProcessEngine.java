@@ -13,7 +13,6 @@
  */
 package com.alibaba.compileflow.durable.runtime;
 
-import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeObservation;
 import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.common.diagnostics.SafeFailureDiagnostics;
@@ -56,7 +55,7 @@ import com.alibaba.compileflow.common.lifecycle.OperationGate;
 import java.util.Collections;
 import java.util.UUID;
 import java.util.function.Supplier;
-import com.alibaba.compileflow.durable.runtime.service.DurableStoreResultMapper;
+import com.alibaba.compileflow.durable.runtime.service.DurableStoreResults;
 import com.alibaba.compileflow.durable.spi.admission.DurableAdmissionSupport;
 import com.alibaba.compileflow.durable.spi.admission.DurableAdmissionSupport.PreparedStartStager;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
@@ -224,7 +223,13 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
         close(true);
     }
 
-    private void close(boolean awaitTermination) {
+    /**
+     * Checks whether this thread may close the engine without changing its lifecycle state.
+     *
+     * <p>Lifecycle adapters must invoke this before taking their own shutdown locks or relinquishing
+     * ownership so that admitted callbacks cannot wait for their own completion.
+     */
+    public void requireCloseAllowed() {
         if (Thread.currentThread() == cleanupThread) {
             throw new IllegalStateException("DurableProcessEngine cannot be closed from a resource cleanup callback");
         }
@@ -234,6 +239,13 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
         if (leases != null) {
             leases.requireExternalLifecycleCaller();
         }
+        if (lifecycle.isEnteredByCurrentThread()) {
+            throw new IllegalStateException("DurableProcessEngine cannot be closed from an active operation");
+        }
+    }
+
+    private void close(boolean awaitTermination) {
+        requireCloseAllowed();
         OperationGate.DrainResult drain = lifecycle.beginCloseAndAwaitDrained();
         if (!drain.cleanupOwner()) {
             rethrow(closeFailure);
@@ -259,7 +271,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
                 }
                 throw stopped;
             }
-            releaseResources();
+            releaseResources(null);
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
@@ -278,7 +290,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
         }
         drained.whenComplete((ignored, drainFailure) -> {
             try {
-                releaseResources();
+                releaseResources(drainFailure);
             } catch (RuntimeException | Error cleanupFailure) {
                 BestEffortLogging.run(() -> LoggerFactory
                     .getLogger(DefaultDurableProcessEngine.class)
@@ -289,24 +301,25 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
     }
 
     private void releaseAfterPhysicalStop(Throwable stopFailure) {
-        workers.awaitStopped();
+        workers
+            .awaitStopped()
+            .ifPresent(failure -> accumulate(stopFailure, failure));
         try {
-            releaseResources();
+            releaseResources(null);
         } catch (RuntimeException | Error cleanupFailure) {
             accumulate(stopFailure, cleanupFailure);
         }
     }
 
-    private void releaseResources() {
+    private void releaseResources(Throwable failure) {
         cleanupThread = Thread.currentThread();
-        Throwable failure = null;
         try {
             try {
                 if (leases != null) {
                     leases.close();
                 }
             } catch (RuntimeException | Error closed) {
-                failure = closed;
+                failure = accumulate(failure, closed);
             }
             try {
                 processManager.clearCaches();
@@ -375,10 +388,12 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
                 throw new UnsupportedOperationException("Store does not support native execution holds");
             }
             return new RunHoldAuthority() {
+                @Override
                 public String authorityId() {
                     return authority;
                 }
 
+                @Override
                 public RunHoldResult change(RunHoldCommand command) {
                     return withEngine(() -> {
                         RunHoldResult result = store.changeExecutionHold(authority, command);
@@ -387,10 +402,12 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
                     });
                 }
 
+                @Override
                 public Optional<RunHoldResult> find(RunHoldRef hold, ExternalControlRef command) {
                     return withEngine(() -> store.findExecutionHoldResult(authority, hold, command));
                 }
 
+                @Override
                 public RunHoldState state(ProcessRunId runId) {
                     return withEngine(() -> store.executionHoldState(authority, runId));
                 }
@@ -497,7 +514,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
     /**
      * Internal fixed JSON integration; selection and binding share the engine operation gate.
      */
-    public ProcessRun startJson(ProcessRunId runId, ProcessDefinition definition, byte[] requestJson) {
+    ProcessRun startJson(ProcessRunId runId, ProcessDefinition definition, byte[] requestJson) {
         byte[] body = Objects.requireNonNull(requestJson, "requestJson").clone();
         return startDefinition(runId, definition, serializer -> DurableJsonRequestReader.readInput(serializer, body));
     }
@@ -524,7 +541,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
     /**
      * Internal fixed JSON integration for an exact Version.
      */
-    public ProcessRun startJson(ProcessRunId runId, ProcessRef.Version version, byte[] requestJson) {
+    ProcessRun startJson(ProcessRunId runId, ProcessRef.Version version, byte[] requestJson) {
         byte[] body = Objects.requireNonNull(requestJson, "requestJson").clone();
         return startVersion(runId, version, serializer -> DurableJsonRequestReader.readInput(serializer, body));
     }
@@ -548,8 +565,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
     /**
      * Internal fixed JSON integration; never resolves the Alias outside this admission.
      */
-    public ProcessRun startJson(ProcessRunId runId, ProcessRef.Alias alias, AliasRoutingOptions options,
-            byte[] requestJson) {
+    ProcessRun startJson(ProcessRunId runId, ProcessRef.Alias alias, AliasRoutingOptions options, byte[] requestJson) {
         byte[] body = Objects.requireNonNull(requestJson, "requestJson").clone();
         return startAlias(runId, alias, options, serializer -> DurableJsonRequestReader.readInput(serializer, body));
     }
@@ -592,16 +608,16 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
         String tokenDigest =
                 Sha256.hexDigest(UnicodeText.encodeUtf8(Objects.requireNonNull(token, "token").value(), "Digest text"));
         DurableStore.WaitTarget target =
-                DurableStoreResultMapper.requireWaitTarget(store.findWaitTarget(tokenDigest), tokenDigest);
+                DurableStoreResults.requireWaitTarget(store.findWaitTarget(tokenDigest), tokenDigest);
         if (expectedRunId != null && !expectedRunId.equals(target.runId())) {
             throw DurableProcessException.of(DurableErrorCode.INVALID_WAIT_TOKEN,
                     "Wait authority token does not belong to the expected Run");
         }
         byte[] encoded = processManager
-            .requireValueSerializer(target.processId())
+            .loadValueSerializer(target.processId())
             .encodeWaitPayload(target.elementId(), payload(result, "result"));
         ProcessRunId owner = expectedRunId == null ? target.runId() : expectedRunId;
-        ProcessRun completed = DurableStoreResultMapper.requireRun(store.completeWait(
+        ProcessRun completed = DurableStoreResults.requireRun(store.completeWait(
                         new DurableStore.WaitCompletion(owner, tokenDigest, new DurableStore.Envelope(encoded))), owner,
                 target.rootProcess());
         signalWork();
@@ -613,8 +629,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
         return withEngine(() -> {
             ProcessRunId owner = Objects.requireNonNull(runId, "runId");
             ProcessRun cancelled =
-                    DurableStoreResultMapper.requireRun(store.requestCancel(new DurableStore.CancelCommand(owner)),
-                            owner);
+                    DurableStoreResults.requireRun(store.requestCancel(new DurableStore.CancelCommand(owner)), owner);
             signalWork();
             return cancelled;
         });
@@ -667,7 +682,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
     private <E extends Exception> Optional<DurableStore.RunResultProjection> readStoredResultProjection(
             ProcessRunId requested, RunResultReader<E> reader) throws E {
         try {
-            return DurableStoreResultMapper.requireRunResultLookup(reader.read(requested), requested);
+            return DurableStoreResults.requireRunResultLookup(reader.read(requested), requested);
         } catch (DurableProcessException failure) {
             throw failure;
         } catch (RuntimeException | LinkageError failure) {
@@ -677,9 +692,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
 
     private Map<String, Object> decodeStoredResult(DurableStore.RunResultProjection result) {
         try {
-            return processManager
-                .requireProcessResultReader(result.resultDefinition())
-                .decode(result.result().payload());
+            return processManager.loadProcessResultReader(result.resultDefinition()).decode(result.result().payload());
         } catch (DurableProcessException failure) {
             if (failure.getErrorCode() == DurableErrorCode.STORE_UNAVAILABLE) {
                 throw failure;
@@ -707,7 +720,8 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
         try {
             Admission selected = admission.get();
             registered = selected.process();
-            byte[] encoded = snapshot.capture(registered.processId(), () -> processManager.requireProcessInputCodec(registered.processId()));
+            byte[] encoded =
+                    snapshot.capture(registered.processId(), () -> processManager.loadProcessInputCodec(registered.processId()));
             DurableStore.NewRun prepared = processManager.createNewRunFromInputSnapshot(runId, registered, encoded,
                     DurableCreationIntent.fact(selector, encoded, selected.attribution()));
             DurableStore.NewRun command = new DurableStore.NewRun(prepared.runId(), prepared.rootProcess(),
@@ -731,7 +745,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
             throw original;
         }
         // A provider returning the wrong identity is a contract failure, not an unknown commit retry.
-        ProcessRun result = DurableStoreResultMapper.requireRun(started, runId, registered);
+        ProcessRun result = DurableStoreResults.requireRun(started, runId, registered);
         signalWork();
         return result;
     }
@@ -741,7 +755,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
             return Objects
                 .requireNonNull(store.findRunCreation(requested), "Store returned null creation lookup")
                 .map(creation -> {
-                    DurableStoreResultMapper.requireRun(creation.run(), requested, creation.rootProcess());
+                    DurableStoreResults.requireRun(creation.run(), requested, creation.rootProcess());
                     if (!DurableProcessIdentity
                         .fromDefinitionDigest(creation.definition().definitionDigest())
                         .equals(creation.definition().processId())) {
@@ -767,7 +781,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
         if (!evidence.selector().equals(selector)) {
             throw creationConflict();
         }
-        byte[] encoded = input.capture(creation.definition().processId(), () -> processManager.requireProcessInputCodec(creation.definition()));
+        byte[] encoded = input.capture(creation.definition().processId(), () -> processManager.loadProcessInputCodec(creation.definition()));
         if (!evidence.inputDigest().equals(DurableCreationIntent.inputDigest(encoded))) {
             throw creationConflict();
         }
@@ -785,7 +799,7 @@ public final class DefaultDurableProcessEngine implements DurableProcessEngine, 
     /**
      * One snapshot per exact schema, shared by the evidence and initial continuation.
      */
-    private final class InputSnapshot {
+    private static final class InputSnapshot {
         private final Function<DurableValueSerializer.ProcessInputCodec, Map<String, ?>> input;
         private final Map<UUID, byte[]> encoded = new LinkedHashMap<>();
 

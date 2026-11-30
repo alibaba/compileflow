@@ -21,7 +21,7 @@ import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
 import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
-import com.alibaba.compileflow.engine.core.assembly.EngineDependencies;
+import com.alibaba.compileflow.engine.core.EngineDependencies;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.core.routing.AliasAdmission;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
@@ -182,6 +182,13 @@ public class CompileFlowEngineAutoConfiguration {
         }
 
         private void closeOnce() {
+            DefaultProcessEngine current;
+            synchronized (this) {
+                current = engine;
+            }
+            if (current != null) {
+                current.requireCloseAllowed();
+            }
             // Concurrent lifecycle stop and bean destruction join the same close attempt.
             synchronized (shutdownMonitor) {
                 DefaultProcessEngine owned;

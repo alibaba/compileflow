@@ -27,7 +27,7 @@ import java.util.Objects;
  * @param executions       total executions
  * @param success          successful executions
  * @param failed           failed executions
- * @param avgDuration      average duration in milliseconds
+ * @param averageDurationMs      average duration in milliseconds
  * @param successRate      success percentage from zero through one hundred
  * @author yusu
  */
@@ -35,7 +35,7 @@ public record VersionDistributionResponse(@JsonProperty(required = true) String 
         @JsonProperty(required = true) String namespace, @JsonProperty(required = true) String effectiveVersion,
         @JsonProperty(required = true) String routingSource, @JsonProperty(required = true) String routeAlias,
         @JsonProperty(required = true) long executions, @JsonProperty(required = true) long success,
-        @JsonProperty(required = true) long failed, @JsonProperty(required = true) long avgDuration,
+        @JsonProperty(required = true) long failed, @JsonProperty(required = true) long averageDurationMs,
         @JsonProperty(required = true) double successRate) {
     public VersionDistributionResponse {
         Objects.requireNonNull(processCode, "processCode");

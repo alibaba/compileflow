@@ -5,6 +5,10 @@ every process definition as executable code.
 
 This guide explains what to configure before production and how to operate those controls. See the [Threat Model](threat-model.md) for the threats, built-in protections, and risks that the deployment must address.
 
+## Code Scanning Policy
+
+The CodeQL workflow runs the `security-and-quality` query suite to report security, reliability, and maintainability findings. The active CodeQL ruleset for `master` requires security alerts below the High threshold (`high_or_higher` blocks merges); quality-only alerts do not block merges under this rule. Maintainers review findings against the source, record a reason when dismissing an alert, and fix real defects with regression tests. Other merge and release checks still apply.
+
 ## Security Boundary
 
 Execute only trusted, reviewed, and authorized process definitions. XML definitions, Java scripts, other scripts, and host component calls can all use the host application's privileges. CompileFlow does not provide a sandbox for arbitrary user code.
@@ -43,13 +47,13 @@ if (report.getOverallStatus() == ProcessPreflightReport.OverallStatus.FAIL) {
 
 Authentication defaults to `API_KEY`. In this mode a missing key or one outside the required length and character set prevents startup.
 Use a randomly generated production key. Startup validation checks for 32–256 characters from `A-Z`, `a-z`, `0-9`, `.`, `_`, `~`, and `-`; it does not assess randomness.
-A service principal is required in both modes: 1–128 visible ASCII characters without whitespace. `DISABLED` requires an explicit `dev` or `test` profile and an absent API key. The Server rejects combinations of `prod` with either local profile even in `API_KEY` mode.
+A service principal is required in both modes: 1–128 visible ASCII characters without whitespace. `DISABLED` requires an explicit `dev` or `test` profile and an absent API key. The Server rejects combinations of `prod` with either local profile even in `API_KEY` mode. When authentication is disabled for local development, bind the Server to loopback (`--server.address=127.0.0.1`); do not expose that instance to other machines.
 
 In production, a trusted gateway authenticates and authorizes end users, then adds the private Workbench Server key to its protected upstream connection. The gateway must first strip client-supplied `X-API-Key`, internal identity, forwarding, and client-IP headers. Vite exposes all `VITE_*` values to the browser, so the Web configuration accepts no credentials.
 
 For example, if Alice and Bob reach the Server through a gateway that uses one shared key, the Server records both users' operations under that key's service account. It does not read a browser actor header or use it to identify the end user. For per-user accountability, the gateway must retain the authenticated user's identity, authorization result, and action in its own audit trail. Server audits continue to record the configured service account.
 
-The server validates API keys with a constant-time digest comparison. A valid shared key authenticates requests to all registered non-public endpoints; it does not enforce per-user or per-operation permissions. Those checks belong at the trusted gateway or the integrating application. With the default Actuator paths, only `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness` allow anonymous access. List allowed paths explicitly so other Actuator, deployment, or control endpoints are not opened accidentally. Keep proxy connection details in protected logs; return a Problem Detail without sensitive information or a generic gateway error to the browser.
+The server validates API keys with a constant-time digest comparison. A valid shared key authenticates requests to all registered non-public endpoints; it does not enforce per-user or per-operation permissions. Those checks belong at the trusted gateway or the integrating application. In `API_KEY` mode, only the configured health endpoint and its exact `liveness` and `readiness` subpaths allow anonymous access. With the default Actuator configuration, these are `/actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness`. List allowed paths explicitly so other Actuator, deployment, or control endpoints are not opened accidentally. Keep proxy connection details in protected logs; return a Problem Detail without sensitive information or a generic gateway error to the browser.
 
 ### Trusted Draft Execution
 
@@ -178,4 +182,6 @@ Do not open public GitHub issues for vulnerabilities.
 
 - [OWASP XXE Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
 - [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+- [GitHub CodeQL query suites](https://docs.github.com/en/code-security/code-scanning/managing-your-code-scanning-configuration/codeql-query-suites)
+- [GitHub resolving code scanning alerts](https://docs.github.com/en/code-security/how-tos/manage-security-alerts/manage-code-scanning-alerts/resolve-alerts)
 - [CompileFlow Resource Management Guide](resource-management.md)

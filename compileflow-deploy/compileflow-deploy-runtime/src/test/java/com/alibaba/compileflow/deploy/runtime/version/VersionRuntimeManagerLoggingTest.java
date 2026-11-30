@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,7 +57,7 @@ class VersionRuntimeManagerLoggingTest {
         IllegalStateException failure = new IllegalStateException(SENSITIVE, new IllegalArgumentException(SENSITIVE));
         failure.addSuppressed(new IllegalStateException(SENSITIVE));
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);

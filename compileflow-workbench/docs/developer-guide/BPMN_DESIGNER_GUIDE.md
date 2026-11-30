@@ -65,7 +65,7 @@ See [Supported surfaces](../../../docs/en/architecture/supported-surfaces.md) fo
 
 ## State And XML
 
-Redux stores the editor model and undo history. X6 draws that model and reports user interactions; it does not keep a separate process model. The parser converts XML to editor state, and the writer converts the state back to XML.
+Redux stores the editor model and undo history. X6 draws that model and reports user interactions; it does not keep a separate process model. The parser converts XML to editor state, and the writer converts the state back to XML. The XML editing buffer is separate from the canvas until applied. If the canvas changes while the buffer is dirty, applying or saving the stale buffer is rejected until the author explicitly keeps the canvas or replaces it with the XML.
 
 Keep these rules:
 
@@ -118,6 +118,7 @@ Expose a node in the palette only after the Java parser, validator, generator, a
 Run from `compileflow-workbench/`:
 
 ```bash
+pnpm install --frozen-lockfile
 pnpm --filter @compileflow/workbench-web type-check
 pnpm --filter @compileflow/workbench-web lint
 pnpm --filter @compileflow/workbench-web test

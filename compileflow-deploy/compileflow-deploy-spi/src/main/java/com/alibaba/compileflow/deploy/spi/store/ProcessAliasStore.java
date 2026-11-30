@@ -35,7 +35,7 @@ public interface ProcessAliasStore {
      * Use a consistent authority read rather than a potentially stale replica; callers use
      * this revision for admission and mutation decisions.
      */
-    Optional<ProcessAliasRecord> resolve(String namespace, String code, String alias);
+    Optional<ProcessAliasRecord> findAlias(String namespace, String code, String alias);
 
     /**
      * Reads the current committed routes for a batch of distinct exact identities.
@@ -45,7 +45,7 @@ public interface ProcessAliasStore {
      *
      * @param aliases from 1 through MAX_LOOKUP_BATCH_SIZE distinct identities
      */
-    List<ProcessAliasRecord> resolveAll(List<ProcessRef.Alias> aliases);
+    List<ProcessAliasRecord> findAliases(List<ProcessRef.Alias> aliases);
 
     /**
      * Reads at most {@code limit} Aliases, including retired records, in the provider's ascending

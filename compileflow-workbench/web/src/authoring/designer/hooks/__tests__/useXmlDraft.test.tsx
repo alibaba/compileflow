@@ -67,6 +67,97 @@ describe('page-owned XML draft', () => {
     }
   )
 
+  it('preserves both edits and refuses applying or saving XML over newer canvas changes', async () => {
+    const onApply = vi.fn()
+    const persist = vi.fn(async () => true)
+    const { result, rerender } = renderHook(
+      ({ sourceXml }) => useXmlDraft({ sourceXml, documentId: 'document', onApply }),
+      { initialProps: { sourceXml: 'original canvas' } }
+    )
+    act(() => result.current.handleChange('XML edit'))
+    rerender({ sourceXml: 'newer canvas edit' })
+
+    act(() => expect(result.current.handleApply()).toBe(false))
+    const onApplyRejected = vi.fn()
+    await act(async () => expect(await result.current.save(persist, onApplyRejected)).toBe(false))
+
+    expect(onApplyRejected).toHaveBeenCalledOnce()
+    expect(onApply).not.toHaveBeenCalled()
+    expect(persist).not.toHaveBeenCalled()
+    expect(result.current.draft).toBe('XML edit')
+    expect(result.current.isDirty).toBe(true)
+  })
+
+  it.each(['keep canvas', 'overwrite canvas', 'undo canvas'] as const)(
+    'resolves a concurrent XML edit by the author choosing to %s',
+    (resolution) => {
+      const onApply = vi.fn()
+      const { result, rerender } = renderHook(
+        ({ sourceXml }) => useXmlDraft({ sourceXml, documentId: 'document', onApply }),
+        { initialProps: { sourceXml: 'original' } }
+      )
+      act(() => result.current.handleChange('XML edit'))
+      rerender({ sourceXml: 'canvas edit' })
+      expect(result.current.isConflicted).toBe(true)
+      if (resolution === 'keep canvas') {
+        act(() => result.current.handleReset())
+        expect(result.current.draft).toBe('canvas edit')
+        expect(onApply).not.toHaveBeenCalled()
+      } else {
+        if (resolution === 'undo canvas') rerender({ sourceXml: 'original' })
+        act(() => {
+          const apply =
+            resolution === 'overwrite canvas'
+              ? result.current.handleOverwrite
+              : result.current.handleApply
+          expect(apply()).toBe(true)
+        })
+        expect(onApply).toHaveBeenCalledExactlyOnceWith('XML edit')
+      }
+      expect(result.current.isDirty).toBe(false)
+      expect(result.current.isConflicted).toBe(false)
+    }
+  )
+
+  it('recognizes when the canvas and XML independently reach the same definition', () => {
+    const onApply = vi.fn()
+    const { result, rerender } = renderHook(
+      ({ sourceXml }) => useXmlDraft({ sourceXml, documentId: 'document', onApply }),
+      { initialProps: { sourceXml: 'original' } }
+    )
+    act(() => result.current.handleChange('same content'))
+    rerender({ sourceXml: 'same content' })
+    expect(result.current.isDirty).toBe(false)
+    expect(result.current.isConflicted).toBe(false)
+    expect(result.current.draft).toBe('same content')
+    expect(onApply).not.toHaveBeenCalled()
+  })
+
+  it('ignores callbacks retained by a previous document', async () => {
+    const onApply = vi.fn()
+    const persist = vi.fn(async () => true)
+    const onApplyRejected = vi.fn()
+    const { result, rerender } = renderHook(
+      ({ documentId, sourceXml }) => useXmlDraft({ documentId, sourceXml, onApply }),
+      { initialProps: { documentId: 'old', sourceXml: 'old source' } }
+    )
+    const previous = result.current
+    const replaceOld = previous.beginReplacement()
+    rerender({ documentId: 'new', sourceXml: 'new source' })
+    act(() => result.current.handleChange('new draft'))
+    act(() => previous.handleChange('obsolete event'))
+    const replacement = vi.fn()
+    expect(replaceOld(replacement)).toBe(false)
+    expect(previous.beginReplacement()(replacement)).toBe(false)
+    await act(async () => expect(await previous.save(persist, onApplyRejected)).toBe(false))
+    expect(replacement).not.toHaveBeenCalled()
+    expect(onApply).not.toHaveBeenCalled()
+    expect(persist).not.toHaveBeenCalled()
+    expect(onApplyRejected).not.toHaveBeenCalled()
+    expect(result.current.draft).toBe('new draft')
+    expect(result.current.isDirty).toBe(true)
+  })
+
   it('does not persist when parsing fails', async () => {
     const persist = vi.fn()
     const { result } = renderHook(() =>

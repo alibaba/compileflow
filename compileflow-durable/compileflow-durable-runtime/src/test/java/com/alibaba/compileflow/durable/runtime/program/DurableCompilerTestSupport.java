@@ -18,7 +18,7 @@ import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
 import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibility;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibility;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptProgramCatalog;
@@ -68,7 +68,7 @@ public final class DurableCompilerTestSupport {
         return new DurableProcessCompiler(scripts).lower(new TbbpmSemanticFrontend().compile(model));
     }
 
-    public static DurableModelEligibility check(TbbpmModel model) {
+    public static DurableProcessEligibility check(TbbpmModel model) {
         return new DurableProcessCompiler().check(new TbbpmSemanticFrontend().compile(model));
     }
 }

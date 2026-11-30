@@ -23,7 +23,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.ResumePoint;
 import com.alibaba.compileflow.durable.runtime.state.ProcessStateField;
 import com.alibaba.compileflow.durable.runtime.state.ProcessStateSchema;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.WaitDeadline;

@@ -118,7 +118,7 @@ export interface SimulationResult {
   finalVariables: Record<string, unknown>
 
   /** 执行时长（ms） */
-  duration: number
+  durationMs: number
 
   /** 错误信息 */
   error?: string
@@ -706,7 +706,7 @@ export class ProcessSimulationEngine {
       context: structuredClone(context),
       events: structuredClone(events),
       finalVariables: Object.fromEntries(structuredClone(context.variables)),
-      duration: context.startTime === 0 ? 0 : (context.endTime ?? Date.now()) - context.startTime,
+      durationMs: context.startTime === 0 ? 0 : (context.endTime ?? Date.now()) - context.startTime,
       ...(error === undefined ? {} : { error }),
     }
   }

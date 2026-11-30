@@ -5,8 +5,9 @@ maintainers can triage it quickly.
 
 ## Support Scope
 
-Community support covers the documented features of the current `2.x` release line. See
-[Supported Surfaces](docs/en/architecture/supported-surfaces.md) for product boundaries and
+Community support covers the documented features of the current `2.0.0-SNAPSHOT` main line. The latest published
+GitHub release is `v1.2.0`; use the release tag for released artifacts and the main line for 2.0 development.
+See [Supported Surfaces](docs/en/architecture/supported-surfaces.md) for product boundaries and
 [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 ## Where To Get Help

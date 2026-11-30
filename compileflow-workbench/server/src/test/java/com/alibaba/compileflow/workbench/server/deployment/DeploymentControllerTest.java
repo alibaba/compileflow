@@ -336,6 +336,6 @@ class DeploymentControllerTest {
         DeploymentResponse active =
                 DeploymentResponseMapper.toResponse(deployment("deploy-2", "in_progress", "canary", 1_000, 1L));
         assertThat(active.deployedAt()).isNull();
-        assertThat(active.duration()).isNull();
+        assertThat(active.durationMs()).isNull();
     }
 }

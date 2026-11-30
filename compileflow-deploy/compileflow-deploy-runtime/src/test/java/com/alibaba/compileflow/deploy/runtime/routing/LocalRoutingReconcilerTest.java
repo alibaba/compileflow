@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.routing;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -172,7 +172,7 @@ class LocalRoutingReconcilerTest {
     void registeredTargetingPolicyAllowsLocalReadyConvergence() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler reconciler =
@@ -192,7 +192,7 @@ class LocalRoutingReconcilerTest {
     void oneAliasLoadDoesNotBlockAnotherAlias() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         CountDownLatch previewStarted = new CountDownLatch(1);
         CountDownLatch releasePreview = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -236,7 +236,7 @@ class LocalRoutingReconcilerTest {
     void loggingFailuresCannotInvalidatePublishedRoutesOrPreventOwnershipRelease() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
         AtomicInteger logFailures = new AtomicInteger();
@@ -277,7 +277,7 @@ class LocalRoutingReconcilerTest {
     void sharedRuntimeIsReleasedOnlyAfterTheLastAliasStopsUsingIt() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
@@ -305,7 +305,7 @@ class LocalRoutingReconcilerTest {
     void swapsLocalReadyRouteBeforeReleasingTheOldRuntime() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         AtomicBoolean routeSwappedBeforeRelease = new AtomicBoolean(false);
         doAnswer(invocation -> {
             routeSwappedBeforeRelease.set(localRoutingState
@@ -331,7 +331,7 @@ class LocalRoutingReconcilerTest {
     void supersededLoadCannotPublishOrLeakItsRuntime() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         CountDownLatch staleStarted = new CountDownLatch(1);
         CountDownLatch releaseStale = new CountDownLatch(1);
         CountDownLatch staleReleased = new CountDownLatch(1);
@@ -378,7 +378,7 @@ class LocalRoutingReconcilerTest {
     void callerTimeoutDoesNotCancelLocalReadyConvergence() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         CountDownLatch loadStarted = new CountDownLatch(1);
         CountDownLatch releaseLoad = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -418,7 +418,7 @@ class LocalRoutingReconcilerTest {
     void callerCompletionCannotChangeSharedConvergenceOrDiagnostics() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(String.class), any(String.class), any(String.class)))
             .thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         Queue<Runnable> installations = new ArrayDeque<>();
@@ -477,7 +477,7 @@ class LocalRoutingReconcilerTest {
     void cachedConvergenceCompletesWaitersOutsideTheAliasLock() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(String.class), any(String.class), any(String.class)))
             .thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         Queue<Runnable> installations = new ArrayDeque<>();
@@ -737,7 +737,7 @@ class LocalRoutingReconcilerTest {
     void failedDuplicateRevisionSharesAutomaticConvergenceWithoutAdvancingDesiredState() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         AtomicInteger attempts = new AtomicInteger();
         CountDownLatch retryStarted = new CountDownLatch(1);
         CountDownLatch finishRetry = new CountDownLatch(1);
@@ -791,7 +791,7 @@ class LocalRoutingReconcilerTest {
     void ignoresOlderRevisionsAndRetainsTheTombstoneHighWatermark() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
@@ -813,7 +813,7 @@ class LocalRoutingReconcilerTest {
     void rejectsConflictingContentAtTheSameRevision() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
         try {
@@ -834,7 +834,7 @@ class LocalRoutingReconcilerTest {
     void synchronousManagerRejectionDoesNotAdvanceDesiredState() {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
         LocalRoutingReconciler applier = applier(manager, localRoutingState);
         manager.close();
@@ -849,7 +849,7 @@ class LocalRoutingReconcilerTest {
     void failsClosedWhenTheLocalReadySnapshotRejectsPublication() {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(), any(), any())).thenAnswer(invocation -> removeRuntime(localRoutingState, invocation));
         localRoutingState.applyAliasRoute(route("production", "existing", 2L).toAliasRoute());
         VersionRuntimeManager manager = manager(loader, Runnable::run, localRoutingState);
@@ -871,7 +871,7 @@ class LocalRoutingReconcilerTest {
     void snapshotKeepsThePreviousLocalReadyRevisionWhileAReplacementIsPending() throws Exception {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         CountDownLatch replacementStarted = new CountDownLatch(1);
         CountDownLatch finishReplacement = new CountDownLatch(1);
         doAnswer(invocation -> {

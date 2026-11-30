@@ -612,6 +612,23 @@ TBBPM 用 `while` 表示按条件重复，用 `foreach` 表示遍历集合；不
 `break`，因为单次迭代无法按确定的规则取消其他已创建的迭代。它们也可以位于循环内嵌套的 `subBpm` 作用域中，
 并始终绑定最近的外层循环，因此嵌套循环拥有自己的控制节点。
 
+例如，下面的顺序循环会跳过 `skip` 属性为 true 的元素，并在其他元素到达索引为 `1` 时退出。
+条件为假时，循环控制节点沿唯一的普通出边继续执行。两个守卫都使用 `condition`，不是 `expression`：
+
+```xml
+<foreach id="itemsLoop" collection="items" item="item" itemType="com.example.Item" index="i">
+    <start id="itemsStart"><transition to="skip"/></start>
+    <continue id="skip" condition="item.skip()"><transition to="handle"/></continue>
+    <autoTask id="handle">
+        <action type="bean" bean="itemService" class="com.example.ItemService" method="handle"/>
+        <transition to="stopAfterSecond"/>
+    </autoTask>
+    <break id="stopAfterSecond" condition="i >= 1"><transition to="itemsEnd"/></break>
+    <end id="itemsEnd"/>
+    <transition to="afterItems"/>
+</foreach>
+```
+
 顺序循环可以嵌套；并行集合循环可以位于顺序循环内。在 Durable 中，并行集合循环不能嵌套在另一个并行集合循环或并发网关作用域内，
 其迭代也不能包含并发网关分支。结构化并发网关可以嵌套在其他并发网关作用域内。
 

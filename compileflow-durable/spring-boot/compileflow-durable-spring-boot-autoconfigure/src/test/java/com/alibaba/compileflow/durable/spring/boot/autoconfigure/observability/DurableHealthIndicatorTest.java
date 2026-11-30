@@ -18,7 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.durable.api.DurableProcessEngine.WorkerState;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
-import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeObservation;
+import com.alibaba.compileflow.durable.runtime.DurableRuntimeObservation;
 import com.alibaba.compileflow.durable.runtime.process.InMemoryDurableProcessRuntimeCache;
 import com.alibaba.compileflow.durable.runtime.worker.DurableLeaseRenewer;
 import com.alibaba.compileflow.durable.runtime.worker.DurableWorkerCoordinator;

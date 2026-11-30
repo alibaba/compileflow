@@ -231,13 +231,13 @@ A worker can renew a lease or submit a result only while the lease is unexpired 
 
 If saved `paramsJson` or `routingJson` is malformed, retrying will not repair it. The Server moves the invocation to `dead_letter` without spending its transient retry budget. Detail reads still work when saved routing or result JSON cannot be read; `payloadErrors` names the affected fields without returning their contents. List summaries decode routing metadata only, so their diagnostics do not inspect or report business-result JSON.
 
-Requeueing a dead letter starts a new redrive generation with a fresh retry budget. It does not reset `totalAttemptCount` or `redriveCount`, or remove earlier attempt records. An external action may run more than once, so use stable business keys from the process parameters to detect and handle duplicates.
+Requeueing a dead letter starts a new redrive generation with a fresh retry budget. It increments `redriveCount` and preserves `totalAttemptCount` and earlier attempt records. An external action may run more than once, so use stable business keys from the process parameters to detect and handle duplicates.
 
 ### Redrive only the observed generation
 
 `POST /api/async-invocations/{id}/requeue` requires `{"expectedRedriveCount": 0}` with the count from the observed invocation. The database transition requires both `dead_letter` and that exact count; success increments it once. A stale count returns `409` even if the invocation has since failed again. After an uncertain response, read the invocation and its attempts before issuing a new command; do not automatically refresh the count and resubmit.
 
-`POST /api/async-invocations/requeue-dead-letters` requires `{"invocations":[{"invocationId":"inv-1","expectedRedriveCount":0}]}`. Supply 1–500 distinct invocation IDs. The request selects an explicit set, without a process filter or a limit that could select different work on retry. Each member is transitioned independently; the response contains `requeuedInvocationIds` and `conflictedInvocationIds`. Missing, changed, or already redriven members are conflicts. A partial failure does not roll back earlier members, and replaying the unchanged selection cannot redrive a later generation.
+`POST /api/async-invocations/requeue-dead-letters` requires `{"invocations":[{"invocationId":"inv-1","expectedRedriveCount":0}]}`. Supply 1–500 distinct invocation IDs. Each expected redrive count must be an integer from 0 through 2147483646. The request selects an explicit set, without a process filter or a limit that could select different work on retry. Each member is transitioned independently; the response contains `requeuedInvocationIds` and `conflictedInvocationIds`. Missing, changed, or already redriven members are conflicts. A partial failure does not roll back earlier members, and replaying the unchanged selection cannot redrive a later generation.
 
 Workbench reads a bounded set before asking for confirmation, then submits those exact IDs and counts. Newly arriving dead letters are outside that command.
 

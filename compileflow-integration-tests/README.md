@@ -8,6 +8,7 @@ Tests are organized by responsibility:
 
 - `core`: BPMN, TBBPM, `class` action, and trigger-entry execution behavior
 - `feature`: deployment, routing, invocation policy, Spring, and tooling integration
+- `integration`: JDBC connection ownership and transaction-boundary tests
 - `quality`: boundary conditions, concurrency, and resource ownership
 - `system`: multi-component and restart scenarios
 - `support`: fixtures and test-only extensions

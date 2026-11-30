@@ -21,12 +21,16 @@ import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class MvelScriptExecutorTest {
     private static final AtomicBoolean BUSINESS_TYPE_INITIALIZED = new AtomicBoolean();
@@ -222,6 +226,155 @@ public class MvelScriptExecutorTest {
         }
 
         assertThat(executor.evaluate(program, Map.of("value", new InterruptingValue(false)))).isEqualTo(7);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preservesCancellationWhenMappedMethodIsInterrupted(boolean warmCache) throws Exception {
+        var value = new BlockingValue();
+        ScriptProgram program = executor.compile(
+                new ScriptProgramSpec("mvel", "value.read()",
+                        List.of(new ScriptProgramSpec.Input("value", BlockingValue.class.getName())),
+                        "java.lang.Integer"));
+        if (warmCache) {
+            var warmValue = new BlockingValue();
+            warmValue.release.countDown();
+            assertThat(executor.evaluate(program, Map.of("value", warmValue))).isEqualTo(7);
+        }
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        Thread caller = new Thread(() -> {
+            try {
+                executor.evaluate(program, Map.of("value", value));
+            } catch (Throwable thrown) {
+                failure.set(thrown);
+                interrupted.set(Thread.currentThread().isInterrupted());
+            }
+        }, "interrupted-mvel-caller");
+        caller.start();
+        try {
+            assertThat(value.entered.await(5, TimeUnit.SECONDS)).isTrue();
+            caller.interrupt();
+            caller.join(5_000);
+
+            assertThat(caller.isAlive()).isFalse();
+            assertThat(failure.get()).isInstanceOf(ScriptException.class);
+            assertThat(((ScriptException) failure.get()).kind()).isEqualTo(ScriptException.Kind.CANCELLED);
+            assertThat(interrupted.get()).isTrue();
+        } finally {
+            value.release.countDown();
+            caller.interrupt();
+            caller.join(5_000);
+        }
+    }
+
+    @Test
+    void doesNotTreatAnOlderBusinessFailureCauseAsCallerInterruption() {
+        ScriptProgram program = executor.compile(
+                new ScriptProgramSpec("mvel", "value.read()",
+                        List.of(new ScriptProgramSpec.Input("value", FailedValue.class.getName())), "java.lang.Integer"));
+        try {
+            assertThat(assertThrows(ScriptException.class, () -> executor.evaluate(program,
+                    Map.of("value", new FailedValue())))
+                .kind())
+                .isEqualTo(ScriptException.Kind.EVALUATION_FAILED);
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preservesCancellationFromMappedMethodsAndGetters(boolean warmCache) {
+        for (String source : List.of("value.read()", "value.value")) {
+            ScriptProgram program = exceptionalValueProgram(source, warmCache);
+            ScriptException failure = assertThrows(ScriptException.class, () -> executor.evaluate(program,
+                    Map.of("value",
+                            new ExceptionalValue(new java.util.concurrent.CancellationException("private cancel")))));
+            assertThat(failure.kind()).as(source).isEqualTo(ScriptException.Kind.CANCELLED);
+            assertThat(failure.getMessage()).doesNotContain("private cancel");
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void propagatesErrorsFromMappedMethodsAndGetters(boolean warmCache) {
+        for (String source : List.of("value.read()", "value.value")) {
+            for (Error fatal : List.of(new AssertionError("fatal mapped invocation"), new LinkageError("fatal linkage"))) {
+                ScriptProgram program = exceptionalValueProgram(source, warmCache);
+                Throwable failure = assertThrows(Throwable.class, () -> executor.evaluate(program,
+                        Map.of("value", new ExceptionalValue(fatal))));
+                assertThat(failure).as(source).isSameAs(fatal);
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void doesNotReclassifyHistoricalCancellationOrErrorCauses(boolean warmCache) {
+        for (String source : List.of("value.read()", "value.value")) {
+            for (Throwable historical :
+                    List.of(new java.util.concurrent.CancellationException("earlier cancellation"),
+                            new AssertionError("earlier error"))) {
+                ScriptProgram program = exceptionalValueProgram(source, warmCache);
+                ScriptException failure = assertThrows(ScriptException.class, () -> executor.evaluate(program,
+                        Map.of("value", new ExceptionalValue(new IllegalStateException("business failure", historical)))));
+                assertThat(failure.kind()).as(source).isEqualTo(ScriptException.Kind.EVALUATION_FAILED);
+                assertThat(Thread.currentThread().isInterrupted()).isFalse();
+            }
+        }
+    }
+
+    private ScriptProgram exceptionalValueProgram(String source, boolean warmCache) {
+        ScriptProgram program = executor.compile(
+                new ScriptProgramSpec("mvel", source,
+                        List.of(new ScriptProgramSpec.Input("value", ExceptionalValue.class.getName())),
+                        "java.lang.Integer"));
+        if (warmCache) {
+            assertThat(executor.evaluate(program, Map.of("value", new ExceptionalValue(null)))).isEqualTo(7);
+        }
+        return program;
+    }
+
+    public static final class ExceptionalValue {
+        private final Throwable failure;
+
+        ExceptionalValue(Throwable failure) {
+            this.failure = failure;
+        }
+
+        public int read() {
+            if (failure instanceof Error fatal) {
+                throw fatal;
+            }
+            if (failure instanceof RuntimeException failed) {
+                throw failed;
+            }
+            return 7;
+        }
+
+        public int getValue() {
+            return read();
+        }
+    }
+
+    public static final class FailedValue {
+        public int read() {
+            throw new IllegalStateException("Business failure", new InterruptedException("Earlier operation"));
+        }
+    }
+
+    public static final class BlockingValue {
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+
+        public int read() throws InterruptedException {
+            entered.countDown();
+            release.await();
+            return 7;
+        }
     }
 
     public static final class RecursiveEvaluation {

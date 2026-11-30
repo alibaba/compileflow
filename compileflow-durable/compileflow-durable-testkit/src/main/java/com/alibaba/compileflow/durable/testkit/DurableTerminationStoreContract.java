@@ -87,7 +87,7 @@ abstract class DurableTerminationStoreContract {
         DurableStore.RunClaim claim = claimRun();
         DurableStore.RunLease stale = new DurableStore.RunLease(started.runId(), UUID.randomUUID());
         assertThat(store().commitTurn(stale, publicationSealTurn())).isFalse();
-        assertThat(store().emissions(started.runId(), 0, 10).items()).isEmpty();
+        assertThat(store().listEmissions(started.runId(), 0, 10).items()).isEmpty();
         assertThat(store().commitTurn(claim.lease(), succeededTurn(envelope("result")))).isTrue();
     }
 
@@ -101,7 +101,7 @@ abstract class DurableTerminationStoreContract {
         ProcessRun cancelled = store().findRun(started.runId()).orElseThrow();
         assertThat(cancelled.status()).isEqualTo(ProcessRunStatus.CANCELLED);
         assertThat(cancelled.retry()).isNull();
-        assertThat(store().emissions(started.runId(), 0, 10).items()).isEmpty();
+        assertThat(store().listEmissions(started.runId(), 0, 10).items()).isEmpty();
     }
 
     private static DurableStore.TurnCommit publicationSealTurn() {
@@ -119,7 +119,7 @@ abstract class DurableTerminationStoreContract {
         DurableStore.EffectClaim dispatch = claimEffect();
         long claimedRevision = activeEffect(run.runId()).reviewRevision();
 
-        assertThat(store().requireEffectReview(dispatch.lease(), "EFFECT_INPUT_INVALID")).isTrue();
+        assertThat(store().requestEffectReview(dispatch.lease(), "EFFECT_INPUT_INVALID")).isTrue();
 
         ActiveEffect review = activeEffect(run.runId());
         assertThat(review.status()).isEqualTo(EffectExecutionStatus.PENDING);
@@ -155,7 +155,7 @@ abstract class DurableTerminationStoreContract {
         DurableStore.EffectClaim dispatch = claimEffect();
         assertThat(store().beginEffectInvocation(dispatch.lease())).isTrue();
 
-        assertThat(store().requireEffectReview(dispatch.lease(), "EFFECT_RESULT_ENCODING_FAILED")).isTrue();
+        assertThat(store().requestEffectReview(dispatch.lease(), "EFFECT_RESULT_ENCODING_FAILED")).isTrue();
 
         ActiveEffect review = activeEffect(run.runId());
         assertThat(review.status()).isEqualTo(EffectExecutionStatus.UNKNOWN);
@@ -185,7 +185,7 @@ abstract class DurableTerminationStoreContract {
             .claimEffect(new DurableStore.EffectClaimRequest("recovery", DurableStore.EffectOperation.RECONCILE, LEASE))
             .orElseThrow();
 
-        assertThat(store().requireEffectReview(recovery.lease(), "EFFECT_RECONCILE_INPUT_INVALID")).isTrue();
+        assertThat(store().requestEffectReview(recovery.lease(), "EFFECT_RECONCILE_INPUT_INVALID")).isTrue();
         ActiveEffect review = activeEffect(run.runId());
         assertThat(review.status()).isEqualTo(EffectExecutionStatus.UNKNOWN);
         assertThat(review.unknownSince()).isEqualTo(originalUnknownSince);
@@ -215,7 +215,7 @@ abstract class DurableTerminationStoreContract {
         DurableStore.EffectClaim retry = claimEffect();
         assertThat(retry.unknownSince()).isEqualTo(originalUnknownSince);
 
-        assertThat(store().requireEffectReview(retry.lease(), "EFFECT_INPUT_INVALID")).isTrue();
+        assertThat(store().requestEffectReview(retry.lease(), "EFFECT_INPUT_INVALID")).isTrue();
 
         ActiveEffect review = activeEffect(run.runId());
         assertThat(review.status()).isEqualTo(EffectExecutionStatus.UNKNOWN);
@@ -239,7 +239,7 @@ abstract class DurableTerminationStoreContract {
         assertThat(store().requestCancel(new DurableStore.CancelCommand(run.runId())).status())
             .isEqualTo(ProcessRunStatus.WAITING);
 
-        assertThat(store().requireEffectReview(dispatch.lease(), "EFFECT_INPUT_INVALID")).isTrue();
+        assertThat(store().requestEffectReview(dispatch.lease(), "EFFECT_INPUT_INVALID")).isTrue();
 
         ProcessRun cancelled = store().findRun(run.runId()).orElseThrow();
         assertThat(cancelled.status()).isEqualTo(ProcessRunStatus.CANCELLED);
@@ -722,7 +722,7 @@ abstract class DurableTerminationStoreContract {
         DurableStore.EffectClaim first = claimEffect();
         DurableStore.EffectClaim second = claimEffect();
         assertThat(store().beginEffectInvocation(first.lease())).isTrue();
-        assertThat(store().requireEffectReview(first.lease(), "uncertain dispatch")).isTrue();
+        assertThat(store().requestEffectReview(first.lease(), "uncertain dispatch")).isTrue();
         DurableStore.RunClaim failed = claimRun();
         assertThat(store()
             .commitTurn(failed.lease(),
@@ -794,9 +794,9 @@ abstract class DurableTerminationStoreContract {
         DurableStore.EffectClaim first = claimEffect();
         DurableStore.EffectClaim second = claimEffect();
         assertThat(store().beginEffectInvocation(first.lease())).isTrue();
-        assertThat(store().requireEffectReview(first.lease(), "uncertain one")).isTrue();
+        assertThat(store().requestEffectReview(first.lease(), "uncertain one")).isTrue();
         assertThat(store().beginEffectInvocation(second.lease())).isTrue();
-        assertThat(store().requireEffectReview(second.lease(), "uncertain two")).isTrue();
+        assertThat(store().requestEffectReview(second.lease(), "uncertain two")).isTrue();
         List<ActiveEffect> unknown = store()
             .listActiveWork(new DurableStore.ActiveWorkQuery(run.runId(), 0, 100))
             .items()
@@ -856,7 +856,7 @@ abstract class DurableTerminationStoreContract {
             .isTrue();
         DurableStore.EffectClaim effect = claimEffect();
         assertThat(store().beginEffectInvocation(effect.lease())).isTrue();
-        assertThat(store().requireEffectReview(effect.lease(), "EFFECT_RESULT_COMMIT_FAILED")).isTrue();
+        assertThat(store().requestEffectReview(effect.lease(), "EFFECT_RESULT_COMMIT_FAILED")).isTrue();
         String auditReason = "Private reconciliation receipt: customer-42 / secret-audit-marker";
         var resolution = new DurableStore.EffectResolution(run.runId(), effectId,
                 activeEffect(run.runId()).reviewRevision(), EffectResolutionDecision.FAIL_RUN, null, auditReason, ACTOR,
@@ -895,7 +895,7 @@ abstract class DurableTerminationStoreContract {
             .isTrue();
         DurableStore.EffectClaim effect = claimEffect();
         assertThat(store().beginEffectInvocation(effect.lease())).isTrue();
-        assertThat(store().requireEffectReview(effect.lease(), "uncertain dispatch")).isTrue();
+        assertThat(store().requestEffectReview(effect.lease(), "uncertain dispatch")).isTrue();
         long previousRevision = activeEffect(run.runId()).reviewRevision();
         var retry = new DurableStore.EffectResolution(run.runId(), effectId, previousRevision,
                 EffectResolutionDecision.CONFIRM_NOT_EXECUTED_RETRY, null, "authorize another attempt", ACTOR, "review");
@@ -1006,7 +1006,7 @@ abstract class DurableTerminationStoreContract {
                     new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
             .orElseThrow();
         assertThat(store().beginEffectInvocation(effect.lease())).isTrue();
-        assertThat(store().requireEffectReview(effect.lease(), "outcome unknown")).isTrue();
+        assertThat(store().requestEffectReview(effect.lease(), "outcome unknown")).isTrue();
         ActiveEffect review = activeEffect(effectRun.runId());
         assertThat(review.reviewRequired()).isTrue();
         assertThat(review.reviewRevision()).isPositive();
@@ -1040,7 +1040,7 @@ abstract class DurableTerminationStoreContract {
                     new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
             .orElseThrow();
         assertThat(store().beginEffectInvocation(failedEffect.lease())).isTrue();
-        assertThat(store().requireEffectReview(failedEffect.lease(), "outcome unknown")).isTrue();
+        assertThat(store().requestEffectReview(failedEffect.lease(), "outcome unknown")).isTrue();
         long failedReviewRevision = activeEffect(failedEffectRun.runId()).reviewRevision();
         DurableStore.EffectResolution fail = new DurableStore.EffectResolution(failedEffectRun.runId(), failedEffectId,
                 failedReviewRevision, EffectResolutionDecision.FAIL_RUN, null, "provider proved business failure", ACTOR,
@@ -1063,7 +1063,7 @@ abstract class DurableTerminationStoreContract {
                     new DurableStore.EffectClaimRequest("effect-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
             .orElseThrow();
         assertThat(store().beginEffectInvocation(completedEffect.lease())).isTrue();
-        assertThat(store().requireEffectReview(completedEffect.lease(), "outcome unknown")).isTrue();
+        assertThat(store().requestEffectReview(completedEffect.lease(), "outcome unknown")).isTrue();
         long completedReviewRevision = activeEffect(completedEffectRun.runId()).reviewRevision();
         DurableStore.EffectResolution success = new DurableStore.EffectResolution(completedEffectRun.runId(),
                 completedEffectId, completedReviewRevision, EffectResolutionDecision.CONFIRM_SUCCEEDED,

@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.api.rollout;
 
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -90,8 +90,8 @@ public final class RolloutEvent {
             }
         }
         this.targetWeightBps = targetWeightBps;
-        this.actor = DeploymentAudit.requireActor(actor);
-        this.reason = DeploymentAudit.optionalNotes(reason, "reason");
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
+        this.reason = DeploymentAuditConstraints.optionalNotes(reason, "reason");
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
         if (!createdAt.isAfter(Instant.EPOCH)) {
             throw new IllegalArgumentException("createdAt must be after the epoch");

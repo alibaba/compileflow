@@ -49,7 +49,7 @@ Both objects share the engine's configuration and lifecycle.
 
 | Accessor | Return type | Operations |
 | --- | --- | --- |
-| `engine.runtime()` | `ProcessRuntimeManager` | Warm runtimes, load and unload versions, manage local bindings |
+| `engine.runtime()` | `ProcessRuntimeOperations` | Warm runtimes, load and unload versions, manage local bindings |
 | `engine.tooling()` | `ProcessTooling` | Check definitions and inspect generated Java source |
 
 ## 2. Process Identity And Content
@@ -220,6 +220,8 @@ ProcessResult<Map<String, Object>> result = engine.trigger(
 ```
 
 `trigger(...)` uses the same loading, routing, and result handling as `execute(...)`, but starts a new in-memory execution at the selected node.
+Both `ProcessRef` and `ProcessDefinition` have map-based and typed trigger overloads, with explicit or default execution options.
+The typed overloads map the state seed through `ProcessDataMapper` and take a `Class<O>` output type, just like typed `execute` calls.
 It does not resume a persisted Run or provide message persistence, correlation, or state recovery.
 Use `ProcessTrigger.at(nodeId)` for a TBBPM `waitTask` without an event, or `ProcessTrigger.on(nodeId, event)` for a `waitTask` with an event or a supported BPMN message entry. The event is required for `on`; it is the declared TBBPM event or the referenced BPMN message name, not its declaration ID. An unqualified TBBPM `waitTask` matches by node ID and does not filter an event supplied by the caller; a declared event requires an exact match. The node ID and any supplied event must be nonblank valid Unicode, at most 512 code points each, without surrounding whitespace, ISO control or Unicode format characters.
 
@@ -230,8 +232,8 @@ Use `ProcessTrigger.at(nodeId)` for a TBBPM `waitTask` without an event, or `Pro
 | `preflight` | A report containing stage results | May reuse the cache; does not install or retain a new runtime or bind a Version |
 | `generateJavaCode` | Compiled-backend Java source | Does not switch backends or install a runtime |
 | `warmUp` | Prepared runtimes for the supplied definitions | Caches runtimes without Version bindings |
-| `load` | The supplied definition bound to the selected Version | Creates a local binding and idempotently retains it for this manager |
-| `unload` | The current manager's hold released | Removes bindings with no remaining owners; other owners or bindings may retain the runtime |
+| `load` | The supplied definition bound to the selected Version | Creates a local binding and idempotently retains it for this runtime view |
+| `unload` | This runtime view's hold released | Removes bindings with no remaining owners; other owners or bindings may retain the runtime |
 
 ### Manage local runtimes
 
@@ -246,7 +248,7 @@ void unload(ProcessRef.Version... refs);
 `warmUp` prepares the supplied definitions and puts their runtimes in the local cache. It does not create or change process-code or Version bindings.
 Cache limits and eviction still apply: when warming several definitions, an earlier entry may be evicted before the operation finishes.
 
-`load` binds a Version to the supplied definition and retains that binding for the current manager. Repeating the same reference and content
+`load` binds a Version to the supplied definition and retains that binding for this runtime view. Repeating the same reference and content
 does not require an additional `unload` call. It loads only the supplied definition, without installing or checking the entire
 child-process call graph. Referenced child versions must be made available separately.
 
@@ -254,7 +256,7 @@ Both methods manage local runtimes; they do not publish durable state or change 
 and exact content, including after unloading, restarting, or loading in another engine. The caller or publishing service must maintain this rule.
 The engine can detect conflicts with resident bindings, but it does not keep a permanent version registry. Use a new Version for changed content.
 
-`unload` releases the current manager's hold on a binding and removes it when no other owner retains it. Other owners may still use that binding,
+`unload` releases this runtime view's hold on a binding and removes it when no other owner retains it. Other owners may still use that binding,
 and other bindings may share the same runtime. Unloading does not cancel running calls or guarantee immediate JVM class unloading.
 The caller or publishing service must continue to keep each Version bound to the same model type and exact content.
 Once the last owner releases a binding, the engine does not guarantee retaining the history needed to detect a later
@@ -327,8 +329,9 @@ It accepts maps with specific value types, such as `Map<String, Integer>`.
 The keys returned by `toVariables` must match the calling API: `execute` accepts only `param` variables;
 `trigger` can initialize any declared root variable. The engine validates the map against the actual definition and rejects extra keys.
 
-Mapping errors are reported as engine errors. Output mapping runs after the process; a conversion failure does not undo side effects
-already produced by its Actions.
+For typed calls, input mapping failures return `CF_EXEC_010`; successful calls map their output afterward, including calls that stop at a Wait.
+When the requested output type is `Map.class`, the engine returns the output map directly rather than calling `fromVariables`.
+Other output mapping failures return `CF_EXEC_009` and preserve execution attribution; they do not undo side effects already produced by Actions.
 
 ## 9. Extension SPI
 
@@ -366,8 +369,12 @@ must be reconciled before retrying a revision-checked mutation.
 
 Applications use this module's commands and query results instead of depending on control-plane repositories or runtime implementation packages.
 For an exact published version that may not be installed locally, use `ProcessVersionRuntime.acquireInstallation(version)`
-from `com.alibaba.compileflow.deploy.api.runtime` on the runtime node. Hold the returned `VersionRuntimeLease` until
-execution finishes, then close it. The lease's `version()` identifies the exact retained version, not whether the lease is still open.
+from `com.alibaba.compileflow.deploy.api.runtime` on the runtime node. It returns a `CompletableFuture<VersionRuntimeLease>`.
+After successful acquisition, hold the lease until execution finishes, then close it. The lease's `version()` identifies
+the exact retained version, not whether the lease is still open.
+If a wait times out or is interrupted, cancel the original acquisition future or arrange to close the lease on completion.
+If completion wins the cancellation race, close the acquired lease. Do not externally complete the future.
+Installation may begin on the calling thread, so a timeout on the future is not an end-to-end installation deadline.
 This installs the complete call graph without changing Alias traffic.
 Spring Boot supplies this API in the embedded topology and whenever the Core runtime worker role is enabled. Control-plane-only deployments do not supply it.
 See [execute an exact published version](hot-deploy.md#execute-an-exact-published-version).
@@ -416,7 +423,7 @@ A custom engine that reports shutdown failure through exceptional completion mus
 `STOPPED` (no active worker generation), `RUNNING` (work acquisition started), or `STOPPING`
 (new acquisition is stopping and the worker generation has not yet terminated).
 This observation is not a health or progress guarantee. Await `stopWorkersAsync()` for actual termination of the captured generation.
-`close()` stops accepting new calls, drains admitted application operations, then stops Workers and releases local resources. If Workers outlive the drain budget, close reports failure and resources are retained until they actually exit. Call close from the application lifecycle owner, not from an active operation or engine-owned callback. The application remains responsible for a shared Store it supplied.
+`close()` stops accepting new calls, drains admitted application operations, then stops Workers and releases local resources. If Workers outlive the drain budget, close reports failure and resources are retained until they actually exit. A repeated close waits for that cleanup and reports any recorded cleanup failure. If the asynchronous drain cannot be started, the closing caller waits for termination and cleanup before receiving the failure. Call close from the application lifecycle owner, not from an active operation or engine-owned callback. The application remains responsible for a shared Store it supplied.
 
 `start`, `completeWait`, and `cancel` return a Run snapshot after their operation commits. They do not imply that the whole process has finished.
 `cancel` records a stop request, which is handled according to the stop policy saved when the Run was created. Use `getRunResult` to check the final outcome.

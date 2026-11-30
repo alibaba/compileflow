@@ -22,7 +22,8 @@ import java.util.Objects;
 import org.junit.jupiter.api.Test;
 
 class MultiInstanceFrontierOperationsTest {
-    private static final MultiInstanceFrontierOperations.CompletionTarget END = (state, frames, writes) -> "end";
+    private static final MultiInstanceFrontierOperations.CompletionTarget END =
+            (state, frames, writes) -> new FrontierTarget.Node("end");
 
     @Test
     void operationLevelIterationsUseAnUnambiguousBodyCoordinate() {
@@ -76,9 +77,40 @@ class MultiInstanceFrontierOperationsTest {
         remaining.remove(iteration);
 
         assertThatThrownBy(() -> MultiInstanceFrontierOperations.completeIteration(remaining, mismatched, "loop", "body",
-                "items", null, "slot", "results", () -> "", Map.of("slot", "wrong"), 2, END))
+                "items", null, "slot", "results", () -> "", Map.of("slot", "wrong"), 2, List.of(), END))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("does not match its controller");
+    }
+
+    @Test
+    void enclosingWhileFailureIsTerminalAndPreservesConsumedOccurrences() {
+        FrontierSnapshot parent = FrontierSnapshot.root(ResumePoint.beforeElement("loop"), Map.of("items", List.of("A")),
+                List.of(new WhileFrame("outer", 0)));
+        List<FrontierSnapshot> frontiers =
+                MultiInstanceFrontierOperations.start(List.of(), parent, "loop", "body", "items", null, null, null, 1);
+        FrontierSnapshot iteration =
+                frontiers
+            .stream()
+            .filter(frontier -> frontier.multiInstanceController() == null)
+            .findFirst()
+            .orElseThrow();
+        List<FrontierSnapshot> remaining = new ArrayList<>(frontiers);
+        remaining.remove(iteration);
+        OccurrenceKey consumed = new OccurrenceKey(BoundaryKind.WAIT, new java.util.UUID(0L, 1L));
+
+        MultiInstanceFrontierOperations.CompletionTarget failureTarget =
+                (state, frames, writes) -> new FrontierTarget.Failure(FrontierStepResult.whileMaxIterationsExceeded(
+                        "outer"));
+        MachineTurnResult result = MultiInstanceFrontierOperations.completeIteration(remaining, iteration, "loop",
+                "body", "items", null, null, null, null, iteration.variables(), 1, List.of(consumed), failureTarget);
+        assertThat(result.outcome()).isEqualTo(FrontierStepResult.whileMaxIterationsExceeded("outer"));
+        assertThat(result.frontierId()).isEqualTo(iteration.frontierId());
+        assertThat(result.continuation()).isNull();
+        assertThat(result.consumedOccurrences()).containsExactly(consumed);
+        assertThatThrownBy(() -> MultiInstanceFrontierOperations.completeIteration(remaining, iteration, "loop", "body", "i"
+                + "tems", null, null, null, null, iteration.variables(), 1, List.of(consumed), (state, frames, writes) -> new FrontierTarget.IterationEnd(
+                        "outer")))
+            .isInstanceOf(InvalidDurableStateException.class);
     }
 
     @Test
@@ -127,9 +159,11 @@ class MultiInstanceFrontierOperationsTest {
             ParallelForEachFrame frame = (ParallelForEachFrame) iteration.scopeFrames().get(0);
             List<FrontierSnapshot> remaining = new ArrayList<>(frontiers);
             remaining.remove(iteration);
-            frontiers = MultiInstanceFrontierOperations.completeIteration(remaining, iteration, "loop", "body", "items",
-                    null, "slot", "results", () -> -1,
-                    Map.of("slot", frame.position() * 2, "results", List.of(), "items", items), 8, END);
+            frontiers = MultiInstanceFrontierOperations
+                .completeIteration(remaining, iteration, "loop", "body", "items", null, "slot", "results", () -> -1,
+                        Map.of("slot", frame.position() * 2, "results", List.of(), "items", items), 8, List.of(), END)
+                .continuation()
+                .frontiers();
         }
 
         assertThat(frontiers)
@@ -159,8 +193,11 @@ class MultiInstanceFrontierOperationsTest {
                 .orElseThrow();
             List<FrontierSnapshot> remaining = new ArrayList<>(frontiers);
             remaining.remove(iteration);
-            assertThat(MultiInstanceFrontierOperations.completeIteration(remaining, iteration, "loop", "body", variable,
-                    null, null, null, null, iteration.variables(), 1, END))
+            assertThat(MultiInstanceFrontierOperations
+                .completeIteration(remaining, iteration, "loop", "body", variable, null, null, null, null,
+                        iteration.variables(), 1, List.of(), END)
+                .continuation()
+                .frontiers())
                 .singleElement()
                 .satisfies(completed -> {
                     assertThat(completed.resumePoint()).isEqualTo(ResumePoint.beforeElement("end"));
@@ -208,8 +245,10 @@ class MultiInstanceFrontierOperationsTest {
         ParallelForEachFrame frame = (ParallelForEachFrame) iteration.scopeFrames().get(0);
         List<FrontierSnapshot> remaining = new ArrayList<>(frontiers);
         remaining.remove(iteration);
-        return MultiInstanceFrontierOperations.completeIteration(remaining, iteration, "loop", "body", "items", null,
-                "slot", "results", () -> -1, Map.of("slot", frame.position(), "results", List.of(), "items", items),
-                maxActive, END);
+        return MultiInstanceFrontierOperations
+            .completeIteration(remaining, iteration, "loop", "body", "items", null, "slot", "results", () -> -1,
+                    Map.of("slot", frame.position(), "results", List.of(), "items", items), maxActive, List.of(), END)
+            .continuation()
+            .frontiers();
     }
 }

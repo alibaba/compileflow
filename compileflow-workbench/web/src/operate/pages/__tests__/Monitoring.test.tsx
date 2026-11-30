@@ -167,7 +167,7 @@ describe('Monitoring operations control plane', () => {
       totalExecutions: 10,
       successExecutions: 9,
       failedExecutions: 1,
-      avgExecutionTime: 12,
+      averageDurationMs: 12,
       processesWithAliases: 2,
       timeRange: '24h',
       windowStart: '2026-08-01T00:00:00Z',
@@ -230,7 +230,7 @@ describe('Monitoring operations control plane', () => {
       executions: 10,
       success: 9,
       failed: 1,
-      avgDuration: 12,
+      averageDurationMs: 12,
       successRate: 90,
     }
     vi.mocked(getVersionDistribution).mockResolvedValue([

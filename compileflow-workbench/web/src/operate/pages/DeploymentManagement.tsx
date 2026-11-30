@@ -143,6 +143,7 @@ const DeploymentManagement: React.FC = () => {
         pagination={{
           current: filters.page,
           pageSize: PAGE_SIZE,
+          showSizeChanger: false,
           itemRender: paginationItemRender,
           onChange: (page) => updateFilter('page', page),
           showTotal: (total) => t('common.totalItems', { total }),

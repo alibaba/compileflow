@@ -147,5 +147,5 @@ public interface DurableEffectStore {
      * @param reason redacted review category; not evidence about whether invocation occurred
      * @return whether the current lease committed the transition
      */
-    boolean requireEffectReview(DurableStore.EffectLease lease, String reason);
+    boolean requestEffectReview(DurableStore.EffectLease lease, String reason);
 }

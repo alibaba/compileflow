@@ -420,7 +420,7 @@ class DefaultProcessRuntimeLoaderTest {
                 assertThat(publishing.await(2, TimeUnit.SECONDS)).isTrue();
                 // Ensure the compiling worker has returned before a second caller arrives.
                 worker.submit(() -> {}).get(2, TimeUnit.SECONDS);
-                ProcessRuntimeEntry prepared = loader.runtimeCheckSync(resolved(request), classLoader, null);
+                ProcessRuntimeEntry prepared = loader.prepareForPreflight(resolved(request), classLoader, null);
                 assertThat(compilations).hasValue(1);
                 assertThat(cache.getIfPresent(prepared.getRuntimeIdentity())).isNull();
                 release.countDown();
@@ -448,7 +448,7 @@ class DefaultProcessRuntimeLoaderTest {
             ProcessRuntimeRequest request = source("tenant");
             ClassLoader classLoader = getClass().getClassLoader();
             CountDownLatch registrations = observeLoadRegistrations(harness.service, 2);
-            ProcessRuntimeEntry prepared = harness.service.runtimeCheckSync(resolved(request), classLoader, null);
+            ProcessRuntimeEntry prepared = harness.service.prepareForPreflight(resolved(request), classLoader, null);
             harness.executors.runtimeLoad().submit(() -> {
                 workerBlocked.countDown();
                 await(releaseWorker);
@@ -703,7 +703,13 @@ class DefaultProcessRuntimeLoaderTest {
             ClassLoader classLoader = getClass().getClassLoader();
 
             assertThatThrownBy(() -> harness.service.loadExactSync(request, classLoader))
-                .isInstanceOf(CompileFlowException.class)
+                .isInstanceOfSatisfying(CompileFlowException.class, failure -> {
+                    assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.CF_COMPILE_001);
+                    assertThat(failure.getContext()).containsEntry("processCode", "order.checkout").containsKey(
+                            "digest");
+                    assertThat(failure.getContext().get("durationMs"))
+                        .isInstanceOfSatisfying(Long.class, durationMs -> assertThat(durationMs).isNotNegative());
+                })
                 .hasCauseInstanceOf(IllegalStateException.class);
             assertThat(compilations).hasValue(1);
 

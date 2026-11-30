@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.api.command;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutStrategy;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
@@ -52,8 +52,8 @@ public final class CreateRolloutCommand {
         this.strategy = Objects.requireNonNull(strategy, "strategy");
         this.canaryWeightBps = requireCanaryWeightBps(strategy, canaryWeightBps);
         this.targeting = requireTargeting(strategy, targeting);
-        this.actor = DeploymentAudit.requireActor(actor);
-        this.notes = DeploymentAudit.optionalNotes(notes, "notes");
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
+        this.notes = DeploymentAuditConstraints.optionalNotes(notes, "notes");
     }
 
     /**

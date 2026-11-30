@@ -266,7 +266,7 @@ class PostgreSqlDeployRepositoryContractTest {
         RolloutCreateRequest winningRequest =
                 winner.getIdempotencyKey().equals(first.getIdempotencyKey()) ? first : second;
         assertThat(firstRepository.create(winningRequest).getId()).isEqualTo(winner.getId());
-        assertThat(new PostgresDeployStore(dataSource, null, RoutingDelivery.OUTBOX).resolve(NAMESPACE, CODE, ROUTE))
+        assertThat(new PostgresDeployStore(dataSource, null, RoutingDelivery.OUTBOX).findAlias(NAMESPACE, CODE, ROUTE))
             .get()
             .extracting(alias -> alias.getRevision())
             .isEqualTo(1L);
@@ -293,7 +293,7 @@ class PostgreSqlDeployRepositoryContractTest {
             .singleElement()
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isIn(DeploymentErrorCode.ROLLOUT_CONFLICT, DeploymentErrorCode.CONCURRENT_MODIFICATION));
-        assertThat(new PostgresDeployStore(dataSource, null, RoutingDelivery.OUTBOX).resolve(NAMESPACE, CODE, ROUTE))
+        assertThat(new PostgresDeployStore(dataSource, null, RoutingDelivery.OUTBOX).findAlias(NAMESPACE, CODE, ROUTE))
             .get()
             .extracting(ProcessAliasRecord::getStableVersion)
             .isEqualTo("v2");

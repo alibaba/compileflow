@@ -72,9 +72,7 @@ export default function ReceiveTaskPropertiesTab({ node, onUpdate }: BpmnNodePro
             }))}
             onChange={handleMessageRefChange}
             onSelect={handleMessageRefCommit}
-            onBlur={(event) =>
-              handleMessageRefCommit((event.currentTarget as HTMLInputElement).value)
-            }
+            onBlur={() => handleMessageRefCommit(messageRef)}
             placeholder={labels.phMessageId}
             aria-label={t('designer.props.node.receiveTask.messageId')}
             filterOption={(input, option) =>

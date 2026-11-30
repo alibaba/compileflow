@@ -841,7 +841,7 @@ function generateActionNodeXml(
   lines.push(`${indent}<${node.type} ${nodeAttrs.join(' ')}>`)
   appendTransitions(lines, connections, childIndent)
 
-  if (properties.action) {
+  if (properties.action !== undefined) {
     lines.push(generateActionElementXml(properties.action, childIndent, context.indentUnit))
   }
 
@@ -875,7 +875,7 @@ function generateWaitNodeXml(
     nodeAttrs.push(`resolvedAtVariable="${escapeXml(properties.resolvedAtVariable)}"`)
   }
   lines.push(`${indent}<${node.type} ${nodeAttrs.join(' ')}>`)
-  for (const output of properties.waitOutputs ?? []) {
+  for (const output of orderedVariableMappings(properties.waitOutputs)) {
     if (output.direction !== 'output') throw new Error('Wait only accepts output mappings')
     lines.push(generateMappedVariableXml(output, childIndent, undefined, true))
   }
@@ -982,7 +982,7 @@ function generateLoopXml(
     }
   }
   const lines = [`${indent}<${node.type} ${nodeAttrs.join(' ')}>`]
-  if (node.type === 'foreach' && properties.output) {
+  if (node.type === 'foreach' && properties.output !== undefined) {
     lines.push(
       `${childIndent}<output target="${escapeXml(properties.output.target)}" source="${escapeXml(properties.output.source)}"/>`
     )

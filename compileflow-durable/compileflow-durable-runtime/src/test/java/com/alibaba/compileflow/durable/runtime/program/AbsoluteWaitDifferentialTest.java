@@ -28,8 +28,8 @@ import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceResult;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
 import com.alibaba.compileflow.durable.runtime.kernel.WaitRequest;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibility;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibilityException;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibility;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibilityException;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
@@ -161,9 +161,9 @@ class AbsoluteWaitDifferentialTest {
         DurableProcessCompiler compiler = new DurableProcessCompiler();
         for (String expression : List.of("missingVariable", "123", "java.time.Instant.now()")) {
             ProcessSemanticPlan plan = semantics(format, "deadlineAtExpression=\"" + expression + "\"");
-            assertThatThrownBy(() -> compiler.lower(plan)).isInstanceOf(DurableModelEligibilityException.class);
+            assertThatThrownBy(() -> compiler.lower(plan)).isInstanceOf(DurableProcessEligibilityException.class);
             assertThat(compiler.check(plan).problems())
-                .extracting(DurableModelEligibility.Problem::code)
+                .extracting(DurableProcessEligibility.Problem::code)
                 .contains("DURABLE_EXPRESSION_UNSAFE");
         }
         ProcessSemanticPlan valid = semantics(format, "deadlineAtExpression=\"dueAt\"");
@@ -210,9 +210,9 @@ class AbsoluteWaitDifferentialTest {
         for (String expression : List.of("dueAt", "123", "missingVariable", "java.time.Duration.ofSeconds(1)")) {
             ProcessSemanticPlan plan = semantics(format, "timeoutExpression=\"" + expression + "\"");
             assertThat(compiler.check(plan).problems())
-                .extracting(DurableModelEligibility.Problem::code)
+                .extracting(DurableProcessEligibility.Problem::code)
                 .contains("DURABLE_EXPRESSION_UNSAFE");
-            assertThatThrownBy(() -> compiler.lower(plan)).isInstanceOf(DurableModelEligibilityException.class);
+            assertThatThrownBy(() -> compiler.lower(plan)).isInstanceOf(DurableProcessEligibilityException.class);
         }
         DurableMachinePlan machine = compiler.lower(semantics(format, "timeoutExpression=\"delay\""));
         Programs programs = programs(machine);
@@ -241,7 +241,7 @@ class AbsoluteWaitDifferentialTest {
         }
         for (String value : List.of("0999-12-31T23:59:59.999Z", "9999-12-31T23:59:59.500Z")) {
             assertThat(compiler.check(validatedSemantics(format, "deadlineAt=\"" + value + "\"")).problems())
-                .extracting(DurableModelEligibility.Problem::code)
+                .extracting(DurableProcessEligibility.Problem::code)
                 .contains("DURABLE_TIME_INVALID");
         }
     }

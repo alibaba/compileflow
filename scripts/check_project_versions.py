@@ -28,6 +28,8 @@ WORKBENCH_PACKAGES = (
 
 DURABLE_DEPENDENCIES = {"compileflow-tbbpm", "compileflow-durable-spring-boot-starter-postgresql"}
 SDK_GUIDES = {
+    "README.md": {"compileflow-spring-boot-starter-tbbpm"},
+    "README_CN.md": {"compileflow-spring-boot-starter-tbbpm"},
     "compileflow-bom/README.md": {"compileflow-bom"},
     "docs/en/quick-start.md": {"compileflow-bom"},
     "docs/zh/quick-start.md": {"compileflow-bom"},

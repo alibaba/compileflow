@@ -35,7 +35,6 @@ import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.api.run.ProcessRunStatus;
 import com.alibaba.compileflow.durable.runtime.codec.DurableKernelJsonCodec;
 import com.alibaba.compileflow.durable.runtime.codec.RunContinuationCodec;
-import com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands;
 import com.alibaba.compileflow.durable.spi.admission.DurableAliasState;
 import com.alibaba.compileflow.durable.spi.admission.DurableAliasStateSource;
 import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
@@ -198,7 +197,7 @@ class DurableJsonCommandsTest {
             assertThat(stored.auditContextId()).isEqualTo("audit-1");
             Map<String, Object> decoded = engine
                 .getProcessRuntimeManager()
-                .requireValueSerializer(child.processId())
+                .loadValueSerializer(child.processId())
                 .decodeEffectOutput("effect", stored.result().payload());
             assertThat(Double.doubleToRawLongBits((Double) decoded.get("value"))).isEqualTo(Long.MIN_VALUE);
             verify(authority.store, times(1)).findEffectTarget(RUN, effectId);
@@ -244,7 +243,7 @@ class DurableJsonCommandsTest {
     private static Map<String, Object> state(DefaultDurableProcessEngine engine, DurableStore.NewRun run) {
         return new RunContinuationCodec()
             .decode(run.continuation().payload(), run.rootProcess().processId(),
-                    engine.getProcessRuntimeManager()::requireValueSerializer)
+                    engine.getProcessRuntimeManager()::loadValueSerializer)
             .invocations()
             .get(0)
             .continuation()
@@ -387,7 +386,7 @@ class DurableJsonCommandsTest {
             }
             var values = engine
                 .getProcessRuntimeManager()
-                .requireValueSerializer(child.processId())
+                .loadValueSerializer(child.processId())
                 .decodeEffectOutput("effect", resolution.get().result().payload());
             assertThat(values.get("value")).isInstanceOf(ArrayList.class);
             assertThat(((ArrayList<?>) values.get("value")).get(0)).isInstanceOf(HashMap.class);

@@ -199,7 +199,7 @@ class JdbcConnectionOwnershipTest {
             switch (this) {
                 case VERSION_READ -> new JdbcProcessVersionStore(source, JdbcDeployStore.Dialect.POSTGRESQL)
                     .find("sales", "order", "v1");
-                case ALIAS_READ -> new JdbcProcessAliasStore(source).resolve("sales", "order", "production");
+                case ALIAS_READ -> new JdbcProcessAliasStore(source).findAlias("sales", "order", "production");
                 case ROLLOUT_READ -> new JdbcRolloutStore(source, "compileflow", RoutingDelivery.OUTBOX,
                         JdbcDeployStore.Dialect.POSTGRESQL)
                     .find("rollout-1");

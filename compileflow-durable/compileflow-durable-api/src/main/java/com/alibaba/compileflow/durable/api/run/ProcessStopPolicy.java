@@ -54,7 +54,7 @@ public record ProcessStopPolicy(Mode mode, Duration drainDuration, String author
         mode = Objects.requireNonNull(mode, "mode");
         authorizationRef = DurableIdentifiers.requireIdentity(authorizationRef, "authorizationRef", 256);
         if (mode == Mode.BOUNDED_DRAIN) {
-            drainDuration = DurableNumbers.requirePositiveDurationMillis(drainDuration, Duration.ofDays(1),
+            drainDuration = DurableNumbers.requirePositiveWholeMilliseconds(drainDuration, Duration.ofDays(1),
                     "drainDuration");
         } else if (drainDuration != null) {
             throw new IllegalArgumentException("WAIT_CONFIRMED has no drain deadline");

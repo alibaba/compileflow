@@ -16,7 +16,7 @@ package com.alibaba.compileflow.engine.core.controlflow;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;

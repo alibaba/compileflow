@@ -93,7 +93,7 @@ function cloneClipboardGraph(clipboardData: ClipboardData, pasteSuffix: string) 
       properties: structuredClone(node.properties),
     }
     if (isBpmnNode(cloned)) {
-      if (cloned.properties.default)
+      if (typeof cloned.properties.default === 'string' && cloned.properties.default)
         cloned.properties.default = connectionIds.get(cloned.properties.default)
       if (cloned.properties.messageRef) {
         cloned.properties.messageRef =

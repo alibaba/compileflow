@@ -78,16 +78,17 @@ Use `ProcessEngine` to execute one invocation from a definition, Version, or Ali
 persistent Run that can be resumed. Each Durable engine manages its own node-local resources and optional Workers.
 
 `ProcessRuntimeResolver` finds an executable runtime for each invocation. When needed, it loads the definition, validates
-and compiles it, and installs the runtime in the local cache. Applications can also use `ProcessRuntimeManager` to warm a
+and compiles it, and installs the runtime in the local cache. Applications can also use `ProcessRuntimeOperations` to warm a
 definition, bind a local Version, or unload a runtime.
 
 Deploy publishes versions and changes routes. It also needs to track which deployment still uses a runtime and to prepare
-child processes. The internal `ProcessRuntimeOwnership`, `ProcessCallInspector`, and `ProcessExecutionGraphPreparer`
-capabilities provide those operations. The public `ProcessRuntimeManager` exposes the local operations applications need.
+child processes. The internal `ProcessRuntimeOwnership`, `ProcessCallInspector`, and `ProcessCallGraphPreparer`
+capabilities provide those operations. The public `ProcessRuntimeOperations` exposes the local operations applications need.
 
 `LocalRoutingState` records the routes a node can serve, and `AliasAdmission` accepts a published route.
-When the route has a candidate, `AliasTargetSelector` first tries the named targeting policy. With no policy, or if the policy returns `Optional.empty()`,
-it calls `DeterministicAliasSelector` to select stable or candidate by weight. If the policy throws a runtime exception or linkage error, selection falls back to stable; an unavailable named policy is an error. `DeploymentRuntime` loads the runtimes
+A stable-only route selects the stable version without calling a targeting policy. When the route has a candidate,
+`AliasTargetSelector` first tries the named targeting policy, if configured. With no policy, or if the policy returns `Optional.empty()`,
+it calls `DeterministicAliasSelector` to select stable or candidate by weight. If the policy throws a runtime exception or linkage error, or returns `null`, selection falls back to stable; an unavailable named policy is an error. `DeploymentRuntime` loads the runtimes
 needed by the desired route and makes that route locally ready, without changing the core execution contract.
 
 ## Dependencies and responsibilities

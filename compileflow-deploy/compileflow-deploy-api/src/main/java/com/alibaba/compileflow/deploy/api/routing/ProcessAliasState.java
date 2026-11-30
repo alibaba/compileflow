@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.api.routing;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.time.Instant;
@@ -73,7 +73,7 @@ public final class ProcessAliasState {
         this.candidateWeightBps = candidateWeightBps;
         this.targeting = targeting;
         this.aliasRevision = aliasRevision;
-        this.actor = DeploymentAudit.requireActor(actor);
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
         validate();
     }

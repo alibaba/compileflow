@@ -10,7 +10,11 @@ import {
 export class BreakContinueNodeValidator extends BaseNodeValidator {
   validate(node: TbbpmNode, ctx: ValidationContext): ValidationIssue[] {
     void ctx
-    const mutation = findDirectJavaMutation(node.properties.condition)
+    const condition = node.properties.condition
+    if (condition !== undefined && typeof condition !== 'string') {
+      return [this.issue(node.id, 'condition.invalidType', 'error', 'property')]
+    }
+    const mutation = findDirectJavaMutation(condition)
     return mutation
       ? [
           this.issue(node.id, 'condition.directMutation', 'error', 'property', {

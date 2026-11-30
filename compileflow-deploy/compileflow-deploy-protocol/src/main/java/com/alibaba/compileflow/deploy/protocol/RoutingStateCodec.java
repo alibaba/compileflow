@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.protocol;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import tools.jackson.core.JacksonException;
 
@@ -75,7 +75,7 @@ public final class RoutingStateCodec {
                 ? null
                 : ProcessRef.version(ref.namespace(), ref.code(), candidateVersion).version();
         validateCandidate(stable, candidate, candidateWeightBps, targeting);
-        String effectiveActor = DeploymentAudit.requireActor(actor);
+        String effectiveActor = DeploymentAuditConstraints.requireActor(actor);
         if (revision <= 0) {
             throw new IllegalArgumentException("revision must be > 0");
         }
@@ -102,7 +102,7 @@ public final class RoutingStateCodec {
     public static String aliasTombstoneJson(String namespace, String code, String alias, long revision, String actor,
             long updatedAt) {
         ProcessRef.Alias ref = ProcessRef.alias(namespace, code, alias);
-        String effectiveActor = DeploymentAudit.requireActor(actor);
+        String effectiveActor = DeploymentAuditConstraints.requireActor(actor);
         if (revision <= 0) {
             throw new IllegalArgumentException("revision must be > 0");
         }

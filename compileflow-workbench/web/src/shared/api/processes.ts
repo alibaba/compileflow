@@ -33,20 +33,21 @@ import {
   type AsyncInvocationDocument,
 } from './asyncInvocationDocument'
 import { executionJsonBody, executionJsonResponse, requireObjectJson } from './executionJson'
+import { prepareMockAsyncInvocation } from './mockAsyncInvocationIdentity'
 import {
   createMockProcess,
   deleteMockProcess,
   duplicateMockProcess,
   getMockProcessByCode,
-  getMockProcesses,
-  getMockPublishedProcesses,
-  getMockProcessVersions,
+  listMockProcesses,
+  listMockPublishedProcesses,
+  listMockProcessVersions,
   publishMockProcess,
   updateMockProcess,
 } from './mockProcessData'
 
 const mockAsyncInvocations = new Map<string, AsyncInvocationResponse>()
-const mockAsyncInvocationParams = new Map<string, string>()
+const mockAsyncInvocationRequests = new Map<string, { paramsJson: string; identity: string }>()
 const mockAsyncInvocationAttempts = new Map<string, AsyncInvocationAttempt[]>()
 let mockAsyncSeeded = false
 
@@ -96,8 +97,8 @@ function ensureMockAsyncSeed(): void {
   ])
 }
 
-export async function getProcesses(params: ProcessListParams = {}): Promise<ProcessListResponse> {
-  if (isOperateMockMode()) return Promise.resolve(getMockProcesses(params))
+export async function listProcesses(params: ProcessListParams = {}): Promise<ProcessListResponse> {
+  if (isOperateMockMode()) return Promise.resolve(listMockProcesses(params))
   const response = await apiClient.get<ProcessListResponse>('/api/processes', { params })
   response.data.forEach((process) => requireProcessRevision(process.revision))
   return response
@@ -143,12 +144,12 @@ export async function deleteProcess(code: string, expectedRevision: string): Pro
   await apiClient.delete(`/api/processes/${code}`, { params: { expectedRevision } })
 }
 
-export async function getProcessVersions(
+export async function listProcessVersions(
   code: string,
   params: ProcessVersionListParams = {}
 ): Promise<ProcessVersionListResponse> {
   if (isOperateMockMode()) {
-    return Promise.resolve(getMockProcessVersions(code, params))
+    return Promise.resolve(listMockProcessVersions(code, params))
   }
   const page = await apiClient.get<ProcessVersionListResponse>(`/api/processes/${code}/versions`, {
     params,
@@ -185,12 +186,26 @@ export async function submitAsyncInvocation(
   }
 ): Promise<AsyncInvocationDocument> {
   const { paramsJson, ...metadata } = request
-  const body = executionJsonBody(metadata, 'params', paramsJson)
   if (isOperateMockMode()) {
-    const accepted = createMockAsyncInvocation(code, metadata)
-    mockAsyncInvocationParams.set(metadata.invocationId, requireObjectJson(paramsJson ?? '{}'))
+    const originalParams = requireObjectJson(paramsJson ?? '{}')
+    const prepared = prepareMockAsyncInvocation(code, metadata, originalParams)
+    ensureMockAsyncSeed()
+    if (mockAsyncInvocations.has(metadata.invocationId)) {
+      if (mockAsyncInvocationRequests.get(metadata.invocationId)?.identity !== prepared.identity) {
+        throw new Error(
+          `invocationId is already bound to a different async request: ${metadata.invocationId}`
+        )
+      }
+      return getAsyncInvocationDocument(metadata.invocationId)
+    }
+    const accepted = createMockAsyncInvocation(code, prepared.request)
+    mockAsyncInvocationRequests.set(metadata.invocationId, {
+      paramsJson: originalParams,
+      identity: prepared.identity,
+    })
     return readAsyncInvocationDocument(JSON.stringify(accepted), metadata.invocationId, code)
   }
+  const body = executionJsonBody(metadata, 'params', paramsJson)
   const response = await apiClient.post(
     `/api/processes/${encodeURIComponent(code)}/async-invocations`,
     body,
@@ -206,7 +221,7 @@ export async function getAsyncInvocationDocument(
   let json: unknown
   if (isOperateMockMode()) {
     const invocation = await getAsyncInvocation(invocationId)
-    const paramsJson = mockAsyncInvocationParams.get(invocationId)
+    const paramsJson = mockAsyncInvocationRequests.get(invocationId)?.paramsJson
     if (invocation.response?.success && paramsJson !== undefined) {
       const { response, ...metadata } = invocation
       const { result: _result, ...responseMetadata } = response
@@ -703,10 +718,10 @@ function requireInvocationIdentity<T extends { invocationId: string }>(response:
   return response
 }
 
-export async function getPublishedProcesses(
+export async function listPublishedProcesses(
   params: PublishedProcessListParams = {}
 ): Promise<PublishedProcessListResponse> {
-  if (isOperateMockMode()) return getMockPublishedProcesses(params)
+  if (isOperateMockMode()) return listMockPublishedProcesses(params)
   const page = await apiClient.get<PublishedProcessListResponse>('/api/published-processes', {
     params,
   })

@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.api.command;
 
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.util.Objects;
@@ -43,8 +43,8 @@ public final class RetireAliasCommand {
         this.expectedAliasRevision = RolloutConstraints.requirePositiveRevision(expectedAliasRevision,
                 "expectedAliasRevision");
         this.idempotencyKey = RolloutConstraints.requireIdempotencyKey(idempotencyKey);
-        this.actor = DeploymentAudit.requireActor(actor);
-        this.reason = DeploymentAudit.optionalNotes(reason, "reason");
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
+        this.reason = DeploymentAuditConstraints.optionalNotes(reason, "reason");
     }
 
     public ProcessRef.Alias getAlias() {

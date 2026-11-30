@@ -16,6 +16,7 @@ def result(
 ) -> dict:
     return {
         "benchmark": BENCHMARK,
+        "mode": "thrpt",
         "forks": 2,
         "threads": 4,
         "measurementIterations": 3,
@@ -90,6 +91,43 @@ class VerifyJmhResultsTest(unittest.TestCase):
 
         self.assertEqual([], errors)
 
+    def test_rejects_missing_or_unknown_measurement_mode(self) -> None:
+        for value in (None, "", "all", "bogus", [], {}):
+            with self.subTest(mode=value):
+                payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                if value is None:
+                    payload.pop("mode")
+                else:
+                    payload["mode"] = value
+                errors = self.verify([payload])
+                self.assertTrue(any("mode=" in error for error in errors), errors)
+
+    def test_requires_expected_mode_even_when_other_measurements_are_complete(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results.json"
+            payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+            for mode in ("thrpt", "avgt", "ss"):
+                with self.subTest(mode=mode):
+                    payload["mode"] = mode
+                    path.write_text(json.dumps([payload]), encoding="utf-8")
+                    self.assertEqual([], verify_results(path, {BENCHMARK}, 2, 3, 4, expected_mode=mode))
+                    errors = verify_results(path, {BENCHMARK}, 2, 3, 4, expected_mode="sample")
+                    self.assertTrue(any("mode=" in error for error in errors), errors)
+            path.write_text(json.dumps([sample_time_result()]), encoding="utf-8")
+            self.assertEqual([], verify_results(path, {BENCHMARK}, 2, 3, 4, expected_mode="sample"))
+            self.assertTrue(verify_results(path, {BENCHMARK}, 2, 3, 4, expected_mode="thrpt"))
+
+    def test_requires_positive_thread_count_without_explicit_expectation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "results.json"
+            payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+            for threads in (None, 0, -1, True, 1.0):
+                with self.subTest(threads=threads):
+                    payload["threads"] = threads
+                    path.write_text(json.dumps([payload]), encoding="utf-8")
+                    errors = verify_results(path, {BENCHMARK}, 2, 3)
+                    self.assertTrue(any("threads=" in error for error in errors), errors)
+
     def test_rejects_non_integer_execution_counts(self) -> None:
         for field, forks, iterations, threads in (
             ("forks", 1, 3, 4),
@@ -145,6 +183,68 @@ class VerifyJmhResultsTest(unittest.TestCase):
             errors = verify_results(path, {BENCHMARK}, 1, 1, 4)
         self.assertTrue(any("primaryMetric.scoreError is not finite" in error for error in errors), errors)
         self.assertTrue(any("primaryMetric.scoreConfidence[0] is not finite" in error for error in errors), errors)
+
+    def test_accepts_complete_secondary_metrics_with_sparse_iterations(self) -> None:
+        # JMH omits an iteration when that secondary result is absent (for
+        # example, a trial-level profiler), but retains one array per fork.
+        for raw_data in (
+            [[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]],
+            [[40.0], [43.0, 44.0]],
+            [[], []],
+        ):
+            with self.subTest(raw_data=raw_data):
+                payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                metric = dict(payload["primaryMetric"], scoreUnit="B/op", rawData=raw_data)
+                payload["secondaryMetrics"]["gc.alloc.rate.norm"] = metric
+                self.assertEqual([], self.verify([payload]))
+
+    def test_rejects_malformed_secondary_metric_objects(self) -> None:
+        for metric in (None, True, 42.0, "corrupt", [], {}):
+            with self.subTest(metric=metric):
+                payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                payload["secondaryMetrics"]["gc.alloc.rate.norm"] = metric
+                errors = self.verify([payload])
+                self.assertTrue(any("secondaryMetrics.gc.alloc.rate.norm" in error for error in errors), errors)
+
+    def test_rejects_incomplete_or_non_numeric_secondary_metrics(self) -> None:
+        for field, values in (
+            ("score", (None, True, "42", [], {})),
+            ("scoreError", (None, True, "0.5")),
+            ("scoreConfidence", (None, [], [41.5], [41.5, 42.5, 43.5],
+                                 [41.5, True], ["41.5", 42.5], {})),
+            ("scoreUnit", (None, "", 42)),
+        ):
+            for missing, value in ((True, None), *((False, item) for item in values)):
+                with self.subTest(field=field, missing=missing, value=value):
+                    payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                    metric = dict(payload["primaryMetric"], scoreUnit="B/op")
+                    if missing:
+                        metric.pop(field)
+                    else:
+                        metric[field] = value
+                    payload["secondaryMetrics"]["gc.alloc.rate.norm"] = metric
+                    errors = self.verify([payload])
+                    self.assertTrue(any(
+                        f"secondaryMetrics.gc.alloc.rate.norm.{field}" in error for error in errors
+                    ), errors)
+
+    def test_rejects_malformed_secondary_raw_measurements(self) -> None:
+        values = (None, {}, [], [[1.0, 2.0, 3.0]], [[1.0], [2.0], [3.0]],
+                  [[1.0, 2.0, 3.0, 4.0], []], [None, []],
+                  [[True], []], [["42"], []], [[{}], []])
+        for missing, raw_data in ((True, None), *((False, item) for item in values)):
+            with self.subTest(missing=missing, raw_data=raw_data):
+                payload = result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])
+                metric = dict(payload["primaryMetric"], scoreUnit="B/op")
+                if missing:
+                    metric.pop("rawData")
+                else:
+                    metric["rawData"] = raw_data
+                payload["secondaryMetrics"]["gc.alloc.rate.norm"] = metric
+                errors = self.verify([payload])
+                self.assertTrue(any(
+                    "secondaryMetrics.gc.alloc.rate.norm.rawData" in error for error in errors
+                ), errors)
 
     def test_accepts_jmh_gc_sum_metrics_with_undefined_errors(self) -> None:
         for name, unit in (("gc.count", "counts"), ("gc.time", "ms")):

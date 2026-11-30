@@ -176,13 +176,13 @@ public abstract class JdbcDeployStore implements DeployStore {
     }
 
     @Override
-    public Optional<ProcessAliasRecord> resolve(String namespace, String code, String alias) {
-        return aliases.resolve(namespace, code, alias);
+    public Optional<ProcessAliasRecord> findAlias(String namespace, String code, String alias) {
+        return aliases.findAlias(namespace, code, alias);
     }
 
     @Override
-    public List<ProcessAliasRecord> resolveAll(List<ProcessRef.Alias> requested) {
-        return aliases.resolveAll(requested);
+    public List<ProcessAliasRecord> findAliases(List<ProcessRef.Alias> requested) {
+        return aliases.findAliases(requested);
     }
 
     @Override

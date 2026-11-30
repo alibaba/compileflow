@@ -18,7 +18,7 @@ import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys;
-import com.alibaba.compileflow.engine.core.runtime.context.ProcessCallInvoker;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallInvoker;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 

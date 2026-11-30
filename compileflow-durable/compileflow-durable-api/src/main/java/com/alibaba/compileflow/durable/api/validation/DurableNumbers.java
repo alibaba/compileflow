@@ -77,8 +77,8 @@ public final class DurableNumbers {
      * @param name field name used in failures
      * @return validated value
      */
-    public static Duration requirePositiveDurationMillis(Duration value, Duration maximum, String name) {
-        Duration duration = requireDurationMillis(value, maximum, name);
+    public static Duration requirePositiveWholeMilliseconds(Duration value, Duration maximum, String name) {
+        Duration duration = requireNonNegativeWholeMilliseconds(value, maximum, name);
         requirePositive(duration.toMillis(), name);
         return duration;
     }
@@ -91,7 +91,7 @@ public final class DurableNumbers {
      * @param name field name used in failures
      * @return validated value
      */
-    public static Duration requireDurationMillis(Duration value, Duration maximum, String name) {
+    public static Duration requireNonNegativeWholeMilliseconds(Duration value, Duration maximum, String name) {
         Duration duration = Objects.requireNonNull(value, name);
         if (duration.isNegative() || duration.compareTo(maximum) > 0) {
             throw new IllegalArgumentException(name + " must be in [PT0S, " + maximum + "]");

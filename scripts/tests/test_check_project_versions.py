@@ -59,6 +59,38 @@ class CheckProjectVersionsTest(unittest.TestCase):
         self.assertEqual({}, versions.document_version_changes("2.1.0-SNAPSHOT"))
         self.assertIn("## 2.1.0\n\n## 2.0.0", versions.document_version_changes("2.1.0")[Path("CHANGELOG.md")])
 
+    def test_root_quick_starts_follow_the_version_bump_without_rewriting_other_dependencies(self) -> None:
+        starter = self.coordinate("compileflow-spring-boot-starter-tbbpm")
+        unrelated = starter.replace("com.alibaba.compileflow", "another.group")
+        before = "# Quick start\n\n```xml\n" + starter + "\n" + unrelated + "\n```\n"
+        paths = (Path("README.md"), Path("README_CN.md"))
+        for path in paths:
+            path.write_text(before, encoding="utf-8")
+
+        changes = versions.document_version_changes("2.1.0-SNAPSHOT")
+
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertIn(path, changes)
+                self.assertEqual(before.replace(starter, starter.replace("2.0.0", "2.1.0-SNAPSHOT"), 1),
+                                 changes[path])
+        for path, content in changes.items():
+            path.write_text(content, encoding="utf-8")
+        self.assertEqual({}, versions.document_version_changes("2.1.0-SNAPSHOT"))
+
+    def test_version_validation_rejects_stale_root_quick_start_dependencies(self) -> None:
+        starter = self.coordinate("compileflow-spring-boot-starter-tbbpm")
+        paths = (Path("README.md"), Path("README_CN.md"))
+        for path in paths:
+            path.write_text(starter, encoding="utf-8")
+        for path in paths:
+            with self.subTest(path=path):
+                path.write_text(starter.replace("2.0.0", "1.9.0"), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, str(path)):
+                    versions.validate_project_versions("2.0.0", release=True)
+                path.write_text(starter, encoding="utf-8")
+        versions.validate_project_versions("2.0.0", release=True)
+
     def test_all_documented_sdk_coordinates_and_a_concrete_jar_are_required(self) -> None:
         guide = Path("docs/en/durable-process.md")
         original = guide.read_text(encoding="utf-8")

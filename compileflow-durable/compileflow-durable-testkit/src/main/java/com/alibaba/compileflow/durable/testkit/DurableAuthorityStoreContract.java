@@ -673,7 +673,7 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
         assertThat(recoveredEffect.runId()).isEqualTo(effectRun.runId());
         assertThat(recoveredEffect.lease().effectId()).isEqualTo(effectId);
         assertThat(recoveredEffect.lease().token()).isNotEqualTo(abandonedEffect.lease().token());
-        assertThat(store().requireEffectReview(recoveredEffect.lease(), "crash left outcome unknown")).isTrue();
+        assertThat(store().requestEffectReview(recoveredEffect.lease(), "crash left outcome unknown")).isTrue();
 
         DurableStore.OutboxClaim abandonedOutbox =
                 store().claimOutbox(new DurableStore.OutboxClaimRequest("crashed-outbox", crashLease)).orElseThrow();

@@ -170,7 +170,7 @@ public abstract class DurableEffectFaultContract {
                 lastLease = lastResultClaim.lease();
                 completionAttempts.add((DurableStore.Envelope) args[1]);
             }
-            if (method.getName().equals("requireEffectReview") || method.getName().equals("markEffectUnknown")) {
+            if (method.getName().equals("requestEffectReview") || method.getName().equals("markEffectUnknown")) {
                 lastLease = (DurableStore.EffectLease) args[0];
             }
             faults.operation.set(method.getName());
@@ -322,7 +322,7 @@ public abstract class DurableEffectFaultContract {
         assertThat(store.recordEffectResult(lastResultClaim, new DurableStore.Envelope(new byte[] {9})))
             .isEqualTo(DurableStore.EffectResultReceipt.CONFLICT);
         assertThat(store.markEffectUnknown(lastLease, Duration.ZERO, "late-old-owner")).isFalse();
-        assertThat(store.requireEffectReview(lastLease, "late-old-owner")).isFalse();
+        assertThat(store.requestEffectReview(lastLease, "late-old-owner")).isFalse();
         assertThat(effectBytes()).isEqualTo(committed);
         finish(runtime(mode), runId);
         assertExactlyOneBusinessEffect();
@@ -394,7 +394,7 @@ public abstract class DurableEffectFaultContract {
     void reviewCommitAckLossIsResolvedFromThePersistedGate(ProcessRuntimeMode mode) throws Exception {
         DefaultDurableProcessEngine engine = runtime(mode);
         issue(engine, true);
-        faults.arm("requireEffectReview", Fault.AFTER_COMMIT, 1);
+        faults.arm("requestEffectReview", Fault.AFTER_COMMIT, 1);
         assertThatThrownBy(() -> runEffect(engine, DISPATCH)).isInstanceOf(RuntimeException.class);
         assertThat(faults.injected).hasValue(1);
         assertThat(text("SELECT review_reason FROM cf_durable_effect")).isEqualTo("EFFECT_RESULT_ENCODING_FAILED");
@@ -407,7 +407,7 @@ public abstract class DurableEffectFaultContract {
     void uncommittedReviewDoesNotInventARecoveryGate(ProcessRuntimeMode mode) throws Exception {
         DefaultDurableProcessEngine engine = runtime(mode);
         issue(engine, true);
-        faults.arm("requireEffectReview", Fault.BEFORE_COMMIT, 1);
+        faults.arm("requestEffectReview", Fault.BEFORE_COMMIT, 1);
         assertThatThrownBy(() -> runEffect(engine, DISPATCH)).isInstanceOf(RuntimeException.class);
         assertThat(text("SELECT review_reason FROM cf_durable_effect")).isNull();
         assertThat(effectStatus()).isEqualTo("RUNNING");
@@ -469,7 +469,7 @@ public abstract class DurableEffectFaultContract {
                 }, ProcessDefinitionConfig.defaults(), missingApplicationType, 32,
                 DurableVersionDefinitionSource.empty());
         try {
-            assertThatThrownBy(() -> settlementOnly.requireValueSerializer(target.processId()))
+            assertThatThrownBy(() -> settlementOnly.loadValueSerializer(target.processId()))
                 .isInstanceOf(RuntimeException.class)
                 .hasStackTraceContaining(OriginalRequest.class.getName());
             assertThat(deniedLoads.get()).isPositive();
@@ -504,7 +504,7 @@ public abstract class DurableEffectFaultContract {
                 .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
                     .isEqualTo(DurableErrorCode.CONCURRENT_MODIFICATION));
             assertThat(store.markEffectUnknown(lastLease, Duration.ZERO, "late-old-owner")).isFalse();
-            assertThat(store.requireEffectReview(lastLease, "late-old-owner")).isFalse();
+            assertThat(store.requestEffectReview(lastLease, "late-old-owner")).isFalse();
             assertThat(effectBytes()).isEqualTo(committed);
             assertExactlyOneBusinessEffect();
             // Settling the original Effect does not pretend that the old application can execute.
@@ -529,7 +529,7 @@ public abstract class DurableEffectFaultContract {
                     .toString(), "-cp",
                 System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
                 DurableEffectFaultContract.class.getName(), createStore(database).getClass().getName(),
-                environmentPrefix(), mode.name(), Actions.endpoint, accepted.toString())
+                environmentPrefix(), mode.name(), Actions.endpoint, accepted.toString(), runId.value())
             .redirectErrorStream(true)
             .redirectOutput(output.toFile());
         childBuilder.environment().putAll(childEnvironment());
@@ -538,7 +538,10 @@ public abstract class DurableEffectFaultContract {
             await(() -> Files.isRegularFile(accepted) || !child.isAlive(),
                     "child must reach the post-response cut point");
             assertThat(Files.isRegularFile(accepted))
-                .withFailMessage(() -> read(output))
+                .withFailMessage(() -> "Crash child did not reach the external-response cut point; status="
+                        + effectStatus() + ", readiness=" + text("SELECT readiness_code FROM cf_durable_effect")
+                        + ", dispatchAttempts=" + number("SELECT dispatch_attempts FROM cf_durable_effect")
+                        + ", child output=" + read(output))
                 .isTrue();
             assertThat(effectStatus()).isEqualTo("RUNNING");
             assertThat(number("SELECT COUNT(*) FROM cf_test_external_receipt")).isOne();
@@ -576,7 +579,7 @@ public abstract class DurableEffectFaultContract {
         assertThat(store.recordEffectResult(old, new DurableStore.Envelope(new byte[] {1})))
             .isEqualTo(DurableStore.EffectResultReceipt.DIFFERENT);
         assertThat(store.markEffectUnknown(old.lease(), Duration.ZERO, "late")).isFalse();
-        assertThat(store.requireEffectReview(old.lease(), "late")).isFalse();
+        assertThat(store.requestEffectReview(old.lease(), "late")).isFalse();
         assertThat(effectBytes()).isEqualTo(committed);
         finish(runtime(mode), runId);
         assertExactlyOneBusinessEffect();
@@ -614,9 +617,10 @@ public abstract class DurableEffectFaultContract {
         DurableStore.RunClaim initial =
                 store.claimRun(new DurableStore.RunClaimRequest("issuing-turn", LEASE)).orElseThrow();
         UUID processId = initial.rootProcess().processId();
-        byte[] input = manualProcesses
+        byte[] input =
+                manualProcesses
             .get(engine)
-            .requireRuntime(processId)
+            .loadRuntime(processId)
             .valueSerializer()
             .encodeEffectInput("effect", Map.of());
         // A runnable sibling and an outstanding Effect are legal in the Store's parallel Turn
@@ -1352,9 +1356,18 @@ public abstract class DurableEffectFaultContract {
         DurableStore store =
                 (DurableStore) Class.forName(args[0]).getConstructor(DataSource.class).newInstance(dataSource);
         Actions.endpoint = args[3];
-        System.setProperty("cf.effect.crash.marker", args[4]);
-        if (!runEffect(store, processes(store, ProcessRuntimeMode.valueOf(args[2])), DISPATCH)) {
+        Path marker = Path.of(args[4]);
+        System.setProperty("cf.effect.crash.marker", marker.toString());
+        ProcessRunId runId = new ProcessRunId(args[5]);
+        DurableProcessRuntimeManager runtimes = processes(store, ProcessRuntimeMode.valueOf(args[2]));
+        // This proof targets process death after the external response, not cold compilation under a short lease.
+        // Prepare the exact retained Process before claiming the Effect; a preparation failure is visible to the parent.
+        runtimes.loadRuntime(store.findRunDefinition(runId).orElseThrow().rootProcess().processId());
+        if (!runEffect(store, runtimes, DISPATCH)) {
             throw new IllegalStateException("No Effect claimed by crash child");
+        }
+        if (!Files.isRegularFile(marker)) {
+            throw new IllegalStateException("Crash child returned before the external-response cut point");
         }
     }
 

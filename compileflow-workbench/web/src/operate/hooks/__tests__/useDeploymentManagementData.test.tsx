@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   abortCanary,
   getDeploymentRoute,
-  getDeployments,
+  listDeployments,
   rollbackDeployment,
 } from '@/operate/api/deployments'
 import { mockDeployments } from '@/operate/api/mockDeploymentData'
@@ -15,7 +15,7 @@ import type { DeploymentListResponse, DeploymentRoute } from '@/shared/contracts
 vi.mock('@/operate/api/deployments', () => ({
   abortCanary: vi.fn(),
   getDeploymentRoute: vi.fn(),
-  getDeployments: vi.fn(),
+  listDeployments: vi.fn(),
   rollbackDeployment: vi.fn(),
 }))
 
@@ -62,7 +62,7 @@ describe('useDeploymentManagementData', () => {
       hasMore: false,
       nextCursor: null,
     }
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockResolvedValueOnce(initial)
       .mockReturnValueOnce(loadMore.promise)
       .mockResolvedValueOnce(refreshed)
@@ -88,7 +88,7 @@ describe('useDeploymentManagementData', () => {
 
   it('starts only one load-more request for rapid repeated calls', async () => {
     const nextPage = deferred<DeploymentListResponse>()
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockResolvedValueOnce({
         deployments: [mockDeployments[0]],
         hasMore: true,
@@ -103,7 +103,7 @@ describe('useDeploymentManagementData', () => {
       result.current.loadMore()
       result.current.loadMore()
     })
-    expect(getDeployments).toHaveBeenCalledTimes(2)
+    expect(listDeployments).toHaveBeenCalledTimes(2)
 
     nextPage.resolve({ deployments: [], hasMore: false, nextCursor: null })
     await act(async () => nextPage.promise)
@@ -111,7 +111,7 @@ describe('useDeploymentManagementData', () => {
 
   it('never combines a previous cursor with a newly selected filter', async () => {
     const nextQuery = deferred<DeploymentListResponse>()
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockResolvedValueOnce({
         deployments: [mockDeployments[0]],
         hasMore: true,
@@ -128,11 +128,11 @@ describe('useDeploymentManagementData', () => {
     await waitFor(() => expect(result.current.queryReady).toBe(true))
 
     rerender({ keyword: 'payment' })
-    await waitFor(() => expect(getDeployments).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(listDeployments).toHaveBeenCalledTimes(2))
     expect(result.current.queryReady).toBe(false)
     act(() => result.current.loadMore())
-    expect(getDeployments).toHaveBeenCalledTimes(2)
-    expect(getDeployments).toHaveBeenLastCalledWith({ keyword: 'payment', limit: 100 })
+    expect(listDeployments).toHaveBeenCalledTimes(2)
+    expect(listDeployments).toHaveBeenLastCalledWith({ keyword: 'payment', limit: 100 })
 
     nextQuery.resolve({ deployments: [], hasMore: false, nextCursor: null })
     await act(async () => nextQuery.promise)
@@ -144,7 +144,7 @@ describe('useDeploymentManagementData', () => {
       hasMore: false,
       nextCursor: null,
     }
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockRejectedValueOnce(new Error('unavailable'))
       .mockResolvedValueOnce(recovered)
 
@@ -160,7 +160,7 @@ describe('useDeploymentManagementData', () => {
   })
 
   it('reloads from the first server page when filters change', async () => {
-    vi.mocked(getDeployments).mockResolvedValue({
+    vi.mocked(listDeployments).mockResolvedValue({
       deployments: [],
       hasMore: false,
       nextCursor: null,
@@ -172,8 +172,8 @@ describe('useDeploymentManagementData', () => {
     >(({ keyword, alias }) => useDeploymentManagementData({ keyword, alias }), {
       initialProps: { keyword: 'pay', alias: 'production' },
     })
-    await waitFor(() => expect(getDeployments).toHaveBeenCalledTimes(1))
-    expect(getDeployments).toHaveBeenLastCalledWith({
+    await waitFor(() => expect(listDeployments).toHaveBeenCalledTimes(1))
+    expect(listDeployments).toHaveBeenLastCalledWith({
       keyword: 'pay',
       alias: 'production',
       limit: 100,
@@ -181,8 +181,8 @@ describe('useDeploymentManagementData', () => {
 
     rerender({ keyword: 'refund', alias: 'staging' })
 
-    await waitFor(() => expect(getDeployments).toHaveBeenCalledTimes(2))
-    expect(getDeployments).toHaveBeenLastCalledWith({
+    await waitFor(() => expect(listDeployments).toHaveBeenCalledTimes(2))
+    expect(listDeployments).toHaveBeenLastCalledWith({
       keyword: 'refund',
       alias: 'staging',
       limit: 100,
@@ -195,7 +195,7 @@ describe('useDeploymentManagementData', () => {
       hasMore: false,
       nextCursor: null,
     }
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockResolvedValueOnce(initial)
       .mockRejectedValueOnce(new Error('unavailable'))
 
@@ -217,7 +217,7 @@ describe('useDeploymentManagementData', () => {
   it('does not open an action for a deployment from an earlier query', async () => {
     const deployment = mockDeployments[1]
     const route = deferred<DeploymentRoute | undefined>()
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockResolvedValueOnce({ deployments: [deployment], hasMore: false, nextCursor: null })
       .mockResolvedValueOnce({ deployments: [], hasMore: false, nextCursor: null })
     vi.mocked(getDeploymentRoute).mockReturnValue(route.promise)
@@ -256,7 +256,7 @@ describe('useDeploymentManagementData', () => {
   it('keeps a submitted mutation busy when the list query changes', async () => {
     const deployment = mockDeployments[1]
     const mutation = deferred<typeof deployment>()
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockResolvedValueOnce({ deployments: [deployment], hasMore: false, nextCursor: null })
       .mockResolvedValue({ deployments: [], hasMore: false, nextCursor: null })
     vi.mocked(getDeploymentRoute).mockResolvedValue({
@@ -298,7 +298,7 @@ describe('useDeploymentManagementData', () => {
 
   it('does not run a confirmed action after the query changes', async () => {
     const deployment = mockDeployments[1]
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockResolvedValueOnce({ deployments: [deployment], hasMore: false, nextCursor: null })
       .mockResolvedValueOnce({ deployments: [], hasMore: false, nextCursor: null })
     vi.mocked(getDeploymentRoute).mockResolvedValue({

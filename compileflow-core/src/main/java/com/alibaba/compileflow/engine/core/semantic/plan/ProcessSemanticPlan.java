@@ -14,13 +14,13 @@
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
 import static com.alibaba.compileflow.common.codec.CanonicalEncoding.append;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalReadOnlyExpression;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.optionalReadOnlyExpression;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireIdentity;
 import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import java.time.Duration;
 import java.util.ArrayList;

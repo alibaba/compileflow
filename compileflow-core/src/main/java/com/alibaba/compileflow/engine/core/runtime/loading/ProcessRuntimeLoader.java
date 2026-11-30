@@ -26,15 +26,18 @@ import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.Proc
 public interface ProcessRuntimeLoader extends AutoCloseable {
     ProcessRuntimeEntry loadExactSync(ProcessRuntimeRequest request, ClassLoader classLoader);
 
-    ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader classLoader);
+    /**
+     * Resolves the source and its exact identity without loading an executable runtime.
+     */
+    ProcessDefinitionSnapshot resolveDefinition(ProcessRuntimeRequest request, ClassLoader classLoader);
 
     /**
-     * Checks runtime preparation without installing or retaining a runtime.
+     * Returns a prepared runtime for validation without installing a binding or retaining the result.
      *
      * @param preparedCompilation successful compilation of this exact snapshot under the requested
      *                            ClassLoader by this loader's semantic compiler, or null to compile normally
      */
-    ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+    ProcessRuntimeEntry prepareForPreflight(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
             ProcessSemanticCompilation preparedCompilation);
 
     void loadBatch(String ownerId, ClassLoader classLoader, ProcessRuntimeRequest... requests);

@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.machine;
 
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;

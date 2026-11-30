@@ -60,7 +60,7 @@ final class PostgresTransactionExecutor {
     /**
      * Owns a first-party admission transaction without hiding commit knowledge behind cleanup failures.
      */
-    <T> PgAdmissionResult<T> inAdmissionTransaction(PgAdmissionWork<T> work) {
+    <T> PostgresAdmissionResult<T> inAdmissionTransaction(PostgresAdmissionWork<T> work) {
         return PostgresAdmissionTransaction.execute(dataSource, work);
     }
 

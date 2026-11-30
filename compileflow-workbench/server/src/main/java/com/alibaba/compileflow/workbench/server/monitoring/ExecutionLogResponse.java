@@ -29,7 +29,7 @@ import java.util.Objects;
  * @param status             success or failed
  * @param startTime          execution start timestamp
  * @param endTime            execution completion timestamp
- * @param duration           execution duration in milliseconds
+ * @param durationMs           execution duration in milliseconds
  * @param namespace          effective process namespace
  * @param requestedVersion   explicitly requested version
  * @param effectiveVersion   version actually executed
@@ -45,7 +45,7 @@ public record ExecutionLogResponse(@JsonProperty(required = true) String id,
         @JsonProperty(required = true) String processCode, @JsonProperty(required = true) String invocationId,
         @JsonProperty(required = true) String traceId, @JsonProperty(required = true) String status,
         @JsonProperty(required = true) String startTime, @JsonProperty(required = true) String endTime,
-        @JsonProperty(required = true) long duration, @JsonProperty(required = true) String namespace,
+        @JsonProperty(required = true) long durationMs, @JsonProperty(required = true) String namespace,
         String requestedVersion, String effectiveVersion, String routingSource, String routeAlias,
         @Schema(pattern = RequestValueParser.POSITIVE_DECIMAL_LONG_PATTERN, maxLength = 19) String routeRevision,
         String errorCode, String errorMessage) {

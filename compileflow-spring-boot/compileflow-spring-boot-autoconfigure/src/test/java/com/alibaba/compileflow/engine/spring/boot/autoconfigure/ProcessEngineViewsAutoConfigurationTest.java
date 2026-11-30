@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.engine.ProcessEngine;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -39,7 +39,7 @@ class ProcessEngineViewsAutoConfigurationTest {
             assertThat(engine.runtime()).isSameAs(engine.runtime()).isNotSameAs(engine);
             assertThat(engine.tooling()).isSameAs(engine.tooling()).isNotSameAs(engine);
             assertThat(context.getBeansOfType(ProcessEngine.class)).hasSize(1);
-            assertThat(context).doesNotHaveBean(ProcessRuntimeManager.class);
+            assertThat(context).doesNotHaveBean(ProcessRuntimeOperations.class);
             assertThat(context).doesNotHaveBean(ProcessTooling.class);
         });
     }
@@ -55,7 +55,7 @@ class ProcessEngineViewsAutoConfigurationTest {
                 assertThat(engine.runtime()).isNotNull().isSameAs(engine.runtime());
                 assertThat(engine.tooling()).isNotNull().isSameAs(engine.tooling());
                 assertThat(context.getBeansOfType(ProcessEngine.class)).hasSize(1);
-                assertThat(context).doesNotHaveBean(ProcessRuntimeManager.class);
+                assertThat(context).doesNotHaveBean(ProcessRuntimeOperations.class);
                 assertThat(context).doesNotHaveBean(ProcessTooling.class);
             });
     }
@@ -65,7 +65,7 @@ class ProcessEngineViewsAutoConfigurationTest {
         @Bean
         ProcessEngine customProcessEngine() {
             ProcessEngine engine = mock(ProcessEngine.class);
-            when(engine.runtime()).thenReturn(mock(ProcessRuntimeManager.class));
+            when(engine.runtime()).thenReturn(mock(ProcessRuntimeOperations.class));
             when(engine.tooling()).thenReturn(mock(ProcessTooling.class));
             return engine;
         }

@@ -55,7 +55,8 @@ ProcessDefinition definition =
 
 ## 3. 编译失败或运行时未就绪
 
-`CF_COMPILE_001` 与 `CF_COMPILE_002` 分别表示流程编译失败与生成 Java 编译失败。`CF_RUNTIME_001` 表示流程运行时在加载或预热期间未就绪（超时、中断或取消）。
+`CF_COMPILE_001` 与 `CF_COMPILE_002` 分别表示流程编译失败与生成 Java 编译失败。`CF_RUNTIME_001` 表示流程运行时在加载或预热期间未就绪（超时、中断、取消或驻留运行时容量耗尽）。
+诊断包含 `cause=CAPACITY` 时，应释放不再需要保留的运行时，或评估 `compileflow.engine.max-resident-runtimes` 的容量配置；延长运行时加载超时不会释放容量。
 
 1. 对精确流程定义执行严格预检：
 

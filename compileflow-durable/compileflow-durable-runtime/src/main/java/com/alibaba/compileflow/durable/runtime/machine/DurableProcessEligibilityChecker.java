@@ -85,29 +85,29 @@ final class DurableProcessEligibilityChecker {
     /**
      * Checks Process-owned Durable structure without requiring deployment capabilities.
      */
-    DurableModelEligibility checkStructure(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
+    DurableProcessEligibility checkStructure(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
         return check(semanticPlan, structuredPlan, false, false);
     }
 
     /**
      * Checks both Durable structure and current deployment capabilities.
      */
-    DurableModelEligibility check(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
-        List<DurableModelEligibility.Problem> problems =
+    DurableProcessEligibility check(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
+        List<DurableProcessEligibility.Problem> problems =
                 new ArrayList<>(check(semanticPlan, structuredPlan, true, true).problems());
         problems.addAll(checkJavaActions(semanticPlan).problems());
-        return new DurableModelEligibility(problems);
+        return new DurableProcessEligibility(problems);
     }
 
     /**
      * Prepares Java signatures available on the deployment host without resolving Beans or running user code.
      * A worker restoring a stored definition checks the adapter for its particular claim at dispatch time.
      */
-    DurableModelEligibility checkJavaActions(ProcessSemanticPlan semantics) {
+    DurableProcessEligibility checkJavaActions(ProcessSemanticPlan semantics) {
         ClassLoader loader = ProcessClassLoaderResolver.resolveEffectiveClassLoader(null, getClass());
         ProcessActionInvoker actions =
                 new ProcessActionInvoker(ProcessComponentResolver.disabled(), scriptExecutors, loader);
-        List<DurableModelEligibility.Problem> problems = new ArrayList<>();
+        List<DurableProcessEligibility.Problem> problems = new ArrayList<>();
         for (ProcessSemanticPlan.NodePlan node : semantics.getNodes().values()) {
             if (node.operation() instanceof ActionPlan action && !(action.invocation() instanceof ActionInvocation.Script)) {
                 try {
@@ -117,30 +117,31 @@ final class DurableProcessEligibilityChecker {
                 }
             }
         }
-        return new DurableModelEligibility(problems);
+        return new DurableProcessEligibility(problems);
     }
 
     /**
      * Checks deployment capability prerequisites, leaving expression validation and binding to lowering.
      */
-    DurableModelEligibility checkForLowering(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
+    DurableProcessEligibility checkForLowering(ProcessSemanticPlan semanticPlan,
+            StructuredControlFlowPlan structuredPlan) {
         return check(semanticPlan, structuredPlan, true, false);
     }
 
-    private DurableModelEligibility check(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
+    private DurableProcessEligibility check(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
             boolean deploymentCapabilities, boolean validateExpressions) {
         ProcessSemanticPlan semanticPlan = Objects.requireNonNull(semantics, "semanticPlan");
         StructuredControlFlowPlan structuredPlan = Objects.requireNonNull(structure, "structuredPlan");
-        List<DurableModelEligibility.Problem> problems = new ArrayList<>();
+        List<DurableProcessEligibility.Problem> problems = new ArrayList<>();
         validateVariables(semanticPlan, problems);
         validateNodes(semanticPlan, deploymentCapabilities, validateExpressions, problems);
         validateConcurrency(semanticPlan, structuredPlan, problems);
         validateStaticFrontierCapacity(semanticPlan, structuredPlan, problems);
         validateStaticBranchDepth(semanticPlan, structuredPlan, problems);
-        return new DurableModelEligibility(problems);
+        return new DurableProcessEligibility(problems);
     }
 
-    private void validateVariables(ProcessSemanticPlan semantics, List<DurableModelEligibility.Problem> problems) {
+    private void validateVariables(ProcessSemanticPlan semantics, List<DurableProcessEligibility.Problem> problems) {
         for (ProcessSemanticPlan.VariablePlan variable : semantics.getVariables().values()) {
             if (variable.name().codePointCount(0, variable.name().length()) > ProcessStateField.MAX_NAME_CHARACTERS) {
                 problems.add(
@@ -157,7 +158,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateNodes(ProcessSemanticPlan semantics, boolean deploymentCapabilities,
-            boolean validateExpressions, List<DurableModelEligibility.Problem> problems) {
+            boolean validateExpressions, List<DurableProcessEligibility.Problem> problems) {
         for (ProcessSemanticPlan.NodePlan node : semantics.getNodes().values()) {
             if (node.id().codePointCount(0, node.id().length()) > MAX_PERSISTED_ELEMENT_ID_CHARACTERS) {
                 problems.add(
@@ -184,7 +185,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateOperation(ProcessSemanticPlan semantics, ProcessSemanticPlan.NodePlan node,
-            boolean deploymentCapabilities, List<DurableModelEligibility.Problem> problems) {
+            boolean deploymentCapabilities, List<DurableProcessEligibility.Problem> problems) {
         OperationPlan operation = node.operation();
         if (operation instanceof AwaitPlan await) {
             validateWaitOutputs(semantics, node.id(), await, problems);
@@ -204,7 +205,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private static void validateWaitOutputs(ProcessSemanticPlan semantics, String nodeId, AwaitPlan await,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         validateWaitTarget(semantics, nodeId, await.outcomeVariable(), WaitOutcome.class.getName(), "outcomeVariable",
                 "DURABLE_WAIT_OUTCOME_TARGET_INVALID", problems);
         validateWaitTarget(semantics, nodeId, await.resolvedAtVariable(), java.time.Instant.class.getName(),
@@ -238,7 +239,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private static void validateWaitTarget(ProcessSemanticPlan semantics, String nodeId, String name, String type,
-            String role, String code, List<DurableModelEligibility.Problem> problems) {
+            String role, String code, List<DurableProcessEligibility.Problem> problems) {
         if (name == null) {
             return;
         }
@@ -251,7 +252,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateAction(ProcessSemanticPlan semantics, String nodeId, ActionPlan action,
-            boolean deploymentCapabilities, List<DurableModelEligibility.Problem> problems) {
+            boolean deploymentCapabilities, List<DurableProcessEligibility.Problem> problems) {
         if (action.execution() == null) {
             problems.add(
                     problem("DURABLE_ACTION_EXECUTION_REQUIRED", nodeId,
@@ -282,7 +283,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateReconcile(String nodeId, List<ActionPlan.Input> originalInputs, ReconcilePlan reconcile,
-            boolean deploymentCapabilities, List<DurableModelEligibility.Problem> problems) {
+            boolean deploymentCapabilities, List<DurableProcessEligibility.Problem> problems) {
         if (!deploymentCapabilities) {
             return;
         }
@@ -315,8 +316,8 @@ final class DurableProcessEligibilityChecker {
         }
     }
 
-    DurableModelEligibility checkRequestMappings(ProcessSemanticPlan semantics) {
-        var problems = new ArrayList<DurableModelEligibility.Problem>();
+    DurableProcessEligibility checkRequestMappings(ProcessSemanticPlan semantics) {
+        var problems = new ArrayList<DurableProcessEligibility.Problem>();
         ClassLoader loader = ProcessClassLoaderResolver.resolveEffectiveClassLoader(null, getClass());
         for (ProcessSemanticPlan.NodePlan node : semantics.getNodes().values()) {
             if (node.operation() instanceof ActionPlan action && action.effectPolicy() != null
@@ -325,11 +326,11 @@ final class DurableProcessEligibilityChecker {
                         problems);
             }
         }
-        return new DurableModelEligibility(problems);
+        return new DurableProcessEligibility(problems);
     }
 
     private static void validateRequestMappings(String nodeId, List<ActionPlan.Input> originalInputs,
-            ReconcilePlan reconcile, ClassLoader loader, List<DurableModelEligibility.Problem> problems) {
+            ReconcilePlan reconcile, ClassLoader loader, List<DurableProcessEligibility.Problem> problems) {
         Map<String, String> requestTypes = new LinkedHashMap<>();
         for (ActionPlan.Input input : originalInputs) {
             if (!(input.source() instanceof ActionPlan.InputSource.EffectId)) {
@@ -383,7 +384,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private static void validateEffectIdType(String nodeId, String target, String type,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         try {
             ClassLoader loader =
                     ProcessClassLoaderResolver.resolveEffectiveClassLoader(null, DurableProcessEligibilityChecker.class);
@@ -407,7 +408,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private static void validateRecoveryPlanVariable(ProcessSemanticPlan semantics, String nodeId,
-            EffectPolicyPlan policy, List<DurableModelEligibility.Problem> problems) {
+            EffectPolicyPlan policy, List<DurableProcessEligibility.Problem> problems) {
         if (!policy.dynamic()) {
             return;
         }
@@ -425,7 +426,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateInvocation(String nodeId, ActionInvocation invocation, ScriptProgramSpec scriptProgram,
-            boolean deploymentCapabilities, List<DurableModelEligibility.Problem> problems) {
+            boolean deploymentCapabilities, List<DurableProcessEligibility.Problem> problems) {
         if (invocation instanceof ActionInvocation.ClassMethod || invocation instanceof ActionInvocation.Bean) {
             return;
         }
@@ -462,7 +463,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private static void validateLiteralSchedule(ProcessSemanticPlan.NodePlan node,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         try {
             if (node.operation() instanceof AwaitPlan await && await.deadline() instanceof WaitDeadline.At at) {
                 DurableScheduleTime.requireWaitDeadlineAt(at.value(), "Wait deadlineAt");
@@ -475,7 +476,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateIteration(ProcessSemanticPlan semantics, ProcessSemanticPlan.NodePlan node,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         IterationPlan iteration = node.iteration();
         if (iteration == null) {
             return;
@@ -499,7 +500,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateExpressions(ProcessSemanticPlan semantics, ProcessSemanticPlan.NodePlan node,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         validateExpression(semantics, node, node.controlCondition(), DurableExpressionValidator.TargetType.BOOLEAN,
                 problems);
         node
@@ -531,7 +532,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateExpression(ProcessSemanticPlan semantics, ProcessSemanticPlan.NodePlan node, String expression,
-            DurableExpressionValidator.TargetType targetType, List<DurableModelEligibility.Problem> problems) {
+            DurableExpressionValidator.TargetType targetType, List<DurableProcessEligibility.Problem> problems) {
         if (expression == null) {
             return;
         }
@@ -545,7 +546,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateConcurrency(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         validateConcurrentWrites(semantics, structure, problems);
         Set<String> concurrentRegion = new LinkedHashSet<>();
         structure
@@ -613,7 +614,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private static void validateConcurrentWrites(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         for (GatewayPlan gateway : structure.getGatewayPlans().values()) {
             if (!gateway.isSplit() || !gateway.isConcurrent()) {
                 continue;
@@ -676,7 +677,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateStaticFrontierCapacity(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         Map<String, Integer> capacities = new LinkedHashMap<>();
         structure
             .getGatewayPlans()
@@ -781,7 +782,7 @@ final class DurableProcessEligibilityChecker {
     }
 
     private void validateStaticBranchDepth(ProcessSemanticPlan semantics, StructuredControlFlowPlan structure,
-            List<DurableModelEligibility.Problem> problems) {
+            List<DurableProcessEligibility.Problem> problems) {
         Map<String, Integer> depths = new LinkedHashMap<>();
         structure
             .getGatewayPlans()
@@ -888,7 +889,7 @@ final class DurableProcessEligibilityChecker {
         return EffectiveInvocationPolicy.defaults().equals(policy);
     }
 
-    private static DurableModelEligibility.Problem problem(String code, String nodeId, String message) {
-        return new DurableModelEligibility.Problem(code, nodeId, Objects.toString(message, "Durable target rejected"));
+    private static DurableProcessEligibility.Problem problem(String code, String nodeId, String message) {
+        return new DurableProcessEligibility.Problem(code, nodeId, Objects.toString(message, "Durable target rejected"));
     }
 }

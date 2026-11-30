@@ -673,6 +673,24 @@ valid per iteration in parallel `foreach`; `break` is forbidden there because a 
 already-issued siblings deterministically. They may be nested through embedded `subBpm` scopes and always bind to the
 nearest enclosing loop; a nested loop therefore owns its own controls.
 
+For example, this sequential loop skips items whose `skip` property is true and otherwise stops when it reaches index `1`.
+When either condition is false, the conditional node follows its one normal transition. Use `condition`, not
+`expression`, for both guards:
+
+```xml
+<foreach id="itemsLoop" collection="items" item="item" itemType="com.example.Item" index="i">
+    <start id="itemsStart"><transition to="skip"/></start>
+    <continue id="skip" condition="item.skip()"><transition to="handle"/></continue>
+    <autoTask id="handle">
+        <action type="bean" bean="itemService" class="com.example.ItemService" method="handle"/>
+        <transition to="stopAfterSecond"/>
+    </autoTask>
+    <break id="stopAfterSecond" condition="i >= 1"><transition to="itemsEnd"/></break>
+    <end id="itemsEnd"/>
+    <transition to="afterItems"/>
+</foreach>
+```
+
 Sequential loops may be nested. A parallel collection loop may be nested under a sequential loop. In Durable, a parallel
 collection loop cannot be nested inside another parallel collection loop or a concurrent gateway scope, and its iterations
 cannot contain concurrent gateway splits. Structured concurrent gateways may nest inside other concurrent gateway scopes.

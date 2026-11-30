@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -120,8 +120,8 @@ class DeploymentRuntimeTombstoneTest {
     private DeploymentRuntime sourceRuntime(InMemoryDeploymentProjectionStore projectionStore,
             List<String> routingStateKeys, ProcessRuntimeOwnership ownership, ProcessArtifactSource source,
             LocalRoutingState localRoutingState) {
-        ProcessExecutionGraphPreparer preparer = mock(ProcessExecutionGraphPreparer.class);
-        when(preparer.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        ProcessCallGraphPreparer preparer = mock(ProcessCallGraphPreparer.class);
+        when(preparer.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         return new DeploymentRuntime(new ProjectionStoreRoutingStateSubscriber(projectionStore, routingStateKeys,
                         OPERATION_TIMEOUT),
                 VersionRuntimeManager.withOwnedRetryScheduler(new ArtifactSourceResolver(source),

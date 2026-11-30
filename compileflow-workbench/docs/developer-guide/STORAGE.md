@@ -13,7 +13,7 @@ The `processStorage` singleton provides these operations:
 - Consistent full-data reads for export.
 
 Name suggestions provide a convenient default label but do not reserve a unique name. A process is identified by its
-stable `id`, not its display name.
+stable `id`, not its display name. Its process `code` and format `type` are immutable for that ID.
 
 ## Consistency Rules
 
@@ -52,9 +52,12 @@ Import requires explicit `processes`, `snapshots`, and `templates` arrays, inclu
 It accepts `unknown` input and validates the complete document with a strict Zod schema before writing.
 Missing collections, unknown properties, malformed records, and unsupported format versions are rejected.
 
-Import keeps existing process and template IDs, adds new records, and reports success/skipped/failed counts.
+Import adds new records and reports success/skipped/failed counts. An existing process ID is skipped only when its code
+and type match; a conflicting identity fails, and its imported snapshots cannot be attached to that draft. Existing
+template IDs are skipped. Conflicting process identities within the incoming export are rejected before any write.
 For each process, import merges its stored and incoming snapshots in one transaction using the snapshot identity and retention rules above. Conflicting IDs and parent references count as failures; duplicates and entries excluded by retention count as skipped. A storage failure rolls back that process's snapshot group and counts the group as failed. Independent process, snapshot-group, and template imports can still succeed; the entire workspace import is not one atomic transaction.
-New processes receive fresh local revisions. Existing processes retain their content and revision because their IDs are skipped.
+New processes receive fresh local revisions. Existing processes retain their content and revision; importing matching
+snapshot history does not change the draft revision.
 
 ## Implementation
 

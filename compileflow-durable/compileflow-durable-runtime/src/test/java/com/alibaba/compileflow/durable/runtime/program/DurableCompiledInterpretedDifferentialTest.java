@@ -16,6 +16,9 @@ package com.alibaba.compileflow.durable.runtime.program;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
+import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
+import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryCompletion;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryKind;
 import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
@@ -308,6 +311,60 @@ class DurableCompiledInterpretedDifferentialTest {
             .outcome();
 
         assertThat(outcome)
+            .isInstanceOfSatisfying(FrontierStepResult.Failed.class, failure -> assertThat(failure.code())
+                .isEqualTo(FrontierStepResult.WHILE_MAX_ITERATIONS_EXCEEDED));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,1", "1,1", "2,1", "0,1000", "1,1000", "2,1000"})
+    void parallelIterationAtScopeExitPreservesOuterWhileLimitFailure(int itemCount, int steps) throws Exception {
+        // Source-neutral plans allow an executable activity to be the last node of an owned scope.
+        String root = ProcessSemanticPlan.ROOT_SCOPE_ID;
+        ProcessSemanticPlan semantic = new ProcessSemanticPlan("parallel.scope-exit.limit",
+                Map.of("items",
+                        new ProcessSemanticPlan.VariablePlan("items", "java.util.List<java.lang.String>",
+                                ProcessSemanticPlan.VariableRole.PARAM, null)),
+                Map.of("start",
+                        new ProcessSemanticPlan.NodePlan("start", ProcessSemanticPlan.NodeKind.START, root, null,
+                                List.of(new ProcessSemanticPlan.TransitionPlan("outer", null, false)), null, null, null),
+                        "outer",
+                        new ProcessSemanticPlan.NodePlan("outer", ProcessSemanticPlan.NodeKind.ACTIVITY, root,
+                                new ProcessSemanticPlan.ScopeBoundary("outerStart", "inner"),
+                                List.of(new ProcessSemanticPlan.TransitionPlan("end", null, false)), null, null,
+                                new IterationPlan.While("true", IterationPlan.ConditionTiming.BEFORE, 1,
+                                        IterationPlan.LimitBehavior.FAIL, null)), "end",
+                        new ProcessSemanticPlan.NodePlan("end", ProcessSemanticPlan.NodeKind.END, root, null, List.of(),
+                                null, null, null), "outerStart",
+                        new ProcessSemanticPlan.NodePlan("outerStart", ProcessSemanticPlan.NodeKind.START, "outer", null,
+                                List.of(new ProcessSemanticPlan.TransitionPlan("inner", null, false)), null, null, null),
+                        "inner",
+                        new ProcessSemanticPlan.NodePlan("inner", ProcessSemanticPlan.NodeKind.ACTIVITY, "outer",
+                                new ProcessSemanticPlan.ScopeBoundary("innerStart", "innerEnd"), List.of(), null, null,
+                                new IterationPlan.ForEach("items", "item", "java.lang.String", null,
+                                        IterationPlan.Execution.PARALLEL, null, null)), "innerStart",
+                        new ProcessSemanticPlan.NodePlan("innerStart", ProcessSemanticPlan.NodeKind.START, "inner", null,
+                                List.of(new ProcessSemanticPlan.TransitionPlan("innerEnd", null, false)), null, null,
+                                null), "innerEnd",
+                        new ProcessSemanticPlan.NodePlan("innerEnd", ProcessSemanticPlan.NodeKind.END, "inner", null,
+                                List.of(), null, null, null)));
+        DurableProcessCompiler compiler = new DurableProcessCompiler();
+        compiler.check(semantic).requireEligible();
+        DurableMachinePlan machine = compiler.lower(semantic);
+        DurableValueSerializer serializer = new DurableValueSerializer(machine);
+        Programs programs = programs(machine, ScriptExecutorRegistry.from(List.of()));
+        ContinuationSnapshot continuation =
+                ContinuationSnapshot.start(Map.of("items", Collections.nCopies(itemCount, "value")));
+        MachineTurnResult turn = null;
+        for (int remainingTurns = 64; remainingTurns > 0; remainingTurns--) {
+            turn = programs.advance(serializer.decode(serializer.encode(continuation)), List.of(), steps);
+            if (!(turn.outcome() instanceof FrontierStepResult.Yielded)
+                    && !(turn.outcome() instanceof FrontierStepResult.Advanced)) {
+                break;
+            }
+            continuation = turn.continuation();
+        }
+        assertThat(turn).isNotNull();
+        assertThat(turn.outcome())
             .isInstanceOfSatisfying(FrontierStepResult.Failed.class, failure -> assertThat(failure.code())
                 .isEqualTo(FrontierStepResult.WHILE_MAX_ITERATIONS_EXCEEDED));
     }

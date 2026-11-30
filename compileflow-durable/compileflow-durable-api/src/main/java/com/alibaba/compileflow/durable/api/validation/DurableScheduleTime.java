@@ -102,7 +102,7 @@ public final class DurableScheduleTime {
      */
     public static Duration requireDelay(Duration value, String name) {
         try {
-            return DurableNumbers.requireDurationMillis(value, MAX_DELAY, name);
+            return DurableNumbers.requireNonNegativeWholeMilliseconds(value, MAX_DELAY, name);
         } catch (IllegalArgumentException | NullPointerException invalid) {
             throw new InvalidValueException(invalid.getMessage(), invalid);
         }

@@ -144,7 +144,7 @@ Different definition content under the same Version is rejected. The optional di
 artifact, including exact direct Process call bindings, not the release metadata or just the XML bytes.
 
 Release metadata is an immutable snapshot: up to 64 entries, keys up to 128 Unicode code points, values up to 2,048 Unicode
-code points, and at most 32 KiB of UTF-8 key and value bytes combined. Null values, malformed Unicode, NUL, and duplicate keys are rejected. Empty values are allowed.
+code points, and at most 32 KiB of UTF-8 key and value bytes combined. Keys must be non-blank, without surrounding whitespace, control characters, or Unicode format characters. Null values, malformed Unicode, NUL, and duplicate keys are rejected. Empty values are allowed.
 Use application-owned keys for custom metadata; `compileflow.` is reserved (`ReleaseMetadataKeys.CHANGELOG` is supported).
 
 ### Create the first Alias
@@ -181,7 +181,7 @@ ProcessRollout rollout = deploymentService.createRollout(CreateRolloutCommand.ca
     .build());
 ```
 
-Weights use basis points: `1_000` means 10%. This configures percentage bucketing; the observed request share in a finite sample can differ. If a named targeting policy returns `STABLE` or `CANDIDATE`, its decision takes precedence. Percentage bucketing applies only when no policy is configured or the policy returns an empty result. See [version routing](architecture/version-routing.md#targeting-policies-and-percentage-selection) for the selection rules.
+Weights use basis points: `1_000` means 10%. This configures percentage bucketing; the observed request share in a finite sample can differ. If a named targeting policy returns `STABLE` or `CANDIDATE`, its decision takes precedence. Percentage bucketing applies when no policy is configured or the policy returns an empty result. An unavailable named policy causes selection to fail; a policy that returns `null` or throws a runtime exception or linkage error causes selection to fall back to the stable version. See [version routing](architecture/version-routing.md#targeting-policies-and-percentage-selection) for the selection rules.
 
 For every Core runtime topology, confirm that the target nodes are ready. For Durable, inspect the versions selected by newly started Runs. Then assess the canary against the agreed sample count, observation window, and metrics. Raise the weight to 50% only after those checks pass:
 
@@ -223,8 +223,7 @@ Alias, and operation kind. Reusing a key in the same scope with different reques
 conflict. Canary updates also require the current rollout revision and check the Alias precondition.
 Stale requests fail without overwriting concurrent changes.
 An exact retry returns the existing rollout's current state without preparing its historical target artifact again.
-A new rollout or rollback still requires artifact readiness before commit, and the Store checks replay and
-revision preconditions inside the same transaction.
+A new rollout or rollback requires a published target and, in `PROJECTION_STORE` mode, a successful artifact projection check or repair before commit. This does not establish runtime readiness. The Store checks replay and revision preconditions inside the same transaction.
 
 ### Commit outcomes and retries
 
@@ -329,7 +328,7 @@ engine.execute(updated, variables).orElseThrow();
 `warmUp` fills only this engine's cache; it creates no process-code or Version binding.
 Executing a `ProcessDefinition` still reads that definition's configured source.
 To use the warmed runtime, execute the same definition content, or bind that content to an exact `ProcessRef.Version`
-with `load`. Prewarming does not publish a release or change routes on other nodes.
+with `load`. Neither operation installs the complete transitive Process-call graph; make referenced child versions available separately. A warmed runtime remains subject to cache eviction. Prewarming does not publish a release or change routes on other nodes.
 
 See [configuration](configuration.md), [distributed integration](hot-deploy-integration.md), and
 [operations](operations-playbook.md).

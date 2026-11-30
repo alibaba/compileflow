@@ -177,6 +177,31 @@ class MarkdownLinkResolutionTest(unittest.TestCase):
             self.assertTrue(any("missing link target: missing.svg" in e for e in errors))
             self.assertTrue(any("links outside repository:" in e for e in errors))
 
+    def test_resolves_repository_root_relative_links_from_nested_documents(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "guide.md").write_text("# Root Guide\n", encoding="utf-8")
+            nested = root / "nested"
+            nested.mkdir()
+            (nested / "guide.md").write_text("# Local Guide\n", encoding="utf-8")
+            (nested / "README.md").write_text("[guide](/guide.md#root-guide)\n", encoding="utf-8")
+
+            self.assertEqual([], self.check(root, "[nested](nested/README.md)\n"))
+
+    def test_root_relative_links_keep_missing_target_and_traversal_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            errors = self.check(
+                root,
+                "[missing](/missing.md)\n[escape](/../missing.md)\n"
+                "[encoded escape](/%2e%2e/missing.md)\n",
+            )
+
+            self.assertEqual(3, len(errors), errors)
+            self.assertIn("README.md has missing link target: /missing.md", errors)
+            self.assertIn("README.md links outside repository: /../missing.md", errors)
+            self.assertIn("README.md links outside repository: /%2e%2e/missing.md", errors)
+
     def test_ignores_external_destinations_and_literal_html(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -971,6 +996,19 @@ class MarkdownHeadingAnchorTest(unittest.TestCase):
             {"api-design", "durable-架构", "durable-架构-1"},
             markdown_heading_anchors(text),
         )
+
+    def test_generated_anchors_do_not_collide_with_explicit_numeric_suffixes(self) -> None:
+        cases = (
+            ("# Foo\n\n## Foo-1\n\n## Foo\n", {"foo", "foo-1", "foo-2"}),
+            ("# Foo\n\n## Foo\n\n## Foo-1\n", {"foo", "foo-1", "foo-1-1"}),
+            (
+                "# Foo\n\n## Foo-1\n\n## Foo-2\n\n## Foo\n\n## Foo-1\n",
+                {"foo", "foo-1", "foo-2", "foo-3", "foo-1-1"},
+            ),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(expected, markdown_heading_anchors(text))
 
     def test_ignores_headings_inside_fenced_code(self) -> None:
         text = "# Visible\n\n````markdown\n## Hidden\n```text\n## Still hidden\n```\n````\n"

@@ -111,7 +111,7 @@ an output maps the called process's `source` to the caller's `target`.
 
 ## 4. Actions
 
-This `serviceTask` calls an order validation method that has no external side effects and is safe to repeat. It configures timeouts and retries for `ProcessEngine`; remove the shown `cf:invocationPolicy` when using it with Durable:
+The following `cf:action`, placed in a `serviceTask`'s `extensionElements`, calls an order validation method that has no external side effects and is safe to repeat. It configures timeouts and retries for `ProcessEngine`; remove the shown `cf:invocationPolicy` when using it with Durable:
 
 ```xml
 <cf:action type="bean" execution="replayable" bean="orderService"
@@ -327,6 +327,21 @@ can collect into `List<Integer>`, but not `List<Long>` or `List<Number>`; aggreg
 
 Results are ordered by input index. Before each iteration, the source variable is reset to its declared default.
 Sequential aggregation writes the complete result only when the loop exits.
+
+### Standard loops
+
+The standard BPMN `standardLoopCharacteristics` supports conditional loops and bounded repetition.
+For example, this element runs its containing activity three times:
+
+```xml
+<standardLoopCharacteristics loopMaximum="3"/>
+```
+
+At least one of `loopCondition` and `loopMaximum` is required. `loopMaximum` must be an integer from `1` through
+`2147483647`. If the condition is omitted, it is treated as `true`. A declared condition follows the Java expression
+rules in section 1. `testBefore="true"` evaluates the condition before each iteration; the default `false` evaluates it
+after the activity executes. Reaching `loopMaximum` stops the loop normally without evaluating the condition again;
+this differs from TBBPM's `while` limit behavior.
 
 ## 10. XML Editing and Export
 

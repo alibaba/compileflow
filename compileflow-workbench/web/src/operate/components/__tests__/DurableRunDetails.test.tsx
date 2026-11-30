@@ -11,8 +11,8 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@/shared/api/durable', () => ({
   getDurableRun: vi.fn(),
   getDurableDefinition: vi.fn(),
-  getDurableTimeline: vi.fn(),
-  getDurableWork: vi.fn(),
+  listDurableTimelineEvents: vi.fn(),
+  listDurableActiveWork: vi.fn(),
   getDurableResult: vi.fn(),
   resolveDurableEffect: vi.fn(),
   controlDurableRun: vi.fn(),
@@ -27,13 +27,13 @@ it('displays the original result JSON without rounding numeric output', async ()
   const json = `{"runId":"${id}","outcome":"SUCCEEDED","output":{"large":9007199254740993,"amount":1.00}}`
   vi.mocked(api.getDurableRun).mockRejectedValue(new Error('Run unavailable'))
   vi.mocked(api.getDurableDefinition).mockRejectedValue(new Error('Source unavailable'))
-  vi.mocked(api.getDurableTimeline).mockResolvedValue({
+  vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
     runId: id,
     items: [],
     snapshotSequence: '1',
     nextCursor: null,
   })
-  vi.mocked(api.getDurableWork).mockResolvedValue({ items: [], nextCursor: null })
+  vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
   vi.mocked(api.getDurableResult).mockResolvedValue({ outcome: 'SUCCEEDED', json })
   render(
     <DurableRunDetails
@@ -87,13 +87,13 @@ it.each([
     }
     vi.mocked(api.getDurableRun).mockResolvedValue(run)
     vi.mocked(api.getDurableDefinition).mockRejectedValue(new Error('No source access'))
-    vi.mocked(api.getDurableTimeline).mockResolvedValue({
+    vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
       runId: id,
       items: [],
       snapshotSequence: '1',
       nextCursor: null,
     })
-    vi.mocked(api.getDurableWork).mockResolvedValue({
+    vi.mocked(api.listDurableActiveWork).mockResolvedValue({
       items: ['effect-first', 'effect-second'].map((effectId, index) => ({
         kind: 'EFFECT',
         effect: {
@@ -207,13 +207,13 @@ it.each([2, 0])(
       },
     })
     vi.mocked(api.getDurableDefinition).mockRejectedValue(new Error('No source access'))
-    vi.mocked(api.getDurableTimeline).mockResolvedValue({
+    vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
       runId: id,
       items: [],
       snapshotSequence: '1',
       nextCursor: null,
     })
-    vi.mocked(api.getDurableWork).mockResolvedValue({ items: [], nextCursor: null })
+    vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
     render(
       <DurableRunDetails
         runId={id}
@@ -279,13 +279,13 @@ function prepareReadDetails(overrides: Partial<api.DurableRun> = {}) {
     ...overrides,
   })
   vi.mocked(api.getDurableDefinition).mockRejectedValue(new Error('No source access'))
-  vi.mocked(api.getDurableTimeline).mockResolvedValue({
+  vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
     runId: readRunId,
     items: [],
     snapshotSequence: '1',
     nextCursor: null,
   })
-  vi.mocked(api.getDurableWork).mockResolvedValue({ items: [], nextCursor: null })
+  vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
 }
 
 it.each([
@@ -389,9 +389,9 @@ it.each([
       rejectRead = reject
     })
     if (kind === 'timeline') {
-      vi.mocked(api.getDurableTimeline).mockReturnValueOnce(pendingRead)
+      vi.mocked(api.listDurableTimelineEvents).mockReturnValueOnce(pendingRead)
     } else {
-      vi.mocked(api.getDurableWork).mockReturnValueOnce(pendingRead)
+      vi.mocked(api.listDurableActiveWork).mockReturnValueOnce(pendingRead)
     }
     render(<DurableRunDetails runId={readRunId} capabilities={readCapabilities} />)
 
@@ -435,18 +435,18 @@ it.each([
     const workPage = (
       value: string,
       nextCursor: string | null
-    ): Awaited<ReturnType<typeof api.getDurableWork>> => ({
+    ): Awaited<ReturnType<typeof api.listDurableActiveWork>> => ({
       items: [{ kind: 'WAIT', waitOccurrence: { elementId: value, occurrenceSequence: '1' } }],
       nextCursor,
     })
-    const read = kind === 'timeline' ? api.getDurableTimeline : api.getDurableWork
+    const read = kind === 'timeline' ? api.listDurableTimelineEvents : api.listDurableActiveWork
     if (kind === 'timeline') {
-      vi.mocked(api.getDurableTimeline)
+      vi.mocked(api.listDurableTimelineEvents)
         .mockResolvedValueOnce(timelinePage('first-page', 'page-2'))
         .mockRejectedValueOnce(new Error('Next page unavailable'))
         .mockResolvedValueOnce(timelinePage('second-page', null))
     } else {
-      vi.mocked(api.getDurableWork)
+      vi.mocked(api.listDurableActiveWork)
         .mockResolvedValueOnce(workPage('first-page', 'page-2'))
         .mockRejectedValueOnce(new Error('Next page unavailable'))
         .mockResolvedValueOnce(workPage('second-page', null))
@@ -486,7 +486,8 @@ it.each([
       definitionDigest: 'definition-digest',
       xml: '<bpm code="order"/>',
     })
-    const otherRead = kind === 'timeline' ? api.getDurableWork : api.getDurableTimeline
+    const otherRead =
+      kind === 'timeline' ? api.listDurableActiveWork : api.listDurableTimelineEvents
     const timelinePage = (value: string, nextCursor: string | null): api.DurableTimeline => ({
       runId: readRunId,
       items: [
@@ -502,19 +503,19 @@ it.each([
     const workPage = (
       value: string,
       nextCursor: string | null
-    ): Awaited<ReturnType<typeof api.getDurableWork>> => ({
+    ): Awaited<ReturnType<typeof api.listDurableActiveWork>> => ({
       items: [{ kind: 'WAIT', waitOccurrence: { elementId: value, occurrenceSequence: '1' } }],
       nextCursor,
     })
     if (kind === 'work') {
-      vi.mocked(api.getDurableWork).mockRejectedValueOnce(new Error('Panel unavailable'))
-      vi.mocked(api.getDurableTimeline)
+      vi.mocked(api.listDurableActiveWork).mockRejectedValueOnce(new Error('Panel unavailable'))
+      vi.mocked(api.listDurableTimelineEvents)
         .mockResolvedValue(timelinePage('first-page', 'page-2'))
         .mockResolvedValueOnce(timelinePage('first-page', 'page-2'))
         .mockResolvedValueOnce(timelinePage('second-page', null))
     } else {
-      vi.mocked(api.getDurableTimeline).mockRejectedValueOnce(new Error('Panel unavailable'))
-      vi.mocked(api.getDurableWork)
+      vi.mocked(api.listDurableTimelineEvents).mockRejectedValueOnce(new Error('Panel unavailable'))
+      vi.mocked(api.listDurableActiveWork)
         .mockResolvedValue(workPage('first-page', 'page-2'))
         .mockResolvedValueOnce(workPage('first-page', 'page-2'))
         .mockResolvedValueOnce(workPage('second-page', null))

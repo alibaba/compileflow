@@ -57,7 +57,7 @@ Workbench uses Redux Toolkit for shared designer state. The editor state lives u
 When a draft is opened from Operate, the editor keeps its Server process code and revision, then saves through the
 process API with `expectedRevision`. That save does not create an IndexedDB copy or publish a Version.
 
-Update the editor model when the user changes the canvas or properties, then generate XML from that model. Do not edit XML strings directly in UI components.
+Update the editor model when the user changes the canvas or properties, then generate XML from that model. Do not edit XML strings directly in UI components. Keep unapplied XML in its own buffer. If canvas edits make that buffer stale, reject ordinary apply and save; require the author to choose which version to keep.
 
 ## Validation
 

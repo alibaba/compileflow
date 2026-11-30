@@ -1,4 +1,4 @@
-import { Edge, Graph, Node } from '@antv/x6'
+import { type Cell, Edge, Graph, Node } from '@antv/x6'
 import { type MutableRefObject, useEffect, useRef } from 'react'
 
 import { scheduleInitialGraphFit } from '../canvas/graphViewport'
@@ -50,6 +50,7 @@ export function useCanvasSync<
   const optionsRef = useRef(options)
   optionsRef.current = options
   const fittedGraphRef = useRef<Graph | null>(null)
+  const initializedGraphRef = useRef<Graph | null>(null)
 
   useEffect(() => {
     const graph = graphRef.current
@@ -69,8 +70,16 @@ export function useCanvasSync<
     let cancelScheduledFit: (() => void) | undefined
 
     try {
+      const selectedBefore = [...graph.getSelectedCells()]
       const graphNodes = graph.getNodes()
       const graphNodeIds = new Set(graphNodes.map((n) => n.id))
+
+      if (nodes.length > 0 && initializedGraphRef.current !== graph) {
+        initializedGraphRef.current = graph
+        // Canvas gestures create cells before publishing them to state. Their
+        // first position must stay at the drop point, while loaded content still fits.
+        if (nodes.every((node) => graphNodeIds.has(node.id))) fittedGraphRef.current = graph
+      }
 
       const nodeMap = new Map<string, DesignerNode>()
       nodes.forEach((n) => nodeMap.set(n.id, n))
@@ -132,6 +141,13 @@ export function useCanvasSync<
           }
         }
       })
+
+      // X6 unselects removed cells, including incident edges. Restore only replacements,
+      // without clearing the other cells in a multi-selection.
+      for (const previous of selectedBefore) {
+        const replacement = graph.getCellById(previous.id)
+        if (replacement && replacement !== previous) graph.select(replacement)
+      }
     } finally {
       isSyncingRef.current = false
     }
@@ -145,59 +161,47 @@ export function useCanvasSync<
     return () => cancelScheduledFit?.()
   }, [nodes, connections, graphRef, isSyncingRef])
 
-  // Handle selected node highlighting separately with optimized performance
-  const prevSelectedIdRef = useRef<string | null>(null)
+  // Track the actual cell, not just its ID: XML edits and undo can replace a cell
+  // without changing the selected ID.
+  const selectedToolCellRef = useRef<Cell | null>(null)
 
   useEffect(() => {
     const graph = graphRef.current
-    if (!graph) return
-    syncGraphSelection(graph, isSyncingRef, selectedNodeId ?? selectedEdgeId)
-  }, [graphRef, isSyncingRef, selectedEdgeId, selectedNodeId])
+    const selectedId = selectedNodeId ?? selectedEdgeId
+    const cell = graph && selectedId ? graph.getCellById(selectedId) : null
+    const nextCell = cell && (selectedNodeId ? cell.isNode() : cell.isEdge()) ? cell : null
 
-  useEffect(() => {
-    const edge = selectedEdgeId ? graphRef.current?.getCellById(selectedEdgeId) : null
-    if (!edge?.isEdge()) return
-    edge.addTools(['source-arrowhead', 'target-arrowhead'])
-    return () => {
-      edge.removeTools()
-    }
-  }, [selectedEdgeId, graphRef])
+    if (selectedToolCellRef.current === nextCell) return
+    selectedToolCellRef.current?.removeTools()
+    selectedToolCellRef.current = nextCell
 
-  useEffect(() => {
-    const graph = graphRef.current
-    if (!graph) return
+    if (!graph || !nextCell) return
+    syncGraphSelection(graph, isSyncingRef, nextCell.id)
 
-    const prevSelectedId = prevSelectedIdRef.current
-
-    // 只对上一次和当前选中的节点做增量更新，避免全量遍历
-    if (prevSelectedId && prevSelectedId !== selectedNodeId) {
-      const prevCell = graph.getCellById(prevSelectedId)
-      if (prevCell?.isNode()) {
-        prevCell.removeTools()
-      }
-    }
-
-    // 添加边界工具到新选中节点
-    if (selectedNodeId) {
-      const cell = graph.getCellById(selectedNodeId)
-      if (cell?.isNode()) {
-        cell.addTools([
-          {
-            name: 'boundary',
-            args: {
-              attrs: {
-                fill: '#1677ff',
-                stroke: '#1677ff',
-                'stroke-width': 2,
-                'fill-opacity': 0.1,
-              },
+    if (nextCell.isNode()) {
+      nextCell.addTools([
+        {
+          name: 'boundary',
+          args: {
+            attrs: {
+              fill: '#1677ff',
+              stroke: '#1677ff',
+              'stroke-width': 2,
+              'fill-opacity': 0.1,
             },
           },
-        ])
-      }
+        },
+      ])
+    } else {
+      nextCell.addTools(['source-arrowhead', 'target-arrowhead'])
     }
+  }, [nodes, connections, graphRef, isSyncingRef, selectedNodeId, selectedEdgeId])
 
-    // 更新上一次选中ID
-    prevSelectedIdRef.current = selectedNodeId
-  }, [selectedNodeId, graphRef])
+  useEffect(
+    () => () => {
+      selectedToolCellRef.current?.removeTools()
+      selectedToolCellRef.current = null
+    },
+    []
+  )
 }

@@ -24,7 +24,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.List;
@@ -64,7 +64,7 @@ class VersionRuntimeManagerAsyncRetirementFailureTest {
         AtomicBoolean allowRelease = new AtomicBoolean();
         LocalRoutingState routing = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
             if ("v1".equals(invocation.getArgument(2)) && !allowRelease.get()) {
                 return ProcessArtifactRuntimeLoader.ReleaseResult.FAILED;

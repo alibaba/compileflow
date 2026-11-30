@@ -714,7 +714,7 @@ public interface DurableStore
         public RunClaimRequest {
             selector = Objects.requireNonNull(selector, "selector");
             workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
-            leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+            leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                     "leaseDuration");
         }
     }
@@ -1133,7 +1133,7 @@ public interface DurableStore
             selector = Objects.requireNonNull(selector, "selector");
             workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
             operation = Objects.requireNonNull(operation, "operation");
-            leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+            leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                     "leaseDuration");
         }
     }
@@ -1231,7 +1231,7 @@ public interface DurableStore
         public OutboxClaimRequest {
             selector = Objects.requireNonNull(selector, "selector");
             workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
-            leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+            leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                     "leaseDuration");
         }
     }

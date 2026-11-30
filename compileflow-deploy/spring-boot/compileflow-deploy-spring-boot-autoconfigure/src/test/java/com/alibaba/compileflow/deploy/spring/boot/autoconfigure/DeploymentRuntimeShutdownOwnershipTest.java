@@ -28,7 +28,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowEnginePropertiesAutoConfiguration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -46,7 +46,7 @@ class DeploymentRuntimeShutdownOwnershipTest {
     void interruptedContextShutdownWaitsForBorrowedResolverBeforeDestroyingIt() {
         BlockingArtifactResolver resolver = new BlockingArtifactResolver();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release("default", "order.flow", "v1")).thenReturn(
                 ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         DesiredRoutingStateSubscriber subscriber = mock(DesiredRoutingStateSubscriber.class);

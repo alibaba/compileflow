@@ -103,7 +103,7 @@ class ExecutionLogControllerTest {
         assertThat(response.getBody()).isInstanceOf(byte[].class);
         assertThat(new String(response.getBody(), StandardCharsets.UTF_8))
             .isEqualTo(
-                    "id,processCode,invocationId,traceId,status,startTime,endTime,duration,"
+                    "id,processCode,invocationId,traceId,status,startTime,endTime,durationMs,"
                     + "namespace,requestedVersion,effectiveVersion,routingSource,routeAlias,routeRevision,"
                     + "errorCode,errorMessage\n");
         verify(logService).export(any(ExecutionLogService.LogQuery.class));

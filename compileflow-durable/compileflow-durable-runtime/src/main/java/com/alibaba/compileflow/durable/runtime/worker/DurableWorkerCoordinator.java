@@ -312,11 +312,15 @@ public final class DurableWorkerCoordinator {
         }
         CompletableFuture<Void> completion = new CompletableFuture<>();
         Thread waiter = new Thread(null, () -> {
-            boolean interrupted = drainToTermination(active);
+            DrainOutcome outcome = drainToTermination(active);
             try {
-                completion.complete(null);
+                if (outcome.failure() == null) {
+                    completion.complete(null);
+                } else {
+                    completion.completeExceptionally(outcome.failure());
+                }
             } finally {
-                if (interrupted) {
+                if (outcome.interrupted()) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -329,24 +333,44 @@ public final class DurableWorkerCoordinator {
 
     /**
      * Waits for physical worker termination on the caller when a drain thread cannot start.
+     *
+     * @return deferred shutdown or diagnostic error, reported only after physical termination
      */
-    public void awaitStopped() {
+    public Optional<Error> awaitStopped() {
         requireExternalLifecycleCaller();
         ScheduledExecutorService active = beginStop();
-        if (active != null && drainToTermination(active)) {
+        if (active == null) {
+            return Optional.empty();
+        }
+        DrainOutcome outcome = drainToTermination(active);
+        if (outcome.interrupted()) {
             Thread.currentThread().interrupt();
         }
+        return Optional.ofNullable(outcome.failure());
     }
 
-    private boolean drainToTermination(ScheduledExecutorService active) {
+    private DrainOutcome drainToTermination(ScheduledExecutorService active) {
+        Error failure = null;
         try {
             stopExecutor(active);
         } catch (RuntimeException | Error stopped) {
-            // The budget limits the caller's wait, not the lifetime of admitted authority.
-            BestEffortLogging.run(() -> LoggerFactory
-                .getLogger(DurableWorkerCoordinator.class)
-                .warn("Durable worker drain exceeded its budget; awaiting actual termination: {}",
-                        SafeFailureDiagnostics.summarize(stopped)));
+            // A bounded wait failure does not revoke admitted work. Preserve Errors, but do not
+            // publish them or let diagnostics abandon the physical termination barrier.
+            if (stopped instanceof Error error) {
+                failure = error;
+            }
+            try {
+                BestEffortLogging.run(() -> LoggerFactory
+                    .getLogger(DurableWorkerCoordinator.class)
+                    .warn("Durable worker drain failed; awaiting actual termination: {}",
+                            SafeFailureDiagnostics.summarize(stopped)));
+            } catch (Error diagnosticFailure) {
+                if (failure == null) {
+                    failure = diagnosticFailure;
+                } else if (failure != diagnosticFailure) {
+                    failure.addSuppressed(diagnosticFailure);
+                }
+            }
         }
         boolean interrupted = Thread.interrupted();
         while (!active.isTerminated()) {
@@ -356,8 +380,10 @@ public final class DurableWorkerCoordinator {
                 interrupted = true;
             }
         }
-        return interrupted;
+        return new DrainOutcome(interrupted, failure);
     }
+
+    private record DrainOutcome(boolean interrupted, Error failure) {}
 
     private void stopExecutor(ScheduledExecutorService active) {
         Duration budget = shutdownTimeout;

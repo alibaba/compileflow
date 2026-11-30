@@ -41,7 +41,7 @@ The JSON response identifies the generated process, the version selected at each
 rollout states, and the audit-event counts. The expected final state is:
 
 - the `production` alias points to v1 after rollback;
-- the exact v2 execution still returns the v2 marker;
+- loading the published v2 definition by its exact version still returns the v2 marker; the example unloads that temporary runtime binding afterward;
 - the v2 canary and rollback finish with `COMPLETED`, while the v3 rollout finishes with `ABORTED`.
 
 Each request uses a new process code, so it can run repeatedly without overwriting earlier results. Retrying the HTTP
@@ -80,6 +80,6 @@ The test is skipped only when none of `SPRING_DATASOURCE_URL`, `SPRING_DATASOURC
 `SPRING_DATASOURCE_PASSWORD` is supplied. Any explicit database configuration requires a nonblank PostgreSQL
 `SPRING_DATASOURCE_URL`; missing or invalid URLs fail the test instead of skipping it. Credentials omitted alongside a
 valid URL use the application defaults. The test executes the lifecycle and verifies publication, deterministic routing,
-promotion, abort, rollback, exact-version execution, revision changes, and audit events.
+promotion, abort, rollback, exact-version execution, release of the temporary v2 runtime binding, and audit events.
 
 For application setup and the publication API, continue with [Hot Deployment](../../docs/en/hot-deploy.md). The example keeps the final Alias live; see [Retire and reactivate an Alias](../../docs/en/hot-deploy.md#retire-and-reactivate-an-alias) to stop new admissions without deleting published versions.

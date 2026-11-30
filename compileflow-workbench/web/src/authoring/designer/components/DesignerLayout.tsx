@@ -6,7 +6,7 @@ import {
   RightOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons'
-import type { Graph } from '@antv/x6'
+import type { Edge, Graph } from '@antv/x6'
 import { App, Layout, Segmented, Tooltip } from 'antd'
 import {
   lazy,
@@ -167,32 +167,64 @@ const cancelIdle =
     ? cancelIdleCallback
     : (id: IdleHandle) => window.clearTimeout(id)
 
-const resetNodeStyle = (graph: Graph, nodeId: string) => {
+const VALIDATION_NODE_COLOR = 'var(--color-error, #ff4d4f)'
+const DEBUG_NODE_COLOR = 'var(--color-primary, #6b57ff)'
+
+const nodeHighlightOptions = (color: string) => ({
+  highlighter: {
+    name: 'stroke',
+    args: { padding: 4, attrs: { stroke: color, 'stroke-width': 2 } },
+  },
+})
+
+const resetNodeStyle = (graph: Graph, nodeId: string, color: string) => {
   const cell = graph.getCellById(nodeId)
   if (cell?.isNode()) {
-    cell.setAttrs({ body: { stroke: 'var(--color-border-light, #d9d9d9)', strokeWidth: 1 } })
+    graph.findViewByCell(cell)?.unhighlight(null, nodeHighlightOptions(color))
   }
 }
 
-const resetEdgeStyle = (graph: Graph, edgeId: string) => {
+type EdgeHighlightStyles = Map<
+  Edge,
+  Pick<ReturnType<Edge['getAttrs']>[string], 'stroke' | 'strokeWidth'>
+>
+
+const resetEdgeStyle = (graph: Graph, edgeId: string, originalStyles: EdgeHighlightStyles) => {
   const edge = graph.getCellById(edgeId)
-  if (edge?.isEdge()) {
-    edge.setAttrs({ line: { stroke: 'var(--color-border-light, #d9d9d9)', strokeWidth: 1 } })
+  if (!edge?.isEdge()) return
+  const original = originalStyles.get(edge)
+  if (!original) return
+  for (const property of ['stroke', 'strokeWidth'] as const) {
+    const value = original[property]
+    if (value === undefined) edge.removeAttrByPath(['line', property])
+    else edge.setAttrByPath(['line', property], value)
   }
+  originalStyles.delete(edge)
 }
 
 const highlightNodeStyle = (graph: Graph, nodeId: string, color: string) => {
   const cell = graph.getCellById(nodeId)
   if (cell?.isNode()) {
-    cell.setAttrs({ body: { stroke: color, strokeWidth: 2 } })
+    // React shapes render HTML in a foreignObject, so they have no SVG body to style.
+    graph.findViewByCell(cell)?.highlight(null, nodeHighlightOptions(color))
     return cell
   }
   return null
 }
 
-const highlightEdgeStyle = (graph: Graph, edgeId: string, color: string) => {
+const highlightEdgeStyle = (
+  graph: Graph,
+  edgeId: string,
+  color: string,
+  originalStyles: EdgeHighlightStyles
+) => {
   const edge = graph.getCellById(edgeId)
   if (edge?.isEdge()) {
+    // Capture once per actual cell; repeated highlights must not replace its original style.
+    if (!originalStyles.has(edge)) {
+      const line = edge.getAttrs().line ?? {}
+      originalStyles.set(edge, { stroke: line.stroke, strokeWidth: line.strokeWidth })
+    }
     edge.setAttrs({ line: { stroke: color, strokeWidth: 2 } })
   }
 }
@@ -264,6 +296,7 @@ function useGraphHighlights(
   flowDefinition: UnifiedProcessDefinition,
   tab: RightPanelTab
 ): GraphHighlightHandlers {
+  const originalEdgeStylesRef = useRef<EdgeHighlightStyles>(new Map())
   const prevHighlightedNodesRef = useRef<Set<string>>(new Set())
   const prevHighlightedEdgesRef = useRef<Set<string>>(new Set())
   const prevDebugHighlightedNodeRef = useRef<string | null>(null)
@@ -282,10 +315,10 @@ function useGraphHighlights(
         const currentGraph = graphRef.current
         if (currentGraph !== graph) return
         currentGraph.startBatch('highlight-nodes')
-        prevHighlightedNodesRef.current.forEach((id) => resetNodeStyle(currentGraph, id))
-        nodeIds.forEach((nodeId) =>
-          highlightNodeStyle(currentGraph, nodeId, 'var(--color-error, #ff4d4f)')
+        prevHighlightedNodesRef.current.forEach((id) =>
+          resetNodeStyle(currentGraph, id, VALIDATION_NODE_COLOR)
         )
+        nodeIds.forEach((nodeId) => highlightNodeStyle(currentGraph, nodeId, VALIDATION_NODE_COLOR))
         currentGraph.stopBatch('highlight-nodes')
         prevHighlightedNodesRef.current = highlightSet
 
@@ -307,9 +340,16 @@ function useGraphHighlights(
         const currentGraph = graphRef.current
         if (currentGraph !== graph) return
         currentGraph.startBatch('highlight-edges')
-        prevHighlightedEdgesRef.current.forEach((id) => resetEdgeStyle(currentGraph, id))
+        prevHighlightedEdgesRef.current.forEach((id) =>
+          resetEdgeStyle(currentGraph, id, originalEdgeStylesRef.current)
+        )
         connectionIds.forEach((connectionId) =>
-          highlightEdgeStyle(currentGraph, connectionId, 'var(--color-error, #ff4d4f)')
+          highlightEdgeStyle(
+            currentGraph,
+            connectionId,
+            'var(--color-error, #ff4d4f)',
+            originalEdgeStylesRef.current
+          )
         )
         currentGraph.stopBatch('highlight-edges')
         prevHighlightedEdgesRef.current = highlightSet
@@ -323,9 +363,10 @@ function useGraphHighlights(
       const graph = graphRef.current
       if (!graph) return
       const previousNodeId = prevDebugHighlightedNodeRef.current
-      if (previousNodeId && previousNodeId !== nodeId) resetNodeStyle(graph, previousNodeId)
+      if (previousNodeId && previousNodeId !== nodeId)
+        resetNodeStyle(graph, previousNodeId, DEBUG_NODE_COLOR)
       if (nodeId) {
-        const cell = highlightNodeStyle(graph, nodeId, 'var(--color-primary, #6b57ff)')
+        const cell = highlightNodeStyle(graph, nodeId, DEBUG_NODE_COLOR)
         if (cell) graph.centerCell(cell)
       }
       prevDebugHighlightedNodeRef.current = nodeId
@@ -339,8 +380,14 @@ function useGraphHighlights(
       if (!graph) return
       const previousConnectionId = prevDebugHighlightedEdgeRef.current
       if (previousConnectionId && previousConnectionId !== connectionId)
-        resetEdgeStyle(graph, previousConnectionId)
-      if (connectionId) highlightEdgeStyle(graph, connectionId, 'var(--color-primary, #6b57ff)')
+        resetEdgeStyle(graph, previousConnectionId, originalEdgeStylesRef.current)
+      if (connectionId)
+        highlightEdgeStyle(
+          graph,
+          connectionId,
+          'var(--color-primary, #6b57ff)',
+          originalEdgeStylesRef.current
+        )
       prevDebugHighlightedEdgeRef.current = connectionId
     },
     [graphRef]
@@ -352,13 +399,18 @@ function useGraphHighlights(
       cancelIdle(highlightEdgesIdleHandle.current)
       const graph = graphRef.current
       if (graph) {
-        prevHighlightedNodesRef.current.forEach((id) => resetNodeStyle(graph, id))
-        prevHighlightedEdgesRef.current.forEach((id) => resetEdgeStyle(graph, id))
+        prevHighlightedNodesRef.current.forEach((id) =>
+          resetNodeStyle(graph, id, VALIDATION_NODE_COLOR)
+        )
+        prevHighlightedEdgesRef.current.forEach((id) =>
+          resetEdgeStyle(graph, id, originalEdgeStylesRef.current)
+        )
         if (prevDebugHighlightedNodeRef.current)
-          resetNodeStyle(graph, prevDebugHighlightedNodeRef.current)
+          resetNodeStyle(graph, prevDebugHighlightedNodeRef.current, DEBUG_NODE_COLOR)
         if (prevDebugHighlightedEdgeRef.current)
-          resetEdgeStyle(graph, prevDebugHighlightedEdgeRef.current)
+          resetEdgeStyle(graph, prevDebugHighlightedEdgeRef.current, originalEdgeStylesRef.current)
       }
+      originalEdgeStylesRef.current.clear()
       prevHighlightedNodesRef.current.clear()
       prevHighlightedEdgesRef.current.clear()
       prevDebugHighlightedNodeRef.current = null

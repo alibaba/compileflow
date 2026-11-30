@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.assembly;
 
+import com.alibaba.compileflow.engine.core.EngineDependencies;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.common.extension.ExtensionException;
 import com.alibaba.compileflow.engine.CompileFlowException;

@@ -29,7 +29,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnResult;
 import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceKey;
 import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceResult;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibilityException;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibilityException;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.runtime.kernel.ResumeDescriptor;
 import com.alibaba.compileflow.durable.runtime.kernel.ResumePoint;
@@ -98,7 +98,7 @@ public class DurableBpmnProfileCoverageTest {
             """);
 
         assertThatThrownBy(() -> compilePlan(xml))
-            .isInstanceOf(DurableModelEligibilityException.class)
+            .isInstanceOf(DurableProcessEligibilityException.class)
             .hasMessageContaining("must explicitly declare execution");
     }
 

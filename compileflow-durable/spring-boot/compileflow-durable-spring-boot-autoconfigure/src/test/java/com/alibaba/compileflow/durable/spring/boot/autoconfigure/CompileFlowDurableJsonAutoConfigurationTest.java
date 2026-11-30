@@ -24,7 +24,7 @@ import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngine;
 import com.alibaba.compileflow.durable.runtime.DurableProcessEngineConfig;
 import com.alibaba.compileflow.durable.runtime.DurableProcessEngineFactory;
-import com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands;
+import com.alibaba.compileflow.durable.runtime.DurableJsonCommands;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;

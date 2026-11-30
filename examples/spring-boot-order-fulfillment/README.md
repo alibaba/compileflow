@@ -124,4 +124,4 @@ can be reconciled; use Durable Effect recovery for uncertain outcomes.
   -Pexamples -am
 ```
 
-The tests cover successful fulfillment, transient payment recovery, exhausted payment retries, review-required and rejected orders, the HTTP JSON contract, rejection of malformed invocation headers before business execution, and reuse of the payment authorization for the same order and amount.
+The tests cover successful fulfillment, transient payment recovery, exhausted payment retries, review-required and rejected orders, the HTTP JSON contract, and rejection of malformed invocation headers with HTTP 400 before business execution. They also verify missing-tier validation and concurrent payment attempts: the simulated adapter retains one authorization for the same order and amount, rejects a changed amount, and does not count reuse as a new payment attempt.

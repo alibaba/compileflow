@@ -11,8 +11,8 @@ Java 类型名、枚举、配置项和接口字段与源码保持一致。引擎
 | 术语 | 含义 |
 | --- | --- |
 | 流程定义（Process definition） | 调用方提供的模型源码。`ProcessDefinition.Inline` 包含模型类型、流程编码和精确文本，不携带版本、别名或部署元数据。 |
-| 流程制品（Process artifact） | Deploy 提供的执行数据：精确版本、校验后的定义、摘要和直接调用绑定。发布元数据留在发布记录中。Durable 另外保存恢复所需的定义和执行状态。 |
-| 流程版本（Process version） | 发布后的不可变标识 `(namespace, code, version)`；版本号不能复用。 |
+| 流程制品（Process artifact） | Deploy 提供的执行数据：精确版本、内联定义、声明的摘要和直接调用绑定。协议解析器和运行时加载器负责在各自的信任边界校验摘要。发布元数据留在发布记录中。Durable 另外保存恢复所需的定义和执行状态。 |
+| 流程版本（Process version） | 不可变坐标 `(namespace, code, version)`，可以在本地绑定，也可以由 Deploy 发布。同一坐标始终对应相同的模型类型和精确的流程定义，卸载或重启后也不例外；本地绑定不是永久版本登记表。 |
 | 别名（Alias） | 指向已发布版本的路由。修改后可以让新调用或新 Run 使用另一个版本，已有 Run 恢复时不再解析它。 |
 | 流程调用（Process invocation） | 一次 `ProcessEngine.execute` 或 `trigger` 调用。引擎不保存跨调用进度，所需状态由应用管理。 |
 | Durable 流程实例（Durable run） | 可以恢复的一次执行，绑定到已保存的精确流程。可选的 Version 记录启动来源，恢复使用保存的流程。 |
@@ -43,7 +43,7 @@ Worker 可以在同一个 Run 租约下多次调用 `advance(...)`，包括进�
 | --- | --- |
 | 事件日志（Journal） | 只追加的审计和诊断记录。恢复不重放 Journal，其记录也不与 Outbox 事件一一对应。 |
 | Outbox（待投递事件记录） | 保存需要向外部投递的事件。投递可能重复，消费者按事件 ID 去重；投递失败的处理方法见[运维手册](../durable-operations-runbook.md#6-outbox-故障)。 |
-| 流程实例视图（Run view） | `getRun` 和 `listRuns` 返回的生命周期信息，已脱敏，不含业务载荷。 |
+| 流程实例视图（Run view） | `getRun` 和 `listRuns` 返回的生命周期信息，不含业务载荷、Wait 令牌或租约数据。访问这些记录仍需授权；应用提供的标识也可能包含敏感信息。 |
 | 流程实例结果（Run result） | `getRunResult` 返回 `NotFound`、`NotCompleted`、`Succeeded`、`Failed` 或 `Cancelled`。只有 `Succeeded` 包含业务输出。`NotFound` 不代表启动请求从未提交；失败或取消的 Run 仍可能存在结果待确认的外部 Effect。 |
 | 命令（Command） | 将需要一起校验的操作参数放在同一个对象中，例如部署、运维操作所需的修订号、操作人、原因和审计上下文。普通应用调用直接接收参数。 |
 | 查询（Query） | 读取操作使用的不可变筛选条件、排序、数量限制和游标。 |

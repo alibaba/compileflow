@@ -31,7 +31,9 @@ final class DeploymentResponseMapper {
     static DeploymentResponse toResponse(ProcessRollout rollout) {
         String createdAt = rollout.getCreatedAt().toString();
         String deployedAt = rollout.getCompletedAt() == null ? null : rollout.getCompletedAt().toString();
-        Long duration = rollout.getCompletedAt() == null || rollout.getCompletedAt().isBefore(rollout.getCreatedAt())
+        Long durationMs = rollout.getCompletedAt() == null || rollout
+                    .getCompletedAt()
+                    .isBefore(rollout.getCreatedAt())
                 ? null
                 : Long.valueOf(Duration.between(rollout.getCreatedAt(), rollout.getCompletedAt()).toMillis());
         Integer canaryWeightBps =
@@ -45,7 +47,7 @@ final class DeploymentResponseMapper {
                 rollout.getTargeting() == null ? null : rollout.getTargeting().parameters(),
                 Long.toString(rollout.getRolloutRevision()), Long.toString(rollout.getBaseAliasRevision()),
                 Long.toString(rollout.getAliasRevision()), createdAt, deployedAt, rollout.getCreatedBy(),
-                rollout.getNotes(), duration);
+                rollout.getNotes(), durationMs);
     }
 
     private static String apiStatus(RolloutPhase phase) {

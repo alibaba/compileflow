@@ -1,6 +1,6 @@
 # CompileFlow Durable PostgreSQL Example
 
-This example shows a process waiting for human approval and resuming with a new engine after the original engine has stopped. It uses Spring Boot, PostgreSQL, and two TBBPM definitions:
+This example shows a process waiting for human approval and resuming with a new engine after the original engine's workers have stopped. It uses Spring Boot, PostgreSQL, and two TBBPM definitions:
 
 | Process | Behavior |
 |---|---|
@@ -56,8 +56,8 @@ remain there. No application process needs to be left running after this command
 4. The publication service reuses an existing result after it is recreated and rejects the same Effect ID with a different request.
 5. The application validates the existing Durable schema with automatic migrations and workers disabled.
 
-The recovery test uses a new engine and application context in the same JVM. The lost-reply behavior is configured
-by the test.
+The recovery test stops the original engine's workers and uses a new engine and application context in the same JVM.
+It does not terminate or restart the JVM; the lost-reply behavior is configured by the test.
 
 ## Publication approval example
 

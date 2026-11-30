@@ -21,11 +21,16 @@ import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.turbo.TurboFilter;
 import ch.qos.logback.core.spi.FilterReply;
 import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.commons.lang3.StringUtils;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
@@ -182,6 +187,45 @@ class GeneratedClassCompilerTest {
         } finally {
             context.getTurboFilterList().remove(filter);
             filter.stop();
+        }
+    }
+
+    @Test
+    void preservesCancellationWhenCustomCompilerIsInterrupted() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        GeneratedClassCompiler compiler =
+                new GeneratedClassCompiler(JavaDiagnosticsConfig.defaults(), (source, options) -> {
+            entered.countDown();
+            release.await();
+            throw new AssertionError("Compilation should have been interrupted");
+        });
+        Thread caller = new Thread(() -> {
+            try {
+                compiler.compile("example.InterruptedCompilation",
+                        "package example; public class InterruptedCompilation {}", getClass().getClassLoader());
+            } catch (Throwable thrown) {
+                failure.set(thrown);
+                interrupted.set(Thread.currentThread().isInterrupted());
+            }
+        }, "interrupted-compilation-caller");
+        caller.start();
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            caller.interrupt();
+            caller.join(5_000);
+
+            assertThat(caller.isAlive()).isFalse();
+            assertThat(failure.get()).isInstanceOf(CompileFlowException.class).hasCauseInstanceOf(
+                    InterruptedException.class);
+            assertThat(((CompileFlowException) failure.get()).getErrorCode()).isEqualTo(ErrorCode.CF_COMPILE_002);
+            assertThat(interrupted.get()).isTrue();
+        } finally {
+            release.countDown();
+            caller.interrupt();
+            caller.join(5_000);
         }
     }
 

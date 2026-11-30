@@ -8,8 +8,8 @@ import { useDurableRunData } from '../useDurableRunData'
 vi.mock('@/shared/api/durable', () => ({
   getDurableRun: vi.fn(),
   getDurableDefinition: vi.fn(),
-  getDurableTimeline: vi.fn(),
-  getDurableWork: vi.fn(),
+  listDurableTimelineEvents: vi.fn(),
+  listDurableActiveWork: vi.fn(),
   getDurableResult: vi.fn(),
 }))
 
@@ -47,7 +47,7 @@ function timelinePage(sequence: number, nextCursor: string | null): api.DurableT
 function workPage(
   sequence: number,
   nextCursor: string | null
-): Awaited<ReturnType<typeof api.getDurableWork>> {
+): Awaited<ReturnType<typeof api.listDurableActiveWork>> {
   return {
     items: [
       {
@@ -64,13 +64,13 @@ describe('Durable Run reads', () => {
     vi.resetAllMocks()
     vi.mocked(api.getDurableRun).mockResolvedValue(run)
     vi.mocked(api.getDurableDefinition).mockRejectedValue(new Error('Source access denied'))
-    vi.mocked(api.getDurableTimeline).mockResolvedValue({
+    vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
       runId: id,
       items: [],
       snapshotSequence: '1',
       nextCursor: null,
     })
-    vi.mocked(api.getDurableWork).mockResolvedValue({ items: [], nextCursor: null })
+    vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
   })
 
   it('keeps authorized status available when source access fails, and clears stale control after refresh failure', async () => {
@@ -146,13 +146,13 @@ describe('Durable Run reads', () => {
         completeOld = resolve
       })
       if (kind === 'timeline') {
-        vi.mocked(api.getDurableTimeline)
+        vi.mocked(api.listDurableTimelineEvents)
           .mockResolvedValueOnce(timelinePage(1, 'page-2'))
           .mockImplementationOnce(() => old.then(() => timelinePage(2, 'page-3')))
           .mockResolvedValueOnce(timelinePage(2, 'page-3'))
           .mockResolvedValueOnce(timelinePage(3, null))
       } else {
-        vi.mocked(api.getDurableWork)
+        vi.mocked(api.listDurableActiveWork)
           .mockResolvedValueOnce(workPage(1, 'page-2'))
           .mockImplementationOnce(() => old.then(() => workPage(2, 'page-3')))
           .mockResolvedValueOnce(workPage(2, 'page-3'))
@@ -179,13 +179,13 @@ describe('Durable Run reads', () => {
   )
 
   it('does not request a stale cursor while a refresh is pending, including in the same tick', async () => {
-    vi.mocked(api.getDurableTimeline).mockResolvedValue({
+    vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
       runId: id,
       items: [],
       snapshotSequence: '1',
       nextCursor: 'old-timeline-cursor',
     })
-    vi.mocked(api.getDurableWork).mockResolvedValue({
+    vi.mocked(api.listDurableActiveWork).mockResolvedValue({
       items: [],
       nextCursor: 'old-work-cursor',
     })
@@ -197,21 +197,21 @@ describe('Durable Run reads', () => {
         completeRefresh = resolve
       })
     )
-    vi.mocked(api.getDurableTimeline).mockResolvedValue({
+    vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
       runId: id,
       items: [],
       snapshotSequence: '2',
       nextCursor: null,
     })
-    vi.mocked(api.getDurableWork).mockResolvedValue({ items: [], nextCursor: null })
+    vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
 
     let refresh!: Promise<void>
     await act(async () => {
       refresh = result.current.load()
       await Promise.all([result.current.more('timeline'), result.current.more('work')])
     })
-    expect(api.getDurableTimeline).toHaveBeenCalledTimes(2)
-    expect(api.getDurableWork).toHaveBeenCalledTimes(2)
+    expect(api.listDurableTimelineEvents).toHaveBeenCalledTimes(2)
+    expect(api.listDurableActiveWork).toHaveBeenCalledTimes(2)
     await act(async () => {
       completeRefresh(run)
       await refresh
@@ -224,7 +224,7 @@ describe('Durable Run reads', () => {
     'distinguishes an unavailable %s page from a successful empty page and clears its error on refresh',
     async (kind) => {
       const failure = `${kind} unavailable`
-      const read = kind === 'timeline' ? api.getDurableTimeline : api.getDurableWork
+      const read = kind === 'timeline' ? api.listDurableTimelineEvents : api.listDurableActiveWork
       vi.mocked(read).mockRejectedValueOnce(new Error(failure))
       const { result } = renderHook(() => useDurableRunData(id))
       await waitFor(() => expect(result.current.loading).toBe(false))
@@ -248,16 +248,16 @@ describe('Durable Run reads', () => {
   it.each(['timeline', 'work'] as const)(
     'keeps the last successful %s page on pagination failure and retries the same cursor',
     async (kind) => {
-      const read = kind === 'timeline' ? api.getDurableTimeline : api.getDurableWork
+      const read = kind === 'timeline' ? api.listDurableTimelineEvents : api.listDurableActiveWork
       const first = kind === 'timeline' ? timelinePage(1, 'page-2') : workPage(1, 'page-2')
       const second = kind === 'timeline' ? timelinePage(2, null) : workPage(2, null)
       if (kind === 'timeline') {
-        vi.mocked(api.getDurableTimeline)
+        vi.mocked(api.listDurableTimelineEvents)
           .mockResolvedValueOnce(timelinePage(1, 'page-2'))
           .mockRejectedValueOnce(new Error('Page unavailable'))
           .mockResolvedValueOnce(timelinePage(2, null))
       } else {
-        vi.mocked(api.getDurableWork)
+        vi.mocked(api.listDurableActiveWork)
           .mockResolvedValueOnce(workPage(1, 'page-2'))
           .mockRejectedValueOnce(new Error('Page unavailable'))
           .mockResolvedValueOnce(workPage(2, null))
@@ -286,12 +286,12 @@ describe('Durable Run reads', () => {
       })
       const fresh = kind === 'timeline' ? timelinePage(3, null) : workPage(3, null)
       if (kind === 'timeline') {
-        vi.mocked(api.getDurableTimeline)
+        vi.mocked(api.listDurableTimelineEvents)
           .mockResolvedValueOnce(timelinePage(1, 'old-cursor'))
           .mockReturnValueOnce(old)
           .mockResolvedValueOnce(timelinePage(3, null))
       } else {
-        vi.mocked(api.getDurableWork)
+        vi.mocked(api.listDurableActiveWork)
           .mockResolvedValueOnce(workPage(1, 'old-cursor'))
           .mockReturnValueOnce(old)
           .mockResolvedValueOnce(workPage(3, null))
@@ -316,7 +316,7 @@ describe('Durable Run reads', () => {
 
   it('does not attach an old Run page failure to the newly selected Run', async () => {
     let rejectOld!: (reason: Error) => void
-    vi.mocked(api.getDurableWork)
+    vi.mocked(api.listDurableActiveWork)
       .mockResolvedValueOnce(workPage(1, 'old-cursor'))
       .mockReturnValueOnce(
         new Promise((_, reject) => {
@@ -338,7 +338,7 @@ describe('Durable Run reads', () => {
       runId: nextId,
       processCode: 'new-run',
     })
-    vi.mocked(api.getDurableTimeline).mockResolvedValue({
+    vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
       runId: nextId,
       items: [],
       snapshotSequence: '1',

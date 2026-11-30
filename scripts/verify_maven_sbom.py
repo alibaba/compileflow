@@ -330,7 +330,11 @@ INCLUDED_SCOPES = frozenset({"compile", "provided", "runtime", "system"})
 
 def published_tree_paths(root: Path) -> dict[str, Path]:
     """Default-reactor published libraries, independent of generated BOM contents."""
-    result = {artifact: root / artifact / "target" / DEPENDENCY_TREE_FILE for artifact in ENGINE_ARTIFACTS}
+    result = {
+        artifact: (root / "compileflow-spring-boot" if artifact.startswith("compileflow-spring-boot-") else root)
+        / artifact / "target" / DEPENDENCY_TREE_FILE
+        for artifact in ENGINE_ARTIFACTS
+    }
     result.update({artifact: root / "compileflow-scripts" / artifact / "target" / DEPENDENCY_TREE_FILE
                    for artifact in SCRIPT_ARTIFACTS})
     for aggregator, artifacts in PRODUCT_SURFACES.items():
@@ -338,9 +342,9 @@ def published_tree_paths(root: Path) -> dict[str, Path]:
             directory = root / aggregator
             suffix = artifact.removeprefix(aggregator + "-")
             if suffix in ("jdbc", "mysql", "postgresql"):
-                directory = directory / (aggregator + "-storage")
+                directory = directory / "storage"
             elif suffix.startswith("spring-boot-"):
-                directory = directory / (aggregator + "-spring-boot")
+                directory = directory / "spring-boot"
             result[artifact] = directory / artifact / "target" / DEPENDENCY_TREE_FILE
     return result
 

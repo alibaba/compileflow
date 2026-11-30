@@ -168,9 +168,10 @@ python3 scripts/verify_bom_consumers.py
 Use `--skip-install` only immediately after installing the same checkout's required reactor artifacts, as in the release
 build. `--local-repository PATH`, `--settings PATH`, and `--offline` support isolated local verification.
 
-Run Workbench checks from `compileflow-workbench/`:
+Run Workbench checks from `compileflow-workbench/`, using JDK 21 or 25 for the complete delivery gate. Install the pinned dependencies first:
 
 ```bash
+pnpm install --frozen-lockfile
 pnpm type-check
 pnpm lint
 pnpm test:web
@@ -197,7 +198,10 @@ Do not include credentials, generated build output, editor state, or unrelated f
 
 ## Developer Certificate of Origin
 
-Every contribution commit must include a `Signed-off-by` trailer matching its author. The trailer certifies the
+Every non-merge contribution commit must include a `Signed-off-by` trailer matching its author.
+The check also accepts Dependabot’s alternate sign-off (`dependabot[bot] <support@github.com>`)
+for its canonical GitHub author email; unsigned bot commits are not exempt. The check verifies trailers,
+not author authentication. For human contributions, the trailer certifies the
 [Developer Certificate of Origin 1.1](https://developercertificate.org/): you created the contribution or have the right
 to submit it under this project's license.
 

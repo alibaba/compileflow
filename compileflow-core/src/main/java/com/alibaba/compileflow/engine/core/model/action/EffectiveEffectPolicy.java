@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.engine.core.model.action;
 
 import com.alibaba.compileflow.engine.core.java.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.ProtocolDuration;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProtocolDuration;
 import java.time.Duration;
 import java.util.Objects;
 

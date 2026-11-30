@@ -29,7 +29,7 @@ import com.alibaba.compileflow.durable.api.run.ProcessRunControlState;
 import com.alibaba.compileflow.durable.api.run.ProcessRunDefinition;
 import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.api.run.ProcessRunStatus;
-import com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands;
+import com.alibaba.compileflow.durable.runtime.DurableJsonCommands;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.workbench.server.api.ApiProblemException;

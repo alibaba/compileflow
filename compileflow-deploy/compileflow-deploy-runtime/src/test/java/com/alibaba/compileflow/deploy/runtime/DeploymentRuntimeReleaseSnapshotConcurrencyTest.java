@@ -37,7 +37,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
@@ -66,8 +66,8 @@ class DeploymentRuntimeReleaseSnapshotConcurrencyTest {
         when(ownership.usesInstalledVersionState(routing.getInstalledVersionState())).thenReturn(true);
         when(ownership.releaseOwned(anyString(), any(ProcessRef.Version.class)))
             .thenReturn(ProcessRuntimeOwnership.ReleaseOutcome.REMOVED);
-        ProcessExecutionGraphPreparer graph = mock(ProcessExecutionGraphPreparer.class);
-        when(graph.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        ProcessCallGraphPreparer graph = mock(ProcessCallGraphPreparer.class);
+        when(graph.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         ProcessArtifactRuntimeLoader loader =
                 new ProcessArtifactRuntimeLoader(ownership, ignored -> List.of(), graph, new DeploymentRuntimeMetrics());
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);

@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.spi.store;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.util.Objects;
@@ -45,7 +45,7 @@ public final class ProcessAliasRecord {
         candidateWeightBps = builder.candidateWeightBps;
         targeting = builder.targeting;
         revision = builder.revision;
-        updatedBy = DeploymentAudit.requireActor(builder.updatedBy);
+        updatedBy = DeploymentAuditConstraints.requireActor(builder.updatedBy);
         updatedAt = builder.updatedAt;
         validate();
     }

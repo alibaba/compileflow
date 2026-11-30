@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Describe the bug and provide a minimal reproduction. This issue is public.
-        Remove credentials, Wait tokens, personal data, and private business details from all fields and attachments.
+        Remove credentials, Wait tokens, routing keys, personal data, and business payloads from all fields and attachments.
         Report suspected vulnerabilities privately through the [security policy](https://github.com/alibaba/compileflow/security/policy).
 
   - type: checkboxes
@@ -78,7 +78,7 @@ body:
     id: logs
     attributes:
       label: Error Logs
-      description: Paste relevant error logs or stack traces after removing credentials, Wait tokens, and business payloads.
+      description: Paste relevant error logs or stack traces after redacting sensitive data as described above. For Workbench issues, include browser errors and sanitized Server logs if available.
       render: shell
       placeholder: Paste error logs here
 

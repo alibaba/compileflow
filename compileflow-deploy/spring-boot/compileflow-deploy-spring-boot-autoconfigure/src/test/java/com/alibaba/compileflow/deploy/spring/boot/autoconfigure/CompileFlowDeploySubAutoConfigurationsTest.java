@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.spring.boot.autoconfigure;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.spring.boot.autoconfigure.CompileFlowEnginePropertiesAutoConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -33,7 +33,7 @@ import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
@@ -405,7 +405,7 @@ class CompileFlowDeploySubAutoConfigurationsTest {
         ExecutorService executor = new CompileFlowDeployRuntimeAutoConfiguration().deployRuntimeExecutor(properties);
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         when(resolver.resolve(any(ProcessRef.Version.class))).thenAnswer(invocation -> {
@@ -728,8 +728,8 @@ class CompileFlowDeploySubAutoConfigurationsTest {
     @Configuration(proxyBeanMethods = false)
     static class DatabaseRuntimeConfig {
         @Bean
-        ProcessRuntimeManager processRuntimeManager() {
-            return mock(ProcessRuntimeManager.class);
+        ProcessRuntimeOperations processRuntimeOperations() {
+            return mock(ProcessRuntimeOperations.class);
         }
 
         @Bean

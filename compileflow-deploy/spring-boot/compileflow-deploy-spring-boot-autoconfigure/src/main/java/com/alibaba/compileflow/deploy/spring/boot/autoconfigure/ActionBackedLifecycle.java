@@ -25,17 +25,24 @@ final class ActionBackedLifecycle implements SmartLifecycle {
     private final Object monitor = new Object();
     private final Runnable startAction;
     private final Runnable stopAction;
+    private final Runnable lifecycleTransitionGuard;
     private final int phase;
     private volatile boolean running;
 
     ActionBackedLifecycle(Runnable startAction, Runnable stopAction, int phase) {
+        this(startAction, stopAction, () -> {}, phase);
+    }
+
+    ActionBackedLifecycle(Runnable startAction, Runnable stopAction, Runnable lifecycleTransitionGuard, int phase) {
         this.startAction = Objects.requireNonNull(startAction, "startAction");
         this.stopAction = Objects.requireNonNull(stopAction, "stopAction");
+        this.lifecycleTransitionGuard = Objects.requireNonNull(lifecycleTransitionGuard, "lifecycleTransitionGuard");
         this.phase = phase;
     }
 
     @Override
     public void start() {
+        lifecycleTransitionGuard.run();
         synchronized (monitor) {
             if (running) {
                 return;
@@ -47,6 +54,7 @@ final class ActionBackedLifecycle implements SmartLifecycle {
 
     @Override
     public void stop() {
+        lifecycleTransitionGuard.run();
         synchronized (monitor) {
             if (!running) {
                 return;

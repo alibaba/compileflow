@@ -240,9 +240,11 @@ Method adapters for `class` and `bean` actions are cached by Java signature, ind
 
 ### Faults and health
 
-Unexpected Run faults are counted in metrics and retried with Store-backed backoff. Worker health reflects acquisition, scheduling, and maintenance. A fault in one Run that has been handled according to these rules does not necessarily mean the Worker is unhealthy.
+Unexpected Run faults are counted in metrics. `TURN_EXECUTION_FAULT` is retried with Store-backed exponential backoff. Invalid retained continuations (`CONTINUATION_INVALID`), invalid committed occurrence results (`OCCURRENCE_RESULT_INVALID`), and definitive publication rejections (`PUBLICATION_SEAL_UNSUPPORTED`, `PUBLICATION_CLOSED`) pause automatic execution until an operator corrects the problem and explicitly resumes the Run. Strict termination still takes precedence; bounded termination does not bypass a pause caused by invalid retained state.
 
-When concurrent branches write to the same process variable, the Turn records `CONCURRENT_VARIABLE_WRITE_CONFLICT` and the Wait or Effect results consumed in that Turn in the same commit. External work already in progress follows the Run's stop policy. Retrying the same results cannot resolve the conflict. Corrupt recovery state and other unexpected exceptions follow their own fault handling rules.
+Worker health reflects acquisition, scheduling, and maintenance. A fault in one Run that has been handled according to these rules does not necessarily mean the Worker is unhealthy.
+
+When concurrent branches write to the same process variable, the Turn records `CONCURRENT_VARIABLE_WRITE_CONFLICT` and the Wait or Effect results consumed in that Turn in the same commit. External work already in progress follows the Run's stop policy. Retrying the same results cannot resolve the conflict.
 
 Diagnostics include the Run ID, Process ID, processing phase, and a limited set of exception types and stack frames. They exclude exception messages and process payloads. Each Turn Worker emits at most one diagnostic every 30 seconds; the next reports how many were suppressed.
 

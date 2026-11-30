@@ -28,19 +28,18 @@ import {
 } from '@/shared/navigation/designerNavigation'
 import { ROUTES } from '@/shared/navigation/routes'
 
-import { processConflict } from '../api/processConflict'
 import {
   createProcess,
   deleteProcess,
   replaceImportedProcess,
   saveProcess,
   updateProcessInfo,
-  setProcessConflict,
 } from '../store/editorSlice'
 import { openRightPanelTab, switchView, toggleGridlines, togglePanel } from '../store/uiSlice'
 import type { UnifiedProcessDefinition } from '../types/flowDefinition'
 
 interface UseDesignerPageActionsOptions {
+  xmlForExport?: string
   beginXmlReplacement: () => (apply: () => void) => boolean
   currentProcess: UnifiedProcessDefinition | null
   graph: Graph | null
@@ -217,7 +216,9 @@ function useFileActions({
   graph,
   t,
   beginXmlReplacement,
+  xmlForExport,
 }: {
+  xmlForExport?: string
   currentProcess: UnifiedProcessDefinition | null
   dispatch: AppDispatch
   graph: Graph | null
@@ -233,7 +234,7 @@ function useFileActions({
     }
     try {
       downloadTextFile(
-        generateProcessXml(currentProcess),
+        xmlForExport ?? generateProcessXml(currentProcess),
         flowXmlFileName(currentProcess),
         'application/xml;charset=utf-8'
       )
@@ -242,7 +243,7 @@ function useFileActions({
       logger.error('Failed to export XML', toError(error))
       message.error(t('designer.actions.exportXmlFailed'))
     }
-  }, [currentProcess, message, t])
+  }, [currentProcess, message, t, xmlForExport])
 
   const handleImportXml = useCallback(() => {
     if (!currentProcess) return
@@ -388,34 +389,18 @@ function useProcessLifecycleActions({
 
   const handleDelete = useCallback(async () => {
     if (!ownsDocument(documentRequestId)) return
-    if (operateBinding) {
-      const { processCode, revision } = operateBinding
-      try {
-        const { deleteProcess: deleteOperateProcess } = await import('@/shared/api/processes')
-        await deleteOperateProcess(processCode, revision)
-        if (!ownsDocument(documentRequestId)) return
-        message.success(t('designer.delete.operateSuccess'))
-        void navigate(ROUTES.OPERATE_PROCESSES)
-      } catch (error) {
-        if (!ownsDocument(documentRequestId)) return
-        const conflict = processConflict(error)
-        if (conflict) dispatch(setProcessConflict({ documentRequestId, conflict }))
-        logger.error('Failed to delete operate flow', toError(error))
-        message.error(t('designer.actions.deleteFailed'))
-      }
-      return
-    }
-
     if (!currentProcess?.id) return
     try {
       const deleting = dispatch(deleteProcess(currentProcess.id))
       await deleting.unwrap()
       if (!ownsDocument(deleting.requestId)) return
-      message.success(t('designer.actions.deleteSuccess'))
-      void navigate(ROUTES.BUILD)
+      message.success(
+        t(operateBinding ? 'designer.delete.operateSuccess' : 'designer.actions.deleteSuccess')
+      )
+      void navigate(operateBinding ? ROUTES.OPERATE_PROCESSES : ROUTES.BUILD)
     } catch (error) {
       if (!ownsDocument(documentRequestId)) return
-      logger.error('Failed to delete workspace flow', toError(error))
+      logger.error('Failed to delete designer flow', toError(error))
       message.error(t('designer.actions.deleteFailed'))
     }
   }, [
@@ -525,6 +510,7 @@ export function useDesignerPageActions({
   entryPayload,
   operateBinding,
   beginXmlReplacement,
+  xmlForExport,
 }: UseDesignerPageActionsOptions) {
   const { t } = useTranslation()
   const currentProcessRef = useLatestRef(currentProcess)
@@ -551,6 +537,7 @@ export function useDesignerPageActions({
     graph,
     t,
     beginXmlReplacement,
+    xmlForExport,
   })
   const { handleDelete, handleDuplicate } = useProcessLifecycleActions({
     currentProcess,

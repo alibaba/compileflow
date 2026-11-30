@@ -19,6 +19,7 @@ import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
 import com.alibaba.compileflow.durable.runtime.kernel.InvalidDurableStateException;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchActivation;
+import com.alibaba.compileflow.durable.runtime.kernel.BoundaryKind;
 import com.alibaba.compileflow.durable.runtime.kernel.ConcurrentBranchFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFork;
 import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
@@ -80,6 +81,7 @@ import tools.jackson.core.json.JsonFactory;
 import tools.jackson.core.json.JsonWriteFeature;
 import tools.jackson.core.util.JsonParserDelegate;
 import tools.jackson.databind.BeanDescription;
+import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.DeserializationConfig;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.DeserializationFeature;
@@ -1376,6 +1378,9 @@ public final class DurableValueSerializer {
         } catch (EncodingTreeDepthException failure) {
             throw new DurableEncodingLimitException(location + " exceeds the JSON depth limit", failure);
         } catch (Exception failure) {
+            if (failure instanceof DatabindException && failure.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             throw invalid(location + " is not a supported typed JSON value", failure);
         }
     }
@@ -1438,6 +1443,9 @@ public final class DurableValueSerializer {
             }
             throw invalid(message, failure);
         } catch (Exception failure) {
+            if (failure instanceof DatabindException && failure.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             throw invalid(message, failure);
         }
     }
@@ -1753,6 +1761,10 @@ public final class DurableValueSerializer {
             throw invalid("Durable type must have stable concrete structure: " + type, null);
         }
         return type;
+    }
+
+    boolean isProcessCallCheckpoint(ResumePoint point) {
+        return point.isAfterElement() && requireResume(point).boundaryKind() == BoundaryKind.PROCESS_CALL;
     }
 
     private ResumeDescriptor requireResume(ResumePoint point) {

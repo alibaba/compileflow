@@ -83,16 +83,19 @@ public final class PostgresDurableAdmission {
      * Executes once using this engine's actual Store connection owner and complete lifecycle gate.
      *
      * <p>The DataSource must lend idle auto-commit connections. The callback receives READ COMMITTED,
-     * read-write access to {@code public}, synchronous commit and bounded SQL timeouts. It must not
-     * reconfigure or close the connection, manage transactions, perform external I/O or escape the
-     * callback. The helper never automatically retries it. An unknown outcome must be resolved using
+     * read-write access to {@code public}, synchronous commit and bounded SQL timeouts.
+     * The callback must follow the connection-ownership and transaction-local marker
+     * constraints in {@link PostgresAdmissionWork}. The borrowed connection must remain
+     * within the callback and must not be closed or used to manage transactions.
+     * External I/O is forbidden. The helper never automatically retries the callback.
+     * An unknown outcome must be resolved using
      * the original logical identity; it exposes no candidate callback value.</p>
      *
      * @param work synchronous first-party transactional work
      * @param <T> callback value type
      * @return commit knowledge plus independent cleanup knowledge
      */
-    public <T> PgAdmissionResult<T> inTransaction(PgAdmissionWork<T> work) {
+    public <T> PostgresAdmissionResult<T> inTransaction(PostgresAdmissionWork<T> work) {
         Objects.requireNonNull(work, "work");
         boolean[] entered = {false};
         try {
@@ -104,8 +107,9 @@ public final class PostgresDurableAdmission {
             if (entered[0]) {
                 throw failure;
             }
-            return new PgAdmissionResult.RolledBack<>(new PgAdmissionFailure(PgAdmissionPhase.ENGINE_GATE, null, failure),
-                    new PgConnectionCleanup(PgConnectionDisposition.NOT_ACQUIRED, null));
+            return new PostgresAdmissionResult.RolledBack<>(new PostgresAdmissionFailure(PostgresAdmissionPhase.ENGINE_GATE,
+                            null, failure),
+                    new PostgresConnectionCleanup(PostgresConnectionDisposition.NOT_ACQUIRED, null));
         }
     }
 

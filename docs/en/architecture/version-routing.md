@@ -64,7 +64,7 @@ Both engines use `AliasRoutingOptions` for the optional routing key and policy a
 set them through `ProcessExecutionOptions.Builder.aliasRouting(...)`. To start a Durable Run by Alias, pass them directly
 to `DurableProcessEngine.start(runId, alias, input, options)`. These values do not become process variables.
 
-If no routing key is supplied, the engine uses the execution's occurrence identity: synchronous execution uses its invocation ID,
+If the routing key is null or empty, the engine uses the execution's occurrence identity: synchronous execution uses its invocation ID,
 persisted Async execution uses its persisted invocation ID, and Durable uses the Process Run ID. Separate synchronous calls normally have different IDs.
 Provide a stable routing key when calls for the same customer or business identity should use the same bucket.
 For `ProcessEngine`, for example:
@@ -80,7 +80,7 @@ engine.execute(
         options).orElseThrow();
 ```
 
-`routingKey` is opaque text: CompileFlow does not trim or parse it, expose it in results, or copy it into process variables.
+`routingKey` is opaque text when nonempty: CompileFlow does not trim or parse it, expose it in results, or copy it into process variables.
 CompileFlow does not persist the raw routing key or attribute values as routing state. Treat both as untrusted request input. Do not log the options object: its string representation omits the routing key and attribute values but includes attribute names. Use non-sensitive names; custom policies must also avoid logging request data.
 Async invocation includes these routing inputs in the SHA-256 request fingerprint stored for idempotency checks.
 Custom attributes cannot duplicate reserved first-class fields or use the `__cf_` namespace.
@@ -111,7 +111,7 @@ The percentage selector:
 2. Writes the eight-byte ASCII prefix `CFROUTE1`, followed by namespace, process code, alias, candidate version,
    and the exact routing key, in that order. Each of these five fields is encoded as UTF-8 bytes preceded by its
    four-byte unsigned big-endian byte length.
-3. Computes SHA-256, interprets the first 64 bits as unsigned, and takes modulo 10,000.
+3. Computes SHA-256, interprets the first eight bytes as an unsigned big-endian integer, and takes modulo 10,000.
 4. Selects `CANDIDATE` when the bucket is below `candidateWeightBps`; otherwise it selects `STABLE`.
 
 The hash includes the candidate version. Changing that version can move requests to different buckets. Identical inputs produce
@@ -119,7 +119,7 @@ the same target across threads, nodes, restarts, and conforming language impleme
 to a random choice.
 
 A request fails if its Alias has no serving route or the route source fails. A route that names an unavailable
-policy cannot become locally ready. If its `target(...)` method throws `RuntimeException` or `LinkageError`, or returns `null`, the engine selects `STABLE` and reports `TARGETING_ERROR`; it does not fall through to percentage routing. Other `Error` instances propagate to the caller.
+policy cannot become locally ready. Selection with a candidate and an unavailable named policy fails rather than choosing a fallback target. If its `target(...)` method throws `RuntimeException` or `LinkageError`, or returns `null`, the engine selects `STABLE` and reports `TARGETING_ERROR`; it does not fall through to percentage routing. Other `Error` instances propagate to the caller.
 The one retry during a route change evaluates the complete newer route rather than guessing a version.
 
 The selector produces one reason: `STABLE_ONLY`, `TARGETING`, `SPLIT`, or `TARGETING_ERROR`. ProcessEngine reports targeting
@@ -142,7 +142,7 @@ Without a candidate, the selector returns `STABLE` without calling a targeting p
 If no policy is configured or the policy returns an empty result, `DeterministicAliasSelector` applies percentage routing.
 The selected version, target, and revision stay in this invocation's execution context. One engine can execute flows in the formats supported by its installed modules.
 
-Before executing process code, the engine acquires the selected root runtime and binds its complete call graph. If either root or child acquisition reports `CF_EXEC_012`, the engine rereads the route to check whether it has changed. A confirmed change permits one retry of selection and complete graph acquisition, with a shared retry budget for the root and its children. An unchanged route, a different error, or a second acquisition failure does not permit another retry. Exact versions and previously fixed Alias selections never reroute. After binding succeeds, the call graph stays fixed even if the Alias changes again.
+Before executing process code, the engine acquires the selected root runtime and binds its complete call graph. If either root or child acquisition reports `CF_EXEC_012`, the engine rereads the route to check whether it has changed or disappeared. A confirmed change or disappearance permits one retry of selection and complete graph acquisition, with a shared retry budget for the root and its children. An unchanged route, a different error, or a second acquisition failure does not permit another retry. Exact versions and previously fixed Alias selections never reroute. After binding succeeds, the call graph stays fixed even if the Alias changes again.
 
 ## 4. Control-Plane Operations
 
@@ -155,7 +155,7 @@ Before executing process code, the engine acquires the selected root runtime and
 | `updateCanaryWeight(UpdateCanaryWeightCommand)` | Change candidate weight in basis points using rollout and Alias revision checks                     |
 | `promoteRollout(PromoteRolloutCommand)`         | Make the candidate the sole stable version and complete the rollout                                 |
 | `abortRollout(AbortRolloutCommand)`             | Restore the canary's captured stable route and mark that rollout aborted                            |
-| `retireAlias(RetireAliasCommand)` | Retire a stable Alias while retaining its identity, revision, versions and audit history |
+| `retireAlias(RetireAliasCommand)` | Retire a stable Alias, retaining its identity, incrementing its revision, and preserving published versions and audit history |
 | `rollbackRollout(RollbackRolloutCommand)`       | Create a new all-at-once rollout to a completed source rollout's captured baseline                  |
 
 `ALL_AT_ONCE` creates a completed rollout. `CANARY` creates an `IN_PROGRESS` rollout. During a canary in `EMBEDDED` or
@@ -168,7 +168,7 @@ Alias. If either precondition is stale, the operation fails without overwriting 
 
 To roll back, choose a completed source rollout that captured a baseline route and set `expectedAliasRevision` to the
 Alias's current revision. Success creates a new `ALL_AT_ONCE` rollout to that baseline; it does not modify the source
-record. To stop an active canary, abort it instead: abort ends that rollout and restores the stable route saved at its start.
+record. To retire an Alias during a canary, first promote or abort the active rollout. Retirement does not cancel already admitted executions. To stop an active canary, abort it instead: abort ends that rollout and restores the stable route saved at its start.
 
 ## 5. Canary Example
 

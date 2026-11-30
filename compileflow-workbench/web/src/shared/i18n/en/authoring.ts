@@ -208,6 +208,11 @@ const enAuthoring = {
   'designer.status.local': 'Local',
 
   'designer.xmlEditor.dirtyHint': 'Click Apply to update the canvas with your XML changes.',
+  'designer.xmlEditor.conflictTitle': 'XML and canvas both have changes',
+  'designer.xmlEditor.conflictHint':
+    'The canvas changed after you began editing XML. Both edits are retained. Keep the canvas or explicitly replace it with your XML. Export XML downloads your current input.',
+  'designer.xmlEditor.keepCanvas': 'Keep canvas and discard XML changes',
+  'designer.xmlEditor.overwrite': 'Replace canvas with XML',
 
   'designer.xmlEditor.parseError': 'XML parse error',
 
@@ -906,7 +911,7 @@ const enAuthoring = {
   'designer.props.node.parallel.title': 'Parallel gateway',
 
   'designer.props.node.parallel.desc':
-    'Fork activates all outgoing edges; join waits for all incoming edges',
+    'Fork activates all outgoing branches; join waits for the logical branches activated by its matching fork',
 
   'designer.props.node.parallel.noConfig': 'No additional configuration',
 
@@ -1184,6 +1189,9 @@ const enAuthoring = {
 
   'designer.validation.property.node.inapplicableProperty':
     'Property "{{property}}" is not valid for TBBPM node type "{{nodeType}}"',
+
+  'designer.validation.property.condition.invalidType':
+    'A condition must be a Java expression stored as text',
 
   'designer.validation.property.condition.directMutation':
     'Java expressions must be side-effect free; direct mutation "{{operator}}" is not allowed',

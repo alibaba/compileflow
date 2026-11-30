@@ -35,7 +35,7 @@ import javax.tools.ToolProvider;
  *
  * @author yusu
  */
-public final class JdkJavaCompiler implements JavaCompiler {
+public final class JdkJavaCompiler implements JavaSourceCompiler {
     /**
      * Creates a compiler and fails immediately when the runtime omits {@code jdk.compiler}.
      */
@@ -123,8 +123,8 @@ public final class JdkJavaCompiler implements JavaCompiler {
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
         try (StandardJavaFileManager standard =
                 compiler.getStandardFileManager(diagnostics, Locale.ROOT, StandardCharsets.UTF_8)) {
-            GeneratedCodeFileManager files =
-                    new GeneratedCodeFileManager(standard, effectiveParentClassLoader(compileOptions));
+            ClassLoaderJavaFileManager files =
+                    new ClassLoaderJavaFileManager(standard, effectiveParentClassLoader(compileOptions));
             List<JavaFileObject> sourceFiles = List.of(new SourceFileObject(source));
             CompilationTask task =
                     compiler.getTask(null, files, diagnostics, compilerOptions(compileOptions), null, sourceFiles);

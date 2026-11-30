@@ -20,6 +20,7 @@ import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.deploy.spring.boot.autoconfigure.properties.CompileFlowDeploymentProperties;
 import com.alibaba.compileflow.durable.spring.boot.autoconfigure.properties.CompileFlowDurableProperties;
 import com.alibaba.compileflow.engine.spring.boot.autoconfigure.properties.ProcessEngineProperties;
+import com.alibaba.compileflow.workbench.server.execution.preview.PreviewExecutionController;
 import java.lang.reflect.Constructor;
 import java.util.Locale;
 import java.util.Map;
@@ -35,6 +36,7 @@ import org.springframework.boot.test.context.assertj.AssertableApplicationContex
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertySource;
@@ -82,11 +84,17 @@ class BooleanPropertyConditionContractTest {
                     .getBean(CompileFlowDurableProperties.class)
                     .getWorker()
                     .isEnabled()),
-                new Flag("compileflow.workbench.server.preview-execution.enabled", "com.alibaba.compileflow."
-                + "workbench.server.execution.PreviewExecutionCondition", false, c -> c
+                new Flag("compileflow.workbench.server.preview-execution.enabled", previewConditionClass(), false, c -> c
                     .getBean(CompileFlowWorkbenchServerProperties.class)
                     .getPreviewExecution()
                     .isEnabled()));
+    }
+
+    private static String previewConditionClass() {
+        Class<? extends Condition>[] conditions =
+                PreviewExecutionController.class.getAnnotation(Conditional.class).value();
+        assertThat(conditions).hasSize(1);
+        return conditions[0].getName();
     }
 
     static Stream<Arguments> explicitValues() {

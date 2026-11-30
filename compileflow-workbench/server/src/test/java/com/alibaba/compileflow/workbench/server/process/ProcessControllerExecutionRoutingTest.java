@@ -35,7 +35,7 @@ import com.alibaba.compileflow.workbench.server.execution.ExecutionRoutingReques
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionRequest;
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionResponse;
 import com.alibaba.compileflow.workbench.server.security.ServerIdentity;
-import com.alibaba.compileflow.workbench.server.execution.PublishedProcessExecutionService;
+import com.alibaba.compileflow.workbench.server.execution.published.PublishedProcessExecutionService;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import org.assertj.core.api.Assertions;

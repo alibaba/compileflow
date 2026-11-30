@@ -26,7 +26,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -118,7 +118,7 @@ class VersionRuntimeManagerCleanupSchedulingTest {
             scheduler = new ScheduledThreadPoolExecutor(1, factory);
             ProcessRef.Version failingKey = parent ? CHILD : ROOT;
             ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-            when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+            when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
             when(loader.release(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
                 ProcessRef.Version key =
                         ProcessRef.version(invocation.getArgument(0), invocation.getArgument(1),

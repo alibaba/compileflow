@@ -13,8 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import com.alibaba.compileflow.engine.core.semantic.ProtocolDuration;
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProtocolDuration;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;

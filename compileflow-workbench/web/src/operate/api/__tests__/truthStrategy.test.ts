@@ -30,15 +30,15 @@ describe('operate api truth strategy', () => {
   it('returns mock process data only in explicit operate mock mode', async () => {
     mockIsOperateMockMode.mockReturnValue(true)
 
-    const [{ getProcesses }, { getMockProcesses }] = await Promise.all([
+    const [{ listProcesses }, { listMockProcesses }] = await Promise.all([
       import('@/shared/api/processes'),
       import('@/shared/api/mockProcessData'),
     ])
 
     const params = { page: 1, pageSize: 2, keyword: '订单' }
-    const result = await getProcesses(params)
+    const result = await listProcesses(params)
 
-    expect(result).toEqual(getMockProcesses(params))
+    expect(result).toEqual(listMockProcesses(params))
     expect(mockApiClient.get).not.toHaveBeenCalled()
   })
 
@@ -51,7 +51,7 @@ describe('operate api truth strategy', () => {
     }
     mockApiClient.get.mockResolvedValue(apiResponse)
 
-    const { getProcesses } = await import('@/shared/api/processes')
+    const { listProcesses } = await import('@/shared/api/processes')
     const params = {
       page: 1,
       pageSize: 20,
@@ -61,7 +61,7 @@ describe('operate api truth strategy', () => {
       sortOrder: 'desc' as const,
     }
 
-    await expect(getProcesses(params)).resolves.toEqual(apiResponse)
+    await expect(listProcesses(params)).resolves.toEqual(apiResponse)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/processes', { params })
   })
 
@@ -91,11 +91,11 @@ describe('operate api truth strategy', () => {
 
   it('keeps mock published versions separate from editable drafts', async () => {
     mockIsOperateMockMode.mockReturnValue(true)
-    const { getProcessByCode, getProcessVersions, publishProcess } =
+    const { getProcessByCode, listProcessVersions, publishProcess } =
       await import('@/shared/api/processes')
 
     const draft = await getProcessByCode('order-approval-bpmn')
-    const initial = await getProcessVersions('order-approval-bpmn')
+    const initial = await listProcessVersions('order-approval-bpmn')
     const published = await publishProcess(
       'order-approval-bpmn',
       draft.revision,
@@ -108,7 +108,7 @@ describe('operate api truth strategy', () => {
       'mock-publication-intent',
       'Mock release'
     )
-    const updated = await getProcessVersions('order-approval-bpmn')
+    const updated = await listProcessVersions('order-approval-bpmn')
 
     expect(draft).not.toHaveProperty('status')
     expect(draft).not.toHaveProperty('version')
@@ -183,10 +183,10 @@ describe('operate api truth strategy', () => {
       hasMore: false,
     }
     mockApiClient.get.mockResolvedValue(versions)
-    const { getProcessVersions } = await import('@/shared/api/processes')
+    const { listProcessVersions } = await import('@/shared/api/processes')
 
     const params = { limit: 20, versionPrefix: 'r-' }
-    await expect(getProcessVersions('order.approve', params)).resolves.toEqual(versions)
+    await expect(listProcessVersions('order.approve', params)).resolves.toEqual(versions)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/processes/order.approve/versions', {
       params,
     })
@@ -210,10 +210,10 @@ describe('operate api truth strategy', () => {
     }
     mockApiClient.get.mockResolvedValue(apiResponse)
 
-    const { getDeployments } = await import('../deployments')
+    const { listDeployments } = await import('../deployments')
     const params = { cursor: 'deployment-cursor', limit: 5, status: 'completed' as const }
 
-    await expect(getDeployments(params)).resolves.toEqual(apiResponse)
+    await expect(listDeployments(params)).resolves.toEqual(apiResponse)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/deployments', { params })
   })
 
@@ -236,10 +236,10 @@ describe('operate api truth strategy', () => {
       nextAfterSequence: '9007199254740993',
     }
     mockApiClient.get.mockResolvedValue(response)
-    const { getDeploymentEvents } = await import('../deployments')
+    const { listDeploymentEvents } = await import('../deployments')
     const params = { afterSequence: '9007199254740992', limit: 1 }
 
-    await expect(getDeploymentEvents('deploy-real-1', params)).resolves.toEqual(response)
+    await expect(listDeploymentEvents('deploy-real-1', params)).resolves.toEqual(response)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/deployments/deploy-real-1/events', {
       params,
     })
@@ -254,7 +254,7 @@ describe('operate api truth strategy', () => {
     }
     mockApiClient.get.mockResolvedValue(apiResponse)
 
-    const { getLogs } = await import('../logs')
+    const { listLogs } = await import('../logs')
     const params = {
       processCode: 'order.approve',
       status: 'success' as const,
@@ -272,7 +272,7 @@ describe('operate api truth strategy', () => {
       pageSize: 20,
     }
 
-    await expect(getLogs(params)).resolves.toEqual(apiResponse)
+    await expect(listLogs(params)).resolves.toEqual(apiResponse)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/execution-logs', { params })
   })
 
@@ -448,9 +448,9 @@ describe('operate api truth strategy', () => {
     const apiError = new Error('logs request failed')
     mockApiClient.get.mockRejectedValue(apiError)
 
-    const { getLogs } = await import('../logs')
+    const { listLogs } = await import('../logs')
 
-    await expect(getLogs({ page: 1, pageSize: 10 })).rejects.toThrow('logs request failed')
+    await expect(listLogs({ page: 1, pageSize: 10 })).rejects.toThrow('logs request failed')
   })
 
   it('uses the blob channel for process XML export in real mode', async () => {

@@ -17,7 +17,7 @@ import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.core.runtime.ProcessFailureClassifier;
+import com.alibaba.compileflow.engine.core.runtime.failure.ProcessFailureClassifier;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeFactory;
@@ -31,7 +31,7 @@ import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache.Ins
 import com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys;
 import com.alibaba.compileflow.engine.core.runtime.loading.InflightRuntimeLoadRegistry.Registration;
 import com.alibaba.compileflow.engine.core.concurrent.FutureTimeouts;
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.ProcessSemanticCompilation;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -151,13 +151,13 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
     }
 
     @Override
-    public ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader classLoader) {
+    public ProcessDefinitionSnapshot resolveDefinition(ProcessRuntimeRequest request, ClassLoader classLoader) {
         ensureOpen();
         return resolveSource(request, classLoader);
     }
 
     @Override
-    public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+    public ProcessRuntimeEntry prepareForPreflight(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
             ProcessSemanticCompilation preparedCompilation) {
         ensureOpen();
         ProcessDefinitionSnapshot source = Objects.requireNonNull(definition, "definition");
@@ -291,7 +291,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                     "Runtime load failed for code '" + source.getCode() + "'", failure)
                 .withContext("processCode", source.getCode())
                 .withContext("digest", runtimeIdentity.getDigest())
-                .withContext("totalDuration", durationMs);
+                .withContext("durationMs", durationMs);
         }
     }
 

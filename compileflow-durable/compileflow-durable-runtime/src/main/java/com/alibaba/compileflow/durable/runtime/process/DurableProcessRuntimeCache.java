@@ -23,7 +23,12 @@ import java.util.UUID;
  * @author yusu
  */
 public interface DurableProcessRuntimeCache {
-    DurableProcessRuntime put(DurableProcessRuntime runtime);
+    /**
+     * Caches the candidate if its identity is absent and returns the resident runtime.
+     * A matching resident runtime is reused; a conflicting definition digest is rejected.
+     * The returned object may differ from the candidate.
+     */
+    DurableProcessRuntime cacheExact(DurableProcessRuntime runtime);
 
     Optional<DurableProcessRuntime> get(UUID processId);
 

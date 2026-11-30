@@ -20,7 +20,7 @@ import com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngine;
 import com.alibaba.compileflow.durable.runtime.DurableProcessEngineConfig;
 import com.alibaba.compileflow.durable.runtime.DurableProcessEngineFactory;
 import com.alibaba.compileflow.durable.spi.admission.DurableAliasStateSource;
-import com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands;
+import com.alibaba.compileflow.durable.runtime.DurableJsonCommands;
 import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import com.alibaba.compileflow.durable.spring.boot.autoconfigure.properties.CompileFlowDurableProperties;
@@ -216,6 +216,13 @@ public class CompileFlowDurableAutoConfiguration {
         }
 
         private void closeOnce() {
+            DefaultDurableProcessEngine current;
+            synchronized (this) {
+                current = engine;
+            }
+            if (current != null) {
+                current.requireCloseAllowed();
+            }
             // Concurrent lifecycle stop and bean destruction join the same close attempt.
             synchronized (shutdownMonitor) {
                 DefaultDurableProcessEngine owned;

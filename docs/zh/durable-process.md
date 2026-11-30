@@ -531,7 +531,7 @@ admission.stage(connection, candidate, true);
 
 ### 由集成组件管理事务
 
-若希望由集成组件管理事务，使用 `admission.inTransaction(work)`。它从绑定的 Store 取得连接，最多执行一次同步回调，不自动重试；准备失败时可能不执行回调。通过 `PgAdmissionResult` 返回 `Committed`、`RolledBack` 或 `OutcomeUnknown`。
+若希望由集成组件管理事务，使用 `admission.inTransaction(work)`。它从绑定的 Store 取得连接，最多执行一次同步回调，不自动重试；准备失败时可能不执行回调。通过 `PostgresAdmissionResult` 返回 `Committed`、`RolledBack` 或 `OutcomeUnknown`。
 
 连接清理结果会单独报告；清理失败不会推翻已经确认的提交。事务结果不明时，不返回回调产生的值，调用方应根据原请求 ID 回查受理记录。
 
@@ -614,7 +614,7 @@ PostgreSQL 还支持执行要求（execution requirements）、按创建 Run 时
 
 ### 在 PostgreSQL 中提前停止发布
 
-`DurableTurnEmissionSource.sealEmissions(...)` 默认返回 `false`。在 PostgreSQL 上返回 `true` 时，Store 会使用原 Run 的租约，将“停止接收新记录”的标记、恢复状态和本轮待发布记录放入同一事务。租约过期、恢复状态提交失败或事务回滚时，这些记录和标记都不会生效；此前已提交的取消请求会优先处理。
+`DurableTurnEmissionSource.shouldSealEmissions(...)` 默认返回 `false`。在 PostgreSQL 上返回 `true` 时，Store 会使用原 Run 的租约，将“停止接收新记录”的标记、恢复状态和本轮待发布记录放入同一事务。租约过期、恢复状态提交失败或事务回滚时，这些记录和标记都不会生效；此前已提交的取消请求会优先处理。
 
 第一次停止接收时，Store 将已接受的记录数保存为 `sealedSequence`，将数据库时间保存为 `sealedAt`；没有记录时，序号为零。之后仍可继续执行 Turn，直到 Run 结束，但不能再添加 emission。重复调用会保留首次保存的序号和时间。
 

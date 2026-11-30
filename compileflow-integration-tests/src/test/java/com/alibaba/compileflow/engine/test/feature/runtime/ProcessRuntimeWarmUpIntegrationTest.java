@@ -20,7 +20,7 @@ import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.spi.ProcessComponentResolver;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
@@ -58,7 +58,7 @@ public class ProcessRuntimeWarmUpIntegrationTest {
     class Bpmn20WarmUpTests {
         private ProcessEngine engine;
         private ProcessTooling tooling;
-        private ProcessRuntimeManager admin;
+        private ProcessRuntimeOperations admin;
 
         @BeforeEach
         void setUp() {

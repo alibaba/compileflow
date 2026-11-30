@@ -40,10 +40,10 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class DeploymentServiceTest {
-    private static DeploymentService service(ProcessDeploymentService runtimeManager) {
+    private static DeploymentService service(ProcessDeploymentService deploymentService) {
         ServerIdentity identity = mock(ServerIdentity.class);
         when(identity.principal()).thenReturn("bridge-service");
-        return new DeploymentService(runtimeManager, identity);
+        return new DeploymentService(deploymentService, identity);
     }
 
     private static ProcessRollout rollout(String id, String baseline, String target, long baseRouteRevision,
@@ -54,12 +54,12 @@ class DeploymentServiceTest {
 
     @Test
     void listDeploymentsPreservesClassifiedCursorFailures() {
-        ProcessDeploymentService runtimeManager = mock(ProcessDeploymentService.class);
+        ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
         DeploymentException failure =
                 DeploymentException.of(DeploymentErrorCode.INVALID_ARGUMENT, "Invalid Deploy cursor");
-        when(runtimeManager.listRollouts(any(RolloutQuery.class))).thenThrow(failure);
+        when(deploymentService.listRollouts(any(RolloutQuery.class))).thenThrow(failure);
 
-        assertThatThrownBy(() -> service(runtimeManager).listDeployments(null, null, null, null, "not-a-cursor", 20))
+        assertThatThrownBy(() -> service(deploymentService).listDeployments(null, null, null, null, "not-a-cursor", 20))
             .isSameAs(failure);
     }
 
@@ -102,14 +102,14 @@ class DeploymentServiceTest {
 
     @Test
     void durationIsAbsentWhenDatabaseClockMovesBackwardAndTimestampsStayIntact() {
-        ProcessDeploymentService runtimeManager = mock(ProcessDeploymentService.class);
-        DeploymentService service = service(runtimeManager);
+        ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
+        DeploymentService service = service(deploymentService);
         Instant createdAt = Instant.ofEpochMilli(1_700_000_000_000L);
         for (long interval : new long[] {-1_000L, 0L, 1_000L}) {
             Instant completedAt = createdAt.plusMillis(interval);
             ProcessRollout completed = rollout("clock-rollout", "v1", "v2", 1L, 2L, RolloutStrategy.ALL_AT_ONCE,
                     RolloutPhase.COMPLETED, 10_000, 1L, RolloutOperationKind.DEPLOY, createdAt, completedAt);
-            when(runtimeManager.getRollout("clock-rollout")).thenReturn(Optional.of(completed));
+            when(deploymentService.getRollout("clock-rollout")).thenReturn(Optional.of(completed));
 
             ProcessRollout result = service.getDeployment("clock-rollout").orElseThrow();
             assertThat(result).isSameAs(completed);
@@ -118,29 +118,29 @@ class DeploymentServiceTest {
             assertThat(response.createdAt()).isEqualTo(createdAt.toString());
             assertThat(response.deployedAt()).isEqualTo(completedAt.toString());
             if (interval < 0) {
-                assertThat(response.duration()).isNull();
+                assertThat(response.durationMs()).isNull();
             } else {
-                assertThat(response.duration()).isEqualTo(interval);
+                assertThat(response.durationMs()).isEqualTo(interval);
             }
         }
         ProcessRollout pending = rollout("pending-rollout", "v1", "v2", 1L, 2L, RolloutStrategy.CANARY,
                 RolloutPhase.IN_PROGRESS, 1_000, 1L, RolloutOperationKind.DEPLOY, createdAt,
                 createdAt.minusMillis(1_000L));
-        when(runtimeManager.getRollout("pending-rollout")).thenReturn(Optional.of(pending));
+        when(deploymentService.getRollout("pending-rollout")).thenReturn(Optional.of(pending));
         ProcessRollout result = service.getDeployment("pending-rollout").orElseThrow();
         assertThat(result).isSameAs(pending);
         DeploymentResponse response = DeploymentResponseMapper.toResponse(result);
-        assertThat(response.duration()).isNull();
+        assertThat(response.durationMs()).isNull();
         assertThat(response.deployedAt()).isNull();
     }
 
     @Test
     void createsDeploymentWithoutConsultingMutableDraftState() {
-        ProcessDeploymentService runtimeManager = mock(ProcessDeploymentService.class);
+        ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
         ProcessRollout created =
                 rollout("rollout-1", "v1", "v1", 0L, 1L, RolloutStrategy.ALL_AT_ONCE, RolloutPhase.COMPLETED, 10_000, 1L);
-        when(runtimeManager.createRollout(any())).thenReturn(created);
-        DeploymentService service = service(runtimeManager);
+        when(deploymentService.createRollout(any())).thenReturn(created);
+        DeploymentService service = service(deploymentService);
 
         ProcessRollout result = service.createDeployment(
                 new CreateDeploymentCommand("deploy-1", "order.flow", "v1", "production", 0L, "all_at_once", null, null,
@@ -148,21 +148,21 @@ class DeploymentServiceTest {
 
         assertThat(result).isSameAs(created);
         assertThat(result.getAlias().code()).isEqualTo("order.flow");
-        verify(runtimeManager).createRollout(any());
+        verify(deploymentService).createRollout(any());
     }
 
     @Test
     void rollbackDelegatesTheDomainCommandWithTheCurrentRouteRevision() {
-        ProcessDeploymentService runtimeManager = mock(ProcessDeploymentService.class);
+        ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
         ProcessRollout rollback =
                 rollout("rollout-2", "v2", "v1", 9L, 10L, RolloutStrategy.ALL_AT_ONCE, RolloutPhase.COMPLETED, 10_000,
                         1L);
-        when(runtimeManager.rollbackRollout(any(RollbackRolloutCommand.class))).thenReturn(rollback);
-        when(runtimeManager.getRollout("rollout-1"))
+        when(deploymentService.rollbackRollout(any(RollbackRolloutCommand.class))).thenReturn(rollback);
+        when(deploymentService.getRollout("rollout-1"))
             .thenReturn(Optional.of(
                     rollout("rollout-1", "v1", "v2", 8L, 9L, RolloutStrategy.ALL_AT_ONCE, RolloutPhase.COMPLETED, 10_000,
                             1L, RolloutOperationKind.DEPLOY)));
-        DeploymentService service = service(runtimeManager);
+        DeploymentService service = service(deploymentService);
 
         ProcessRollout result = service.rollbackDeployment("rollout-1", "rollback-1", 9L);
 
@@ -171,7 +171,7 @@ class DeploymentServiceTest {
         assertThat(result.getTargetVersion().version()).isEqualTo("v1");
         assertThat(result.getOperationKind()).isEqualTo(RolloutOperationKind.ROLLBACK);
         ArgumentCaptor<RollbackRolloutCommand> command = ArgumentCaptor.forClass(RollbackRolloutCommand.class);
-        verify(runtimeManager).rollbackRollout(command.capture());
+        verify(deploymentService).rollbackRollout(command.capture());
         assertThat(command.getValue().getSourceRolloutId()).isEqualTo("rollout-1");
         assertThat(command.getValue().getIdempotencyKey()).isEqualTo("rollback-1");
         assertThat(command.getValue().getExpectedAliasRevision()).isEqualTo(9L);
@@ -180,18 +180,18 @@ class DeploymentServiceTest {
 
     @Test
     void exposesTypedOrderedRolloutEventsOnlyForExistingDeployments() {
-        ProcessDeploymentService runtimeManager = mock(ProcessDeploymentService.class);
+        ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
         ProcessRollout rollout = rollout("rollout-1", "v1", "v2", 3L, 4L, RolloutStrategy.CANARY,
                 RolloutPhase.IN_PROGRESS, 2_000, 1L, RolloutOperationKind.DEPLOY);
-        when(runtimeManager.getRollout("rollout-1")).thenReturn(Optional.of(rollout));
+        when(deploymentService.getRollout("rollout-1")).thenReturn(Optional.of(rollout));
         long sequence = 9_007_199_254_740_993L;
-        when(runtimeManager.listRolloutEvents("rollout-1", sequence - 1, 20))
+        when(deploymentService.listRolloutEvents("rollout-1", sequence - 1, 20))
             .thenReturn(
                     new RolloutEventPage(List.of(
                                     new RolloutEvent(Long.MAX_VALUE, "rollout-1", sequence, "CANARY_WEIGHT_UPDATED",
                                             RolloutPhase.IN_PROGRESS, RolloutPhase.IN_PROGRESS, 2000, "bridge-service",
                                             "Updated canary", Instant.ofEpochMilli(1_700_000_000_000L))), sequence));
-        DeploymentService service = service(runtimeManager);
+        DeploymentService service = service(deploymentService);
 
         Optional<DeploymentEventListResponse> existing = service.getDeploymentEvents("rollout-1", sequence - 1, 20);
         Optional<DeploymentEventListResponse> missing = service.getDeploymentEvents("missing", 0L, 20);
@@ -205,28 +205,28 @@ class DeploymentServiceTest {
         assertThat(existing.orElseThrow().hasMore()).isTrue();
         assertThat(existing.orElseThrow().nextAfterSequence()).isEqualTo("9007199254740993");
         assertThat(missing).isEmpty();
-        verify(runtimeManager).getRollout("missing");
+        verify(deploymentService).getRollout("missing");
     }
 
     @Test
     void classifiesOnlyRequestConstructionFailuresAsInvalidInput() {
-        ProcessDeploymentService runtimeManager = mock(ProcessDeploymentService.class);
-        DeploymentService service = service(runtimeManager);
+        ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
+        DeploymentService service = service(deploymentService);
 
         assertThatThrownBy(() -> service.createDeployment(
                 new CreateDeploymentCommand("deploy-1", "order.flow", "v1", "production", 0L, "unsupported", null, null,
                         null)))
             .isInstanceOf(InvalidDeploymentRequestException.class)
             .hasMessage("strategy must be all_at_once or canary");
-        verifyNoInteractions(runtimeManager);
+        verifyNoInteractions(deploymentService);
     }
 
     @Test
     void preservesUnexpectedControlPlaneImplementationFailures() {
-        ProcessDeploymentService runtimeManager = mock(ProcessDeploymentService.class);
+        ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
         IllegalArgumentException failure = new IllegalArgumentException("internal invariant failed");
-        when(runtimeManager.createRollout(any())).thenThrow(failure);
-        DeploymentService service = service(runtimeManager);
+        when(deploymentService.createRollout(any())).thenThrow(failure);
+        DeploymentService service = service(deploymentService);
 
         assertThatThrownBy(() -> service.createDeployment(
                 new CreateDeploymentCommand("deploy-1", "order.flow", "v1", "production", 0L, "all_at_once", null, null,

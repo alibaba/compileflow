@@ -32,7 +32,7 @@ const metrics: MonitoringMetrics = {
   totalExecutions: 1,
   successExecutions: 1,
   failedExecutions: 0,
-  avgExecutionTime: 1,
+  averageDurationMs: 1,
   processesWithAliases: 1,
   timeRange: '24h',
   windowStart: '2026-08-01T00:00:00Z',
@@ -129,12 +129,19 @@ describe('useMonitoringData polling', () => {
     expect(getMetrics).toHaveBeenCalledTimes(2)
   })
 
-  it('does not let an obsolete range request keep the page loading', async () => {
+  it('keeps the latest range data when an obsolete response arrives', async () => {
     let resolveOldMetrics: (value: MonitoringMetrics) => void = () => undefined
     const oldMetrics = new Promise<MonitoringMetrics>((resolve) => {
       resolveOldMetrics = resolve
     })
-    vi.mocked(getMetrics).mockReturnValueOnce(oldMetrics).mockResolvedValue(metrics)
+    const latestMetrics: MonitoringMetrics = {
+      ...metrics,
+      totalExecutions: 7,
+      successExecutions: 7,
+      timeRange: '7d',
+      windowStart: '2026-07-26T00:00:00Z',
+    }
+    vi.mocked(getMetrics).mockReturnValueOnce(oldMetrics).mockResolvedValue(latestMetrics)
 
     const { result, rerender } = renderHook(({ range }) => useMonitoringData(range, 'PROCESS'), {
       initialProps: { range: '24h' as MonitoringTimeRange },
@@ -146,12 +153,15 @@ describe('useMonitoringData polling', () => {
     })
 
     expect(getMetrics).toHaveBeenCalledTimes(2)
+    expect(getMetrics).toHaveBeenLastCalledWith('7d')
     expect(result.current.loading).toBe(false)
+    expect(result.current.data.metrics).toEqual(latestMetrics)
 
     await act(async () => {
       resolveOldMetrics(metrics)
       await oldMetrics
     })
     expect(result.current.loading).toBe(false)
+    expect(result.current.data.metrics).toEqual(latestMetrics)
   })
 })

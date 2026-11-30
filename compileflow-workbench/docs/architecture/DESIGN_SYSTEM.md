@@ -7,6 +7,7 @@ Use the shared styles and components below to keep Workbench pages consistent. T
 | Concern                                                                  | Source                                               |
 | ------------------------------------------------------------------------ | ---------------------------------------------------- |
 | Color, spacing, type, radius, shadow, motion, layout, and z-index tokens | `web/src/shared/styles/variables.css`                |
+| Designer node colors (TypeScript)                                        | `web/src/shared/styles/design-tokens.ts`             |
 | Global styles and theme overrides                                        | `web/src/global.css`                                 |
 | Shared panel styles                                                      | `web/src/shared/styles/surfaces.css`                 |
 | Ant Design light/dark integration                                        | `web/src/shared/contexts/ThemeContext.tsx`           |
@@ -55,7 +56,8 @@ Components consume semantic variables such as backgrounds, text, borders, focus 
 assume that a light-theme color remains readable in dark mode.
 
 `ThemeContext` selects Ant Design's algorithm and applies the `data-theme` attribute used by CSS tokens.
-`variables.css` defines shared tokens; `global.css` also supplies global styles and theme overrides. Check the computed
+`variables.css` defines shared CSS tokens; `global.css` also supplies global styles and theme overrides. Designer node
+colors consumed by graph rendering are defined in `design-tokens.ts`. Check the computed
 styles in both themes when changing a token. Test theme switching through `ThemeContext`, rather than changing
 document styles from individual components.
 

@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
@@ -145,6 +146,64 @@ class ProjectionStoreSubscriptionManagerTest {
         Throwable original = failure(error);
         assertStartupFailureAndRetry(original, original);
         assertThat(original.getSuppressed()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void failedStartupPreservesInterruptionAndReleasesPartialSubscriptions(boolean interruptRead) {
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger closed = new AtomicInteger();
+        AtomicBoolean interruptOnce = new AtomicBoolean(true);
+        DeploymentProjectionStore store = new DeploymentProjectionStore() {
+            @Override
+            public String read(String key, Duration timeout) throws InterruptedException {
+                if (interruptRead && key.equals("two") && interruptOnce.compareAndSet(true, false)) {
+                    interruptBlockingOperation();
+                }
+                return null;
+            }
+
+            @Override
+            public boolean compareAndSet(String key, String expectedContent, String content, String contentType,
+                    Duration timeout) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public Subscription subscribe(String key, UpdateCallback callback, Duration timeout)
+                    throws InterruptedException {
+                if (!interruptRead && key.equals("two") && interruptOnce.compareAndSet(true, false)) {
+                    interruptBlockingOperation();
+                }
+                active.incrementAndGet();
+                return () -> {
+                    active.decrementAndGet();
+                    closed.incrementAndGet();
+                };
+            }
+        };
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(store, List.of("one", "two"), TIMEOUT)) {
+            try {
+                Throwable observed = catchThrowable(() -> subscriber.start(ignored -> {}));
+                assertThat(observed).isInstanceOf(IllegalStateException.class).hasRootCauseInstanceOf(
+                        InterruptedException.class);
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(active).hasValue(0);
+                assertThat(closed).hasValue(interruptRead ? 2 : 1);
+            } finally {
+                Thread.interrupted();
+            }
+            subscriber.start(ignored -> {});
+            assertThat(active).hasValue(2);
+        }
+        assertThat(active).hasValue(0);
+    }
+
+    private static void interruptBlockingOperation() throws InterruptedException {
+        Thread.currentThread().interrupt();
+        new CountDownLatch(1).await();
+        throw new AssertionError("Interrupted blocking operation returned normally");
     }
 
     private static void assertStartupFailureAndRetry(Throwable original, Throwable cleanup) {

@@ -65,6 +65,8 @@ class DurableDeferredCloseTest {
         OutOfMemoryError startupFailure = new OutOfMemoryError("drain thread could not start");
         doThrow(stopFailure).when(workers).stop();
         when(workers.stopAsync()).thenThrow(startupFailure);
+        LinkageError diagnosticFailure = new LinkageError("worker drain diagnostics unavailable");
+        when(workers.awaitStopped()).thenReturn(Optional.of(diagnosticFailure));
         ExtensionManager extensions = mock(ExtensionManager.class);
         DefaultDurableProcessEngine engine = new DefaultDurableProcessEngine(mock(DurableStore.class),
                 mock(DurableProcessRuntimeManager.class), null, mock(DurableProcessRuntimeCache.class),
@@ -72,12 +74,39 @@ class DurableDeferredCloseTest {
                 false, extensions, ProcessStopPolicy.waitConfirmed());
 
         assertThatThrownBy(engine::close).isSameAs(stopFailure);
-        assertThat(stopFailure.getSuppressed()).containsExactly(startupFailure);
+        assertThat(stopFailure.getSuppressed()).containsExactly(startupFailure, diagnosticFailure);
         var order = inOrder(workers, extensions);
         order.verify(workers).awaitStopped();
         order.verify(extensions).close();
 
         engine.closeAndAwaitTermination();
+        verify(extensions, times(1)).close();
+    }
+
+    @Test
+    void deferredDrainErrorRemainsObservableAfterResourceCleanup() {
+        DurableWorkerCoordinator workers = mock(DurableWorkerCoordinator.class);
+        CompletableFuture<Void> drained = new CompletableFuture<>();
+        IllegalStateException stopFailure = new IllegalStateException("worker shutdown budget exceeded");
+        LinkageError drainFailure = new LinkageError("worker shutdown infrastructure failed");
+        IllegalStateException cleanupFailure = new IllegalStateException("extension cleanup failed");
+        doThrow(stopFailure).when(workers).stop();
+        when(workers.stopAsync()).thenReturn(drained);
+        ExtensionManager extensions = mock(ExtensionManager.class);
+        doThrow(cleanupFailure).when(extensions).close();
+        DefaultDurableProcessEngine engine = new DefaultDurableProcessEngine(mock(DurableStore.class),
+                mock(DurableProcessRuntimeManager.class), null, mock(DurableProcessRuntimeCache.class),
+                mock(DurableActionInvoker.class), mock(DurableLeaseRenewer.class), workers, new DurableRuntimeMetrics(),
+                false, extensions, ProcessStopPolicy.waitConfirmed());
+
+        assertThatThrownBy(engine::close).isSameAs(stopFailure);
+        verify(extensions, never()).close();
+
+        drained.completeExceptionally(drainFailure);
+
+        verify(extensions, times(1)).close();
+        assertThatThrownBy(engine::closeAndAwaitTermination).isSameAs(drainFailure);
+        assertThat(drainFailure.getSuppressed()).containsExactly(cleanupFailure);
         verify(extensions, times(1)).close();
     }
 

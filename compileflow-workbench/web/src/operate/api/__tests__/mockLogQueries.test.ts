@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { LogExportParams } from '@/shared/contracts'
 
-import { exportLogs, getLogById, getLogs, purgeLogs } from '../logs'
+import { exportLogs, getLogById, listLogs, purgeLogs } from '../logs'
 import { mockLogs } from '../mockLogData'
 
 vi.mock('@/shared/config/buildConfig', () => ({ isOperateMockMode: () => true }))
@@ -20,12 +20,12 @@ describe('mock execution log queries', () => {
       traceId: `trace-${id}`,
       startTime,
       endTime,
-      duration: Date.parse(endTime) - Date.parse(startTime),
+      durationMs: Date.parse(endTime) - Date.parse(startTime),
     }
   }
 
   async function expectMatchingLogs(params: LogExportParams, ids: string[]) {
-    const result = await getLogs(params)
+    const result = await listLogs(params)
     const blob = await exportLogs(params)
     const csv = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
@@ -108,7 +108,7 @@ describe('mock execution log queries', () => {
   it.each(['0', '-1', '02', '+2', '', ' ', '2 ', '9223372036854775808'])(
     'rejects invalid route revision %j in list and export',
     async (routeRevision) => {
-      await expect(getLogs({ routeRevision })).rejects.toThrow(/canonical decimal integer/)
+      await expect(listLogs({ routeRevision })).rejects.toThrow(/canonical decimal integer/)
       await expect(exportLogs({ routeRevision })).rejects.toThrow(/canonical decimal integer/)
     }
   )
@@ -123,11 +123,11 @@ describe('mock execution log queries', () => {
     )
     mockLogs.splice(0, mockLogs.length, ...[...rows].reverse())
 
-    const firstPage = await getLogs()
+    const firstPage = await listLogs()
     expect(firstPage).toMatchObject({ page: 1, pageSize: 20, total: 21 })
     expect(firstPage.data.map((row) => row.id)).toEqual(rows.slice(0, 20).map((row) => row.id))
 
-    const secondPage = await getLogs({ page: 2 })
+    const secondPage = await listLogs({ page: 2 })
     expect(secondPage).toMatchObject({ page: 2, pageSize: 20, total: 21 })
     expect(secondPage.data).toEqual([rows[20]])
     await expect(getLogById(rows[20].id)).resolves.toEqual(rows[20])
@@ -153,7 +153,7 @@ describe('mock execution log queries', () => {
       log('long-running', '2026-02-10T09:00:00Z', '2026-02-10T12:00:00Z')
     )
 
-    const result = await getLogs()
+    const result = await listLogs()
     expect(result.data.map((row) => row.id)).toEqual(['long-running', 'later-start'])
   })
 
@@ -168,7 +168,7 @@ describe('mock execution log queries', () => {
       log('after', '2026-02-10T10:50:00Z', '2026-02-10T11:00:01Z')
     )
 
-    const result = await getLogs({
+    const result = await listLogs({
       startTime: '2026-02-10T10:00:00Z',
       endTime: '2026-02-10T11:00:00Z',
     })
@@ -190,7 +190,7 @@ describe('mock execution log queries', () => {
       deletedCount: 1,
       hasMore: false,
     })
-    const remaining = await getLogs()
+    const remaining = await listLogs()
     expect(remaining.data.map((row) => row.id)).toEqual(['long-running', 'at-cutoff'])
     expect(remaining.total).toBe(2)
     await expect(getLogById('older')).rejects.toThrow('not found')
@@ -228,8 +228,8 @@ describe('mock execution log queries', () => {
       log('second', '2026-02-10T09:00:00Z', '2026-02-10T10:00:00Z')
     )
 
-    const result = await getLogs({ keyword: ' FaIlEd ' })
+    const result = await listLogs({ keyword: ' FaIlEd ' })
     expect(result.data.map((row) => row.id)).toEqual(['first'])
-    await expect(getLogs({ keyword: '  ' })).resolves.toMatchObject({ total: 2 })
+    await expect(listLogs({ keyword: '  ' })).resolves.toMatchObject({ total: 2 })
   })
 })

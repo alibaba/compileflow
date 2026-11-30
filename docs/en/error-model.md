@@ -33,7 +33,7 @@ When constructing a `ProcessError` yourself, supply a safe message. Its construc
 
 ### Information available for diagnosis
 
-`ProcessExecution` includes trace and invocation IDs, namespace, process code, an optional exact Version, start and completion times, and the optional reached trigger entry. The `ProcessEvent` emitted when execution ends separately carries `ExecutionAttribution` for the parent invocation, call depth, model type, source digest, and Alias used at admission. Neither object exposes routing keys, process variables, source content, arbitrary metadata, or raw exceptions.
+`ProcessExecution` includes trace and invocation IDs, namespace, process code, an optional exact Version, start and completion times, and the optional reached trigger entry. The `ProcessEvent` emitted when execution ends separately carries `ExecutionAttribution` for the parent invocation, call depth, model type, source digest, and Alias used at admission, including the selected revision and target when available. Neither object exposes routing keys, process variables, source content, arbitrary metadata, or raw exceptions.
 
 ## Execution HTTP Contract
 

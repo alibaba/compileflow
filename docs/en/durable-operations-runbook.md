@@ -28,7 +28,7 @@ Back up or restore the selected Store's tables, migration history, and schema ob
 Alert on:
 
 - the number of eligible `RUNNABLE` tasks and how long the oldest has waited;
-- `RUNNING` tasks whose lease has passed `lease_until`;
+- `RUNNING` tasks whose `lease_until` timestamp has passed;
 - active Timers that are due but have not been handled;
 - `PENDING`, `RUNNING`, or `UNKNOWN` Effects, especially how long they have awaited operator review;
 - `PENDING`, `DELIVERING`, or `ABANDONED` Outbox events;
@@ -146,7 +146,7 @@ The Journal records execution history. It does not automatically republish its r
 
 ### Save the final result
 
-Terminal events have empty payloads. If a consumer needs the complete result, authorize the result read separately and query `getRunResult`. Persist the terminal `Succeeded`, `Failed`, or `Cancelled` result according to the application's receipt policy before acknowledging the event. `NotCompleted` and `NotFound` do not establish receipt of a terminal result. A terminal result also does not prove that every external operation has settled; inspect active work and termination information when that matters. A non-Wait event can become `ABANDONED` after exhausting delivery attempts and later be removed by retention cleanup, even if the consumer never received it. Set retention to cover the required recovery window. Disable terminal cleanup until the application can enforce its own receipt policy. An event receipt alone is not an archive of the result.
+Terminal Run events carry an empty JSON object (`{}`), not the process result. If a consumer needs the complete result, authorize the result read separately and query `getRunResult`. Persist the terminal `Succeeded`, `Failed`, or `Cancelled` result according to the application's receipt policy before acknowledging the event. `NotCompleted` and `NotFound` do not establish receipt of a terminal result. A terminal result also does not prove that every external operation has settled; inspect active work and termination information when that matters. A non-Wait event can become `ABANDONED` after exhausting delivery attempts and later be removed by retention cleanup, even if the consumer never received it. Set retention to cover the required recovery window. Disable terminal cleanup until the application can enforce its own receipt policy. An event receipt alone is not an archive of the result.
 
 ## 7. Stuck Run or missing capability
 
@@ -207,7 +207,7 @@ Cancellation also requires the runtime to act on the request. Before closing the
 
 Rotate HTTP/RPC credentials and page-token signing keys according to the owning adapter's protocol. If a Wait token is exposed, block unauthorized completion requests at the application entry point and inspect the committed Wait and Run state. Stopping Outbox delivery does not revoke a leaked token.
 
-If application policy permits cancelling the Run, cancellation revokes active Wait tokens. It does not undo a committed result or resolve Effects with unconfirmed results. Follow [Wait-token security](durable-wait-token-security.md) and keep a redacted incident record.
+If application policy permits cancelling the Run, call `cancel(runId)` and verify that the stop request committed. Active Wait tokens are revoked when the stop request commits, even if the Run has not yet reached a terminal state. This does not undo a committed result or resolve Effects with unconfirmed results. Follow [Wait-token security](durable-wait-token-security.md) and keep a redacted incident record.
 
 ## 10. Graceful shutdown
 
