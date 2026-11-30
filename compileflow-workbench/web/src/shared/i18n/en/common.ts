@@ -4,6 +4,14 @@ const enCommon = {
     'Version management, execution and operational records require a self-hosted Workbench Server. The standalone Workbench runs locally in your browser.',
   'standalone.backToBuild': 'Open local workspace',
   'standalone.deploy': 'Deployment guide',
+  'standalone.title': 'Design and simulate Java workflows',
+  'standalone.subtitle':
+    'Create BPMN or TBBPM definitions, validate them, and save drafts in your browser.',
+  'standalone.features': 'Learn and build',
+  'standalone.featuresDesc': 'Explore examples and build your own flows without a Server.',
+  'standalone.buildDescription':
+    'Design visually or edit XML, validate the model, and simulate supported paths.',
+  'standalone.workbenchMode': 'Workbench mode',
   'standalone.localData':
     'Standalone · Flows are stored in this browser. Export a workspace backup to keep a copy. Java execution and Operate require a Server.',
   'standalone.simulationTitle': 'Browser simulation',

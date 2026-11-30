@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, realpathSync, writeFileSync, copyFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
@@ -21,7 +21,7 @@ const commit = git('rev-parse', 'HEAD')
 if (process.env.SOURCE_COMMIT && process.env.SOURCE_COMMIT !== commit) throw new Error('Selected source commit does not match checkout')
 const channel = process.env.SITE_CHANNEL || 'preview'
 const version = readFileSync(join(root, 'pom.xml'), 'utf8').match(/<version>([^<]+)<\/version>/)?.[1]
-if (!version || !['preview', 'stable'].includes(channel)) throw new Error('Invalid source version or channel')
+if (!version || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(version) || !['preview', 'stable'].includes(channel)) throw new Error('Invalid source version or channel')
 if (channel === 'stable' && (version.endsWith('-SNAPSHOT') || git('status', '--porcelain'))) throw new Error('Stable publication requires a clean non-SNAPSHOT revision')
 const release = { version, commit, channel, repository: 'alibaba/compileflow' }
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkStringify, { fences: true, bullet: '-', listItemIndent: 'one' })
@@ -35,7 +35,7 @@ function allFiles(directory) {
   })
 }
 function assertInsideRoot(p) {
-  const rel = relative(root, p)
+  const rel = relative(realpathSync(root), realpathSync(p))
   if (rel === '..' || rel.startsWith('..' + sep)) throw new Error('Documentation path escapes repository: ' + p)
 }
 function repositoryUrl(p, suffix = '') {
@@ -50,12 +50,15 @@ function textOf(node) {
   return (node.children || []).map(textOf).join('')
 }
 const docs = new Map()
+const routes = new Set()
 for (const lang of ['en', 'zh']) {
   for (const source of allFiles(join(root, 'docs', lang)).filter(p => p.endsWith('.md')).sort()) {
     const rel = posix(relative(join(root, 'docs', lang), source))
     const slug = rel.replace(/(^|\/)README\.md$/, '$1index.md').replace(/\.md$/, '')
     const route = (lang === 'zh' ? '/zh' : '') + '/docs/' + slug.replace(/(^|\/)index$/, '$1')
     const canonical = route.endsWith('/') ? route : route + '/'
+    if (routes.has(canonical)) throw new Error('Duplicate document route: ' + canonical)
+    routes.add(canonical)
     const tree = processor.parse(readFileSync(source, 'utf8'))
     const heading = tree.children.find(node => node.type === 'heading' && node.depth === 1)
     if (!heading) throw new Error('Missing document title: ' + source)
@@ -78,6 +81,7 @@ function asset(p) {
   return '/_docs-assets/' + rel.split('/').map(encodeURIComponent).join('/')
 }
 function rewriteUrl(url, doc, isImage = false) {
+  if (/^(?:javascript|vbscript|data):/i.test(url.trim())) throw new Error('Unsupported documentation URL scheme: ' + relative(root, doc.source))
   if (!url || url.startsWith('#') || url.startsWith('mailto:')) return url
   const internal = url.match(/^https:\/\/github\.com\/alibaba\/compileflow\/(?:blob|tree)\/(?:master|main)\/(.+)$/)
   let raw = url
@@ -88,10 +92,12 @@ function rewriteUrl(url, doc, isImage = false) {
   const suffix = index === -1 ? '' : raw.slice(index)
   if (!pathname) return url
   const target = resolve(internal ? root : dirname(doc.source), decodeURIComponent(pathname))
+  if (!existsSync(target)) throw new Error('Broken source link in ' + relative(root, doc.source) + ': ' + url)
   assertInsideRoot(target)
   let candidate = target
   if (existsSync(candidate) && statSync(candidate).isDirectory() && existsSync(join(candidate, 'README.md'))) candidate = join(candidate, 'README.md')
   if (!existsSync(candidate)) throw new Error('Broken source link in ' + relative(root, doc.source) + ': ' + url)
+  assertInsideRoot(candidate)
   const mapped = docs.get(candidate)
   if (mapped) {
     const anchor = suffix.startsWith('#') && decodeURIComponent(suffix.slice(1)) === mapped.topAnchor ? '#_top' : suffix
@@ -118,7 +124,15 @@ for (const doc of docs.values()) {
   })
   doc.tree.children = doc.tree.children.filter(node => node !== doc.heading)
   const target = join(generated, doc.lang === 'zh' ? 'zh/docs' : 'docs', doc.slug + '.md')
-  const front = '---\ntitle: ' + JSON.stringify(textOf(doc.heading)) + '\neditUrl: ' + JSON.stringify('https://github.com/alibaba/compileflow/blob/' + commit + '/' + posix(relative(root, doc.source))) + '\n---\n\n'
+  const title = textOf(doc.heading)
+  const firstParagraph = doc.tree.children.find(node => node.type === 'paragraph')
+  const description = (firstParagraph ? textOf(firstParagraph) : title).replace(/\s+/g, ' ').trim().slice(0, 160) || title
+  const banner = doc.lang === 'zh'
+    ? (channel === 'preview' ? '开发预览 · ' : '正式版本 · ') + version
+    : (channel === 'preview' ? 'Development preview · ' : 'Release · ') + version
+  const front = '---\ntitle: ' + JSON.stringify(title) + '\ndescription: ' + JSON.stringify(description)
+    + '\nbanner:\n  content: ' + JSON.stringify(banner)
+    + '\neditUrl: ' + JSON.stringify('https://github.com/alibaba/compileflow/blob/' + commit + '/' + posix(relative(root, doc.source))) + '\n---\n\n'
   write(target, front + processor.stringify(doc.tree))
 }
 if (diagrams.size) {

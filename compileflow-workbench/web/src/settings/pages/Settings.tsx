@@ -71,7 +71,13 @@ function Settings() {
 
         <SurfacePanel title={t('settings.build')}>
           <Descriptions column={1} size="small" bordered>
-            <Descriptions.Item label={t('settings.operateMode')}>
+            <Descriptions.Item
+              label={t(
+                APP_BUILD_CONFIG.workbenchMode === 'standalone'
+                  ? 'standalone.workbenchMode'
+                  : 'settings.operateMode'
+              )}
+            >
               <code className={styles.code}>
                 {APP_BUILD_CONFIG.operateMode ?? APP_BUILD_CONFIG.workbenchMode}
               </code>

@@ -4,15 +4,17 @@ The project website, documentation and standalone Workbench are built from one r
 
 ## Build
 
-Install the pinned Node.js and pnpm versions, then install both lockfiles in compileflow-workbench and website. From website run:
+Use the pinned Node.js and pnpm versions. From the repository root run:
 
-    pnpm exec playwright install chromium
-    pnpm check
-    pnpm build:all
-    pnpm verify
-    pnpm test:e2e
+    pnpm --dir compileflow-workbench install --frozen-lockfile
+    pnpm --dir website install --frozen-lockfile
+    pnpm --dir website exec playwright install chromium
+    pnpm --dir website check
+    pnpm --dir website build:all
+    pnpm --dir website verify
+    pnpm --dir website test:e2e
 
-The complete static output is website/dist. Preview it with pnpm preview. The standalone Workbench has no Server or database; the connected distribution remains unchanged.
+The complete static output is website/dist. Preview it with `pnpm --dir website preview`. The standalone Workbench has no Server or database; the connected distribution remains unchanged.
 
 The existing docs/en and docs/zh trees are authoritative. The build maps document links and renders Mermaid diagrams. Do not edit generated content.
 
@@ -28,8 +30,7 @@ credential belongs in this repository.
 
 To run the production Workbench smoke test after building the site:
 
-    cd ../compileflow-workbench/web
-    pnpm exec playwright test --config playwright.standalone.config.ts
+    pnpm --dir compileflow-workbench/web exec playwright test --config playwright.standalone.config.ts
 
 The standalone mode intentionally excludes all server-backed Operate routes.
 Connected mode continues to use the existing Workbench Server and APIs.

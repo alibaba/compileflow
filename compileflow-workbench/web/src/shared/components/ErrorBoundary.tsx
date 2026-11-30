@@ -45,7 +45,7 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   handleGoHome = () => {
-    window.location.href = import.meta.env.BASE_URL
+    window.location.href = APP_BUILD_CONFIG.basePath
   }
 
   render() {

@@ -46,3 +46,31 @@ test('search returns results in the active documentation language', async ({ pag
     await expect(page.locator('.pagefind-ui__result-link').first()).toHaveAttribute('href', resultPath)
   }
 })
+
+
+test('standalone homepage has working assets, honest capabilities and localized documentation', async ({ page }) => {
+  const failed: string[] = []
+  page.on('response', response => {
+    if (response.status() >= 400) failed.push(response.url())
+  })
+  await page.addInitScript(() => localStorage.setItem('compileflow:language', 'en'))
+  await page.goto('/workbench/#/learn')
+  await expect(page.getByRole('heading', { name: 'Design and simulate Java workflows' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Learn and build' })).toBeVisible()
+  await expect(page.getByTestId('product-shot').locator('img')).toBeVisible()
+  await expect.poll(() => page.getByTestId('product-shot').locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+  await page.getByRole('button', { name: 'App menu' }).click()
+  await expect(page.getByRole('link', { name: 'Docs', exact: true })).toHaveAttribute('href', 'https://compileflow.github.io/docs/')
+  expect(failed).toEqual([])
+})
+
+test('every direct documentation entry identifies the published revision', async ({ page }) => {
+  const response = await page.request.get('/release.json')
+  const { version, channel } = await response.json()
+  for (const path of ['/docs/', '/zh/docs/', '/docs/quick-start/', '/zh/docs/quick-start/']) {
+    await page.goto(path)
+    await expect(page.locator('.sl-banner')).toContainText(version)
+    if (channel === 'preview') await expect(page.locator('.sl-banner')).toContainText(/preview|开发预览/i)
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /.+/)
+  }
+})

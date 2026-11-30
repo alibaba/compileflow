@@ -9,6 +9,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'CompileFlow',
+      disable404Route: true,
       favicon: '/brand/compileflow-logo.png',
       defaultLocale: 'root',
       locales: {
@@ -20,6 +21,7 @@ export default defineConfig({
         { label: 'Guides', translations: { zh: '指南' }, items: [{ autogenerate: { directory: 'docs' } }] },
         { label: 'Online Workbench', translations: { zh: '在线工作台' }, link: 'https://compileflow.github.io/workbench/' },
       ],
+      components: { EditLink: './src/components/DocSourceLink.astro' },
       customCss: ['./src/styles/docs.css'],
     }),
     sitemap(),

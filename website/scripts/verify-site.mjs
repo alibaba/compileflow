@@ -5,7 +5,15 @@ import { parse } from 'parse5'
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const origin = 'https://compileflow.github.io'
 function list(p) {
-  return readdirSync(p, { withFileTypes: true }).flatMap(e => e.isDirectory() ? list(join(p, e.name)) : [join(p, e.name)])
+  return readdirSync(p, { withFileTypes: true }).flatMap(e => {
+    const target = join(p, e.name)
+    if (e.isSymbolicLink()) throw new Error('Unexpected output symlink: ' + target)
+    if (e.isDirectory()) return list(target)
+    if (!e.isFile() || /\.(?:map|pem|key|env)$/i.test(e.name) || e.name.startsWith('.')) {
+      throw new Error('Unexpected output file: ' + target)
+    }
+    return [target]
+  })
 }
 const files = list(dist)
 const documents = new Map()
@@ -36,7 +44,8 @@ for (const [file, doc] of documents) {
   const pathname = '/' + relative(dist, file).split(sep).join('/')
   const page = pathname.endsWith('/index.html') ? pathname.slice(0, -'index.html'.length) : pathname
   for (const value of doc.links) {
-    if (!value || /^(data:|mailto:|tel:|javascript:)/i.test(value)) continue
+    if (/^(javascript:|vbscript:)/i.test(value.trim())) { errors.push(page + ': executable URL'); continue }
+    if (!value || /^(data:|mailto:|tel:)/i.test(value)) continue
     let url
     try { url = new URL(value, origin + page) } catch { errors.push(page + ': malformed link ' + value); continue }
     if (url.origin !== origin) continue

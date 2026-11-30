@@ -26,6 +26,7 @@ const HomePage = () => {
   usePageTitle('pageTitle.home')
   const navigate = useNavigate()
   const { t } = useTranslation()
+  const standalone = isStandaloneMode()
 
   const workspaces: WorkspaceItem[] = [
     {
@@ -42,7 +43,7 @@ const HomePage = () => {
       index: '02',
       accent: 'build',
       titleKey: 'feature.workspace.title',
-      descKey: 'feature.workspace.desc',
+      descKey: standalone ? 'standalone.buildDescription' : 'feature.workspace.desc',
       actionKey: 'feature.workspace.action',
       onClick: () => navigate(ROUTES.BUILD),
     },
@@ -64,15 +65,15 @@ const HomePage = () => {
         layout="split"
         tone="cinematic"
         eyebrow={t('home.eyebrow')}
-        title={t('home.title')}
-        subtitle={t('home.subtitle')}
+        title={t(standalone ? 'standalone.title' : 'home.title')}
+        subtitle={t(standalone ? 'standalone.subtitle' : 'home.subtitle')}
         showSilhouette
         primaryAction={{
           labelKey: 'home.start',
-          label: t(isStandaloneMode() ? 'standalone.tryRouting' : 'home.start'),
+          label: t(standalone ? 'standalone.tryRouting' : 'home.start'),
           onClick: () =>
             navigate(
-              isStandaloneMode()
+              standalone
                 ? createLearnExampleDetailPath('learn.bpmn.branch-selection')
                 : ROUTES.BUILD
             ),
@@ -86,10 +87,13 @@ const HomePage = () => {
         }}
       />
 
-      <HubSection title={t('home.features')} description={t('home.featuresDesc')}>
+      <HubSection
+        title={t(standalone ? 'standalone.features' : 'home.features')}
+        description={t(standalone ? 'standalone.featuresDesc' : 'home.featuresDesc')}
+      >
         <HubFeatureRail>
           {workspaces
-            .filter((item) => !isStandaloneMode() || item.key !== 'operate')
+            .filter((item) => !standalone || item.key !== 'operate')
             .map((item) => (
               <HubFeature
                 key={item.key}

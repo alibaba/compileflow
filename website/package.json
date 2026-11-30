@@ -1,7 +1,6 @@
 {
   "name": "@compileflow/website",
   "private": true,
-  "version": "2.0.0-SNAPSHOT",
   "type": "module",
   "packageManager": "pnpm@11.11.0",
   "engines": {

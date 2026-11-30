@@ -13,7 +13,7 @@ const prefix = zh ? '/zh' : ''
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title} | CompileFlow</title>
     <meta name="description" content={description} />
-    <link rel="canonical" href={new URL(Astro.url.pathname === '/404/' ? '/404.html' : Astro.url.pathname, 'https://compileflow.github.io')} />
+    {title === 'Page not found' ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={new URL(Astro.url.pathname, 'https://compileflow.github.io')} />}
     <link rel="alternate" hreflang={zh ? 'en' : 'zh-CN'} href={new URL(alternate, 'https://compileflow.github.io')} />
     <link rel="icon" href="/brand/compileflow-logo.png" />
   </head>
