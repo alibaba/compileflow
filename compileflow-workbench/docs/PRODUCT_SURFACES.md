@@ -1,14 +1,16 @@
 # Learn, Build, and Operate
 
-Workbench has three areas: Learn to try examples, Build to edit flows, and Operate to publish and manage them. They use the same web application and Server, but save different kinds of data:
+Workbench has three areas: Learn to try examples, Build to edit flows, and Operate to publish and manage them. Standalone mode provides Learn and Build without a Server; connected mode also provides Server-backed preview and Operate.
 
-| Area        | What you can do                                                                                          | Where data comes from or is saved                                                                  |
-| ----------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| **Learn**   | Examples, concepts, and guided draft preview                                                             | Server catalog by default in real mode; bundled catalog in mock mode or when explicitly configured |
-| **Build**   | BPMN/TBBPM authoring, local workspaces, validation, and draft preview                                    | IndexedDB for local drafts; Server for drafts opened from Operate                                  |
-| **Operate** | Server drafts, immutable versions, aliases, rollouts, published execution, logs, and runtime diagnostics | `compileflow-workbench-server` and its configured database                                         |
+| Area        | What you can do                                                                                          | Where data comes from or is saved                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| **Learn**   | Examples, concepts, and guided draft preview                                                             | Bundled catalog in standalone and mock mode; Server catalog by default in connected real mode |
+| **Build**   | BPMN/TBBPM authoring, local workspaces, validation, and draft preview                                    | IndexedDB for local drafts; Server for drafts opened from Operate                             |
+| **Operate** | Server drafts, immutable versions, aliases, rollouts, published execution, logs, and runtime diagnostics | `compileflow-workbench-server` and its configured database                                    |
 
-Draft preview executes the supplied XML without creating a published version. Operate execution selects an immutable
+Standalone stores local drafts in the browser and uses the existing simulator for supported operations. It does not execute Java actions or create Server lifecycle records. Export a workspace backup before clearing browser data or moving to a different origin.
+
+In connected mode, draft preview executes the supplied XML without creating a published version. Operate execution selects an immutable
 version directly or through an alias.
 
 If you open a draft from Operate, Save updates that draft on the Server. The request includes the revision you opened, so it fails if another edit has replaced that revision. Saving does not create a local workspace copy or publish a Version.
@@ -31,7 +33,7 @@ behavior and links to the complete OpenAPI schema. Deployment setup is in [DEPLO
 
 Mock mode and `dev-gateway` support frontend development and testing only. Production does not use them.
 
-## Production access
+## Connected production access
 
 - Browsers use same-origin relative paths and never hold a shared service key.
 - An authentication-capable production gateway authorizes the end user, strips client-supplied internal headers, and

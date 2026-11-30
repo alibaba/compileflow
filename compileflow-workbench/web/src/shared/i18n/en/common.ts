@@ -7,8 +7,9 @@ const enCommon = {
   'standalone.localData':
     'Standalone · Flows are stored in this browser. Export a workspace backup to keep a copy. Java execution and Operate require a Server.',
   'standalone.simulationTitle': 'Browser simulation',
+  'standalone.tryRouting': 'Try browser simulation',
   'standalone.simulationDescription':
-    'Open this example in the designer and select Debug to simulate the supported nodes. Simulation is not Java engine execution; unsupported actions and expressions are reported.',
+    'Open the example in the designer and select Debug. Browser simulation does not execute mapped scripts or parallel branches. Try BPMN Branch Selection for a complete local walkthrough.',
 
   'common.loading': 'Loading…',
   'common.skipToContent': 'Skip to main content',

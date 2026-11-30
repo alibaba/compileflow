@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Sync Learn mock examples into compileflow-workbench-server classpath catalog.
+ * Sync built-in Learn examples into compileflow-workbench-server classpath catalog.
  *
  * Usage:
  *   pnpm sync:examples-catalog          # write JSON
@@ -13,14 +13,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const WB_ROOT = join(__dirname, '..')
 const CATALOG_PATH = join(WB_ROOT, 'server/src/main/resources/learn/examples-catalog.json')
-const MOCK_DATA_MODULE = join(WB_ROOT, 'web/src/shared/api/builtInExamples.ts')
+const EXAMPLES_MODULE = join(WB_ROOT, 'web/src/shared/api/builtInExamples.ts')
 
 function normalizeJson(data) {
   return `${JSON.stringify(data, null, 2)}\n`
 }
 
 async function loadExamples() {
-  const moduleUrl = pathToFileURL(MOCK_DATA_MODULE).href
+  const moduleUrl = pathToFileURL(EXAMPLES_MODULE).href
   const mod = await import(moduleUrl)
   return mod.listBuiltInExamples()
 }

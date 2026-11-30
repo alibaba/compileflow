@@ -673,19 +673,21 @@ Node 开发网关只是在回环地址上运行的草稿接口模拟服务。它
 ### Web 构建
 
 Web 的 `VITE_COMPILEFLOW_*` 是公开 **构建时输入**，会嵌入 JavaScript 构建产物，不能保存凭据；变更后必须重新构建镜像。
-该应用命名空间内的未知变量会使构建失败，其他工具仍可使用无关的 `VITE_*` 名称。浏览器固定使用同源
+该应用命名空间内的未知变量会使构建失败，其他工具仍可使用无关的 `VITE_*` 名称。连接模式的浏览器请求使用同源
 `/api` 和 `/health` 路径；端点路由属于生产网关、本地 nginx 或 Vite 开发代理的责任，不是 Web 配置。
 
 | 变量                                     | 默认值                                   | 用途                                                                                                                        |
 | ---------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_COMPILEFLOW_OPERATE_MODE`          | 开发为 `mock`，其他模式为 `real`         | `mock` 或 `real`；production 构建必须为 `real`。                                                                            |
-| `VITE_COMPILEFLOW_DEBUG`                 | `false`                                  | 严格布尔值；启用脱敏诊断日志。                                                                                              |
-| `VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES` | `mock` 模式为 `true`，其他模式为 `false` | 是否使用 Web 构建内置的 Learn 示例目录，而不是 Server 目录。开发网关不提供 Server 示例目录，因此 `mock` 模式必须为 `true`。 |
+| `VITE_COMPILEFLOW_WORKBENCH_MODE` | `connected` | `connected` 或 `standalone`；独立模式不提供依赖 Server 的功能。 |
+| `VITE_COMPILEFLOW_BASE_PATH` | `/` | 静态资源目录路径，必须以 `/` 开头和结尾。连接模式必须为 `/`。 |
+| `VITE_COMPILEFLOW_OPERATE_MODE` | 连接模式下开发为 `mock`，其他为 `real` | 仅用于连接模式：`mock` 或 `real`；连接模式的 production 构建必须为 `real`。独立模式不要设置此变量。 |
+| `VITE_COMPILEFLOW_DEBUG` | `false` | 严格布尔值；启用脱敏诊断日志。 |
+| `VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES` | 独立模式和 `mock` 模式为 `true`，其他为 `false` | 是否使用构建内置的 Learn 示例目录。独立模式和 `mock` 模式必须为 `true`。 |
 
 Workbench 展示版本在 Vite 构建时直接取自 `compileflow-workbench/web/package.json`。它属于产物身份，不是部署配置，因此不提供 `VITE_*` 覆盖入口。
 
 Web 构建模式只有 `development`、`production` 与 `test`。包括 staging 在内的所有可部署环境统一运行同一份 production
-构建，使用真实 API、仅同源的 `connect-src`、适用于生产环境的脚本策略，且不产出 source map。development 与 test 保留本地代理和诊断所需的
+构建策略。连接模式使用真实 API，独立模式不发起 Server 请求。两种模式都使用仅同源的 `connect-src`、适用于生产环境的脚本策略，且不产出 source map。development 与 test 保留本地代理和诊断所需的
 放宽策略。`staging` 表示部署环境，不是 Web 构建模式。
 
 ## Java 编程式配置

@@ -34,3 +34,15 @@ test('mobile homepage has no horizontal viewport overflow', async ({ page }) => 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
   }
 })
+
+test('search returns results in the active documentation language', async ({ page }) => {
+  for (const { path, button, query, resultPath } of [
+    { path: '/docs/quick-start/', button: 'Search', query: 'durable', resultPath: /^\/docs\// },
+    { path: '/zh/docs/quick-start/', button: '\u641c\u7d22', query: '\u6301\u4e45\u5316', resultPath: /^\/zh\/docs\// },
+  ]) {
+    await page.goto(path)
+    await page.getByRole('button', { name: button, exact: true }).click()
+    await page.locator('.pagefind-ui__search-input').fill(query)
+    await expect(page.locator('.pagefind-ui__result-link').first()).toHaveAttribute('href', resultPath)
+  }
+})

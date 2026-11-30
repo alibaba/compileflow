@@ -15,7 +15,7 @@
 [![GitHub Stars](https://img.shields.io/github/stars/alibaba/compileflow?style=social)](https://github.com/alibaba/compileflow)
 [![GitHub Forks](https://img.shields.io/github/forks/alibaba/compileflow?style=social)](https://github.com/alibaba/compileflow/fork)
 
-[中文 README](README_CN.md)
+[Website](https://compileflow.github.io/) · [Documentation](https://compileflow.github.io/docs/) · [Try Online (Preview)](https://compileflow.github.io/workbench/) · [中文 README](README_CN.md)
 
 </div>
 

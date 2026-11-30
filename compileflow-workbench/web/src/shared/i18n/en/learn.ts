@@ -134,6 +134,27 @@ const enLearn = {
 
   'exampleNav.navigationLabel': 'Example navigation',
 
+  'exampleContent.learn.bpmn.branch-selection.name': 'BPMN Branch Selection',
+  'exampleContent.learn.bpmn.branch-selection.description':
+    'Observe an exclusive gateway choose between two named paths without running Java actions.',
+  'exampleContent.learn.bpmn.branch-selection.overview':
+    'This process has no script, service action, or external dependency. Both conditions lead to the same end event through different sequence flows, so it isolates branch selection and is also runnable by the Java engine.',
+  'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.0':
+    'Declare a numeric process input',
+  'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.1':
+    'Select a sequence flow using a Java condition',
+  'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.2':
+    'Inspect the selected path and pause at a breakpoint in the browser',
+  'exampleContent.learn.bpmn.branch-selection.keyConcepts.0': 'Input variables',
+  'exampleContent.learn.bpmn.branch-selection.keyConcepts.1': 'Exclusive gateway',
+  'exampleContent.learn.bpmn.branch-selection.keyConcepts.2': 'Sequence flows',
+  'exampleContent.learn.bpmn.branch-selection.explanation':
+    'The exclusive gateway selects High amount when amount is at least 100 and Standard amount otherwise. Open the designer, select Debug, enter {"amount":150} in the initial variables, and start browser simulation. The event log shows the selected sequence flow.',
+  'exampleContent.learn.bpmn.branch-selection.nextSteps':
+    'Reset and simulate again with {"amount":50}. Add a breakpoint at the decision gateway, start the simulation, and then continue. The browser uses the explicit initial variables; the Java engine can use the declared default.',
+  'exampleContent.learn.bpmn.branch-selection.documentation':
+    'See the [BPMN format guide](https://github.com/alibaba/compileflow/blob/master/docs/en/specifications/process-formats.md) and [node support matrix](https://github.com/alibaba/compileflow/blob/master/docs/en/node-support.md).',
+
   'exampleContent.learn.tbbpm.greeting.name': 'TBBPM Greeting',
 
   'exampleContent.learn.tbbpm.greeting.description':

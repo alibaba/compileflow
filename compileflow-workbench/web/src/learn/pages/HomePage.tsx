@@ -6,7 +6,11 @@ import { HeroBanner } from '@/shared/components/HeroBanner'
 import { HubFeature, HubFeatureRail, HubSection, HubSurface } from '@/shared/components/page'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
-import { createLearnExamplesPath, ROUTES } from '@/shared/navigation/routes'
+import {
+  createLearnExampleDetailPath,
+  createLearnExamplesPath,
+  ROUTES,
+} from '@/shared/navigation/routes'
 
 interface WorkspaceItem {
   key: string
@@ -65,8 +69,13 @@ const HomePage = () => {
         showSilhouette
         primaryAction={{
           labelKey: 'home.start',
-          label: t('home.start'),
-          onClick: () => navigate(ROUTES.BUILD),
+          label: t(isStandaloneMode() ? 'standalone.tryRouting' : 'home.start'),
+          onClick: () =>
+            navigate(
+              isStandaloneMode()
+                ? createLearnExampleDetailPath('learn.bpmn.branch-selection')
+                : ROUTES.BUILD
+            ),
           type: 'primary',
         }}
         secondaryAction={{

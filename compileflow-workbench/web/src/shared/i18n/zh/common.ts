@@ -7,8 +7,9 @@ const zhCommon = {
   'standalone.localData':
     '独立工作台 · 流程保存在当前浏览器，请定期导出工作空间备份。Java 执行和运维需要 Server。',
   'standalone.simulationTitle': '浏览器模拟',
+  'standalone.tryRouting': '体验浏览器模拟',
   'standalone.simulationDescription':
-    '在设计器打开示例，选择调试来模拟支持的节点。模拟不等同于 Java 引擎执行；不支持的动作和表达式将明确提示。',
+    '在设计器中选择调试。浏览器模拟不执行带映射的脚本或并行分支；可从 BPMN 分支选择示例开始，完整体验本地模拟。',
 
   'common.loading': '加载中…',
   'common.skipToContent': '跳转到主要内容',
