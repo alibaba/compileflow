@@ -1,21 +1,28 @@
+declare const __COMPILEFLOW_STANDALONE__: boolean
+
 const zhCommon = {
-  'standalone.serverRequired': '此功能需要 Workbench Server',
-  'standalone.serverDescription':
-    '版本管理、真实执行及运行记录需要自部署 Workbench Server。独立工作台在当前浏览器运行。',
-  'standalone.backToBuild': '打开本地工作空间',
-  'standalone.deploy': '部署指南',
-  'standalone.title': '设计与模拟 Java 流程',
-  'standalone.subtitle': '创建 BPMN 或 TBBPM 流程，校验定义，并将草稿保存到当前浏览器。',
-  'standalone.features': '学习与构建',
-  'standalone.featuresDesc': '无需 Server，浏览示例并构建自己的流程。',
-  'standalone.buildDescription': '可视化设计或编辑 XML，校验定义并模拟支持的流程路径。',
-  'standalone.workbenchMode': '工作台模式',
-  'standalone.localData':
-    '独立工作台 · 流程保存在当前浏览器，请定期导出工作空间备份。Java 执行和运维需要 Server。',
-  'standalone.simulationTitle': '浏览器模拟',
-  'standalone.tryRouting': '体验浏览器模拟',
-  'standalone.simulationDescription':
-    '在设计器中选择调试。浏览器模拟不执行带映射的脚本或并行分支；可从 BPMN 分支选择示例开始，完整体验本地模拟。',
+  // Standalone-only text is not needed in the connected production bundle.
+  ...(typeof __COMPILEFLOW_STANDALONE__ !== 'boolean' || __COMPILEFLOW_STANDALONE__
+    ? {
+        'standalone.serverRequired': '此功能需要 Workbench Server',
+        'standalone.serverDescription':
+          '版本管理、真实执行及运行记录需要自部署 Workbench Server。独立工作台在当前浏览器运行。',
+        'standalone.backToBuild': '打开本地工作空间',
+        'standalone.deploy': '部署指南',
+        'standalone.title': '设计与模拟 Java 流程',
+        'standalone.subtitle': '创建 BPMN 或 TBBPM 流程，校验定义，并将草稿保存到当前浏览器。',
+        'standalone.features': '学习与构建',
+        'standalone.featuresDesc': '无需 Server，浏览示例并构建自己的流程。',
+        'standalone.buildDescription': '可视化设计或编辑 XML，校验定义并模拟支持的流程路径。',
+        'standalone.workbenchMode': '工作台模式',
+        'standalone.localData':
+          '独立工作台 · 流程保存在当前浏览器，请定期导出工作空间备份。Java 执行和运维需要 Server。',
+        'standalone.simulationTitle': '浏览器模拟',
+        'standalone.tryRouting': '体验浏览器模拟',
+        'standalone.simulationDescription':
+          '在设计器中选择调试。浏览器模拟不执行带映射的脚本或并行分支；可从 BPMN 分支选择示例开始，完整体验本地模拟。',
+      }
+    : {}),
 
   'common.loading': '加载中…',
   'common.skipToContent': '跳转到主要内容',

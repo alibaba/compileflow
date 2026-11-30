@@ -1,23 +1,30 @@
+declare const __COMPILEFLOW_STANDALONE__: boolean
+
 const enCommon = {
-  'standalone.serverRequired': 'Workbench Server required',
-  'standalone.serverDescription':
-    'Version management, execution and operational records require a self-hosted Workbench Server. The standalone Workbench runs locally in your browser.',
-  'standalone.backToBuild': 'Open local workspace',
-  'standalone.deploy': 'Deployment guide',
-  'standalone.title': 'Design and simulate Java workflows',
-  'standalone.subtitle':
-    'Create BPMN or TBBPM definitions, validate them, and save drafts in your browser.',
-  'standalone.features': 'Learn and build',
-  'standalone.featuresDesc': 'Explore examples and build your own flows without a Server.',
-  'standalone.buildDescription':
-    'Design visually or edit XML, validate the model, and simulate supported paths.',
-  'standalone.workbenchMode': 'Workbench mode',
-  'standalone.localData':
-    'Standalone · Flows are stored in this browser. Export a workspace backup to keep a copy. Java execution and Operate require a Server.',
-  'standalone.simulationTitle': 'Browser simulation',
-  'standalone.tryRouting': 'Try browser simulation',
-  'standalone.simulationDescription':
-    'Open the example in the designer and select Debug. Browser simulation does not execute mapped scripts or parallel branches. Try BPMN Branch Selection for a complete local walkthrough.',
+  // Standalone-only text is not needed in the connected production bundle.
+  ...(typeof __COMPILEFLOW_STANDALONE__ !== 'boolean' || __COMPILEFLOW_STANDALONE__
+    ? {
+        'standalone.serverRequired': 'Workbench Server required',
+        'standalone.serverDescription':
+          'Version management, execution and operational records require a self-hosted Workbench Server. The standalone Workbench runs locally in your browser.',
+        'standalone.backToBuild': 'Open local workspace',
+        'standalone.deploy': 'Deployment guide',
+        'standalone.title': 'Design and simulate Java workflows',
+        'standalone.subtitle':
+          'Create BPMN or TBBPM definitions, validate them, and save drafts in your browser.',
+        'standalone.features': 'Learn and build',
+        'standalone.featuresDesc': 'Explore examples and build your own flows without a Server.',
+        'standalone.buildDescription':
+          'Design visually or edit XML, validate the model, and simulate supported paths.',
+        'standalone.workbenchMode': 'Workbench mode',
+        'standalone.localData':
+          'Standalone · Flows are stored in this browser. Export a workspace backup to keep a copy. Java execution and Operate require a Server.',
+        'standalone.simulationTitle': 'Browser simulation',
+        'standalone.tryRouting': 'Try browser simulation',
+        'standalone.simulationDescription':
+          'Open the example in the designer and select Debug. Browser simulation does not execute mapped scripts or parallel branches. Try BPMN Branch Selection for a complete local walkthrough.',
+      }
+    : {}),
 
   'common.loading': 'Loading…',
   'common.skipToContent': 'Skip to main content',
