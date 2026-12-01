@@ -20,6 +20,8 @@ Strict parsing validates two bundled schemas:
 After schema validation, the BPMN parser and model validator check where each extension is placed and whether the model
 meets the selected engine's execution rules. Unknown extension namespaces, unknown `cf:` elements, unsupported attributes, repeated
 extensions that allow only one instance, and children inside leaf extensions are rejected.
+Passing schema validation does not establish executability: for example, the standard schema permits `userTask`, which
+CompileFlow rejects, and integer `loopMaximum` values outside the engine's supported range.
 
 Definitions use UTF-8; the XML encoding declaration may be omitted or must identify UTF-8. DOCTYPE declarations are
 not allowed. The engine resolves schemas from its own classpath without external access. A BPMN file does not need an

@@ -21,6 +21,7 @@ import { exportBoth } from '@/authoring/designer/canvas/canvasExport'
 import { generateProcessXml } from '@/authoring/designer/serialization/flowXml'
 import { validateDesignerProcess } from '@/authoring/designer/validation/designerProcessValidation'
 import { toError } from '@/shared/errors'
+import { readUtf8File } from '@/shared/fileText'
 import { createLogger } from '@/shared/logging/logger'
 import {
   type DesignerEntryDescriptor,
@@ -264,7 +265,7 @@ function useFileActions({
       const file = (event.target as HTMLInputElement).files?.[0]
       if (!file) return
       try {
-        const xmlText = await file.text()
+        const xmlText = await readUtf8File(file)
         if (!ownsDocument()) return
         const currentChangeToken = dispatch(
           (_dispatch, getState) => getState().editor.present.changeToken

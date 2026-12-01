@@ -21,8 +21,9 @@ import com.alibaba.compileflow.common.extension.ExtensionPoint;
  * Decides whether a failed action is eligible for another configured retry attempt.
  * <p>
  * Implementations must be thread-safe, deterministic, bounded, and non-blocking. A thrown
- * exception fails the Process invocation rather than selecting a fallback policy. Framework-created policies belong to their
- * engine and are closed on shutdown when they implement AutoCloseable. The retry
+ * runtime exception fails the Process invocation rather than selecting a fallback policy.
+ * Framework-created policies belong to their engine and are closed on shutdown when they implement
+ * AutoCloseable. The retry
  * count and delay remain part of the process definition; this policy only classifies failures.
  * A timed-out action is interrupted cooperatively. The engine waits for it to stop before
  * another attempt may start and fails closed when it ignores cancellation. A timeout can still
@@ -45,11 +46,13 @@ public interface RetryPolicy extends Extension<ExtensionContext> {
     String name();
 
     /**
-     * Validates a custom policy name without allowing built-in policy names.
+     * Validates a custom policy name without allowing the built-in names {@code never},
+     * {@code transient}, and {@code always}.
      *
-     * @param name exact lowercase kebab-case policy name
+     * @param name exact lowercase kebab-case policy name, at most 256 characters
      * @return validated name unchanged
      * @throws IllegalArgumentException if the name is invalid or reserved
+     * @throws NullPointerException if the name is null
      */
     static String requireCanonicalName(String name) {
         return ProcessExtensionNames.retryPolicy(name);

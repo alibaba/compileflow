@@ -22,6 +22,11 @@ import java.util.Objects;
 /**
  * Immutable persistence model for one authoritative published-alias state.
  *
+ * <p>A null stable version denotes retirement, not absence of the Alias identity. A retired
+ * record has no candidate, candidate weight or targeting. The revision and update timestamp
+ * remain positive. Candidate and weight must be supplied together, with a different version
+ * from the stable version.
+ *
  * @author yusu
  */
 public final class ProcessAliasRecord {

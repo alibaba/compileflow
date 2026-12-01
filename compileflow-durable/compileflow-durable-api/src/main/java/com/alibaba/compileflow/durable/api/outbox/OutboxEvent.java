@@ -32,7 +32,8 @@ import java.util.Objects;
  * @param processVersion  exact Version selected at admission, or {@code null} when started from a definition
  * @param eventId         stable lowercase canonical UUID for downstream deduplication
  * @param eventType       event category from the closed Durable Outbox vocabulary
- * @param occurrenceId    related Wait/Effect occurrence UUID, or {@code null} for Run events
+ * @param occurrenceId    related Wait/Effect occurrence UUID, required for {@code WAIT_COMMITTED}
+ *                        and {@code EFFECT_REVIEW_REQUIRED}, otherwise {@code null}
  * @param status          current delivery lifecycle
  * @param attemptCount    persisted delivery attempts
  * @param revision        current operator authority revision

@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { assertNoPageErrors, exportDesignerXml, trackErrors } from './journey-helpers'
+import { expectTaskScriptSource, replaceMonacoText } from './monaco-test-helpers'
 
 type Model = 'tbbpm' | 'bpmn'
 type XmlElement = {
@@ -166,18 +167,18 @@ async function clearSelect(scope: Locator, label: string) {
 }
 
 async function expectSelected(scope: Locator, label: string, value: string, index = 0) {
-  const input = scope.getByRole('combobox', { name: label, exact: true }).nth(index)
-  await expect
-    .poll(() => input.evaluate((element) => element.closest('.ant-select')?.textContent))
-    .toContain(value)
+  const control = scope
+    .getByRole('combobox', { name: label, exact: true })
+    .nth(index)
+    .locator(
+      'xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ant-select ")][1]'
+    )
+  await expect(control).toContainText(value, { timeout: TIMEOUT })
 }
 
 async function fillScript(scope: Locator, value: string, index = 0) {
   const editor = scope.locator('.monaco-editor').nth(index)
-  await expect(editor).toBeVisible({ timeout: 60_000 })
-  await editor.locator('.view-lines').click()
-  await scope.page().keyboard.press('ControlOrMeta+A')
-  await scope.page().keyboard.insertText(value)
+  await replaceMonacoText(editor, value)
   await expect(editor.locator('.view-lines')).toContainText(value)
 }
 
@@ -238,6 +239,50 @@ async function addMapping(pane: Locator, adapter = false) {
   return pane.locator('.action-mapping-card').last()
 }
 
+async function expectSavedInvocationPolicy(
+  page: Page,
+  model: Model,
+  script: boolean,
+  saved: Awaited<ReturnType<typeof roundTrip>>
+) {
+  if (script) await expectTaskScriptSource(page, saved.xml, 'resultValue = payload;', 'task')
+  const savedAction = script && model === 'bpmn' ? saved.task : descendants(saved.task, 'action')[0]
+  expect(savedAction.attributes.execution).toBe('replayable')
+  if (script) {
+    expect(savedAction.attributes[model === 'bpmn' ? 'scriptFormat' : 'language']).toBe('mvel')
+  } else {
+    expect(savedAction.attributes).toMatchObject({
+      type: 'bean',
+      bean: 'deliveryService',
+      class: 'example.DeliveryService',
+      method: 'deliver',
+    })
+  }
+  const policy = descendants(saved.task, 'invocationPolicy')[0]
+  expect(policy.attributes).toMatchObject({
+    timeout: 'PT20S',
+    maxAttempts: '3',
+    retryOn: 'transient',
+    onFailure: 'continue',
+    attemptTimeout: 'PT4S',
+    initialBackoff: 'PT1S',
+    backoffMultiplier: '2.5',
+    maxBackoff: 'PT5S',
+    jitter: 'none',
+  })
+  expect(descendants(saved.task, 'input').map((input) => input.attributes.target)).toEqual(
+    script ? ['firstArg', 'secondArg'] : ['secondArg', 'firstArg']
+  )
+  expect(
+    descendants(saved.task, 'input').find((input) => input.attributes.target === 'secondArg')
+      ?.attributes
+  ).toMatchObject({ value: '007', dataType: 'java.lang.Integer' })
+  expect(descendants(saved.task, 'output')[0].attributes).toMatchObject({
+    target: 'resultValue',
+    dataType: 'java.lang.String',
+  })
+}
+
 test.describe('property delivery: authored values survive real browser persistence', () => {
   test.describe.configure({ timeout: 180_000 })
   test.use({ actionTimeout: 15_000 })
@@ -282,7 +327,10 @@ test.describe('property delivery: authored values survive real browser persisten
         mapping = await addMapping(pane)
         await mapping.getByRole('textbox', { name: nameLabel, exact: true }).fill('secondArg')
         await selectOption(mapping, '参数值来源', '固定值')
-        const emptyLiteral = await xmlElement(page, await exportDesignerXml(page))
+        const emptyLiteralXml = await exportDesignerXml(page)
+        const emptyLiteral = await xmlElement(page, emptyLiteralXml)
+        if (script)
+          await expectTaskScriptSource(page, emptyLiteralXml, 'resultValue = payload;', 'task')
         expect(
           descendants(emptyLiteral, 'input').find(
             (input) => input.attributes.target === 'secondArg'
@@ -317,29 +365,7 @@ test.describe('property delivery: authored values survive real browser persisten
 
         const saved = await roundTrip(page, model)
         pane = saved.pane
-        const policy = descendants(saved.task, 'invocationPolicy')[0]
-        expect(policy.attributes).toMatchObject({
-          timeout: 'PT20S',
-          maxAttempts: '3',
-          retryOn: 'transient',
-          onFailure: 'continue',
-          attemptTimeout: 'PT4S',
-          initialBackoff: 'PT1S',
-          backoffMultiplier: '2.5',
-          maxBackoff: 'PT5S',
-          jitter: 'none',
-        })
-        expect(descendants(saved.task, 'input').map((input) => input.attributes.target)).toEqual(
-          script ? ['firstArg', 'secondArg'] : ['secondArg', 'firstArg']
-        )
-        expect(
-          descendants(saved.task, 'input').find((input) => input.attributes.target === 'secondArg')
-            ?.attributes
-        ).toMatchObject({ value: '007', dataType: 'java.lang.Integer' })
-        expect(descendants(saved.task, 'output')[0].attributes).toMatchObject({
-          target: 'resultValue',
-          dataType: 'java.lang.String',
-        })
+        await expectSavedInvocationPolicy(page, model, script, saved)
         await expect(pane.getByRole('textbox', { name: '单次尝试超时', exact: true })).toHaveValue(
           'PT4S'
         )
@@ -349,7 +375,9 @@ test.describe('property delivery: authored values survive real browser persisten
         await expectSelected(pane, '重试抖动', '不使用抖动')
         await pane.getByRole('textbox', { name: '单次尝试超时', exact: true }).fill('')
         await selectOption(pane, '重试抖动', '全抖动（推荐）')
-        let cleared = await xmlElement(page, await exportDesignerXml(page))
+        const clearedXml = await exportDesignerXml(page)
+        let cleared = await xmlElement(page, clearedXml)
+        if (script) await expectTaskScriptSource(page, clearedXml, 'resultValue = payload;', 'task')
         expect(descendants(cleared, 'invocationPolicy')[0].attributes).not.toHaveProperty(
           'attemptTimeout'
         )
@@ -358,7 +386,10 @@ test.describe('property delivery: authored values survive real browser persisten
         await clearSelect(pane, '执行语义')
         await pane.getByRole('button', { name: '删除 3', exact: true }).click()
         if (!script) await selectOption(pane, '动作类型', 'Java 类方法')
-        cleared = (await roundTrip(page, model)).task
+        const clearedSaved = await roundTrip(page, model)
+        cleared = clearedSaved.task
+        if (script)
+          await expectTaskScriptSource(page, clearedSaved.xml, 'resultValue = payload;', 'task')
         expect(descendants(cleared, 'invocationPolicy')).toEqual([])
         expect(descendants(cleared, 'output')).toEqual([])
         const action = script && model === 'bpmn' ? cleared : descendants(cleared, 'action')[0]
@@ -387,6 +418,18 @@ test.describe('property delivery: authored values survive real browser persisten
         await pane.getByRole('textbox', { name: '最长恢复时长', exact: true }).fill('PT1H')
         let saved = await roundTrip(page, model)
         pane = saved.pane
+        const mappingParents =
+          script && model === 'bpmn'
+            ? saved.task.children.filter((child) => child.name === 'extensionElements')
+            : descendants(saved.task, 'action')
+        expect(mappingParents).toHaveLength(1)
+        const generatedInputs = mappingParents[0].children.filter((child) => child.name === 'input')
+        expect(generatedInputs).toHaveLength(1)
+        expect(generatedInputs[0].attributes).toEqual({
+          metadata: 'effectId',
+          target: 'requestId',
+          dataType: 'java.lang.String',
+        })
         expect(descendants(saved.task, 'effectPolicy')[0].attributes).toMatchObject({
           recovery: 'retry',
           maxAttempts: '4',

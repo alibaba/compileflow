@@ -18,6 +18,8 @@ import java.util.Objects;
 
 /**
  * One bounded keyset page of unresolved Wait, Timer, and Effect occurrences.
+ * Unlike Timeline traversal, this query does not freeze a snapshot across pages;
+ * occurrences may be resolved or added between queries.
  *
  * @param items immutable active-work items
  * @param nextCursor continuation cursor, or {@code null} at the end

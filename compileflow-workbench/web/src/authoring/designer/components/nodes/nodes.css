@@ -94,7 +94,7 @@
 
 .tbbpm-node-start .node-icon {
   color: var(--color-node-start);
-  font-size: 28px;
+  font-size: min(28px, 38cqmin);
 }
 
 .tbbpm-node-start .node-label {
@@ -118,12 +118,35 @@
 
 .tbbpm-node-end .node-icon {
   color: var(--color-node-end);
-  font-size: var(--icon-md);
+  font-size: min(var(--icon-md), 33cqmin);
 }
 
 .tbbpm-node-end .node-label {
   font-size: var(--font-size-sm);
   color: var(--color-node-end);
+}
+
+/* Imported circle sizes also constrain the icon and caption. */
+.tbbpm-node-start,
+.tbbpm-node-end {
+  container-type: size;
+}
+
+.tbbpm-node-start .node-icon,
+.tbbpm-node-end .node-icon {
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.tbbpm-node-start .node-label,
+.tbbpm-node-end .node-label {
+  width: 70%;
+  font-size: min(var(--font-size-sm), 24cqmin);
+  flex-shrink: 0;
+  overflow: hidden;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tbbpm-node-autotask {
@@ -164,37 +187,73 @@
 }
 
 .node-diamond {
-  width: 70.7107%;
-  height: 70.7107%;
-  background: linear-gradient(135deg, var(--color-warning-bg) 0%, #ffe7ba 100%);
-  border: 3px solid var(--color-node-exclusive);
-  transform: rotate(45deg);
-  display: flex;
-  flex-direction: column;
+  --node-diamond-fill-start: var(--color-warning-bg);
+  --node-diamond-fill-end: #ffe7ba;
+  --node-diamond-stroke: var(--color-node-exclusive);
+
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: 100%;
   align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-lg);
+  justify-items: center;
 }
 
-.node-diamond .node-icon,
-.node-diamond .node-label {
-  transform: rotate(-45deg);
+.node-diamond-shape {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.node-diamond-gradient-start {
+  stop-color: var(--node-diamond-fill-start);
+}
+
+.node-diamond-gradient-end {
+  stop-color: var(--node-diamond-fill-end);
+}
+
+.node-diamond-outline {
+  stroke: var(--node-diamond-stroke);
+}
+
+.node-diamond-content {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: 50% 50%;
+  justify-items: center;
 }
 
 .node-diamond .node-icon {
+  align-self: end;
   color: var(--color-node-exclusive);
   font-size: 28px;
   font-weight: var(--font-weight-bold);
+  line-height: 1;
 }
 
 .node-diamond .node-label {
+  align-self: start;
+  width: 56%;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--font-size-sm);
+  line-height: 1.2;
   color: var(--color-node-exclusive);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tbbpm-node-parallel .node-diamond {
-  background: linear-gradient(135deg, var(--color-success-bg) 0%, var(--color-success-border) 100%);
-  border-color: var(--color-node-parallel);
+  --node-diamond-fill-start: var(--color-success-bg);
+  --node-diamond-fill-end: var(--color-success-border);
+  --node-diamond-stroke: var(--color-node-parallel);
 }
 
 .tbbpm-node-parallel .node-icon,
@@ -203,8 +262,9 @@
 }
 
 .tbbpm-node-inclusive .node-diamond {
-  background: linear-gradient(135deg, #fff7e6 0%, #ffd591 100%);
-  border-color: var(--color-node-inclusive);
+  --node-diamond-fill-start: #fff7e6;
+  --node-diamond-fill-end: #ffd591;
+  --node-diamond-stroke: var(--color-node-inclusive);
 }
 
 .tbbpm-node-inclusive .node-icon,
@@ -331,16 +391,26 @@
   outline-color: rgba(248, 113, 113, 0.45);
 }
 
+[data-theme='dark'] .tbbpm-node-exclusive,
+[data-theme='dark'] .tbbpm-node-parallel,
+[data-theme='dark'] .tbbpm-node-inclusive {
+  background: transparent;
+  box-shadow: none;
+}
+
 [data-theme='dark'] .node-diamond {
-  background: linear-gradient(145deg, #3a2e14 0%, var(--graph-node-fill-gateway) 100%);
+  --node-diamond-fill-start: #3a2e14;
+  --node-diamond-fill-end: var(--graph-node-fill-gateway);
 }
 
 [data-theme='dark'] .tbbpm-node-parallel .node-diamond {
-  background: linear-gradient(145deg, #16301f 0%, #15241c 100%);
+  --node-diamond-fill-start: #16301f;
+  --node-diamond-fill-end: #15241c;
 }
 
 [data-theme='dark'] .tbbpm-node-inclusive .node-diamond {
-  background: linear-gradient(145deg, #3a2e14 0%, #2a2214 100%);
+  --node-diamond-fill-start: #3a2e14;
+  --node-diamond-fill-end: #2a2214;
 }
 
 [data-theme='dark'] .tbbpm-node-break {

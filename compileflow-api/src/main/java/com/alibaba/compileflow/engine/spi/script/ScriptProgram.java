@@ -17,8 +17,9 @@ package com.alibaba.compileflow.engine.spi.script;
  * Runtime-local executable representation of one script.
  * <p>
  * Implementations may hold an AST, compiled form or cache handle. A script program
- * is deliberately opaque, disposable and non-serializable; process recovery must
- * always be possible from the semantic language name and exact source alone.
+ * is deliberately opaque and disposable. It must not be serialized as process state; recovery
+ * must not depend on a previously compiled program, and can rebuild it from the definition's
+ * language, source and declared signature using the configured provider.
  * Providers that share one program across invocations must support concurrent evaluation or
  * isolate evaluation themselves.
  *

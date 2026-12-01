@@ -154,6 +154,10 @@ jobs:
         with:
           name: java-core-surefire-jdk-${{ matrix.java }}
           path: |
+            compileflow-common/target/surefire-reports/
+            compileflow-api/target/surefire-reports/
+            compileflow-deploy/compileflow-deploy-api/target/surefire-reports/
+            compileflow-deploy/compileflow-deploy-protocol/target/surefire-reports/
             compileflow-core/target/surefire-reports/
             compileflow-scripts/compileflow-script-qlexpress/target/surefire-reports/
             compileflow-scripts/compileflow-script-mvel/target/surefire-reports/

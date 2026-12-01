@@ -28,7 +28,9 @@ public final class RoutingStateKeys {
     }
 
     /**
-     * Validates and normalizes a routing-state key prefix.
+     * Validates a routing-state key prefix. Null or blank input selects the default
+     * {@code compileflow.deployment.}; otherwise the prefix is preserved unchanged.
+     * A prefix must contain only ASCII letters, digits, '.', '_', ':' or '-', with at most 128 bytes.
      *
      * @param keyPrefix configured prefix, or blank to use the protocol default
      * @return portable validated prefix
@@ -40,7 +42,7 @@ public final class RoutingStateKeys {
     /**
      * Derives the transport key for one published Alias.
      *
-     * @param keyPrefix configured key prefix, or {@code null} to use the protocol default
+     * @param keyPrefix configured key prefix, or null or blank to use the protocol default
      * @param namespace process namespace
      * @param code      process code
      * @param alias     explicit published Alias
@@ -57,6 +59,7 @@ public final class RoutingStateKeys {
      *
      * <p>The configured prefix is intentionally ignored because subscribers already own the exact
      * subscribed key and only need to bind payload identity to its non-reversible suffix.
+     * This is not a complete key validation or an authentication check.
      *
      * @param key       transport key to inspect
      * @param namespace process namespace

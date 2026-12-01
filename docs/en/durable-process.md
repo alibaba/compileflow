@@ -126,7 +126,7 @@ Allocate and save a `ProcessRunId` before calling `start`, so you can query it i
 
 While the original creation record is retained, retrying `DurableProcessEngine.start(...)` with the same source selector, effective routing options, and typed input returns the existing Run's current state. The engine checks the request before resolving an Alias or reloading the source, and checks the retry's input against the first saved definition. Input object field order does not matter; list order, decimal scale, and declared Java types do. The original definition, dependencies, and stop policy remain in effect.
 
-A different request, or a Run without this Start retry record, returns `RUN_ALREADY_EXISTS`. Runs created through the PostgreSQL transaction integration have no ordinary Start retry record. The application uses its own persisted admission receipt to decide how to retry.
+A different request, or a Run without this Start retry record, throws `DurableProcessException` with error code `RUN_ALREADY_EXISTS`. Runs created through the PostgreSQL transaction integration have no ordinary Start retry record. The application uses its own persisted admission receipt to decide how to retry.
 
 After an ambiguous response, finding the Run with `getRun(runId)` confirms that it was created. An empty result does not prove that creation failed: Start may still be committing, or retention may already have hidden or deleted the Run. Do not create a replacement Run for the same business request on that basis.
 
@@ -434,7 +434,7 @@ Implement `DurableOutboxSink` to send events to an external system. When deliver
 
 A successful return must mean the destination has durably accepted the event. Putting it in a JVM memory queue is not enough. Deduplicate durably by event ID, or pass that ID unchanged to a downstream consumer that does. CompileFlow does not guarantee exactly-once external side effects, and this SPI does not define communication between Runs.
 
-Terminal Run events contain no result payload. A consumer that needs a complete result receipt must read and save `getRunResult` before acknowledging the event, with a retention window long enough to do so.
+Terminal Run events carry an empty JSON object (`{}`), not the process result. A consumer that needs a complete result receipt must read and save `getRunResult` before acknowledging the event, with a retention window long enough to do so.
 
 A non-Wait event can become `ABANDONED` after delivery attempts are exhausted and then stops blocking terminal Run cleanup. If the application requires a complete receipt before deletion, it must manage its own receipt and retention policy. Receiving an event alone does not satisfy that requirement.
 
@@ -479,7 +479,7 @@ ProcessRun started = durable.start(
 
 `start(runId, ProcessRef, input)` accepts Version and Alias references. An Alias-only overload also accepts `AliasRoutingOptions` after `input`. An exact Version does not accept routing inputs, and a process code alone is not enough to start a Durable process.
 
-For a new Run started by Alias, the engine reads the committed route. A retired Alias has no active route and rejects new admission; an identical retry of an ordinary Start can still return its existing Run while the creation record is retained. Without a candidate, it selects the stable version. With a candidate, it calls the named `ProcessAliasTargetingPolicy`, if configured. If no policy is configured or the policy returns `Optional.empty()`, the engine uses the protocol's deterministic percentage selector with the routing key and candidate weight. See [version routing](architecture/version-routing.md#targeting-policies-and-percentage-selection) for policy failure handling. If no routing key is supplied, Durable uses the requested Run ID.
+For a new Run started by Alias, the engine reads the committed route. A retired Alias has no active route and rejects new admission; an identical retry of an ordinary Start can still return its existing Run while the creation record is retained. Without a candidate, it selects the stable version. With a candidate, it calls the named `ProcessAliasTargetingPolicy`, if configured. If no policy is configured or the policy returns `Optional.empty()`, the engine uses the protocol's deterministic percentage selector with the routing key and candidate weight. See [version routing](architecture/version-routing.md#targeting-policies-and-percentage-selection) for policy failure handling. If the routing key is null or empty, Durable uses the requested Run ID. Nonempty keys are used exactly as supplied, without trimming.
 
 The raw routing key and attributes are not saved with the Run. Ordinary Start stores a digest of the effective routing inputs in its creation record to recognize identical retries. The selected Version may be recorded, but workers and recovery use `processId` and do not query Alias again.
 
@@ -514,7 +514,7 @@ admission.stage(connection, candidate, true);
 
 `bind` requires the engine's explicit `DurableAdmissionSupport` capability and obtains its actual `PostgresDurableStore`; it does not accept a separate Store. The default engine provides this capability. A custom engine or decorator must explicitly implement the same preparation, Store, and lifecycle contract; implementing only `DurableProcessEngine` is insufficient. A prepared value belongs to the exact engine object passed to `bind`, including a decorator.
 
-`prepare` validates and registers the definition and its dependencies without creating a Run. Then call `stage` with a connection to the same database and `public` schema, with auto-commit disabled. It stages the creation of one new Run. The example sets `retainEmissions=true`, so an external consumer must acknowledge emissions before retention can remove them.
+`prepare` validates and registers the definition and its dependencies without creating a Run. Then call `stage` with a connection to the same database and `public` schema, with auto-commit disabled. It stages the strict creation of one new Run and returns its transaction-local view, not a committed receipt. If the Run ID already exists, staging fails with `RUN_ALREADY_EXISTS`. The example sets `retainEmissions=true`, so an external consumer must acknowledge emissions before retention can remove them.
 
 For integrations that require a particular execution environment, `prepare(runId, definition, input, requirement)` accepts an `ExecutionRequirementRef` (a canonical lowercase SHA-256 digest). The application defines and registers the capabilities identified by this digest; it is neither a permission nor a mutable Alias. Workers using `Worker.withClaimSelector(ClaimSelector.registered(requirements))` claim Run, Effect, and Outbox work only for exact matching requirements. Default workers claim only untagged work. Deploy workers with matching capabilities before admitting tagged Runs, or the work will remain waiting. Both types live in `com.alibaba.compileflow.durable.spi.store` in `compileflow-durable-spi` and belong to the Provider Preview integration surface.
 

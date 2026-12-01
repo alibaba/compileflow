@@ -435,7 +435,7 @@ While the original creation record is retained, retrying `start(runId, ...)` wit
 effective routing options, and typed input returns the original Run. Its first stored definition, dependency bindings, and stop policy still apply,
 even if the Alias has since changed or been retired. For a classpath definition, a retained retry uses the original resource path and does not reread the resource.
 
-A different creation request, or a Run without the creation record this API uses to identify retries, produces `RUN_ALREADY_EXISTS`.
+A different creation request, or a Run without the creation record this API uses to identify retries, throws `DurableProcessException` with error code `RUN_ALREADY_EXISTS`.
 Retried input is checked against the first stored definition. Invalid typed input is reported as an input error, not a creation conflict.
 
 After a timeout or another ambiguous response, finding the Run with `getRun(runId)` confirms that creation committed.

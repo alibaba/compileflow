@@ -240,7 +240,7 @@ Effect 派发和恢复使用独立的槽位，不能互相借用。默认是 8 �
 
 ### 故障与健康状态
 
-Run 处理中的意外故障会计入指标。`TURN_EXECUTION_FAULT` 按 Store 管理的指数退避策略重试。如果保存的恢复快照无效（`CONTINUATION_INVALID`）、已提交的等待或调用结果无效（`OCCURRENCE_RESULT_INVALID`），或 Store 明确拒绝发布操作（`PUBLICATION_SEAL_UNSUPPORTED`、`PUBLICATION_CLOSED`），系统会暂停自动执行，直到运维人员修复问题并显式 Resume。严格终止仍然优先；有界终止不能绕过无效恢复状态导致的暂停。
+Run 处理中的意外故障会计入指标。`TURN_EXECUTION_FAULT` 按 Store 管理的指数退避策略重试。如果保存的恢复快照无效（`CONTINUATION_INVALID`）、已提交的等待或调用结果无效（`OCCURRENCE_RESULT_INVALID`），或 Store 明确拒绝发布操作（`PUBLICATION_SEAL_UNSUPPORTED`、`PUBLICATION_CLOSED`），系统会暂停自动业务执行。恢复业务执行需要运维人员修复问题并显式 Resume；运维人员也可以按 Run 原有的停止策略请求终止。严格终止仍然优先；有界终止必须校验保存的恢复快照，不能绕过 `CONTINUATION_INVALID` 导致的暂停。
 
 健康状态关注领取、调度和维护是否正常；某个 Run 出错并已按规则处理，不一定表示 Worker 不健康。
 

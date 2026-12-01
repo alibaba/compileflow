@@ -22,6 +22,9 @@ import java.util.Objects;
  *
  * <p>This is the minimal data-plane fact required for execution. Control-plane audit fields such
  * as actor and update time deliberately remain outside this value.
+ * Both versions must identify the Alias's namespace and process code. A stable-only route has
+ * zero candidate weight and no targeting configuration. A canary route requires distinct versions
+ * and a candidate weight between 1 and 9999 basis points, inclusive.
  *
  * @param alias Alias governed by this route
  * @param stableVersion exact stable version
@@ -130,6 +133,7 @@ public record ProcessAliasRoute(ProcessRef.Alias alias, ProcessRef.Version stabl
      *
      * @param target stable or candidate target
      * @return exact authorized version
+     * @throws IllegalStateException when the candidate is selected but absent
      */
     public ProcessRef.Version versionFor(ProcessAliasTarget target) {
         ProcessAliasTarget selected = Objects.requireNonNull(target, "target");

@@ -23,15 +23,15 @@ graph TD
             MergeA --> G2{G2: Gateway G2}
         end
 
-        subgraph "G1 -> Branch X (Loop and Decision)"
+        subgraph "G1 -> Branch X (Conditional Processing)"
             direction LR
-            X[X: Task X] --> LoopStart[Loop Start] --> LoopDecision{Loop Decision}
-            LoopDecision -- Continue Loop --> LoopTask[Loop Task] --> G3
-            LoopDecision -- End Loop --> LoopEnd[Loop End] --> G3{G3: Exclusive Gateway}
-            G3 --> Parallel1[Decision Task 1] --> MergeParallel[Decision Merge]
-            G3 --> Parallel2[Decision Task 2] --> MergeParallel
-            G3 --> Parallel3[Decision Task 3] --> MergeParallel
-            MergeParallel --> Y[Y: Task Y]
+            X[X: Task X] --> Check[Check Input] --> CheckDecision{Processing Required?}
+            CheckDecision -- Yes --> ProcessTask[Process Input] --> G3
+            CheckDecision -- No --> G3{G3: Exclusive Gateway}
+            G3 --> Decision1[Decision Task 1] --> DecisionMerge[Decision Merge]
+            G3 --> Decision2[Decision Task 2] --> DecisionMerge
+            G3 --> Decision3[Decision Task 3] --> DecisionMerge
+            DecisionMerge --> Y[Y: Task Y]
         end
 
         G1 --> A

@@ -18,7 +18,9 @@ export function StartNode({ node }: StartNodeProps) {
       <div className="node-icon" aria-hidden="true">
         <CaretRightOutlined />
       </div>
-      <div className="node-label">{label}</div>
+      <div className="node-label" title={label}>
+        {label}
+      </div>
     </div>
   )
 }

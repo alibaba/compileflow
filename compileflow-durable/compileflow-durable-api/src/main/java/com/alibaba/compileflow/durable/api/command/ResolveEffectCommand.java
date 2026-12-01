@@ -30,6 +30,11 @@ import java.util.Objects;
  * The revision is the observed occurrence authority generation: every new DISPATCH lease
  * and every new review gate advances it. Readiness releases never roll it back.</p>
  *
+ * <p>The result map is copied at the top level only, accepts at most 1,024 entries with distinct
+ * identity keys of at most 256 Unicode code points, and treats null as an empty map. Nested values
+ * are not detached until typed serialization; callers must keep them stable through submission.
+ * Only {@link EffectResolutionDecision#CONFIRM_SUCCEEDED} accepts a nonempty result.</p>
+ *
  * @param runId owning Run identity
  * @param effectId exact Effect occurrence identity
  * @param expectedReviewRevision nonnegative current authority revision from the observed Effect

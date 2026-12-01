@@ -22,6 +22,10 @@ import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 
 /**
  * Validated persistence request for an Alias rollout, rollback or retirement.
+ *
+ * <p>Retirement has no target version, candidate weight or targeting and uses
+ * {@link RolloutStrategy#ALL_AT_ONCE}. The request retains the expected Alias revision,
+ * idempotency key and audit fields for the provider's transactional replay check.
  */
 public final class RolloutCreateRequest {
     private final ProcessRef.Alias alias;

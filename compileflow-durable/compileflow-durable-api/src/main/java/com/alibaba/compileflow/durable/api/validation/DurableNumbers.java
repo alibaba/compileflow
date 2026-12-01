@@ -84,7 +84,8 @@ public final class DurableNumbers {
     }
 
     /**
-     * Validates a non-negative whole-millisecond duration.
+     * Validates a non-negative whole-millisecond duration representable as a {@code long} millisecond count.
+     * Fractional milliseconds are rejected rather than rounded.
      *
      * @param value duration value
      * @param maximum inclusive maximum

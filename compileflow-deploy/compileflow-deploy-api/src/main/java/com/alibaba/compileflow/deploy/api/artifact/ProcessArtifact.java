@@ -49,6 +49,10 @@ public final class ProcessArtifact {
     /**
      * Creates an immutable artifact with exact direct call-site bindings.
      *
+     * <p>Checks the digest format, matching process code, unique call-site IDs and target namespace.
+     * It does not verify the digest or derive bindings from the definition; trust boundaries must
+     * verify both before using the artifact.
+     *
      * @param ref immutable process-version identity
      * @param definition exact inline process definition
      * @param artifactDigest lowercase SHA-256 digest of the executable artifact

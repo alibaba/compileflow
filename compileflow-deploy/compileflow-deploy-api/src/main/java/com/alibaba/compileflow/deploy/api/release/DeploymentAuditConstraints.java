@@ -18,6 +18,8 @@ import com.alibaba.compileflow.common.text.UnicodeText;
 
 /**
  * Validation rules for human-authored deployment audit facts.
+ * Validation does not authenticate actors or redact sensitive text; the host is responsible
+ * for supplying authenticated identities and safe audit notes.
  *
  * @author yusu
  */
@@ -29,7 +31,8 @@ public final class DeploymentAuditConstraints {
     }
 
     /**
-     * Validates a required deployment actor.
+     * Validates a required deployment actor without altering its identity.
+     * The limit is 128 Unicode code points.
      *
      * @param value actor value
      * @return validated actor
@@ -39,7 +42,8 @@ public final class DeploymentAuditConstraints {
     }
 
     /**
-     * Normalizes optional human-authored audit notes.
+     * Normalizes optional human-authored audit notes by stripping surrounding whitespace.
+     * Null and blank values become null; non-empty notes must not exceed 2,048 Unicode code points.
      *
      * @param value notes value
      * @param name field name used in validation failures

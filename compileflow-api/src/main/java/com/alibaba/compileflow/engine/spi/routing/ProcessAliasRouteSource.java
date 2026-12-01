@@ -22,7 +22,8 @@ import java.util.Optional;
  * <p>An engine has exactly one route source. Implementations must return only routes whose exact
  * stable and candidate runtimes can be acquired by that engine, must be thread-safe, and must not
  * silently fall back to another authority on absence or failure. This authority is configured
- * explicitly; plugin discovery does not contribute it. Implementations that perform external I/O
+ * explicitly when replacing the default engine-local route source; plugin discovery does not
+ * contribute it. Implementations that perform external I/O
  * must enforce bounded deadlines and preserve interruption. Source failures fail Alias admission.
  * The application or dependency-injection container owns the source lifecycle.
  *
@@ -34,7 +35,8 @@ public interface ProcessAliasRouteSource {
      * Finds the current immutable serving route for an Alias.
      *
      * @param alias published Alias
-     * @return serving route, or empty when the Alias is authoritatively unavailable
+     * @return non-null Optional containing the route for the requested Alias, or empty when
+     *         the Alias is authoritatively unavailable
      */
     Optional<ProcessAliasRoute> find(ProcessRef.Alias alias);
 }

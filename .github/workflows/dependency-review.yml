@@ -11,6 +11,7 @@ on:
       - 'compileflow-workbench/**/package.json'
       - 'compileflow-workbench/docker/**'
       - 'compileflow-workbench/docker-compose.yml'
+      - 'compileflow-workbench/docker-compose.all-in-one.yml'
       - '.github/dependabot.yml'
       - '.github/workflows/**'
 

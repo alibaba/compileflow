@@ -174,7 +174,8 @@ public final class ProcessIdentifiers {
     }
 
     /**
-     * Validates an exact bounded identity without imposing a domain-specific alphabet.
+     * Validates a non-blank, well-formed Unicode identity without imposing a domain-specific alphabet.
+     * Surrounding whitespace, ISO control characters and Unicode format characters are rejected.
      *
      * @param value identity value
      * @param name field name used in failures

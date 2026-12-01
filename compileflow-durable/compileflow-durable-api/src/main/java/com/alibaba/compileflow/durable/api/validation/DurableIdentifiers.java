@@ -21,6 +21,11 @@ import java.util.regex.Pattern;
 /**
  * Exact validation for Durable identities and human-readable text.
  *
+ * <p>Identities require valid, nonblank Unicode with no surrounding whitespace, ISO control
+ * characters or Unicode format characters. Human-readable text requires valid, nonblank Unicode
+ * but is not stripped or sanitized. Length bounds count Unicode code points. Neither validation
+ * authenticates identities nor redacts sensitive information.</p>
+ *
  * @author yusu
  */
 public final class DurableIdentifiers {
@@ -143,7 +148,8 @@ public final class DurableIdentifiers {
     }
 
     /**
-     * Validates an opaque visible-ASCII Wait token.
+     * Validates an opaque Wait token containing 1 to 512 visible ASCII characters (no spaces).
+     * This checks syntax only, not whether the token names a committed or active Wait.
      *
      * @param value token value
      * @return validated token

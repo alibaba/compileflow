@@ -53,8 +53,9 @@ public interface ScriptExecutor extends Extension<ExtensionContext> {
     /**
      * Validates a canonical script language key for registration and lookup.
      *
-     * @param language non-blank script language key
-     * @return the unchanged lowercase kebab-case language key
+     * @param language lowercase kebab-case script language key, at most 256 characters
+     * @return the unchanged language key
+     * @throws CompileFlowException.ConfigurationException if the language key is invalid
      */
     static String requireCanonicalLanguage(String language) {
         if (language == null || language.isBlank()) {

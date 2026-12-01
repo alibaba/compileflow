@@ -46,7 +46,7 @@ final class ProcessArtifactParser {
      * Parses and verifies one untrusted artifact payload.
      *
      * <p>The parser rejects unknown fields, unsupported schema versions, malformed identities,
-     * and content whose SHA-256 digest differs from the declared digest.
+     * and artifacts whose executable digest (including call bindings) differs from the declared digest.
      *
      * @param json non-blank JSON object
      * @return verified immutable artifact

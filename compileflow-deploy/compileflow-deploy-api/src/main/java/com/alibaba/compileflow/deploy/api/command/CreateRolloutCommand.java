@@ -57,11 +57,13 @@ public final class CreateRolloutCommand {
     }
 
     /**
-     * Starts a command for switching all traffic atomically.
+     * Starts a command for switching the authoritative Alias route to one version.
+     * Node-local runtime convergence is separate from the authoritative route change.
      *
      * @param alias published Alias to update
      * @param target immutable target version
-     * @param expectedAliasRevision current Alias revision, or zero for a new Alias
+     * @param expectedAliasRevision current Alias revision (including a retired Alias), or zero
+     *                              only for an Alias that has never been created
      * @return builder requiring an idempotency key and authenticated actor
      */
     public static Builder allAtOnce(ProcessRef.Alias alias, ProcessRef.Version target, long expectedAliasRevision) {
@@ -69,7 +71,7 @@ public final class CreateRolloutCommand {
     }
 
     /**
-     * Starts a command for a weighted canary rollout.
+     * Starts a command for a weighted canary rollout against an active baseline.
      *
      * @param alias published Alias to update
      * @param target immutable target version

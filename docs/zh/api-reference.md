@@ -402,7 +402,7 @@ public interface DurableProcessEngine extends AutoCloseable {
 只要原始创建记录仍在，使用相同的定义来源或流程引用、实际路由选项和类型转换后的输入重试 `start(runId, ...)`，会返回原 Run。
 首次保存的定义、依赖绑定和停止策略仍然有效，不受 Alias 后续修改或下线的影响。若使用类路径定义，保留记录期间的重试使用原资源路径，不重新读取该资源。
 
-若创建请求不同，或该 Run 缺少这个 API 保存的重试记录，则返回 `RUN_ALREADY_EXISTS`。重试输入仍按首次保存的定义校验；
+若创建请求不同，或该 Run 缺少这个 API 保存的重试记录，则抛出 `DurableProcessException`，错误码为 `RUN_ALREADY_EXISTS`。重试输入仍按首次保存的定义校验；
 输入类型不合法时报告输入错误，不会把它当成创建请求冲突。
 
 遇到超时等不确定响应时，可以调用 `getRun(runId)`：查到记录可确认创建已提交，查不到则不能据此认定从未提交。

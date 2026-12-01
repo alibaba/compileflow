@@ -16,7 +16,9 @@ package com.alibaba.compileflow.engine.spi.execution;
 import java.util.Objects;
 
 /**
- * Immutable terminal action-failure details passed to a {@link FailureHandler}.
+ * Terminal action-failure details passed to a {@link FailureHandler}.
+ * The context holds a reference to the original failure, not an immutable or sanitized copy;
+ * handlers should treat the failure as read-only and avoid exposing its sensitive diagnostics.
  *
  * @author yusu
  */

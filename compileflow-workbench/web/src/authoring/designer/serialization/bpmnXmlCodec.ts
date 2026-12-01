@@ -282,35 +282,85 @@ function validateProcessChildren(process: Element): void {
   })
 }
 
+function hasExplicitDescendantGeometry(
+  container: Element,
+  geometry: ReadonlyMap<string, NodeGeometry>
+): boolean {
+  return Array.from(container.getElementsByTagNameNS(BPMN_NS, '*')).some((element) =>
+    geometry.has(element.getAttribute('id') ?? '')
+  )
+}
+
 function parseNodes(
   container: Element,
   geometry: Map<string, NodeGeometry>,
-  parentId?: string
+  parent?: BpmnNode
 ): BpmnNode[] {
-  const nodes: BpmnNode[] = []
+  const nodesByElement = new Map<Element, BpmnNode[]>()
   const elements = directChildren(container).filter(
     (element): element is Element & { localName: SupportedNodeName } =>
       element.namespaceURI === BPMN_NS && isSupportedNodeName(element.localName)
   )
-  let fallbackX = elements.reduce((right, element) => {
-    const dimensions = geometry.get(requiredAttribute(element, 'id'))
-    return dimensions ? Math.max(right, dimensions.x + dimensions.width + 80) : right
-  }, 80)
+  // Inferred containers with DI descendants may grow left or up. Reserve their
+  // complete bounds before placing movable siblings, while retaining XML order.
+  const anchoredContainers = new Set(
+    elements.filter(
+      (element) =>
+        element.localName === 'subProcess' &&
+        !geometry.has(requiredAttribute(element, 'id')) &&
+        hasExplicitDescendantGeometry(element, geometry)
+    )
+  )
+  const layoutOrder = [
+    ...anchoredContainers,
+    ...elements.filter((element) => !anchoredContainers.has(element)),
+  ]
+  const fallbackY = parent ? parent.position.y + 60 : 80
+  let fallbackX = elements.reduce(
+    (right, element) => {
+      const dimensions = geometry.get(requiredAttribute(element, 'id'))
+      return dimensions ? Math.max(right, dimensions.x + dimensions.width + 80) : right
+    },
+    parent ? parent.position.x + 40 : 80
+  )
 
-  elements.forEach((element) => {
+  layoutOrder.forEach((element) => {
     const id = requiredAttribute(element, 'id')
     const type = NODE_TYPE_BY_NAME[element.localName]
     const explicitGeometry = geometry.get(id)
-    const dimensions = explicitGeometry || { ...defaultGeometry(type), x: fallbackX, y: 80 }
-    if (!explicitGeometry) fallbackX += dimensions.width + 80
+    const dimensions = explicitGeometry || { ...defaultGeometry(type), x: fallbackX, y: fallbackY }
 
-    const node = parseNode(element, dimensions, parentId)
-    nodes.push(node)
+    const node = parseNode(element, dimensions, parent?.id)
+    const nodes = [node]
     if (node.type === 'bpmn:SubProcess') {
-      nodes.push(...parseNodes(element, geometry, node.id))
+      const children = parseNodes(element, geometry, node)
+      if (!explicitGeometry) {
+        // Canvas positions are absolute. Enclose children without moving explicit
+        // DI, then reserve the inferred container before placing its next sibling.
+        for (const child of children) {
+          const size = child.size ?? defaultGeometry(child.type)
+          const right = Math.max(
+            dimensions.x + dimensions.width,
+            child.position.x + size.width + 40
+          )
+          const bottom = Math.max(
+            dimensions.y + dimensions.height,
+            child.position.y + size.height + 40
+          )
+          dimensions.x = Math.min(dimensions.x, child.position.x - 40)
+          dimensions.y = Math.min(dimensions.y, child.position.y - 60)
+          dimensions.width = right - dimensions.x
+          dimensions.height = bottom - dimensions.y
+        }
+        node.position = { x: dimensions.x, y: dimensions.y }
+        node.size = { width: dimensions.width, height: dimensions.height }
+      }
+      nodes.push(...children)
     }
+    nodesByElement.set(element, nodes)
+    if (!explicitGeometry) fallbackX = dimensions.x + dimensions.width + 80
   })
-  return nodes
+  return elements.flatMap((element) => nodesByElement.get(element)!)
 }
 
 function parseNode(

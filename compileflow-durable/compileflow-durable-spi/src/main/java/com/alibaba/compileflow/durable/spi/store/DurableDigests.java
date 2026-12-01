@@ -22,7 +22,8 @@ import java.util.Objects;
  *
  * <p>Structured identities must use {@link #sha256Fields(String, String...)}
  * rather than concatenate fields. Its length-prefixed representation keeps
- * field boundaries unambiguous across implementations.</p>
+ * field boundaries unambiguous across implementations. Lengths count UTF-8 bytes, not Java
+ * characters. These digests identify content; they do not authenticate its origin.</p>
  *
  * @author yusu
  */

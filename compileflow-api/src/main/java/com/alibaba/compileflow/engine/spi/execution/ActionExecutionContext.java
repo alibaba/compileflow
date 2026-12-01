@@ -29,13 +29,16 @@ import java.util.Optional;
  * <p>The invocation key identifies one logical action invocation within one
  * exact process artifact and remains stable across all of its retry attempts.
  * Applications can use it as an idempotency key when calling an external
- * system. Replaying the same process invocation against different source
+ * system. The key is not an execution-deduplication mechanism: independently submitted
+ * invocations that reuse the same process invocation ID and action occurrence can produce
+ * the same key. Replaying the same process invocation against different source
  * content intentionally produces a different key. The attempt number starts
  * at one and changes for every retry.
  *
  * <p>This context belongs to ProcessEngine invocation-policy execution. Durable
  * Actions and Effect workers do not install it; Durable identity is supplied by
- * their persistent Run and Effect protocols. The context is thread-confined.
+ * their persistent Run and Effect protocols. The context is thread-confined. This applies to the
+ * current-thread binding; the immutable context value itself may be passed explicitly.
  * CompileFlow propagates it only across engine-owned synchronous Action boundaries and
  * never into asynchronous tasks created by application code. An application that deliberately
  * hands work to another executor must pass the values it needs explicitly; this type is not a
@@ -126,7 +129,7 @@ public final class ActionExecutionContext {
     }
 
     /**
-     * Temporarily clears any inherited action context.
+     * Temporarily clears the current thread's action context.
      *
      * @return scope restoring the previous context
      */

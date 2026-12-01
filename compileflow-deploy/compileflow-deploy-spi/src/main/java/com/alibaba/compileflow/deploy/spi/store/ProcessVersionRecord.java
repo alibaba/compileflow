@@ -32,6 +32,9 @@ import java.util.stream.Collectors;
  *
  * <p>Existence of this record is the publication fact. Runtime readiness is tracked by each
  * execution node and is not a property of the published version.
+ * Construction checks that the artifact digest matches the definition and call bindings; it
+ * does not authenticate the artifact's origin. The diagnostic string includes the actor and
+ * metadata keys, which should not contain secrets.
  *
  * @author yusu
  */

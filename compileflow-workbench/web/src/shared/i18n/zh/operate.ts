@@ -60,7 +60,8 @@ const zhOperate = {
   'durable.loadingCapabilities': '正在读取 Server 执行能力…',
   'durable.previewTitle': 'Durable 草稿运行',
   'durable.previewExplanation': '在预览环境中运行当前草稿，并保存执行进度。',
-  'durable.previewDisabled': '生产环境不接收 Durable 草稿运行。请连接隔离的预览 Server。',
+  'durable.previewDisabled':
+    '当前 Server 未启用 Durable 草稿运行。请连接已启用草稿运行的隔离预览 Server。',
   'durable.previewAdmissionDisabled': '当前预览服务器暂停接收新的 Run。',
   'durable.startPreview': '创建预览 Run',
   'durable.accepted': '已创建 Run：',
@@ -97,7 +98,7 @@ const zhOperate = {
   'durable.reason': '处置原因',
   'durable.confirmedResult': '已核实成功的结果 JSON',
   'durable.effectExplanation':
-    '先核实外部实际结果。仅在确认未执行时选择重试；处置使用当前审核版本。',
+    '先核实外部实际结果。仅在确认未执行时请求重试。该请求不会覆盖 Run 的终止意图；已终止的 Run 只结算 Effect，不会重新执行。处置受当前复核修订号约束。',
   'durable.controlExplanation':
     '控制请求按持久化状态收敛。暂停或取消不会撤销已经发生的外部副作用。',
   'durable.outboxExplanation': '此处仅展示投递状态。Wait 凭证只交给后端集成，不在浏览器中展示。',
@@ -411,7 +412,7 @@ const zhOperate = {
 
   'deployment.wizard.readyDesc': '请核对以上信息，然后开始部署。',
 
-  'deployment.wizard.deployFailed': '部署失败，请重试。',
+  'deployment.wizard.deployFailed': '未能确认部署结果。请检查当前路由，或保持表单不变后重试。',
 
   'deployment.wizard.routeConflict': '当前路由已变更',
   'deployment.wizard.routeConflictDescription':
@@ -428,7 +429,8 @@ const zhOperate = {
 
   'deployment.wizard.deploySuccess': '部署成功',
 
-  'deployment.wizard.deploySuccessDesc': '流程「{{process}}」已部署到 {{alias}}',
+  'deployment.wizard.deploySuccessDesc':
+    '流程「{{process}}」部署到 {{alias}} 的变更已提交，运行时路由可能仍在收敛。',
 
   'deployment.wizard.viewDeployment': '查看部署',
 

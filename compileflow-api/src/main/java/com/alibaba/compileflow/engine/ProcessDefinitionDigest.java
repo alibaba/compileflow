@@ -25,7 +25,8 @@ import java.util.Objects;
  *
  * <p>The digest covers the model type, process code, and exact UTF-8 definition bytes. Publication
  * bindings and release metadata belong to their owning deployment artifact and are deliberately
- * excluded. The domain separator and length-prefixed field order are part of the Supported API
+ * excluded. Computing the digest does not parse or validate the definition bytes or prove their
+ * authenticity. The domain separator and length-prefixed field order are part of the Supported API
  * contract for the 2.x line.</p>
  *
  * @author yusu

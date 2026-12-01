@@ -8,6 +8,13 @@ they are not a stable API for third-party engine integrations.
 For authentication and trust requirements, idempotency, optimistic concurrency, routing, and retry behavior, see the
 [Operate API contract](../../../compileflow-workbench/web/src/operate/API_SPEC.md). OpenAPI does not describe all of these rules.
 
+The OpenAPI security scheme describes service authentication with the `X-API-Key` header. In production, the trusted
+gateway supplies this header; the browser must not receive or store the service key. Authentication may be disabled
+only with an explicit `dev` or `test` profile, never together with `prod`.
+The shared `401` response includes `WWW-Authenticate`; other HTTP failures use the shared
+`application/problem+json` response with a stable `code` field. A synchronous execution can return HTTP 200
+with `success=false`; that is a process result, not an HTTP error.
+
 Every `/api/**` response uses `Cache-Control: no-store`, including process source, asynchronous results,
 management responses, and authentication or capability failures. This applies to both execution targets.
 Static web assets retain their own cache policy. Cache control does not replace authorization.
@@ -61,16 +68,32 @@ not trimmed. Attribute values must be non-null, and reserved names are rejected.
 
 ## Monitoring and execution logs
 
-Monitoring metrics have scope `workbench_server`: they summarize retained execution logs, not all engine executions
-in the deployment. `processesWithAliases` counts processes with Aliases in the default namespace. Monitoring time
-ranges are `1h`, `6h`, `24h` (the default), `7d`, and `30d`. Trend intervals are `1m`, `5m`, `1h`, and `1d`;
-the Server coarsens the interval when necessary to limit the number of buckets to 720.
+Monitoring metrics have scope `workbench_server`: they summarize retained execution logs with routing source
+`alias` or `version`, not all engine executions in the deployment. `processesWithAliases` counts processes with live
+Aliases in the default namespace at query time, independently of the selected log time range. Monitoring time ranges
+are `1h`, `6h`, `24h` (the default), `7d`, and `30d`. Trend intervals are `1m`, `5m`, `1h`, and `1d`;
+without an interval, the Server uses one-hour buckets for ranges up to seven days and one-day buckets for longer ranges.
+The Server coarsens the interval when necessary to limit the number of buckets to 720 and returns zero counts for empty
+buckets. Buckets are relative to the start of the requested window, not calendar boundaries. Top-process, error-group
+and version-distribution limits are 1–500 (defaults: 10, 20 and 20 respectively). Success rates are percentages from
+0 to 100, not fractions. Each request reads the current retained data; separate monitoring requests do not share a snapshot.
 
 Execution log list and export filters accept `success`, `failed`, or `all` for `status`. Nonblank `startTime` and
-`endTime` must be ISO-8601 instants, with start no later than end. List pages are one-based and limited to 100 rows
-per page. CSV export returns raw UTF-8 bytes, not Base64. If the matching rows exceed the configured
-`compileflow.workbench.server.execution-log.max-query-rows`, the export fails instead of returning a truncated file;
-narrow the filters and retry.
+`endTime` must be ISO-8601 instants representable in epoch milliseconds, with start no later than end. Both are inclusive
+filters on the log completion timestamp (`endTime` in a response), not the execution start timestamp. List pages are
+one-based (default page 1, size 20), with at most 100 rows per page and `(page - 1) * pageSize` at most 2,147,483,647.
+The list and export order is completion timestamp descending, then log ID ascending. Offset pagination does not freeze
+the data between requests. The keyword filter is a case-insensitive substring search, not a SQL wildcard expression.
+
+CSV export accepts an omitted body for an unfiltered export and returns raw UTF-8 bytes, not Base64. The Server prefixes
+potential spreadsheet formula cells with an apostrophe. If matching rows exceed
+`compileflow.workbench.server.execution-log.max-query-rows` (default 10,000), export returns HTTP 422 with code
+`EXECUTION_LOG_QUERY_LIMIT_EXCEEDED` and `maxRows` instead of a truncated file; narrow the filters and retry.
+
+`POST /api/execution-logs/purge` requires an ISO-8601 `before` cutoff. It deletes only logs with completion timestamps
+strictly earlier than that cutoff, oldest first, with at most `compileflow.workbench.server.execution-log.purge-batch-size`
+rows per request (default 1,000). Repeat with the same cutoff while `hasMore` is true. Purging logs removes historical
+monitoring data; it does not cancel executions.
 
 ## Numeric values
 
@@ -84,14 +107,39 @@ Learn and Designer previews, along with Durable start, preview, and Effect resol
 text. Preview and Durable result viewers display the original response text. The browser validates input syntax and
 object structure, but does not use JavaScript `Number` values to regenerate the request or result text.
 
-## Deployment dead-letter redrive
+## Deployment control and runtime diagnostics
 
-Deployment dead-letter redrive applies globally. Send an empty request body: even `{}` or whitespace is rejected before
-redrive starts. The endpoint does not accept filters.
+`GET /api/deployment-control/health` reports the routing outbox and local dispatcher, not the health of every runtime.
+`DOWN` means the outbox state is unavailable or the local dispatcher is stopped; otherwise `DEGRADED` means failed records
+or expired claims exist, and `UP` means neither is present. When the outbox state is unavailable, all four counts are zero
+placeholders, not evidence of an empty queue. Expired claims are included in the processing count. Counts are separate
+reads, not a transactionally consistent snapshot.
+
+`POST /api/deployment-control/dead-letters/requeue` requeues all routing outbox records currently in `FAILED` state,
+without a namespace, process, or generation filter. Send an empty request body: even `{}` or whitespace is rejected
+before redrive starts. The JDBC store resets the attempt count, retry schedule, error and lease fields. The response
+reports the number requeued and a subsequent health read, not successful delivery or convergence. A repeated request
+can select newly failed records; it is not a replay of the original selection.
+
+`GET /api/deployment-routes` reads the authoritative Alias state in the default namespace, not local runtime readiness.
+Supply `processCode` and `alias`. Invalid identifiers return HTTP 400 and an unknown Alias returns HTTP 404. A retired
+Alias remains readable with its positive decimal-string `revision` and audit fields, but without routing targets.
+Use that revision for subsequent compare-and-set operations rather than assuming the Alias never existed.
+
+`GET /api/monitoring/deploy-runtime` reports the responding Server's local runtime diagnostics. Both this endpoint
+and the deployment-control endpoints require the `PROCESS` execution target. When diagnostics are unavailable,
+HTTP 200 contains `available=false`, `started=false`, a timestamp and a message; topology and counters are omitted.
+Otherwise topology is `embedded` or `distributed`, and Alias convergence states are `local_ready`, `pending`, or
+`failed`. Desired and local-ready revisions and retirement flags are separate. Installed versions, in-flight work,
+remaining capacity and backoff information describe this local runtime only; they do not establish cluster-wide readiness.
 
 ## Contract availability
 
 The checked-in document is a combined `PROCESS` and `DURABLE` contract generated in a test-only Spring application context. Each production Server selects one execution target. Production Server artifacts expose neither Swagger UI nor an OpenAPI endpoint.
+
+The Java controllers, request/response types and test-only OpenAPI customizers are the generation sources. The
+checked-in JSON and the Web TypeScript contract are generated artifacts; do not edit them independently. Follow the
+[Workbench contribution guide](../../../compileflow-workbench/CONTRIBUTING.md#documentation-updates) to regenerate both and check consistency.
 
 ## Asynchronous invocation reads
 
@@ -99,6 +147,21 @@ The checked-in document is a combined `PROCESS` and `DURABLE` contract generated
 Its rows use `AsyncInvocationSummaryResponse` and omit `response`. Read the invocation by ID to obtain its
 latest execution result. List `payloadErrors` covers routing metadata only; detail reads also diagnose result JSON.
 
+These endpoints are available for the `PROCESS` execution target. List filters are combined with AND;
+`status` is trimmed and an empty status means no filter, while `processCode` must be a valid exact code.
+Pages start at 1, default to 20 rows and allow at most 100; the calculated offset must fit a signed 32-bit integer.
+Rows are sorted by creation time descending, then invocation ID ascending. Pagination is not a frozen snapshot.
+
+`GET /api/async-invocations/{invocationId}/attempts` returns physical attempts in ascending sequence order.
+Pass the returned `nextAfterSequence` as the next `afterSequence` when `hasMore` is true. The cursor is a canonical
+nonnegative decimal string within the signed 64-bit range (default `0`); the limit defaults to 20 and accepts 1–100.
+When `hasMore` is false, `nextAfterSequence` is omitted. This is a live read: new attempts may appear later.
+Both detail and attempt reads return HTTP 404 if the invocation does not exist. Path invocation IDs follow the same
+format and no-trimming rule as execution invocation IDs.
+
 ## Asynchronous invocation redrive
 
-Single redrive requires the observed `expectedRedriveCount`. Batch redrive requires an explicit bounded `invocations` list containing each ID and its observed count. A database compare-and-set prevents an old request from redriving a later failure. Batches return successful and conflicted IDs separately; they never select fresh members by filter during a retry. See the [Operate API contract](../../../compileflow-workbench/web/src/operate/API_SPEC.md#redrive-only-the-observed-generation).
+Single redrive requires the observed `expectedRedriveCount` (0–2,147,483,646). A missing invocation returns HTTP 404;
+a non-dead-letter state or stale generation returns HTTP 409. Batch redrive requires an explicit `invocations`
+list of 1–500 distinct IDs with their observed counts, using the same count bounds. Each member is processed separately;
+an absent or no-longer-matching member is reported as conflicted. A database compare-and-set prevents an old request from redriving a later failure. Batches return successful and conflicted IDs separately; they never select fresh members by filter during a retry. See the [Operate API contract](../../../compileflow-workbench/web/src/operate/API_SPEC.md#redrive-only-the-observed-generation).

@@ -18,7 +18,8 @@ import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 /**
  * Opaque continuation cursor for Run traversal in the embedded Java API.
  *
- * @param value opaque cursor value
+ * @param value opaque cursor value, a bounded identity of at most 1024 Unicode code points;
+ *        decoding and query-filter validation occur when the cursor is used
  *
  * @author yusu
  */

@@ -18,7 +18,8 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * Immutable facts about one completed process invocation.
+ * Immutable attribution for one completed invocation attempt, including attempts that fail
+ * before process actions run.
  *
  * <p>This value provides caller-facing invocation attribution, not the complete semantic identity
  * of the executed definition. Alias routing inputs and source metadata end at their owning
@@ -85,9 +86,10 @@ public final class ProcessExecution {
     }
 
     /**
-     * Returns the exact Version that selected this invocation.
+     * Returns the exact Version attributed to this invocation attempt. Its presence does not
+     * prove that runtime admission or execution succeeded.
      *
-     * @return exact version, or {@code null} for unversioned execution
+     * @return attributed exact version, or {@code null} when no version is attributed
      */
     public ProcessRef.Version getProcessVersion() {
         return processVersion;

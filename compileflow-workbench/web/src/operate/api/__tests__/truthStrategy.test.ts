@@ -20,6 +20,14 @@ vi.mock('@/shared/config/buildConfig', () => ({
   isOperateMockMode: mockIsOperateMockMode,
 }))
 
+function fileForImport(content: string | Uint8Array, name = 'import.xml'): File {
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content
+  const buffer = new Uint8Array(bytes).buffer
+  const file = new File([buffer], name, { type: 'application/xml' })
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => buffer })
+  return file
+}
+
 describe('operate api truth strategy', () => {
   beforeEach(() => {
     vi.resetModules()
@@ -147,16 +155,15 @@ describe('operate api truth strategy', () => {
   it('detects BPMN imports from XML content in mock mode', async () => {
     mockIsOperateMockMode.mockReturnValue(true)
     const { importProcessXml } = await import('@/shared/api/processes')
-    const file = new File([], 'misleading.tbbpm.xml', { type: 'application/xml' })
-    Object.defineProperty(file, 'text', {
-      value: async () =>
-        [
-          '<?xml version="1.0"?>',
-          '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">',
-          '<process id="imported.order" name="Imported Order"/>',
-          '</definitions>',
-        ].join(''),
-    })
+    const file = fileForImport(
+      [
+        '<?xml version="1.0"?>',
+        '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">',
+        '<process id="imported.order" name="Imported Order"/>',
+        '</definitions>',
+      ].join(''),
+      'misleading.tbbpm.xml'
+    )
 
     const imported = await importProcessXml(file)
 
@@ -166,6 +173,91 @@ describe('operate api truth strategy', () => {
       type: 'BPMN',
       revision: expect.any(String),
     })
+  })
+
+  it.each([
+    ['DOCTYPE', '<!DOCTYPE bpm><bpm code="blocked"/>', 'DOCTYPE declarations'],
+    ['ENTITY', '<!ENTITY value "expanded"><bpm code="blocked"/>', 'ENTITY declarations'],
+    [
+      'conflicting encoding',
+      '<?xml version="1.0" encoding="ISO-8859-1"?><bpm code="blocked"/>',
+      'UTF-8 encoding',
+    ],
+    ['foreign TBBPM namespace', '<bpm xmlns="urn:foreign" code="blocked"/>', 'TBBPM <bpm>'],
+  ])('rejects %s before creating a mock draft', async (_label, xml, error) => {
+    mockIsOperateMockMode.mockReturnValue(true)
+    const { importProcessXml, listProcesses } = await import('@/shared/api/processes')
+    const before = await listProcesses()
+
+    await expect(importProcessXml(fileForImport(xml))).rejects.toThrow(error)
+
+    expect(await listProcesses()).toEqual(before)
+    expect(mockApiClient.post).not.toHaveBeenCalled()
+  })
+
+  it('rejects malformed UTF-8 without changing the mock catalog', async () => {
+    mockIsOperateMockMode.mockReturnValue(true)
+    const { importProcessXml, listProcesses } = await import('@/shared/api/processes')
+    const before = await listProcesses()
+    const bytes = new Uint8Array([
+      ...new TextEncoder().encode('<bpm code="blocked" name="'),
+      0xff,
+      ...new TextEncoder().encode('"/>'),
+    ])
+
+    await expect(importProcessXml(fileForImport(bytes))).rejects.toThrow('valid UTF-8')
+
+    expect(await listProcesses()).toEqual(before)
+    expect(mockApiClient.post).not.toHaveBeenCalled()
+  })
+
+  it('retains valid UTF-8 text and inert declaration-like content in mock imports', async () => {
+    mockIsOperateMockMode.mockReturnValue(true)
+    const { importProcessXml } = await import('@/shared/api/processes')
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<bpm code="imported.unicode" name="支付🚀\uFFFD">',
+      '<!-- <!DOCTYPE literal> --><start id="start"><transition to="task"/></start>',
+      '<scriptTask id="task"><action type="script" language="qlexpress">',
+      '<code><![CDATA["<!ENTITY literal>"]]></code></action><transition to="end"/></scriptTask>',
+      '<end id="end"/></bpm>',
+    ].join('')
+
+    await expect(importProcessXml(fileForImport('\uFEFF' + xml))).resolves.toMatchObject({
+      code: 'imported.unicode',
+      name: '支付🚀\uFFFD',
+      type: 'TBBPM',
+      xml,
+    })
+    expect(mockApiClient.post).not.toHaveBeenCalled()
+  })
+
+  it('forwards the original real import file without decoding it', async () => {
+    const { importProcessXml } = await import('@/shared/api/processes')
+    const file = new File([new Uint8Array([0xff])], 'raw.xml', { type: 'application/xml' })
+    const read = vi.fn()
+    Object.defineProperty(file, 'arrayBuffer', { value: read })
+    const response = {
+      code: 'imported.real',
+      name: 'Imported Real',
+      type: 'TBBPM',
+      xml: '<bpm code="imported.real"/>',
+      revision: '00000000-0000-4000-8000-000000000001',
+      createdBy: 'tester',
+      createdAt: '2026-07-25T00:00:00Z',
+      updatedAt: '2026-07-25T00:00:00Z',
+      tags: [],
+    }
+    mockApiClient.post.mockResolvedValue(response)
+
+    await expect(importProcessXml(file)).resolves.toEqual(response)
+
+    expect(mockApiClient.post).toHaveBeenCalledOnce()
+    const [path, body] = mockApiClient.post.mock.calls[0]
+    expect(path).toBe('/api/processes/import')
+    expect(body).toBeInstanceOf(FormData)
+    expect((body as FormData).get('file')).toBe(file)
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('loads published versions from the real control-plane endpoint', async () => {

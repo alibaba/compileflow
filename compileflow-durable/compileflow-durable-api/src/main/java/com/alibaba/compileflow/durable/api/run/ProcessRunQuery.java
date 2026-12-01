@@ -23,9 +23,10 @@ import java.util.Set;
  * Bounded query for redaction-safe Runs.
  *
  * @param namespace optional process namespace
- * @param code      optional process code
- * @param statuses  optional lifecycle filter
- * @param cursor    optional typed keyset cursor
+ * @param code      optional process code; requires namespace
+ * @param statuses  optional lifecycle filter; null or empty means all statuses
+ * @param cursor    optional typed keyset cursor; namespace, code and status filters must match
+ *                  the original query, but page size may change
  * @param limit     requested page size in {@code 1..200}
  * @author yusu
  */

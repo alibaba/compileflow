@@ -21,7 +21,10 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * Immutable public view of one authoritative published Alias.
+ * Immutable public view of one authoritative published Alias at a particular revision.
+ * A retired Alias retains its identity and positive revision, but has no stable Version,
+ * candidate Version, candidate weight or named targeting. This state does not guarantee
+ * node-local runtime convergence.
  *
  * @author yusu
  */

@@ -27,6 +27,8 @@ import type {
 } from '@/shared/contracts'
 import { decimalLongSchema } from '@/shared/contracts/decimalLong'
 import { requireProcessRevision } from '@/shared/contracts/processContract'
+import { readUtf8File } from '@/shared/fileText'
+import { validateXmlInput } from '@/shared/processes/xmlInputValidation'
 
 import {
   readAsyncInvocationDocument,
@@ -423,7 +425,7 @@ export async function exportProcessXml(code: string): Promise<Blob> {
 
 export async function importProcessXml(file: File): Promise<ProcessDefinition> {
   if (isOperateMockMode()) {
-    const xml = await file.text()
+    const xml = await readUtf8File(file)
     const imported = parseImportedProcessXml(xml)
     return createMockProcess({
       code: imported.code,
@@ -445,12 +447,14 @@ function parseImportedProcessXml(xml: string): {
   name: string
   type: ProcessModelType
 } {
+  const validation = validateXmlInput(xml)
+  if (!validation.success) throw new Error(validation.error.message)
   const document = new DOMParser().parseFromString(xml, 'application/xml')
   if (document.querySelector('parsererror')) {
     throw new Error('Imported file is not well-formed XML')
   }
   const root = document.documentElement
-  if (root.localName === 'bpm') {
+  if (root.localName === 'bpm' && root.namespaceURI === null) {
     const code = requiredXmlAttribute(root, 'code')
     return {
       code,

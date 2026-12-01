@@ -21,6 +21,8 @@ import java.util.Set;
 
 /**
  * Bounded operator query for redaction-safe Outbox delivery states.
+ * Use the same namespace, code and status filters when continuing from a cursor;
+ * the page size may change. A null or empty status set selects all delivery states.
  *
  * @param namespace optional process namespace
  * @param code      optional process code; requires namespace

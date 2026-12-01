@@ -26,9 +26,11 @@ import java.util.Optional;
  * <p>A policy may force only the stable or candidate target authorized by the supplied context.
  * An empty result delegates to CompileFlow's fixed deterministic percentage selector. Policy
  * implementations must be thread-safe, deterministic, bounded, and free of blocking remote I/O
- * or mutable ambient state. A thrown exception or null result selects stable with explicit error
- * attribution; it never changes the fixed percentage algorithm. Framework-created policies belong to their
- * engine and are closed on shutdown when they implement AutoCloseable.
+ * or mutable ambient state. A {@link RuntimeException}, {@link LinkageError}, or null result
+ * selects stable with explicit error attribution. An unavailable named policy fails admission;
+ * other {@link Error} instances are not isolated. None of these cases changes the fixed percentage
+ * algorithm. Framework-created policies belong to their engine and are closed on shutdown when
+ * they implement AutoCloseable.
  *
  * @author yusu
  */

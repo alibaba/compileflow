@@ -33,7 +33,8 @@ import java.util.Objects;
  * <p>Implementations must be thread-safe because different Turns may describe Waits concurrently.
  * A failure prevents the Wait from being committed and fails the current Turn. The engine creates
  * and owns declared implementations. Providers are checked in descending priority order against
- * the exact Wait context; the first supporting provider describes the Wait.</p>
+ * the exact Wait context; the first supporting provider describes the Wait. If none supports it,
+ * the runtime uses an empty attribute map.</p>
  *
  * @author yusu
  */

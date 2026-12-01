@@ -35,7 +35,7 @@ public final class RetireAliasCommand {
      * @param expectedAliasRevision positive authoritative revision observed by the caller
      * @param idempotencyKey caller-owned key reused for retries of this request
      * @param actor authenticated actor requesting retirement
-     * @param reason optional audit reason
+     * @param reason optional audit reason, stripped of surrounding whitespace; blank becomes null
      */
     public RetireAliasCommand(ProcessRef.Alias alias, long expectedAliasRevision, String idempotencyKey, String actor,
             String reason) {
@@ -47,22 +47,47 @@ public final class RetireAliasCommand {
         this.reason = DeploymentAuditConstraints.optionalNotes(reason, "reason");
     }
 
+    /**
+     * Returns the Alias to retire.
+     *
+     * @return exact Alias reference
+     */
     public ProcessRef.Alias getAlias() {
         return alias;
     }
 
+    /**
+     * Returns the expected authoritative Alias revision.
+     *
+     * @return positive expected revision
+     */
     public long getExpectedAliasRevision() {
         return expectedAliasRevision;
     }
 
+    /**
+     * Returns the key to reuse when retrying this request.
+     *
+     * @return caller-owned idempotency key
+     */
     public String getIdempotencyKey() {
         return idempotencyKey;
     }
 
+    /**
+     * Returns the actor supplied by the host.
+     *
+     * @return actor identity
+     */
     public String getActor() {
         return actor;
     }
 
+    /**
+     * Returns the normalized audit reason.
+     *
+     * @return reason, or {@code null} when absent
+     */
     public String getReason() {
         return reason;
     }

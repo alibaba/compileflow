@@ -240,7 +240,7 @@ Method adapters for `class` and `bean` actions are cached by Java signature, ind
 
 ### Faults and health
 
-Unexpected Run faults are counted in metrics. `TURN_EXECUTION_FAULT` is retried with Store-backed exponential backoff. Invalid retained continuations (`CONTINUATION_INVALID`), invalid committed occurrence results (`OCCURRENCE_RESULT_INVALID`), and definitive publication rejections (`PUBLICATION_SEAL_UNSUPPORTED`, `PUBLICATION_CLOSED`) pause automatic execution until an operator corrects the problem and explicitly resumes the Run. Strict termination still takes precedence; bounded termination does not bypass a pause caused by invalid retained state.
+Unexpected Run faults are counted in metrics. `TURN_EXECUTION_FAULT` is retried with Store-backed exponential backoff. Invalid retained continuations (`CONTINUATION_INVALID`), invalid committed occurrence results (`OCCURRENCE_RESULT_INVALID`), and definitive publication rejections (`PUBLICATION_SEAL_UNSUPPORTED`, `PUBLICATION_CLOSED`) pause automatic business execution. Resuming business execution requires an operator to correct the problem and explicitly resume the Run. An operator may instead request termination under the Run's original stop policy. Strict termination still takes precedence; bounded termination must validate the retained continuation and cannot bypass a pause caused by `CONTINUATION_INVALID`.
 
 Worker health reflects acquisition, scheduling, and maintenance. A fault in one Run that has been handled according to these rules does not necessarily mean the Worker is unhealthy.
 

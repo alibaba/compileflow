@@ -19,7 +19,12 @@ import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.util.Objects;
 
 /**
- * One committed Deploy Alias observation used only for new-Run admission.
+ * One committed, active Deploy Alias observation used only for new-Run admission.
+ *
+ * <p>The stable Version is required. Both Versions must identify the Alias's namespace and Process
+ * code. The revision is positive. Without a candidate, weight must be zero and targeting absent;
+ * with a candidate, the Version must differ from stable and weight must be between 1 and 9,999
+ * basis points. A retired Alias is represented by absence in the admission source, not by this record.</p>
  *
  * @param alias observed alias identity
  * @param stableVersion stable exact version

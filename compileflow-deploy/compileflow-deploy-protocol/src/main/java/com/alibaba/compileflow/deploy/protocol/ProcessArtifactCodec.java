@@ -26,7 +26,10 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.exc.StreamConstraintsException;
 
 /**
- * Factory for serializing immutable artifact payloads to the JSON wire format.
+ * Serializes and parses immutable artifact payloads in the JSON wire format.
+ *
+ * <p>Digest verification covers the executable definition and call bindings, not the
+ * publisher's identity or the trustworthiness of the executable content.
  *
  * @author yusu
  */
@@ -39,6 +42,8 @@ public final class ProcessArtifactCodec {
      *
      * @param artifact immutable process artifact
      * @return compact schema-versioned JSON payload
+     * @throws IllegalArgumentException if the executable digest differs or the payload exceeds protocol limits
+     * @throws IllegalStateException if serialization otherwise fails
      */
     public static String artifactJson(ProcessArtifact artifact) {
         ProcessArtifact verified = Objects.requireNonNull(artifact, "artifact");
@@ -75,7 +80,9 @@ public final class ProcessArtifactCodec {
      * Parses and verifies one untrusted artifact payload.
      *
      * @param json non-blank JSON object
-     * @return verified immutable artifact
+     * @return immutable artifact with a verified executable digest
+     * @throws com.alibaba.compileflow.deploy.api.error.DeploymentException if the payload is invalid
+     *         or its declared digest does not match
      */
     public static ProcessArtifact parse(String json) {
         return ProcessArtifactParser.parse(json);

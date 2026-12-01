@@ -57,6 +57,8 @@ The response includes:
 
 Set `subtotalCents` to `100000` to reach `REVIEW_REQUIRED`, or set `fraudSignal` to `true` to reach `REJECTED`. Both are normal HTTP 200 responses. The review branch returns a decision and ends the process; it does not create a review task or suspend execution. Use a Durable Wait if a later human decision must resume a run.
 
+For a fresh order, set `paymentFailUntilAttempt` to `1` for no simulated failure, `2` or `3` for recovery within the three-attempt policy, or `4` to exhaust retries and receive HTTP 422. This field is required in the HTTP request; omitting it leaves the Java primitive at zero, which business validation rejects. Use a new order ID when repeating a retry experiment.
+
 Stop the application with `Ctrl+C` in the terminal running Maven.
 
 ## Workflow
@@ -108,7 +110,7 @@ flowchart TB
 For persistent Timer, Wait, Outbox, and recovery behavior, see the
 [`spring-boot-durable-postgresql`](../spring-boot-durable-postgresql/README.md) example.
 
-Each HTTP request executes a new ordinary process invocation. `X-Invocation-Id` provides attribution, not request deduplication. Inventory and notification actions are simulated; the example does not roll back or compensate a completed action if another branch fails.
+Each HTTP request executes a new ordinary process invocation. `X-Invocation-Id` provides attribution, not request deduplication. Inventory and notification actions are simulated; the example does not roll back or compensate a completed action if another branch fails. The request also supplies the subtotal, customer tier, and fraud signal directly; a production service must obtain or validate these values against trusted business data.
 
 The simulated payment adapter uses the order ID as its idempotency key. Repeating the same order and amount returns the
 original authorization; reusing the order ID with a different amount fails. This ledger is in memory, scoped to a single
@@ -121,7 +123,9 @@ can be reconciled; use Durable Effect recovery for uncertain outcomes.
 ```bash
 ./mvnw test \
   -pl examples/spring-boot-order-fulfillment \
-  -Pexamples -am
+  -Pexamples -am \
+  -Dtest=OrderFulfillmentApplicationTest \
+  -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 The tests cover successful fulfillment, transient payment recovery, exhausted payment retries, review-required and rejected orders, the HTTP JSON contract, and rejection of malformed invocation headers with HTTP 400 before business execution. They also verify missing-tier validation and concurrent payment attempts: the simulated adapter retains one authorization for the same order and amount, rejects a changed amount, and does not count reuse as a new payment attempt.

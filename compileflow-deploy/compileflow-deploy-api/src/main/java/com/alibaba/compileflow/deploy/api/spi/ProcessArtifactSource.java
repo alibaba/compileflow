@@ -37,7 +37,8 @@ public interface ProcessArtifactSource {
      * Finds the exact immutable artifact identified by {@code ref}.
      *
      * @param ref published-version identity
-     * @return non-null optional containing the exact artifact when the version exists
+     * @return non-null optional containing the exact artifact when the version exists, or an
+     *         empty optional when it is absent; lookup failures must not be reported as absence
      */
     Optional<ProcessArtifact> find(ProcessRef.Version ref);
 }

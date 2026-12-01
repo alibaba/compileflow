@@ -38,7 +38,7 @@ const mockExamples: readonly Example[] = [
     <end id="end" name="End" g="320,40,32,32"/>
 </bpm>`,
     overview:
-      'This minimal TBBPM process contains a start node, a script task, and an end node. It has no application-specific class dependency. Workbench Server includes the optional QLExpress extension, so you can validate and run the example when preview execution is enabled.',
+      'This minimal TBBPM process contains a start node, a script task, and an end node. It has no application-specific class dependency. Workbench Server includes the QLExpress extension for preflight validation. Running the example on the server requires preview execution to be enabled.',
     explanation:
       'If `name` is omitted, the process uses the declared default `World`. The QLExpress script creates the greeting and maps its result to the process return variable `message`.',
     nextSteps:

@@ -374,7 +374,11 @@ describe('designer document authority', () => {
       vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
         this: HTMLInputElement
       ) {
-        fireEvent.change(this, { target: { files: [{ text: async () => imported }] } })
+        fireEvent.change(this, {
+          target: {
+            files: [{ arrayBuffer: async () => new TextEncoder().encode(imported).buffer }],
+          },
+        })
       })
 
       await act(async () => {
@@ -407,14 +411,14 @@ describe('designer document authority', () => {
       fireEvent.change(screen.getByLabelText('XML'), {
         target: { value: '<bpm code="draft"><start id="pending-start"/></bpm>' },
       })
-      let finishRead!: (value: string) => void
-      const reading = new Promise<string>((resolve) => {
+      let finishRead!: (bytes: ArrayBuffer) => void
+      const reading = new Promise<ArrayBuffer>((resolve) => {
         finishRead = resolve
       })
       vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
         this: HTMLInputElement
       ) {
-        fireEvent.change(this, { target: { files: [{ text: () => reading }] } })
+        fireEvent.change(this, { target: { files: [{ arrayBuffer: () => reading }] } })
       })
       fireEvent.click(screen.getByRole('button', { name: 'Import XML' }))
       const newerDraft = '<bpm code="draft"><start id="newer-start"/></bpm>'
@@ -425,7 +429,9 @@ describe('designer document authority', () => {
       if (applies)
         fireEvent.click(screen.getByRole('button', { name: i18n.t('designer.xmlEditor.apply') }))
       await act(async () => {
-        finishRead('<bpm code="imported"><start id="imported-start"/></bpm>')
+        finishRead(
+          new TextEncoder().encode('<bpm code="imported"><start id="imported-start"/></bpm>').buffer
+        )
         await reading
       })
 

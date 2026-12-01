@@ -18,8 +18,14 @@ import java.util.Objects;
 /**
  * Immutable inputs for one root process invocation.
  *
+ * <p>The optional invocation ID is validated by {@link ProcessIdentifiers#optionalInvocationId(String)}.
+ * If absent, the engine generates a UUID string for the invocation. This ID is for attribution,
+ * not deduplication: reusing it does not prevent another execution.
+ *
  * <p>Alias routing is consumed only by {@link ProcessRef.Alias} admission and never becomes
- * process variables, execution metadata or recovery state.
+ * process variables, execution metadata or recovery state. Non-empty routing options are rejected
+ * for an explicit definition or exact Version. If no routing key is supplied for an Alias,
+ * the engine uses the effective invocation ID.
  *
  * @author yusu
  */

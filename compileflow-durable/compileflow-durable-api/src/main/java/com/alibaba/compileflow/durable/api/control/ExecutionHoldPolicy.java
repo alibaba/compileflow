@@ -19,7 +19,8 @@ import java.util.Map;
  * Immutable hold authority and capacity selected at original Run admission.
  * A current adapter cannot backfill this policy onto an existing Run.
  *
- * @param authorityId trusted authority permitted to manage this Run's hold causes
+ * @param authorityId trusted authority permitted to manage this Run's hold causes; uses the
+ *        same identity syntax as {@link ExternalControlRef}
  * @param maxLifetimeCauses maximum distinct causes over the Run's lifetime, including
  *        closed causes; must be between 1 and 1024
  */

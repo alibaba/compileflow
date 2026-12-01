@@ -53,6 +53,9 @@ public final class DurablePayload {
     /**
      * Validates a payload and copies its supported containers and byte arrays.
      * Entry budgets count the actual traversal, not a container's size observation.
+     * A null source is an empty payload. This checks at most 1,024 top-level entries, 256 code points
+     * per top-level key, 100,000 total traversed collection entries, and depth 64. Cyclic containers
+     * are rejected. The snapshot does not check the typed schema or the encoded byte budget.
      *
      * @param source source payload
      * @param name field name used in failures

@@ -20,6 +20,8 @@ xmlns:cf="http://www.compileflow.org"
 Schema 校验后，BPMN 解析器和模型校验器还会检查扩展的放置位置，以及模型是否满足所选引擎的执行规则。
 未知扩展命名空间、未知 `cf:` 元素和不受支持的属性都会被拒绝。重复声明只允许出现一次的扩展，
 或在不允许子元素的扩展中添加子元素，也会被拒绝。
+通过 Schema 校验不代表可以执行：例如，标准 Schema 允许 `userTask`，但 CompileFlow 不支持该节点；
+`loopMaximum` 的整数取值也可能超出引擎支持的范围。
 
 流程定义使用 UTF-8，XML 编码声明可以省略，声明时必须指向 UTF-8。不允许 DOCTYPE 声明。
 引擎仅从自身类路径加载 Schema，不访问外部资源。BPMN 文件运行时不需要 `xsi:schemaLocation` 提示。整数执行属性（`loopMaximum`、`maxAttempts`、`maxReconcileAttempts`）及 `backoffMultiplier` 遵循[共用数值语法](process-formats.md#2-执行模型)，即使关闭 Schema 校验也必须满足这些规则。

@@ -20,7 +20,8 @@ import java.util.Objects;
 /**
  * One immutable ADD or RELEASE request. The audit principal never grants authority.
  * ADD uses the cause's original command identity; RELEASE uses a different command
- * identity in the same scope.
+ * identity in the same scope. Actor and reason are retained in the command intent;
+ * changing either on replay changes that intent. Supply audit text without sensitive information.
  *
  * @param hold exact Run authority and cause being changed
  * @param command original scoped identity of this ADD or RELEASE request

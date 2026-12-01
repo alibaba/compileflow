@@ -69,7 +69,8 @@ const enOperate = {
   'durable.loadingCapabilities': 'Reading Server execution capabilities…',
   'durable.previewTitle': 'Durable draft Run',
   'durable.previewExplanation': 'Run this draft and save its progress in the preview environment.',
-  'durable.previewDisabled': 'Durable draft Runs require a separate preview Server.',
+  'durable.previewDisabled':
+    'Durable draft Runs are disabled here. Connect to a separate preview Server with draft Runs enabled.',
   'durable.previewAdmissionDisabled': 'This preview Server is not accepting new Runs.',
   'durable.startPreview': 'Start preview Run',
   'durable.accepted': 'Run created:',
@@ -106,7 +107,7 @@ const enOperate = {
   'durable.reason': 'Reason',
   'durable.confirmedResult': 'Confirmed successful result JSON',
   'durable.effectExplanation':
-    'Reconcile the external outcome first. Retry only after confirming it was not executed. The current review revision fences the decision.',
+    'Verify the external outcome first. Request retry only after confirming non-execution. This does not override Run termination; a terminated Run settles the Effect without re-executing it. The current review revision guards the decision.',
   'durable.controlExplanation':
     'Control requests converge through persisted state. Pause and cancellation do not undo external effects.',
   'durable.outboxExplanation':
@@ -433,7 +434,8 @@ const enOperate = {
 
   'deployment.wizard.readyDesc': 'Review the details above, then deploy.',
 
-  'deployment.wizard.deployFailed': 'Could not deploy. Try again.',
+  'deployment.wizard.deployFailed':
+    'Deployment could not be confirmed. Check the current route or retry without changing the form.',
 
   'deployment.wizard.routeConflict': 'The active route changed',
   'deployment.wizard.routeConflictDescription':
@@ -451,7 +453,8 @@ const enOperate = {
 
   'deployment.wizard.deploySuccess': 'Deployed',
 
-  'deployment.wizard.deploySuccessDesc': '{{process}} has been deployed to {{alias}}',
+  'deployment.wizard.deploySuccessDesc':
+    'The deployment of {{process}} to {{alias}} was committed. Runtime routing may still be converging.',
 
   'deployment.wizard.viewDeployment': 'View deployment',
 

@@ -49,6 +49,9 @@ public final class PublishProcessVersionCommand {
     /**
      * Creates a publication command with an optional executable-artifact integrity precondition.
      *
+     * <p>The constructor validates the digest format only. The publication service compares it
+     * with the resolved artifact and rejects a mismatch before creating a new Version.
+     *
      * @param ref                    immutable published-version identity
      * @param definition             exact inline definition to publish
      * @param expectedArtifactDigest optional lowercase SHA-256 digest expected after call binding

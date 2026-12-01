@@ -2,7 +2,7 @@
 
 This Spring Boot service demonstrates publication, canary rollout, and rollback for a process stored in PostgreSQL. A single
 request publishes three immutable versions, creates a `production` alias, runs a deterministic canary rollout, promotes
-v2, aborts a simulated v3 regression, rolls back to v1, and executes v2 by its exact version.
+v2, creates a v3 canary and aborts it to simulate a health regression, rolls back to v1, and executes v2 by its exact version.
 
 The server listens only on `127.0.0.1` and does not implement authentication or authorization. Do not expose it on a
 shared network. Applications that accept deployment commands must enforce authentication, authorization, approval,
@@ -47,7 +47,9 @@ rollout states, and the audit-event counts. The expected final state is:
 Each request uses a new process code, so it can run repeatedly without overwriting earlier results. Retrying the HTTP
 request after a lost reply creates another lifecycle rather than returning the first result. The example uses the fixed
 actor `release-operator`; a production endpoint must derive the actor from authenticated identity and define its own
-request-level idempotency contract.
+request-level idempotency contract. The lifecycle is a sequence of separate deployment operations, not one atomic
+transaction. If a later operation fails, earlier publications or routing changes may remain committed. The v3 abort
+is scripted; the example does not monitor health metrics or automatically decide when to promote or roll back.
 
 Stop the application with `Ctrl+C` in the terminal running Maven. The example data remains in PostgreSQL.
 
@@ -63,7 +65,7 @@ Stop the application with `Ctrl+C` in the terminal running Maven. The example da
 | Promotion and abort      | Raises v2's candidate weight from 10% to 50%, promotes it, then aborts a simulated v3 regression                       |
 | Rollback                 | Restores the original v1 target through an audited rollout                                          |
 | Exact-version execution  | Loads and executes v2 directly while the `production` alias points to v1                            |
-| Audit events             | Returns the audit-event count for each rollout operation                                            |
+| Audit events             | Reads each rollout's audit history after the lifecycle finishes                                            |
 
 ## Verify
 

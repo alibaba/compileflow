@@ -38,7 +38,7 @@ const zhAuthoring = {
   'designer.props.wait.deadlineHelp':
     '只能选择一种期限。相对超时表达式返回 Duration，绝对截止时间表达式返回 Instant；两者均须精确到整毫秒。',
 
-  'designer.conflict.title': '已保留当前编辑，自动保存已暂停',
+  'designer.conflict.title': '已保留当前编辑，保存已暂停',
   'designer.conflict.changed':
     '流程已在其他位置更改。可以继续编辑、导出当前内容或另存本地副本；确认不再需要当前编辑时，再加载最新版本。',
   'designer.conflict.deleted':
@@ -86,7 +86,7 @@ const zhAuthoring = {
 
   'exec.error': '执行失败：{{error}}',
 
-  'exec.paramError': '请输入有效的 JSON 参数。',
+  'exec.paramError': '请输入有效的 JSON 对象作为参数。',
 
   'exec.noCode': '没有可执行的流程',
 
@@ -253,7 +253,7 @@ const zhAuthoring = {
 
   'designer.debug.engineMissingCode': '请输入流程编码后再执行',
 
-  'designer.debug.engineInvalidParams': '请输入有效的 JSON 参数',
+  'designer.debug.engineInvalidParams': '请输入有效的 JSON 对象作为参数',
 
   'designer.debug.engineStart': '正在服务器上执行 {{code}}',
 
@@ -620,7 +620,7 @@ const zhAuthoring = {
 
   'designer.palette.tbbpm.node.foreach': '集合遍历',
 
-  'designer.palette.tbbpm.node.foreachDesc': '依次或并行处理集合中的每个元素',
+  'designer.palette.tbbpm.node.foreachDesc': '依次处理集合中的每个元素，或使用 Durable 并行执行',
 
   'designer.palette.tbbpm.node.continue': '继续循环',
 
@@ -1056,7 +1056,7 @@ const zhAuthoring = {
   'designer.props.node.exclusiveGateway.title': '排他网关（XOR）',
 
   'designer.props.node.exclusiveGateway.desc':
-    '选择首个条件为真的出边，执行对应分支。条件在出边（连接线）上配置。',
+    '选择首个条件为真的出边；没有匹配时走默认流（如已配置）。条件在连接线上配置。',
 
   'designer.props.node.inclusiveGateway.title': '包容网关（OR）',
 
@@ -1508,11 +1508,11 @@ const zhAuthoring = {
 
   'designer.validation.issue.multiStart.multiple': '流程有 {{count}} 个起点节点',
 
-  'designer.validation.issue.multiStart.multipleSuggestion': '通常一个流程只应该有一个起点',
+  'designer.validation.issue.multiStart.multipleSuggestion': '仅保留一个开始节点',
 
   'designer.validation.issue.noEnd.message': '流程缺少终点节点',
 
-  'designer.validation.issue.noEnd.suggestion': '添加至少一个结束节点',
+  'designer.validation.issue.noEnd.suggestion': '添加一个结束节点',
 
   'designer.validation.issue.multiEnd.message': '流程存在 {{count}} 个终点节点',
 
@@ -1796,7 +1796,7 @@ const zhAuthoring = {
   'designer.props.node.receiveTask.eventName': '运行时事件名',
 
   'designer.props.node.receiveTask.eventNameHelp':
-    'ProcessTrigger.on(nodeId, message.name) 使用此事件名及调用方传入的状态启动新调用。修改名称会影响引用此消息的所有任务。',
+    '对于符合条件的 ProcessEngine 触发入口，将 ProcessTrigger.on(nodeId, message.name) 和调用方传入的状态交给 trigger API。修改名称会影响引用此消息的所有任务。',
 
   'designer.props.node.receiveTask.eventNamePlaceholder': 'payment.received',
 
@@ -1921,7 +1921,7 @@ const zhAuthoring = {
 
   'designer.edge.advancedEdit': '高级编辑',
 
-  'designer.edge.expressionTooltip': '排他/包容网关的出口需要配置条件表达式',
+  'designer.edge.expressionTooltip': '排他或包容分流网关的非默认出边必须配置条件。',
 
   'designer.edge.expressionHelp': '使用无副作用的 Java 布尔表达式，例如：amount > 1000',
 
@@ -1964,7 +1964,8 @@ const zhAuthoring = {
 
   'designer.variableManager.empty': '暂无变量，点击「添加变量」创建',
 
-  'designer.variableManager.tip': '数据类型请使用包含包名的完整 Java 类名，如 java.lang.String。',
+  'designer.variableManager.tip':
+    '填写 Java 类型声明，例如 int、java.lang.String 或 java.util.List&lt;java.lang.String&gt;。',
 
   'designer.variableManager.col.name': '变量名',
 
@@ -2004,12 +2005,11 @@ const zhAuthoring = {
 
   'designer.variableManager.field.namePlaceholder': '例如 orderData',
 
-  'designer.variableManager.field.dataType': '数据类型（Java 类名）',
+  'designer.variableManager.field.dataType': '数据类型（Java 类型）',
 
-  'designer.variableManager.field.dataTypeRequired': '请输入 Java 类名',
+  'designer.variableManager.field.dataTypeRequired': '请输入 Java 类型',
 
-  'designer.variableManager.field.dataTypePlaceholder':
-    '例如 java.lang.String 或 com.example.OrderData',
+  'designer.variableManager.field.dataTypePlaceholder': '例如 int 或 java.lang.String',
 
   'designer.variableManager.field.direction': '方向',
 
@@ -2162,7 +2162,7 @@ const zhAuthoring = {
 
   'designer.condition.help.notesTitle': '注意事项',
 
-  'designer.condition.help.note1': '表达式必须返回 boolean 值',
+  'designer.condition.help.note1': '使用 boolean 或 java.lang.Boolean；只有 true 才会选中分支',
 
   'designer.condition.help.note2': '变量名区分大小写',
 
@@ -2447,7 +2447,7 @@ const zhAuthoring = {
 
   'designer.help.quickStart.step2.li1': '从一个节点的连接点拖到另一个节点，创建连线',
 
-  'designer.help.quickStart.step2.li2': '点击连接线可编辑条件表达式',
+  'designer.help.quickStart.step2.li2': '选中连线，在支持条件的连线上编辑条件表达式',
 
   'designer.help.quickStart.step3.title': '第三步：配置属性',
 
@@ -2463,7 +2463,8 @@ const zhAuthoring = {
 
   'designer.help.quickStart.step4.li1': '点击工具栏的「验证」按钮检查流程错误',
 
-  'designer.help.quickStart.step4.li2': '点击「调试」，在浏览器中模拟流程',
+  'designer.help.quickStart.step4.li2':
+    '点击「调试」，在浏览器中模拟支持的节点；动作结果为模拟值，不会实际调用 Java 方法或执行脚本',
 
   'designer.help.quickStart.step4.li3': '设置断点，单步调试',
 
@@ -2506,7 +2507,8 @@ const zhAuthoring = {
 
   'designer.help.nodeTypes.bpmCall': 'BPM 调用 — 调用另一个 BPM 定义',
 
-  'designer.help.nodeTypes.while': 'While 循环 — Java 条件为 true 时重复执行',
+  'designer.help.nodeTypes.while':
+    'TBBPM While 循环 — Java 条件为 true 时重复执行，必须设置迭代上限',
 
   'designer.help.nodeTypes.foreach': 'Foreach 循环 — 顺序遍历集合或使用 Durable 并行模式',
 
@@ -2514,7 +2516,7 @@ const zhAuthoring = {
 
   'designer.help.nodeTypes.continue': '继续循环 — 类似编程语言的 continue',
 
-  'designer.help.nodeTypes.break': '中断循环 — 类似编程语言的 break',
+  'designer.help.nodeTypes.break': '中断循环 — 退出最近的外层循环，并行 foreach 不支持',
 
   'designer.help.nodeTypes.other': '其他节点',
 
@@ -2522,7 +2524,8 @@ const zhAuthoring = {
 
   'designer.help.faq.branch.q': '如何创建条件分支？',
 
-  'designer.help.faq.branch.a': '使用排他网关，然后在每条出边上配置条件表达式。',
+  'designer.help.faq.branch.a':
+    '使用至少有两条出边的排他分流网关。为非默认出边配置条件；可选的默认出边不设置条件。',
 
   'designer.help.faq.branch.example': '示例：连接线1配置 amount > 1000，连接线2配置 amount <= 1000',
 
@@ -2559,11 +2562,12 @@ const zhAuthoring = {
 
   'designer.help.faq.debug.q': '如何使用调试器？',
 
-  'designer.help.faq.debug.a': '调试流程时：',
+  'designer.help.faq.debug.a':
+    '浏览器模拟仅支持部分节点和条件。验证真实动作和 Durable 行为时，请使用服务端执行。模拟步骤如下：',
 
   'designer.help.faq.debug.li1': '点击工具栏的「调试」按钮打开调试面板',
 
-  'designer.help.faq.debug.li2': '在「初始变量」中输入 JSON 格式的变量值',
+  'designer.help.faq.debug.li2': '在「初始变量」中输入 JSON 对象',
 
   'designer.help.faq.debug.li3': '（可选）在节点上设置断点',
 
