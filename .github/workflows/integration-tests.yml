@@ -116,7 +116,8 @@ jobs:
     name: Integration Tests (JDK ${{ matrix.java }})
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The baseline reactor also runs real database contracts and produces aggregate coverage.
+    timeout-minutes: 30
     needs: smoke-tests
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
