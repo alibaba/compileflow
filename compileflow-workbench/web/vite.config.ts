@@ -186,6 +186,8 @@ export default defineConfig(({ mode }) => {
       minify: 'terser',
       terserOptions: {
         compress: {
+          // Revisit simplifications exposed by the first compression pass.
+          passes: 2,
           drop_console: true,
           drop_debugger: true,
         },
