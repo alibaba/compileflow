@@ -142,7 +142,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
     public Optional<ProcessRun> getRun(ProcessRunId runId) {
         return withOperator(() -> {
             ProcessRunId requested = Objects.requireNonNull(runId, "runId");
-            return DurableStoreResultMapper.requireRunLookup(store.findRun(requested), requested);
+            return DurableStoreResults.requireRunLookup(store.findRun(requested), requested);
         });
     }
 
@@ -155,7 +155,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
                     new DurableStore.RunQuery(query.namespace(), query.code(), query.statuses(),
                             cursor == null ? null : cursor.createdAt(), cursor == null ? null : cursor.runId(),
                             query.limit()));
-            return DurableStoreResultMapper.runPage(query, page);
+            return DurableStoreResults.runPage(query, page);
         });
     }
 
@@ -167,7 +167,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
             DurableStore.TimelinePage page = store.listTimeline(
                     new DurableStore.TimelineQuery(query.runId(), cursor == null ? 0 : cursor.snapshotSequence(),
                             cursor == null ? 0 : cursor.lastSequence(), query.limit()));
-            return DurableStoreResultMapper.timelinePage(query, page);
+            return DurableStoreResults.timelinePage(query, page);
         });
     }
 
@@ -176,7 +176,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
         return withOperator(() -> {
             Objects.requireNonNull(query, "query");
             long after = DurableCursorCodec.activeWork(query.runId(), query.cursor());
-            return DurableStoreResultMapper.activeWorkPage(query,
+            return DurableStoreResults.activeWorkPage(query,
                     store.listActiveWork(new DurableStore.ActiveWorkQuery(query.runId(), after, query.limit())));
         });
     }
@@ -204,7 +204,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
         return withOperator(() -> {
             ProcessRunId owner = Objects.requireNonNull(runId, "runId");
             UUID occurrence = UUID.fromString(DurableIdentifiers.requireCanonicalUuid(eventId, "eventId"));
-            return DurableStoreResultMapper.requireOutboxLookup(store.findOutbox(owner, occurrence), owner, occurrence);
+            return DurableStoreResults.requireOutboxLookup(store.findOutbox(owner, occurrence), owner, occurrence);
         });
     }
 
@@ -217,7 +217,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
                     new DurableStore.OutboxQuery(query.namespace(), query.code(), query.statuses(),
                             cursor == null ? null : cursor.createdAt(), cursor == null ? null : cursor.eventId(),
                             query.limit()));
-            return DurableStoreResultMapper.outboxPage(query, page);
+            return DurableStoreResults.outboxPage(query, page);
         });
     }
 
@@ -253,10 +253,10 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
             DurableStore.EffectTarget target = store
                 .findEffectTarget(owner, occurrence)
                 .orElseThrow(() -> DurableProcessException.of(DurableErrorCode.EFFECT_NOT_FOUND, "Effect does not exist"));
-            target = DurableStoreResultMapper.requireEffectTarget(target, owner, occurrence);
+            target = DurableStoreResults.requireEffectTarget(target, owner, occurrence);
             targetProcess = target.rootProcess();
             DurableValueSerializer.EffectOutputCodec codec =
-                    processManager.requireEffectOutputCodec(target.processId(), target.elementId());
+                    processManager.loadEffectOutputCodec(target.processId(), target.elementId());
             if (requestJson != null) {
                 typedResult = DurableJsonRequestReader.readEffectResult(codec, requestJson);
             }
@@ -268,8 +268,8 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
                 new DurableStore.EffectResolution(owner, occurrence, command.expectedReviewRevision(), resolution,
                         encoded, command.reason(), command.actor(), command.auditContextId()));
         ProcessRun result = targetProcess == null
-                ? DurableStoreResultMapper.requireRun(resolved, owner)
-                : DurableStoreResultMapper.requireRun(resolved, owner, targetProcess);
+                ? DurableStoreResults.requireRun(resolved, owner)
+                : DurableStoreResults.requireRun(resolved, owner, targetProcess);
         workAvailable.run();
         return result;
     }
@@ -279,7 +279,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
         return withOperator(() -> {
             Objects.requireNonNull(command, "command");
             UUID occurrence = UUID.fromString(command.eventId());
-            OutboxEvent result = DurableStoreResultMapper.requireOutboxResolutionResult(store.resolveOutbox(
+            OutboxEvent result = DurableStoreResults.requireOutboxResolutionResult(store.resolveOutbox(
                             new DurableStore.OutboxResolution(command.runId(), occurrence, command.expectedRevision(),
                                     command.decision(), command.actor(), command.reason(), command.auditContextId())),
                     command.runId(), occurrence, command.expectedRevision(), command.decision());
@@ -291,7 +291,7 @@ public final class DefaultDurableOperatorService implements DurableOperatorServi
     private ProcessRun control(ProcessRunId runId, long expectedControlRevision, DurableStore.ControlOperation operation,
             AuditPrincipal actor, String reason, String auditContextId) {
         ProcessRunId owner = Objects.requireNonNull(runId, "runId");
-        ProcessRun result = DurableStoreResultMapper.requireControlResult(store.control(
+        ProcessRun result = DurableStoreResults.requireControlResult(store.control(
                         new DurableStore.ControlCommand(owner, expectedControlRevision, operation,
                                 Objects.requireNonNull(actor, "actor"),
                                 DurableIdentifiers.requireHumanText(reason, "reason",

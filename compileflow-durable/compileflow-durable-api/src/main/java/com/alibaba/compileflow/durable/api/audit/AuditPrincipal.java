@@ -20,7 +20,10 @@ import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
  *
  * <p>The value is evidence for audit attribution; implementations must derive
  * authorization independently and must not trust a caller-supplied actor by
- * itself.</p>
+ * itself. Construction validates syntax, not authentication. The value must be a nonblank
+ * identity of at most 128 Unicode code points without surrounding whitespace, control or format
+ * characters. It is preserved exactly and returned by {@code toString()}; use a non-sensitive
+ * audit identifier rather than a credential.</p>
  *
  * @param value stable principal identity
  * @author yusu

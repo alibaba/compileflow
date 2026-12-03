@@ -229,12 +229,12 @@ public class DurableEffectCapacityTest {
                         ? DurableStore.EffectResultReceipt.ACCEPTED
                         : DurableStore.EffectResultReceipt.REJECTED;
             });
-            when(store.requireEffectReview(any(), anyString())).thenAnswer(invocation -> transition(invocation.getArgument(
+            when(store.requestEffectReview(any(), anyString())).thenAnswer(invocation -> transition(invocation.getArgument(
                     0)));
             when(store.scheduleEffectRedispatch(any(), any())).thenAnswer(invocation -> transition(invocation.getArgument(
                     0)));
             DurableProcessRuntimeManager processes = mock(DurableProcessRuntimeManager.class);
-            when(processes.requireRuntime(any())).thenReturn(program);
+            when(processes.loadRuntime(any())).thenReturn(program);
             DurableActionInvoker invoker = new DurableActionInvoker(new ProcessComponentResolver() {
                         @Override
                         public <T> T resolve(String name, Class<T> requiredType) {

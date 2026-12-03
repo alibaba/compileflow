@@ -22,8 +22,8 @@ import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
 import com.alibaba.compileflow.durable.runtime.codec.RunContinuationCodec;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibility;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibilityException;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibility;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibilityException;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
@@ -177,7 +177,11 @@ public final class DurableProcessRuntimeManager {
         });
     }
 
-    public DurableProcessRuntime requireRuntime(UUID processId) {
+    /**
+     * Returns the resident runtime, or loads and compiles the exact stored Process.
+     * Concurrent misses share one in-flight load; failures are propagated to callers.
+     */
+    public DurableProcessRuntime loadRuntime(UUID processId) {
         UUID requested = Objects.requireNonNull(processId, "processId");
         DurableProcessRuntime cached = cachedRuntime(requested);
         if (cached != null) {
@@ -243,7 +247,7 @@ public final class DurableProcessRuntimeManager {
      * Loads only the exact persisted value schema. Query and boundary-result decoding do not require
      * an Action implementation, Script executor, expression compiler, or executable program.
      */
-    public DurableValueSerializer requireValueSerializer(UUID processId) {
+    public DurableValueSerializer loadValueSerializer(UUID processId) {
         UUID requested = Objects.requireNonNull(processId, "processId");
         DurableProcessRuntime executable = cachedRuntime(requested);
         if (executable != null) {
@@ -275,7 +279,7 @@ public final class DurableProcessRuntimeManager {
      * Loads only the selected Effect's output types from its original admitted definition.
      * No execution validation, version lookup, or executable realization is needed for settlement.
      */
-    public DurableValueSerializer.EffectOutputCodec requireEffectOutputCodec(UUID processId, String elementId) {
+    public DurableValueSerializer.EffectOutputCodec loadEffectOutputCodec(UUID processId, String elementId) {
         UUID requested = Objects.requireNonNull(processId, "processId");
         String element = Objects.requireNonNull(elementId, "elementId");
         return inClassLoaderScope(() -> {
@@ -294,7 +298,7 @@ public final class DurableProcessRuntimeManager {
     /**
      * Uses the atomic creation snapshot; only declared input types are loaded for a retry.
      */
-    public DurableValueSerializer.ProcessInputCodec requireProcessInputCodec(DurableStore.StoredProcess definition) {
+    public DurableValueSerializer.ProcessInputCodec loadProcessInputCodec(DurableStore.StoredProcess definition) {
         DurableStore.StoredProcess snapshot = requireDefinitionIdentity(definition);
         try {
             return inputCodecs.get(snapshot.processId(), () -> inClassLoaderScope(() -> {
@@ -325,27 +329,27 @@ public final class DurableProcessRuntimeManager {
         }
     }
 
-    public DurableValueSerializer.ProcessInputCodec requireProcessInputCodec(UUID processId) {
-        return requireProcessInputCodec(requireStoredProcess(Objects.requireNonNull(processId, "processId")));
+    public DurableValueSerializer.ProcessInputCodec loadProcessInputCodec(UUID processId) {
+        return loadProcessInputCodec(requireStoredProcess(Objects.requireNonNull(processId, "processId")));
     }
 
     /**
      * Loads only the declared return-value schema; unrelated input/local types are not required.
      */
-    public DurableValueSerializer.ProcessResultReader requireProcessResultReader(UUID processId) {
+    public DurableValueSerializer.ProcessResultReader loadProcessResultReader(UUID processId) {
         UUID requested = Objects.requireNonNull(processId, "processId");
-        return requireProcessResultReader(requested, () -> requireStoredProcess(requested));
+        return loadProcessResultReader(requested, () -> requireStoredProcess(requested));
     }
 
     /**
      * Uses the atomic result-query snapshot so retention cannot race a second definition lookup.
      */
-    public DurableValueSerializer.ProcessResultReader requireProcessResultReader(DurableStore.StoredProcess definition) {
+    public DurableValueSerializer.ProcessResultReader loadProcessResultReader(DurableStore.StoredProcess definition) {
         DurableStore.StoredProcess snapshot = requireDefinitionIdentity(definition);
-        return requireProcessResultReader(snapshot.processId(), () -> snapshot);
+        return loadProcessResultReader(snapshot.processId(), () -> snapshot);
     }
 
-    private DurableValueSerializer.ProcessResultReader requireProcessResultReader(UUID processId,
+    private DurableValueSerializer.ProcessResultReader loadProcessResultReader(UUID processId,
             Supplier<DurableStore.StoredProcess> definition) {
         try {
             return resultReaders.get(processId, () -> inClassLoaderScope(() -> {
@@ -388,7 +392,7 @@ public final class DurableProcessRuntimeManager {
     public DurableStore.NewRun createNewRun(ProcessRunId runId, DurableStore.RunProcess registered,
             Map<String, Object> input, DurableStore.Envelope admissionFact) {
         return createNewRunFromInputSnapshot(runId, registered,
-                requireValueSerializer(registered.processId()).encodeInput(input), admissionFact);
+                loadValueSerializer(registered.processId()).encodeInput(input), admissionFact);
     }
 
     /**
@@ -400,13 +404,13 @@ public final class DurableProcessRuntimeManager {
         Map<RunContinuation.ProcessCallSite, UUID> processCallTargets = new LinkedHashMap<>();
         Map<UUID, DurableStore.RunProcess> processes = new LinkedHashMap<>();
         processes.put(root.processId(), root);
-        resolveProcessCalls(root, processCallTargets, processes, this::requireRuntime, this::registerProcessCallTarget);
+        resolveProcessCalls(root, processCallTargets, processes, this::loadRuntime, this::registerProcessCallTarget);
         validateProcessCallDepth(root, processCallTargets, processes);
         Set<UUID> recoveryProcessIds = new LinkedHashSet<>();
         recoveryProcessIds.add(root.processId());
         recoveryProcessIds.addAll(processCallTargets.values());
         byte[] continuation = continuations.encodeStart(root.processId(), processCallTargets,
-                requireRuntime(root.processId()).valueSerializer().encodeStart(inputSnapshot));
+                loadRuntime(root.processId()).valueSerializer().encodeStart(inputSnapshot));
         return new DurableStore.NewRun(Objects.requireNonNull(runId, "runId"), root, recoveryProcessIds,
                 new DurableStore.Envelope(continuation), admissionFact);
     }
@@ -611,7 +615,7 @@ public final class DurableProcessRuntimeManager {
         ProcessModelType modelType = source.getModelType();
         byte[] bytes = source.getBytes();
         validateProcess(processCode, parsed);
-        DurableModelEligibility mappings = planCompiler.checkRequestMappings(parsed.semanticPlan());
+        DurableProcessEligibility mappings = planCompiler.checkRequestMappings(parsed.semanticPlan());
         if (!mappings.isEligible()) {
             throw unsupported(processCode, mappings.problems().get(0));
         }
@@ -630,7 +634,7 @@ public final class DurableProcessRuntimeManager {
         ProcessSemanticCompilation parsed = parse(stored.processCode(), stored.modelType(), stored.definitionBytes());
         DurableProcessRuntime compiled = compileRuntime(stored.processId(), stored.processCode(), stored.modelType(),
                 stored.definitionDigest(), parsed);
-        DurableProcessRuntime cached = requireRuntimeIdentity(processId, runtimeCache.put(compiled));
+        DurableProcessRuntime cached = requireRuntimeIdentity(processId, runtimeCache.cacheExact(compiled));
         if (!compiled.definitionDigest().equals(cached.definitionDigest())) {
             throw new IllegalStateException("Runtime cache returned a different Process definition");
         }
@@ -663,7 +667,7 @@ public final class DurableProcessRuntimeManager {
         DurableMachinePlan machinePlan;
         try {
             machinePlan = planCompiler.lower(parsed.semanticPlan(), parsed.structuredPlan());
-        } catch (DurableModelEligibilityException failure) {
+        } catch (DurableProcessEligibilityException failure) {
             throw unsupported(processCode, failure.getEligibility().problems().get(0));
         }
         try {
@@ -741,7 +745,7 @@ public final class DurableProcessRuntimeManager {
             runtimes.computeIfAbsent(id, ignored -> {
                 DurableProcessRuntime runtime =
                         compileRuntime(id, source.getCode(), source.getModelType(), digest, parsed);
-                DurableModelEligibility signatures = planCompiler.checkJavaActions(parsed.semanticPlan());
+                DurableProcessEligibility signatures = planCompiler.checkJavaActions(parsed.semanticPlan());
                 if (!signatures.isEligible()) {
                     throw unsupported(source.getCode(), signatures.problems().get(0));
                 }
@@ -780,7 +784,7 @@ public final class DurableProcessRuntimeManager {
             throw DurableProcessException.of(DurableErrorCode.PROCESS_IDENTITY_MISMATCH,
                     "Parsed Process code does not match stored Process identity");
         }
-        DurableModelEligibility eligibility = structureCompiler.check(semanticPlan, compilation.structuredPlan());
+        DurableProcessEligibility eligibility = structureCompiler.check(semanticPlan, compilation.structuredPlan());
         if (!eligibility.isEligible()) {
             throw unsupported(processCode, eligibility.problems().get(0));
         }
@@ -838,7 +842,7 @@ public final class DurableProcessRuntimeManager {
         }
     }
 
-    private static DurableProcessException unsupported(String processCode, DurableModelEligibility.Problem problem) {
+    private static DurableProcessException unsupported(String processCode, DurableProcessEligibility.Problem problem) {
         DurableProcessException.Builder failure = DurableProcessException
             .builder(DurableErrorCode.UNSUPPORTED_PROCESS, bounded(problem.message()))
             .context("processCode", processCode)

@@ -296,6 +296,77 @@ class DurableWorkerCoordinatorTest {
     }
 
     @Test
+    void diagnosticErrorCannotAbandonThePhysicalDrain() throws Exception {
+        AtomicBoolean terminated = new AtomicBoolean();
+        LinkageError diagnosticFailure = new LinkageError("diagnostics unavailable");
+        try (var construction = mockConstruction(ScheduledThreadPoolExecutor.class, (executor, context) -> {
+            when(executor.isTerminated()).thenAnswer(ignored -> terminated.get());
+            when(executor.awaitTermination(anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+                if (invocation.<Long>getArgument(0) == Long.MAX_VALUE) {
+                    terminated.set(true);
+                    return true;
+                }
+                return false;
+            });
+        })) {
+            DurableWorkerCoordinator coordinator = coordinator(mock(DurableTurnWorker.class),
+                    mock(DurableEffectWorker.class), 1, 1, new DurableRuntimeMetrics(), Duration.ofMillis(50));
+            coordinator.start();
+            assertThat(construction.constructed()).hasSize(1);
+            try (var logging = Mockito.mockStatic(LoggerFactory.class, Mockito.CALLS_REAL_METHODS)) {
+                logging
+                    .when(() -> LoggerFactory.getLogger(DurableWorkerCoordinator.class))
+                    .thenThrow(diagnosticFailure);
+                assertThat(coordinator.awaitStopped()).contains(diagnosticFailure);
+            }
+            assertThat(terminated).isTrue();
+            assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPED);
+        }
+    }
+
+    @Test
+    void asynchronousDrainReportsAnErrorOnlyAfterPhysicalTermination() throws Exception {
+        AtomicBoolean terminated = new AtomicBoolean();
+        CountDownLatch awaitingExit = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        LinkageError shutdownFailure = new LinkageError("shutdown provider unavailable");
+        try (var construction = mockConstruction(ScheduledThreadPoolExecutor.class, (executor, context) -> {
+            when(executor.isTerminated()).thenAnswer(ignored -> terminated.get());
+            when(executor.shutdownNow()).thenThrow(shutdownFailure);
+            when(executor.awaitTermination(anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+                if (invocation.<Long>getArgument(0) == Long.MAX_VALUE) {
+                    awaitingExit.countDown();
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw new AssertionError("Test did not release physical drain");
+                    }
+                    terminated.set(true);
+                    return true;
+                }
+                return false;
+            });
+        })) {
+            DurableWorkerCoordinator coordinator = coordinator(mock(DurableTurnWorker.class),
+                    mock(DurableEffectWorker.class), 1, 1, new DurableRuntimeMetrics(), Duration.ofMillis(50));
+            coordinator.start();
+            assertThat(construction.constructed()).hasSize(1);
+            try {
+                var stopped = coordinator.stopAsync().toCompletableFuture();
+                assertThat(awaitingExit.await(2, TimeUnit.SECONDS)).isTrue();
+                assertThat(stopped).isNotDone();
+                assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPING);
+                release.countDown();
+                Assertions
+                    .assertThatThrownBy(() -> stopped.get(2, TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasCause(shutdownFailure);
+                assertThat(coordinator.workerState()).isEqualTo(WorkerState.STOPPED);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
     void jitterSupportsTheLargestRepresentableDelay() {
         for (int attempt = 0; attempt < 100; attempt++) {
             assertThat(DurableWorkerCoordinator.equalJitter(Long.MAX_VALUE)).isBetween(Long.MAX_VALUE / 2,

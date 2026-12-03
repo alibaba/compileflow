@@ -1588,18 +1588,18 @@ class DurableValueSerializerTest {
         return DurableCompilerTestSupport.lower(model);
     }
 
-    private static byte[] bytes(String value) {
+    static byte[] bytes(String value) {
         return value.getBytes(StandardCharsets.UTF_8);
     }
 
-    private static DurableValueSerializer serializerForValue(String declaration) {
+    static DurableValueSerializer serializerForValue(String declaration) {
         return new DurableValueSerializer(
                 machine(
                         "<var name=\"value\" dataType=\"" + declaration.replace("<", "&lt;").replace(">", "&gt;")
                         + "\" inOutType=\"param\"/>"));
     }
 
-    private static DurableValueSerializer serializerForResultValue(String declaration) {
+    static DurableValueSerializer serializerForResultValue(String declaration) {
         return new DurableValueSerializer(
                 machine(
                         "<var name=\"value\" dataType=\"" + declaration.replace("<", "&lt;").replace(">", "&gt;")

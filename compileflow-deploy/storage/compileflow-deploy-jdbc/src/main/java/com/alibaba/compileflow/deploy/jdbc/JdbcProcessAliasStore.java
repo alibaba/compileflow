@@ -98,7 +98,7 @@ final class JdbcProcessAliasStore implements ProcessAliasStore {
     }
 
     @Override
-    public Optional<ProcessAliasRecord> resolve(String namespace, String code, String alias) {
+    public Optional<ProcessAliasRecord> findAlias(String namespace, String code, String alias) {
         ProcessRef.Alias ref = ProcessRef.alias(namespace, code, alias);
         String sql = "SELECT " + COLUMNS + " FROM " + TABLE + " WHERE namespace = ? AND code = ? AND alias = ?";
         try (Connection connection = JdbcTransactionExecutor.borrowIdleConnection(dataSource);
@@ -110,12 +110,12 @@ final class JdbcProcessAliasStore implements ProcessAliasStore {
                 return result.next() ? Optional.of(map(result)) : Optional.empty();
             }
         } catch (SQLException failure) {
-            throw jdbcError("Failed to resolve alias route", failure);
+            throw jdbcError("Failed to read Alias record", failure);
         }
     }
 
     @Override
-    public List<ProcessAliasRecord> resolveAll(List<ProcessRef.Alias> aliases) {
+    public List<ProcessAliasRecord> findAliases(List<ProcessRef.Alias> aliases) {
         List<ProcessRef.Alias> requested = List.copyOf(aliases);
         if (requested.isEmpty() || requested.size() > MAX_LOOKUP_BATCH_SIZE
                 || new HashSet<>(requested).size() != requested.size()) {
@@ -141,7 +141,7 @@ final class JdbcProcessAliasStore implements ProcessAliasStore {
             }
             return List.copyOf(records);
         } catch (SQLException failure) {
-            throw jdbcError("Failed to resolve authoritative Alias batch", failure);
+            throw jdbcError("Failed to read authoritative Alias records", failure);
         }
     }
 

@@ -43,15 +43,32 @@ class InMemoryDurableProcessRuntimeCacheTest {
         DurableProcessRuntime second = runtime("cache.second");
         DurableProcessRuntime third = runtime("cache.third");
 
-        cache.put(first);
-        cache.put(second);
+        cache.cacheExact(first);
+        cache.cacheExact(second);
         assertThat(cache.get(first.processId())).contains(first);
-        cache.put(third);
+        cache.cacheExact(third);
 
         assertThat(cache.get(first.processId())).contains(first);
         assertThat(cache.get(second.processId())).isEmpty();
         assertThat(cache.get(third.processId())).contains(third);
         assertThat(cache.snapshot()).hasSize(2);
+    }
+
+    @Test
+    void reusesResidentExactRuntimeAndRejectsConflictingDigest() {
+        InMemoryDurableProcessRuntimeCache cache = new InMemoryDurableProcessRuntimeCache(2);
+        DurableProcessRuntime first = runtime("cache.same");
+        DurableProcessRuntime equivalent = runtime("cache.same");
+        assertThat(equivalent).isNotSameAs(first);
+        assertThat(cache.cacheExact(first)).isSameAs(first);
+        assertThat(cache.cacheExact(equivalent)).isSameAs(first);
+
+        DurableProcessRuntime conflict = new DurableProcessRuntime(first.processId(), first.processCode(),
+                first.modelType(), "1".repeat(64), first.machinePlan(), first.program(), first.valueSerializer(),
+                first.scriptPrograms(), first.valueMappings());
+        assertThatThrownBy(() -> cache.cacheExact(conflict)).isInstanceOf(IllegalStateException.class);
+        assertThat(cache.get(first.processId())).containsSame(first);
+        assertThat(cache.size()).isEqualTo(1);
     }
 
     @Test

@@ -31,7 +31,8 @@ import java.util.UUID;
  * @param origin trusted source category of the first stop
  * @param policy admission-frozen waiting policy and authorization reference
  * @param drainDeadline original database-authoritative deadline, present exactly for bounded drain
- * @param unresolvedAtSeal immutable original operation identities still unresolved at bounded seal
+ * @param unresolvedAtSeal immutable original operation identities still unresolved at bounded seal;
+ *                         at most 4096 distinct identities, empty for strict termination
  * @author yusu
  */
 public record ProcessRunTermination(Kind kind, Instant requestedAt, String failureCode, String failureMessage,

@@ -1,5 +1,5 @@
 import { Alert, Button, Form, Input, Select, Space, Table, Tabs, Tag, Typography } from 'antd'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
 
@@ -79,12 +79,24 @@ function StartForm({
   )
 }
 
+function useRunNavigationScroll(runId: string | null) {
+  const previousRunId = useRef(runId)
+  useLayoutEffect(() => {
+    const changed = previousRunId.current !== runId
+    previousRunId.current = runId
+    // A new Run replaces the list/form in place. Keep its heading visible;
+    // filtering, detail refreshes, and the initial route retain their position.
+    if (changed && runId) window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [runId])
+}
+
 export default function DurableRuns() {
   const { t } = useTranslation()
   usePageTitle('durable.title')
   const { capabilities, error: capabilityError, refresh } = useExecutionCapabilities()
   const [search, setSearch] = useSearchParams()
   const runId = search.get('runId')
+  useRunNavigationScroll(runId)
   const [items, setItems] = useState<DurableRun[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [code, setCode] = useState(search.get('code') ?? '')

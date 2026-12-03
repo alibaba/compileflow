@@ -19,7 +19,8 @@ import com.alibaba.compileflow.durable.api.validation.DurableNumbers;
  * Bounded active-authority summary embedded in a Run.
  *
  * <p>The combined number of waits, timers, and Effects must fit in an int.
- * Individual occurrences are exposed only through the paged operator query.</p>
+ * Individual occurrences are exposed only through the paged operator query.
+ * Unknown and review-required Effects can overlap; do not add these two counts.</p>
  *
  * @param waits active external waits
  * @param timers active timers

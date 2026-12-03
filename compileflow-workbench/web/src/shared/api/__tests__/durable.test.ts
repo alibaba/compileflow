@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest'
 import apiClient from '@/shared/api/client'
 import {
   getDurableRun,
-  getDurableTimeline,
-  getDurableWork,
+  listDurableTimelineEvents,
+  listDurableActiveWork,
   startDurableRun,
 } from '@/shared/api/durable'
 import timelineFixture from '@/shared/contracts/fixtures/durable-timeline.json'
@@ -24,7 +24,7 @@ describe('Durable transport boundaries', () => {
     },
   ])('rejects missing or contradictory active-work occurrences: %j', async (work) => {
     vi.mocked(apiClient.get).mockResolvedValue({ items: [work], nextCursor: null })
-    await expect(getDurableWork('run-1')).rejects.toThrow()
+    await expect(listDurableActiveWork('run-1')).rejects.toThrow()
   })
 
   it.each([
@@ -100,7 +100,7 @@ describe('Durable transport boundaries', () => {
 
   it('consumes the actual Controller/Jackson Timeline response', async () => {
     vi.mocked(apiClient.get).mockResolvedValue(timelineFixture)
-    await expect(getDurableTimeline(timelineFixture.runId)).resolves.toEqual({
+    await expect(listDurableTimelineEvents(timelineFixture.runId)).resolves.toEqual({
       runId: timelineFixture.runId,
       snapshotSequence: '1',
       items: [{ sequence: '1', eventCode: 'RUN_CREATED', recordedAt: '2026-10-15T00:00:00Z' }],
@@ -139,7 +139,7 @@ describe('Durable transport boundaries', () => {
     }))
     vi.mocked(apiClient.get).mockResolvedValue({ items: effects, nextCursor: null })
 
-    const result = await getDurableWork('run-1')
+    const result = await listDurableActiveWork('run-1')
 
     expect(result.items[0]?.effect).not.toHaveProperty('unknownSince')
     expect(result.items[1]?.effect?.unknownSince).toBe(unknownSince)
@@ -164,7 +164,7 @@ describe('Durable transport boundaries', () => {
         ],
         nextCursor: null,
       })
-      await expect(getDurableWork('run-1')).rejects.toThrow()
+      await expect(listDurableActiveWork('run-1')).rejects.toThrow()
     }
   )
 })

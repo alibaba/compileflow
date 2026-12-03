@@ -39,6 +39,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class RunContinuationCodecTest {
     @Test
@@ -184,6 +186,83 @@ class RunContinuationCodecTest {
         }))
             .isInstanceOf(InvalidDurableStateException.class)
             .hasMessageContaining("exact call target");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"1,false", "1,true", "2,false", "2,true"})
+    void rejectsMissingActiveChildAtThePersistenceBoundary(int depth, boolean encoding) {
+        Map<UUID, DurableProcessRuntime> programs = new LinkedHashMap<>();
+        Map<RunContinuation.ProcessCallSite, UUID> targets = new LinkedHashMap<>();
+        List<UUID> ids = new ArrayList<>();
+        for (int index = 0; index <= depth; index++) {
+            String code = "codec.missing.child." + index;
+            String called = index == depth ? null : "codec.missing.child." + (index + 1);
+            DurableProcessRuntime program = loadPayloadProgram(code, called, DurableValueSerializer.Limits.defaults());
+            programs.put(program.processId(), program);
+            ids.add(program.processId());
+        }
+        for (int index = 0; index < depth; index++) {
+            targets.put(new RunContinuation.ProcessCallSite(ids.get(index), "call"), ids.get(index + 1));
+        }
+        RunContinuation complete = RunContinuation.start(ids.get(0),
+                ContinuationSnapshot.afterElement("call", Map.of("payload", "root"), List.of()), targets);
+        for (int index = 1; index <= depth; index++) {
+            ContinuationSnapshot child = index == depth
+                    ? ContinuationSnapshot.start(Map.of("payload", "child"))
+                    : ContinuationSnapshot.afterElement("call", Map.of("payload", "parent"), List.of());
+            complete = complete.call(complete.requireInvocation(index - 1), ids.get(index), child, FrontierId.ROOT,
+                    "call");
+        }
+        RunContinuationCodec codec = new RunContinuationCodec();
+        byte[] encoded = codec.encode(complete, id -> programs.get(id).valueSerializer());
+        assertThat(codec.decode(encoded, ids.get(0), id -> programs.get(id).valueSerializer())).isEqualTo(complete);
+        // Child return temporarily removes the invocation before consuming its in-memory result.
+        // That intermediate object is valid, but must never be persisted as an orphaned call.
+        RunContinuation missing = complete.remove(depth);
+        if (encoding) {
+            assertThatThrownBy(() -> codec.encode(missing, id -> programs.get(id).valueSerializer()))
+                .isInstanceOf(InvalidDurableStateException.class)
+                .hasMessageContaining("active child");
+        } else {
+            byte[] damaged = withoutLastInvocation(encoded);
+            assertThatThrownBy(() -> codec.decode(damaged, ids.get(0), id -> programs.get(id).valueSerializer()))
+                .isInstanceOf(InvalidDurableStateException.class)
+                .hasMessageContaining("active child");
+        }
+    }
+
+    private static byte[] withoutLastInvocation(byte[] source) {
+        ByteBuffer buffer = ByteBuffer.wrap(source);
+        buffer.position(Integer.BYTES * 2);
+        int bindingCount = buffer.getInt();
+        for (int index = 0; index < bindingCount; index++) {
+            buffer.position(buffer.position() + Long.BYTES * 2);
+            skipEncodedField(buffer);
+            buffer.position(buffer.position() + Long.BYTES * 2);
+        }
+        buffer.getLong();
+        int countOffset = buffer.position();
+        int count = buffer.getInt();
+        int lastOffset = -1;
+        for (int index = 0; index < count; index++) {
+            lastOffset = buffer.position();
+            buffer.position(buffer.position() + Long.BYTES * 3);
+            if (buffer.get() == 1) {
+                buffer.getLong();
+                skipEncodedField(buffer);
+                skipEncodedField(buffer);
+            }
+            skipEncodedField(buffer);
+        }
+        assertThat(buffer.hasRemaining()).isFalse();
+        byte[] damaged = java.util.Arrays.copyOf(source, lastOffset);
+        ByteBuffer.wrap(damaged).putInt(countOffset, count - 1);
+        return damaged;
+    }
+
+    private static void skipEncodedField(ByteBuffer buffer) {
+        int length = buffer.getInt();
+        buffer.position(buffer.position() + length);
     }
 
     @Test

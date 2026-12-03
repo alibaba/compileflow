@@ -27,7 +27,9 @@ public final class ProcessArtifactKeys {
     }
 
     /**
-     * Validates and normalizes an artifact key prefix.
+     * Validates an artifact key prefix. Null or blank input selects the default
+     * {@code compileflow.process.}; otherwise the prefix is preserved unchanged.
+     * A prefix must contain only ASCII letters, digits, '.', '_', ':' or '-', with at most 128 bytes.
      *
      * @param keyPrefix configured prefix, or blank to use the protocol default
      * @return portable validated prefix
@@ -39,7 +41,7 @@ public final class ProcessArtifactKeys {
     /**
      * Derives the transport key for an immutable process version.
      *
-     * @param keyPrefix configured key prefix, or {@code null} to use the protocol default
+     * @param keyPrefix configured key prefix, or null or blank to use the protocol default
      * @param namespace process namespace
      * @param code      process code
      * @param version   immutable process version

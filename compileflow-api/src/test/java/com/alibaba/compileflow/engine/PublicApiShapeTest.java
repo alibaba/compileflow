@@ -53,7 +53,7 @@ class PublicApiShapeTest {
                             "ProcessDefinition", "ProcessEngine", "ProcessEngineFactory", "ProcessError",
                             "ProcessExecution", "ProcessExecutionOptions", "ProcessModelType", "ProcessRef",
                             "ProcessResult", "AliasRoutingOptions", "ProcessDefinitionDigest", "ProcessIdentifiers",
-                            "ProcessExecutionException", "ProcessRuntimeManager", "ProcessTooling", "ProcessTrigger")),
+                            "ProcessExecutionException", "ProcessRuntimeOperations", "ProcessTooling", "ProcessTrigger")),
             Map.entry("com.alibaba.compileflow.engine.config",
                     Set.of("JavaDiagnosticsConfig", "ProcessDefinitionConfig", "ProcessEngineConfig",
                             "ProcessExecutorConfig", "ProcessObservabilityConfig", "ProcessRuntimeMode")),

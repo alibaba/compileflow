@@ -21,8 +21,8 @@ import java.time.Duration;
  * @author yusu
  */
 public final class DurationConstraints {
-    private static final Duration MAXIMUM_MILLIS = Duration.ofMillis(Long.MAX_VALUE);
-    private static final Duration MAXIMUM_NANOS = Duration.ofNanos(Long.MAX_VALUE);
+    private static final Duration MAX_DURATION_FOR_LONG_MILLIS = Duration.ofMillis(Long.MAX_VALUE);
+    private static final Duration MAX_DURATION_FOR_LONG_NANOS = Duration.ofNanos(Long.MAX_VALUE);
 
     private DurationConstraints() {
     }
@@ -44,7 +44,7 @@ public final class DurationConstraints {
      * @return {@code true} only for non-negative, whole-millisecond values within the long range
      */
     public static boolean isNonNegativeWholeMilliseconds(Duration value) {
-        return value != null && !value.isNegative() && value.compareTo(MAXIMUM_MILLIS) <= 0
+        return value != null && !value.isNegative() && value.compareTo(MAX_DURATION_FOR_LONG_MILLIS) <= 0
                 && value.getNano() % 1_000_000 == 0;
     }
 
@@ -55,6 +55,6 @@ public final class DurationConstraints {
      * @return {@code true} only when both exact representations are available
      */
     public static boolean isPositiveWholeMillisecondsRepresentableAsNanos(Duration value) {
-        return isPositiveWholeMilliseconds(value) && value.compareTo(MAXIMUM_NANOS) <= 0;
+        return isPositiveWholeMilliseconds(value) && value.compareTo(MAX_DURATION_FOR_LONG_NANOS) <= 0;
     }
 }

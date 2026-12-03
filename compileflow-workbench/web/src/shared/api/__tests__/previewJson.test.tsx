@@ -43,7 +43,7 @@ vi.mock('@/shared/api/examples', () => ({
     description: 'Example',
     category: 'basics',
     difficulty: 1,
-    level: 'beginner',
+    level: 0,
     tags: [],
     modelType: 'BPMN',
     code: '<definitions/>',

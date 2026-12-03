@@ -138,7 +138,10 @@ final class ParallelExecutor {
         private final BlockingQueue<Boolean> changed = new ArrayBlockingQueue<>(1);
 
         void signal() {
-            changed.offer(Boolean.TRUE);
+            // A pending signal already represents the same state transition, so a full queue is expected.
+            if (!changed.offer(Boolean.TRUE)) {
+                return;
+            }
         }
 
         void awaitChange(long waitNanos) throws InterruptedException {

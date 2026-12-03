@@ -56,7 +56,7 @@
 通过 `ProcessExecutionOptions.Builder.aliasRouting(...)` 设置；按 Alias 启动 Durable Run 时，
 直接传给 `DurableProcessEngine.start(runId, alias, input, options)`。这些值不会成为流程变量。
 
-未提供路由键时，使用本次执行实例标识作为路由键：同步执行使用本次调用 ID，
+路由键为 null 或空字符串时，使用本次执行实例标识作为路由键：同步执行使用本次调用 ID，
 持久化 Async 执行使用持久化调用 ID，Durable 使用 Process Run ID。
 独立的同步调用通常拥有不同 ID。如果同一客户或其他业务身份的多次调用需要落入同一分桶，应提供稳定的路由键。
 以下是 `ProcessEngine` 的写法：
@@ -72,7 +72,7 @@ engine.execute(
         options).orElseThrow();
 ```
 
-CompileFlow 把 `routingKey` 当作原样传入的文本，不去除首尾空白或解析，不将它返回给调用方或复制到流程变量。
+非空的 `routingKey` 按原样使用，CompileFlow 不去除首尾空白或解析，不将它返回给调用方或复制到流程变量。
 CompileFlow 不会把原始路由键或属性值持久化为路由状态。两者都属于不可信的请求输入。不要直接记录路由选项对象：其字符串表示会省略路由键和属性值，但保留属性名称。属性名应使用非敏感字段名，自定义策略也不得记录请求中的敏感数据。
 异步调用会把这些路由输入纳入请求指纹，持久化其 SHA-256 摘要，用于校验同一调用 ID 的重复请求。
 自定义属性不能与 `alias`、`version`、`namespace`、`processCode`、`routingKey` 等保留字段重名，也不能使用 `__cf_` 命名空间。
@@ -99,13 +99,13 @@ public interface ProcessAliasTargetingPolicy extends Extension<ExtensionContext>
 1. 没有候选版本时返回 `STABLE`；存在候选版本时，需要路由键才能分组；调用方未提供时，引擎按上述规则使用调用 ID 或 Run ID。
 2. 先写入 8 字节 ASCII 前缀 `CFROUTE1`，再依次写入命名空间、流程编码、别名、候选版本和原样传入的路由键。
    后续五个字段均使用 UTF-8 编码，每个字段前先写入其字节长度，长度用 4 字节无符号大端整数表示。
-3. 计算 SHA-256，将前 64 bit 解释为无符号数并对 10,000 取模。
+3. 计算 SHA-256，将前 8 字节解释为无符号大端整数并对 10,000 取模。
 4. 结果小于 `candidateWeightBps` 时选择 `CANDIDATE`，否则选择 `STABLE`。
 
 哈希输入包含候选版本，因此更换候选版本后，同一客户的请求可能落入不同分桶。同一输入在线程、节点、应用重启以及遵守协议的其他语言实现中都会得到相同结果，
 不会退回随机选择。
 
-请求中的别名没有可用路由，或路由源读取失败时，请求失败。路由指定的策略在节点上不可用时，这条路由不能进入本地就绪状态。
+请求中的别名没有可用路由，或路由源读取失败时，请求失败。路由指定的策略在节点上不可用时，这条路由不能进入本地就绪状态。存在候选版本但指定策略不可用时，选版失败，不会降级到其他目标。
 策略的 `target(...)` 抛出 `RuntimeException`、`LinkageError`，或返回 `null` 时，引擎会选择 `STABLE`，并记录 `TARGETING_ERROR`，不会转入百分比分桶。其他 `Error` 会向调用方传播。
 路由切换时的一次重试会重新评估完整的新路由，不会猜测版本。
 
@@ -126,7 +126,7 @@ public interface ProcessAliasTargetingPolicy extends Extension<ExtensionContext>
 未配置策略，或策略返回空结果时，再由 `DeterministicAliasSelector` 按流量比例选择。
 选中的版本、目标和修订号保存在本次调用的执行上下文中，同一个引擎可以执行已安装格式模块所支持的流程。
 
-流程代码开始执行前，引擎会取得所选根流程的运行时，并绑定完整调用图。根流程或子流程获取报 `CF_EXEC_012` 时，引擎重新读取路由判断是否变化。确认变化后，可以完整重试一次选版和调用图获取，根流程和子流程共用这一次重试机会。路由未变化、其他错误或第二次获取失败均不会再重试。精确版本和已固定的 Alias 选择不会重新路由。绑定成功后，即使 Alias 再次变化，本次调用也继续使用已绑定的调用图。
+流程代码开始执行前，引擎会取得所选根流程的运行时，并绑定完整调用图。根流程或子流程获取报 `CF_EXEC_012` 时，引擎重新读取路由判断是否变化或消失。确认变化或消失后，可以完整重试一次选版和调用图获取，根流程和子流程共用这一次重试机会。路由未变化、其他错误或第二次获取失败均不会再重试。精确版本和已固定的 Alias 选择不会重新路由。绑定成功后，即使 Alias 再次变化，本次调用也继续使用已绑定的调用图。
 
 ## 4. 控制面操作
 
@@ -139,7 +139,7 @@ public interface ProcessAliasTargetingPolicy extends Extension<ExtensionContext>
 | `updateCanaryWeight(UpdateCanaryWeightCommand)` | 校验灰度记录和别名修订号后，修改以基点表示的候选流量权重         |
 | `promoteRollout(PromoteRolloutCommand)`         | 将候选版本提升为唯一稳定版本并完成灰度发布                       |
 | `abortRollout(AbortRolloutCommand)`             | 恢复灰度开始时保存的稳定路由，并将本次灰度标记为已中止           |
-| `retireAlias(RetireAliasCommand)` | 下线稳定 Alias，保留身份、修订号、版本和审计记录 |
+| `retireAlias(RetireAliasCommand)` | 下线稳定 Alias，保留身份、递增修订号，并保留已发布版本和审计记录 |
 | `rollbackRollout(RollbackRolloutCommand)`       | 创建一次全量发布，恢复某次已完成发布所保存的原稳定路由           |
 
 `ALL_AT_ONCE` 创建后即为完成状态；`CANARY` 创建后为 `IN_PROGRESS`。在 `EMBEDDED` 和 `DISTRIBUTED` 部署中，
@@ -151,7 +151,7 @@ public interface ProcessAliasTargetingPolicy extends Extension<ExtensionContext>
 
 回滚时，选择一条已完成且保存了原稳定路由（基线）的发布记录，并通过 `expectedAliasRevision` 校验别名的当前修订号。
 成功后，系统创建一条指向该基线的新 `ALL_AT_ONCE` 记录，不修改来源记录。要停止正在进行的灰度，应执行中止：
-它会结束本次灰度，并恢复开始时保存的稳定路由。
+它会结束本次灰度，并恢复开始时保存的稳定路由。灰度进行中不能直接下线 Alias，应先提升或中止灰度。下线不会取消已经准入的执行。
 
 ## 5. 灰度示例
 

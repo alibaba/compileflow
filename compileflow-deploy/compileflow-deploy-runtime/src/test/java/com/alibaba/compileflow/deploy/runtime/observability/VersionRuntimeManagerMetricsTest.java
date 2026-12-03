@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.observability;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -82,7 +82,7 @@ class VersionRuntimeManagerMetricsTest {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(), any(), any())).thenAnswer(invocation -> {
             localRoutingState
                 .getInstalledVersionState()
@@ -105,7 +105,7 @@ class VersionRuntimeManagerMetricsTest {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         ProcessArtifactResolver resolver = key -> {
             throw new IllegalStateException("repository unavailable");
         };
@@ -131,7 +131,7 @@ class VersionRuntimeManagerMetricsTest {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         doThrow(new IllegalStateException("runtime unavailable")).when(loader).load(any(ProcessArtifact.class));
         VersionRuntimeManager manager = manager(artifactResolver(), loader, localRoutingState, metrics);
         try {
@@ -158,7 +158,7 @@ class VersionRuntimeManagerMetricsTest {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         VersionRuntimeManager manager = manager(key -> {
             throw new IllegalStateException("repository unavailable");
         }, loader, localRoutingState, metrics);
@@ -184,7 +184,7 @@ class VersionRuntimeManagerMetricsTest {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(any(), any(), any())).thenAnswer(invocation -> {
             localRoutingState
                 .getInstalledVersionState()

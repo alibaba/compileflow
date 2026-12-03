@@ -24,6 +24,11 @@ import java.util.Objects;
 /**
  * Immutable configuration of one named Alias targeting policy.
  *
+ * <p>Parameters are defensively copied. A null map is treated as empty. The map allows at most
+ * 32 entries, with names up to 128 Unicode code points, non-null values up to 2048 code points,
+ * and a combined UTF-8 size of at most 32 KiB for names and values. Do not modify the source
+ * map concurrently during construction.
+ *
  * @param policy stable semantic policy name
  * @param parameters bounded policy configuration owned by the Alias route
  * @author yusu
@@ -93,7 +98,7 @@ public record AliasTargeting(String policy, Map<String, String> parameters) {
     }
 
     /**
-     * Omits parameter values because route configuration may be sensitive.
+     * Omits parameter values but includes policy and parameter names; use non-sensitive names.
      */
     @Override
     public String toString() {

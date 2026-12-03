@@ -14,12 +14,15 @@
 package com.alibaba.compileflow.deploy.protocol;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import tools.jackson.core.JacksonException;
 
 /**
- * Serializes authoritative alias-routing updates to the deployment wire format.
+ * Serializes and parses alias-routing updates in the deployment wire format.
+ *
+ * <p>The codec validates the payload structure, not the actor's identity, the authority of
+ * the sender, or the ordering of updates relative to previously received revisions.
  *
  * @author yusu
  */
@@ -39,9 +42,9 @@ public final class RoutingStateCodec {
      * @param alias              published Alias
      * @param stableVersion      immutable stable version
      * @param candidateVersion   immutable candidate version, or {@code null}
-     * @param candidateWeightBps candidate traffic weight in basis points, or {@code null}
+     * @param candidateWeightBps candidate traffic weight in 1..9999 basis points, or null without a candidate
      * @param revision           positive monotonic Alias revision
-     * @param actor              authenticated mutation actor
+     * @param actor              mutation actor identity supplied by the authority
      * @param updatedAt          positive authority timestamp in epoch milliseconds
      * @return compact schema-versioned JSON payload
      */
@@ -59,10 +62,10 @@ public final class RoutingStateCodec {
      * @param alias              published Alias
      * @param stableVersion      immutable stable version
      * @param candidateVersion   immutable candidate version, or {@code null}
-     * @param candidateWeightBps candidate traffic weight in basis points, or {@code null}
+     * @param candidateWeightBps candidate traffic weight in 1..9999 basis points, or null without a candidate
      * @param targeting          optional named targeting policy configuration
      * @param revision           positive monotonic Alias revision
-     * @param actor              authenticated mutation actor
+     * @param actor              mutation actor identity supplied by the authority
      * @param updatedAt          positive authority timestamp in epoch milliseconds
      * @return compact schema-versioned JSON payload
      */
@@ -75,7 +78,7 @@ public final class RoutingStateCodec {
                 ? null
                 : ProcessRef.version(ref.namespace(), ref.code(), candidateVersion).version();
         validateCandidate(stable, candidate, candidateWeightBps, targeting);
-        String effectiveActor = DeploymentAudit.requireActor(actor);
+        String effectiveActor = DeploymentAuditConstraints.requireActor(actor);
         if (revision <= 0) {
             throw new IllegalArgumentException("revision must be > 0");
         }
@@ -89,20 +92,21 @@ public final class RoutingStateCodec {
     }
 
     /**
-     * Serializes a tombstone that removes one published Alias.
+     * Serializes a tombstone representing a retired Alias. The Alias identity and revision
+     * are retained; no live routing targets are included.
      *
      * @param namespace process namespace
      * @param code      process code
      * @param alias     published Alias
      * @param revision  positive monotonic Alias revision
-     * @param actor     authenticated mutation actor
+     * @param actor     mutation actor identity supplied by the authority
      * @param updatedAt positive authority timestamp in epoch milliseconds
      * @return compact schema-versioned JSON tombstone
      */
     public static String aliasTombstoneJson(String namespace, String code, String alias, long revision, String actor,
             long updatedAt) {
         ProcessRef.Alias ref = ProcessRef.alias(namespace, code, alias);
-        String effectiveActor = DeploymentAudit.requireActor(actor);
+        String effectiveActor = DeploymentAuditConstraints.requireActor(actor);
         if (revision <= 0) {
             throw new IllegalArgumentException("revision must be > 0");
         }
@@ -146,10 +150,12 @@ public final class RoutingStateCodec {
     }
 
     /**
-     * Parses and verifies one untrusted alias-routing payload.
+     * Parses and validates one untrusted alias-routing payload. Only null denotes absence;
+     * blank input is invalid. The input is limited to 256 Ki UTF-16 code units.
      *
      * @param json routing-state JSON, or {@code null} when no value exists
      * @return validated update, or {@code null} for absent input
+     * @throws com.alibaba.compileflow.deploy.api.error.DeploymentException if the payload is invalid
      */
     public static RoutingStateUpdate parse(String json) {
         return RoutingStateParser.parse(json);

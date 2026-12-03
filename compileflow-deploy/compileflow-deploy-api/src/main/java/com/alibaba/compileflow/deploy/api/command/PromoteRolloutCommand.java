@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.api.command;
 
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 
 /**
@@ -37,7 +37,7 @@ public final class PromoteRolloutCommand {
         this.rolloutId = RolloutConstraints.requireId(rolloutId, "rolloutId");
         this.expectedRolloutRevision = RolloutConstraints.requirePositiveRevision(expectedRolloutRevision,
                 "expectedRolloutRevision");
-        this.actor = DeploymentAudit.requireActor(actor);
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
     }
 
     /**

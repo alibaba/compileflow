@@ -27,6 +27,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperation
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierId;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierSnapshot;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierStepResult;
+import com.alibaba.compileflow.durable.runtime.kernel.FrontierTarget;
 import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnResult;
 import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnScheduler;
 import com.alibaba.compileflow.durable.runtime.kernel.MultiInstanceFrontierOperations;
@@ -223,7 +224,7 @@ final class DurableJavaProgramCodeGenerator {
         return importName.startsWith("java.") || importName.startsWith("javax.");
     }
 
-    String getClassFullName() {
+    String getQualifiedClassName() {
         return GENERATED_PACKAGE + "." + className;
     }
 
@@ -332,7 +333,8 @@ final class DurableJavaProgramCodeGenerator {
         line(code, "      }");
         line(code, "      context.initializeState(_cf$state);");
         line(code, "      _cf$outcome = advanceFrontier(");
-        line(code, "          " + literal(machinePlan.entryNodeId()) + ", _cf$state, _cf$frames, _cf$writes,");
+        line(code,
+                "          " + nodeTargetExpression(machinePlan.entryNodeId()) + ", _cf$state, _cf$frames, _cf$writes,");
         line(code, "          _cf$activeJoin, budget, context);");
         line(code, "    } else if (checkpoint.resumePoint().isBeforeElement()");
         line(code, "        || checkpoint.resumePoint().isBeforeIterationBody()) {");
@@ -341,7 +343,8 @@ final class DurableJavaProgramCodeGenerator {
                 "        throw new IllegalArgumentException(\"A before coordinate cannot consume an occurrence result\");");
         line(code, "      }");
         line(code, "      _cf$outcome = advanceFrontier(");
-        line(code, "          checkpoint.resumePoint().elementId(), _cf$state, _cf$frames, _cf$writes,");
+        line(code,
+                "          new FrontierTarget.Node(checkpoint.resumePoint().elementId()), _cf$state, _cf$frames, _cf$writes,");
         line(code, "          _cf$activeJoin, budget, context);");
         line(code, "    } else if (checkpoint.resumePoint().isAfterElement()) {");
         line(code, "      if (_cf$resolved == null) {");
@@ -355,7 +358,7 @@ final class DurableJavaProgramCodeGenerator {
         if (resumeChunks.isEmpty()) {
             line(code, "      throw new IllegalArgumentException(\"Process has no resumable occurrences\");");
         } else {
-            line(code, "      String _cf$next;");
+            line(code, "      FrontierTarget _cf$next;");
             line(code, "      switch (_cf$resumeChunk(checkpoint.resumePoint().key())) {");
             for (int index = 0; index < resumeChunks.size(); index++) {
                 line(code, "        case " + index + ":");
@@ -438,11 +441,9 @@ final class DurableJavaProgramCodeGenerator {
         line(code, "          new ContinuationSnapshot(_cf$frontiers), _cf$consumed);");
         line(code, "    }");
         line(code, "    if (_cf$outcome instanceof FrontierStepResult.AtIterationEnd _cf$iteration) {");
-        line(code, "      _cf$frontiers = new ArrayList<>(_cf$completeMultiInstance(");
-        line(code, "          _cf$frontiers, _cf$active, _cf$iteration, _cf$budget.maxActiveIterations()));");
-        line(code, "      return new MachineTurnResult(");
-        line(code, "          new FrontierStepResult.Advanced(), _cf$active.frontierId(),");
-        line(code, "          new ContinuationSnapshot(_cf$frontiers), _cf$consumed);");
+        line(code, "      return _cf$completeMultiInstance(");
+        line(code,
+                "          _cf$frontiers, _cf$active, _cf$iteration, _cf$budget.maxActiveIterations(), _cf$consumed);");
         line(code, "    }");
         line(code, "    if (_cf$outcome instanceof FrontierStepResult.AtJoin _cf$atJoin) {");
         line(code, "      FrontierSnapshot _cf$parked = ConcurrentFrontierOperations.parkAtJoin(");
@@ -515,9 +516,10 @@ final class DurableJavaProgramCodeGenerator {
         line(code, "  }");
 
         line(code, "");
-        line(code, "  private List<FrontierSnapshot> _cf$completeMultiInstance(");
+        line(code, "  private MachineTurnResult _cf$completeMultiInstance(");
         line(code, "      List<FrontierSnapshot> _cf$frontiers, FrontierSnapshot _cf$iteration,");
-        line(code, "      FrontierStepResult.AtIterationEnd _cf$outcome, int _cf$maxActive) {");
+        line(code,
+                "      FrontierStepResult.AtIterationEnd _cf$outcome, int _cf$maxActive, List<OccurrenceKey> _cf$consumed) {");
         if (chunks.isEmpty()) {
             line(code, "    throw new IllegalArgumentException(\"Process declares no parallel foreach scope\");");
         } else {
@@ -525,7 +527,7 @@ final class DurableJavaProgramCodeGenerator {
             for (int index = 0; index < chunks.size(); index++) {
                 line(code,
                         "      case " + index + " -> _cf$completeMultiInstanceChunk" + index
-                        + "(_cf$frontiers, _cf$iteration, _cf$outcome, _cf$maxActive);");
+                        + "(_cf$frontiers, _cf$iteration, _cf$outcome, _cf$maxActive, _cf$consumed);");
             }
             line(code, "      default -> throw new IllegalArgumentException(\"Unknown parallel iteration end\");");
             line(code, "    };");
@@ -598,9 +600,10 @@ final class DurableJavaProgramCodeGenerator {
     private void generateMultiInstanceCompleteChunk(StringBuilder code, int chunkIndex,
             List<Map.Entry<String, DurableMachinePlan.Iteration.ForEach>> loops) {
         line(code, "");
-        line(code, "  private List<FrontierSnapshot> _cf$completeMultiInstanceChunk" + chunkIndex + "(");
+        line(code, "  private MachineTurnResult _cf$completeMultiInstanceChunk" + chunkIndex + "(");
         line(code, "      List<FrontierSnapshot> _cf$frontiers, FrontierSnapshot _cf$iteration,");
-        line(code, "      FrontierStepResult.AtIterationEnd _cf$outcome, int _cf$maxActive) {");
+        line(code,
+                "      FrontierStepResult.AtIterationEnd _cf$outcome, int _cf$maxActive, List<OccurrenceKey> _cf$consumed) {");
         line(code, "    return switch (_cf$outcome.loopId()) {");
         for (Map.Entry<String, DurableMachinePlan.Iteration.ForEach> entry : loops) {
             String loopId = entry.getKey();
@@ -613,7 +616,7 @@ final class DurableJavaProgramCodeGenerator {
             line(code,
                     "          " + literalOrNull(loop.outputSourceVariable()) + ", "
                     + literalOrNull(loop.outputTargetVariable()) + ", " + outputSourceInitializer(loop)
-                    + ", _cf$outcome.state(), _cf$maxActive,");
+                    + ", _cf$outcome.state(), _cf$maxActive, _cf$consumed,");
             line(code,
                     "          (_cf$completedState, _cf$completedFrames, _cf$completedWrites) -> "
                     + nextExpression(loop.exit(), "_cf$completedState", "_cf$completedFrames", "_cf$completedWrites")
@@ -628,29 +631,28 @@ final class DurableJavaProgramCodeGenerator {
         List<List<Map.Entry<String, DurableMachinePlan.Step>>> nodeChunks = partition(sortedByKey(machinePlan.steps()));
         line(code, "");
         line(code, "  private FrontierStepResult advanceFrontier(");
-        line(code, "      String initialNodeId,");
+        line(code, "      FrontierTarget initialTarget,");
         line(code, "      Map<String, Object> _cf$state,");
         line(code, "      List<ScopeFrame> _cf$frames,");
         line(code, "      Set<String> _cf$writes,");
         line(code, "      String _cf$activeJoin,");
         line(code, "      TurnBudget budget,");
         line(code, "      DurableExecutionContext context) throws Exception {");
-        line(code, "    _cf$FrontierCursor _cf$cursor = new _cf$FrontierCursor(initialNodeId);");
+        line(code, "    _cf$FrontierCursor _cf$cursor = new _cf$FrontierCursor(initialTarget);");
         line(code, "    while (true) {");
-        line(code, "      if (_cf$cursor.nodeId.startsWith(FrontierStepResult.WHILE_FAILURE_PREFIX)) {");
-        line(code, "        return FrontierStepResult.whileMaxIterationsExceeded(");
-        line(code, "            _cf$cursor.nodeId.substring(FrontierStepResult.WHILE_FAILURE_PREFIX.length()));");
+        line(code, "      if (_cf$cursor.target instanceof FrontierTarget.Failure _cf$failure) {");
+        line(code, "        return _cf$failure.outcome();");
         line(code, "      }");
-        line(code, "      if (_cf$cursor.nodeId.startsWith(\"\\u0000parallel-end:\")) {");
+        line(code, "      if (_cf$cursor.target instanceof FrontierTarget.IterationEnd _cf$iteration) {");
         line(code, "        return new FrontierStepResult.AtIterationEnd(");
-        line(code, "            _cf$cursor.nodeId.substring(14), _cf$state, _cf$frames);");
+        line(code, "            _cf$iteration.loopId(), _cf$state, _cf$frames);");
         line(code, "      }");
         line(code, "      if (!budget.tryConsumeStep()) {");
         line(code, "        return new FrontierStepResult.Yielded(");
-        line(code, "            SemanticCheckpoint.beforeExecution(_cf$cursor.nodeId, _cf$frames), _cf$state);");
+        line(code, "            SemanticCheckpoint.beforeExecution(_cf$cursor.nodeId(), _cf$frames), _cf$state);");
         line(code, "      }");
         line(code, "      FrontierStepResult _cf$stepResult;");
-        line(code, "      switch (_cf$stepChunk(_cf$cursor.nodeId)) {");
+        line(code, "      switch (_cf$stepChunk(_cf$cursor.nodeId())) {");
         for (int index = 0; index < nodeChunks.size(); index++) {
             line(code, "        case " + index + ":");
             line(code,
@@ -659,7 +661,7 @@ final class DurableJavaProgramCodeGenerator {
             line(code, "          break;");
         }
         line(code, "        default:");
-        line(code, "          throw new IllegalArgumentException(\"Unknown node: \" + _cf$cursor.nodeId);");
+        line(code, "          throw new IllegalArgumentException(\"Unknown node: \" + _cf$cursor.nodeId());");
         line(code, "      }");
         line(code, "      if (_cf$stepResult != null) {");
         line(code, "        return _cf$stepResult;");
@@ -677,7 +679,7 @@ final class DurableJavaProgramCodeGenerator {
             List<Map.Entry<String, ResumeDescriptor>> resumes,
             Map<List<ResumeDescriptor.FrameDescriptor>, Integer> frameValidations) {
         line(code, "");
-        line(code, "  private String _cf$resumeChunk" + chunkIndex + "(");
+        line(code, "  private FrontierTarget _cf$resumeChunk" + chunkIndex + "(");
         line(code, "      SemanticCheckpoint checkpoint,");
         line(code, "      BoundaryCompletion boundaryCompletion,");
         line(code, "      DurableExecutionContext context,");
@@ -777,10 +779,14 @@ final class DurableJavaProgramCodeGenerator {
     private void generateFrontierCursor(StringBuilder code) {
         line(code, "");
         line(code, "  private static final class _cf$FrontierCursor {");
-        line(code, "    private String nodeId;");
+        line(code, "    private FrontierTarget target;");
         line(code, "");
-        line(code, "    private _cf$FrontierCursor(String nodeId) {");
-        line(code, "      this.nodeId = nodeId;");
+        line(code, "    private _cf$FrontierCursor(FrontierTarget target) {");
+        line(code, "      this.target = target;");
+        line(code, "    }");
+        line(code, "");
+        line(code, "    private String nodeId() {");
+        line(code, "      return ((FrontierTarget.Node) target).elementId();");
         line(code, "    }");
         line(code, "  }");
     }
@@ -842,17 +848,17 @@ final class DurableJavaProgramCodeGenerator {
         line(code, "      Set<String> _cf$writes,");
         line(code, "      String _cf$activeJoin,");
         line(code, "      DurableExecutionContext context) throws Exception {");
-        line(code, "    switch (_cf$cursor.nodeId) {");
+        line(code, "    switch (_cf$cursor.nodeId()) {");
         for (Map.Entry<String, DurableMachinePlan.Step> entry : nodesInChunk) {
-            generateNodeCase(code, entry.getKey(), entry.getValue(), "_cf$cursor.nodeId");
+            generateNodeCase(code, entry.getKey(), entry.getValue(), "_cf$cursor.target");
         }
         line(code, "      default:");
-        line(code, "        throw new IllegalArgumentException(\"Unknown node: \" + _cf$cursor.nodeId);");
+        line(code, "        throw new IllegalArgumentException(\"Unknown node: \" + _cf$cursor.nodeId());");
         line(code, "    }");
         line(code, "  }");
     }
 
-    private void generateNodeCase(StringBuilder code, String nodeId, DurableMachinePlan.Step step, String nodeIdTarget) {
+    private void generateNodeCase(StringBuilder code, String nodeId, DurableMachinePlan.Step step, String target) {
         line(code, "        // Node: " + safeComment(nodeId) + " (" + step.getClass().getSimpleName() + ")");
         line(code, "        case " + literal(nodeId) + ": {");
         if (machinePlan.isConcurrentJoin(nodeId)) {
@@ -862,7 +868,7 @@ final class DurableJavaProgramCodeGenerator {
             line(code, "          }");
         }
         if (step instanceof DurableMachinePlan.Step.Advance advance) {
-            generateNext(code, nodeIdTarget, advance.next());
+            generateNext(code, target, advance.next());
         } else if (step instanceof DurableMachinePlan.Step.Complete) {
             line(code, "          if (!_cf$frames.isEmpty()) {");
             line(code,
@@ -871,7 +877,7 @@ final class DurableJavaProgramCodeGenerator {
             line(code, "          return new FrontierStepResult.Completed(context.processOutput(_cf$state), _cf$state);");
         } else if (step instanceof DurableMachinePlan.Step.Replayable replayable) {
             generateBoundActionInvocation(code, nodeId, "          ");
-            generateNext(code, nodeIdTarget, replayable.next());
+            generateNext(code, target, replayable.next());
         } else if (step instanceof DurableMachinePlan.Step.Await await) {
             generateWait(code, nodeId, await.deadlineExpression());
         } else if (step instanceof DurableMachinePlan.Step.Timer) {
@@ -881,7 +887,7 @@ final class DurableJavaProgramCodeGenerator {
         } else if (step instanceof DurableMachinePlan.Step.ProcessCall) {
             generateProcessCall(code, nodeId);
         } else if (step instanceof DurableMachinePlan.Step.ChooseOne choose) {
-            generateDecision(code, nodeId, choose, nodeIdTarget);
+            generateDecision(code, nodeId, choose, target);
         } else if (step instanceof DurableMachinePlan.Step.ForkAll fork) {
             line(code, "          return new FrontierStepResult.Forked(");
             line(code, "              " + literal(nodeId) + ", " + literal(fork.joinNodeId()) + ",");
@@ -889,13 +895,13 @@ final class DurableJavaProgramCodeGenerator {
         } else if (step instanceof DurableMachinePlan.Step.ForkSelected fork) {
             generateInclusive(code, nodeId, fork);
         } else if (step instanceof DurableMachinePlan.Step.EnterIteration enter) {
-            generateIterationEntry(code, enter.iterationId(), nodeIdTarget);
+            generateIterationEntry(code, enter.iterationId(), target);
         } else if (step instanceof DurableMachinePlan.Step.BreakIteration control) {
             generateLoopControl(code, nodeId, control.iterationId(), control.condition(), control.whenNotTaken(), true,
-                    nodeIdTarget);
+                    target);
         } else if (step instanceof DurableMachinePlan.Step.ContinueIteration control) {
             generateLoopControl(code, nodeId, control.iterationId(), control.condition(), control.whenNotTaken(), false,
-                    nodeIdTarget);
+                    target);
         } else {
             throw new IllegalStateException("Unsupported Durable Machine step " + step.getClass().getName());
         }
@@ -980,13 +986,13 @@ final class DurableJavaProgramCodeGenerator {
                 "              " + literal(nodeId) + ", " + literal(fork.joinNodeId()) + ", selected, _cf$state, _cf$frames);");
     }
 
-    private void generateIterationEntry(StringBuilder code, String loopId, String nodeIdTarget) {
+    private void generateIterationEntry(StringBuilder code, String loopId, String target) {
         DurableMachinePlan.Iteration iteration = machinePlan.requireIteration(loopId);
         if (iterationBody(iteration) instanceof DurableMachinePlan.Body.Operation body) {
             line(code, "          if (!_cf$frames.isEmpty()");
             line(code,
                     "              && " + literal(loopId) + ".equals(_cf$frames.get(_cf$frames.size() - 1).loopId())) {");
-            generateIterationOperation(code, loopId, body, nodeIdTarget, "            ");
+            generateIterationOperation(code, loopId, body, target, "            ");
             line(code, "          }");
         }
         if (iteration instanceof DurableMachinePlan.Iteration.ForEach loop) {
@@ -999,7 +1005,7 @@ final class DurableJavaProgramCodeGenerator {
                 line(code, "            _cf$state.put(" + literal(loop.outputTargetVariable()) + ", List.of());");
                 line(code, "            _cf$writes.add(" + literal(loop.outputTargetVariable()) + ");");
             }
-            line(code, "            " + nodeIdTarget + " = " + nextExpression(loop.exit()) + ";");
+            line(code, "            " + target + " = " + nextExpression(loop.exit()) + ";");
             line(code, "          } else {");
             if (loop.execution() == IterationPlan.Execution.PARALLEL) {
                 line(code, "            return new FrontierStepResult.ForkedEach(");
@@ -1007,32 +1013,32 @@ final class DurableJavaProgramCodeGenerator {
             } else {
                 line(code, "            _cf$frames.add(new ForEachFrame(" + literal(loopId) + ", 0, snapshot));");
                 generateSequentialOutputReset(code, loop, "            ");
-                line(code, "            " + nodeIdTarget + " = " + literal(bodyStart(loopId, loop.body())) + ";");
+                line(code, "            " + target + " = " + nodeTargetExpression(bodyStart(loopId, loop.body())) + ";");
             }
             line(code, "          }");
         } else if (iteration instanceof DurableMachinePlan.Iteration.While loop) {
             line(code, "          _cf$frames.add(new WhileFrame(" + literal(loopId) + ", 0));");
             if (loop.timing() == IterationPlan.ConditionTiming.BEFORE) {
                 line(code, "          if (" + expressionInvocation(conditionKey(loopId, "iteration")) + ") {");
-                line(code, "            " + nodeIdTarget + " = " + literal(bodyStart(loopId, loop.body())) + ";");
+                line(code, "            " + target + " = " + nodeTargetExpression(bodyStart(loopId, loop.body())) + ";");
                 line(code, "          } else {");
                 line(code, "            FrontierExecutionOperations.popTopFrame(_cf$frames, " + literal(loopId) + ");");
-                line(code, "            " + nodeIdTarget + " = " + nextExpression(loop.exit()) + ";");
+                line(code, "            " + target + " = " + nextExpression(loop.exit()) + ";");
                 line(code, "          }");
             } else {
-                line(code, "          " + nodeIdTarget + " = " + literal(bodyStart(loopId, loop.body())) + ";");
+                line(code, "          " + target + " = " + nodeTargetExpression(bodyStart(loopId, loop.body())) + ";");
             }
         }
         line(code, "          return null;");
     }
 
     private void generateIterationOperation(StringBuilder code, String loopId, DurableMachinePlan.Body.Operation body,
-            String nodeIdTarget, String indent) {
+            String target, String indent) {
         var operation = semanticPlan.requireNode(loopId).operation();
         if (operation instanceof ActionPlan action && action.execution() == ActionExecution.REPLAYABLE) {
             generateBoundActionInvocation(code, loopId, indent);
             line(code,
-                    indent + nodeIdTarget + " = " + nextExpression(new DurableMachinePlan.Next.AdvanceIteration(loopId)) + ";");
+                    indent + target + " = " + nextExpression(new DurableMachinePlan.Next.AdvanceIteration(loopId)) + ";");
             line(code, indent + "return null;");
         } else if (operation instanceof AwaitPlan) {
             generateWait(code, loopId, body.scheduleExpression());
@@ -1048,34 +1054,34 @@ final class DurableJavaProgramCodeGenerator {
     }
 
     private void generateLoopControl(StringBuilder code, String nodeId, String loopId, BoundExpression condition,
-            DurableMachinePlan.Next whenNotTaken, boolean breakControl, String nodeIdTarget) {
+            DurableMachinePlan.Next whenNotTaken, boolean breakControl, String target) {
         String control = breakControl ? "breakLoop" : "advanceLoop";
         String controlInvocation = breakControl
                 ? control + "(" + literal(loopId) + ", _cf$state, _cf$frames, _cf$writes)"
                 : advanceLoopInvocation(loopId);
         if (condition == null) {
-            line(code, "          " + nodeIdTarget + " = " + controlInvocation + ";");
+            line(code, "          " + target + " = " + controlInvocation + ";");
         } else {
             line(code, "          if (" + expressionInvocation(conditionKey(nodeId, "control")) + ") {");
-            line(code, "            " + nodeIdTarget + " = " + controlInvocation + ";");
+            line(code, "            " + target + " = " + controlInvocation + ";");
             line(code, "          } else {");
-            line(code, "            " + nodeIdTarget + " = " + nextExpression(whenNotTaken) + ";");
+            line(code, "            " + target + " = " + nextExpression(whenNotTaken) + ";");
             line(code, "          }");
         }
         line(code, "          return null;");
     }
 
     private void generateDecision(StringBuilder code, String nodeId, DurableMachinePlan.Step.ChooseOne decision,
-            String nodeIdTarget) {
+            String target) {
         for (int index = 0; index < decision.branches().size(); index++) {
             DurableMachinePlan.ConditionalBranch branch = decision.branches().get(index);
             line(code, "          if (" + expressionInvocation(transitionConditionKey(nodeId, index)) + ") {");
-            line(code, "            " + nodeIdTarget + " = " + literal(branch.targetNodeId()) + ";");
+            line(code, "            " + target + " = " + nodeTargetExpression(branch.targetNodeId()) + ";");
             line(code, "            return null;");
             line(code, "          }");
         }
         if (decision.defaultTargetNodeId() != null) {
-            line(code, "          " + nodeIdTarget + " = " + literal(decision.defaultTargetNodeId()) + ";");
+            line(code, "          " + target + " = " + nodeTargetExpression(decision.defaultTargetNodeId()) + ";");
             line(code, "          return null;");
             return;
         }
@@ -1087,7 +1093,7 @@ final class DurableJavaProgramCodeGenerator {
         List<List<Map.Entry<String, DurableMachinePlan.Iteration>>> chunks =
                 partition(sortedByKey(machinePlan.iterations()));
         line(code, "");
-        line(code, "  private String advanceLoop(");
+        line(code, "  private FrontierTarget advanceLoop(");
         line(code, "      String loopId, Map<String, Object> _cf$state,");
         line(code, "      List<ScopeFrame> _cf$frames, Set<String> _cf$writes) {");
         line(code, "    return switch (_cf$loopChunk(loopId)) {");
@@ -1111,7 +1117,7 @@ final class DurableJavaProgramCodeGenerator {
     private void generateLoopAdvanceChunk(StringBuilder code, int chunkIndex,
             List<Map.Entry<String, DurableMachinePlan.Iteration>> iterations) {
         line(code, "");
-        line(code, "  private String _cf$advanceLoopChunk" + chunkIndex + "(");
+        line(code, "  private FrontierTarget _cf$advanceLoopChunk" + chunkIndex + "(");
         line(code, "      String loopId, Map<String, Object> _cf$state,");
         line(code, "      List<ScopeFrame> _cf$frames, Set<String> _cf$writes) {");
         line(code, "    switch (loopId) {");
@@ -1123,7 +1129,7 @@ final class DurableJavaProgramCodeGenerator {
                 if (loop.execution() == IterationPlan.Execution.PARALLEL) {
                     line(code, "        ParallelForEachFrame frame = (ParallelForEachFrame)");
                     line(code, "            FrontierExecutionOperations.requireTopFrame(_cf$frames, loopId);");
-                    line(code, "        return \"\\u0000parallel-end:\" + loopId;");
+                    line(code, "        return new FrontierTarget.IterationEnd(loopId);");
                     line(code, "      }");
                     continue;
                 }
@@ -1138,7 +1144,7 @@ final class DurableJavaProgramCodeGenerator {
                 line(code, "          FrontierExecutionOperations.replaceTopFrame(_cf$frames, loopId,");
                 line(code, "              frame.advance());");
                 generateSequentialOutputReset(code, loop, "          ");
-                line(code, "          return " + literal(bodyStart(loopId, loop.body())) + ";");
+                line(code, "          return " + nodeTargetExpression(bodyStart(loopId, loop.body())) + ";");
                 line(code, "        }");
                 line(code, "        FrontierExecutionOperations.popTopFrame(_cf$frames, loopId);");
                 generateSequentialResultPublication(code, loop, "frame", "        ");
@@ -1159,10 +1165,11 @@ final class DurableJavaProgramCodeGenerator {
                 line(code, "        if (" + condition + ") {");
                 if (loop.limitBehavior() == IterationPlan.LimitBehavior.FAIL && loop.maxIterations() != null) {
                     line(code, "          if (next >= " + loop.maxIterations() + ") {");
-                    line(code, "            return FrontierStepResult.WHILE_FAILURE_PREFIX + loopId;");
+                    line(code,
+                            "            return new FrontierTarget.Failure(FrontierStepResult.whileMaxIterationsExceeded(loopId));");
                     line(code, "          }");
                 }
-                line(code, "          return " + literal(bodyStart(loopId, loop.body())) + ";");
+                line(code, "          return " + nodeTargetExpression(bodyStart(loopId, loop.body())) + ";");
                 line(code, "        }");
                 line(code, "        FrontierExecutionOperations.popTopFrame(_cf$frames, loopId);");
                 line(code, "        return " + nextExpression(loop.exit()) + ";");
@@ -1179,7 +1186,7 @@ final class DurableJavaProgramCodeGenerator {
         List<List<Map.Entry<String, DurableMachinePlan.Iteration>>> chunks =
                 partition(sortedByKey(machinePlan.iterations()));
         line(code, "");
-        line(code, "  private String breakLoop(String loopId, Map<String, Object> _cf$state,");
+        line(code, "  private FrontierTarget breakLoop(String loopId, Map<String, Object> _cf$state,");
         line(code, "      List<ScopeFrame> _cf$frames, Set<String> _cf$writes) {");
         line(code, "    return switch (_cf$loopChunk(loopId)) {");
         for (int index = 0; index < chunks.size(); index++) {
@@ -1197,7 +1204,8 @@ final class DurableJavaProgramCodeGenerator {
     private void generateLoopBreakChunk(StringBuilder code, int chunkIndex,
             List<Map.Entry<String, DurableMachinePlan.Iteration>> iterations) {
         line(code, "");
-        line(code, "  private String _cf$breakLoopChunk" + chunkIndex + "(String loopId, Map<String, Object> _cf$state,");
+        line(code,
+                "  private FrontierTarget _cf$breakLoopChunk" + chunkIndex + "(String loopId, Map<String, Object> _cf$state,");
         line(code, "      List<ScopeFrame> _cf$frames, Set<String> _cf$writes) {");
         line(code, "    switch (loopId) {");
         for (Map.Entry<String, DurableMachinePlan.Iteration> entry : iterations) {
@@ -1412,10 +1420,14 @@ final class DurableJavaProgramCodeGenerator {
     private String nextExpression(DurableMachinePlan.Next next, String stateVariable, String framesVariable,
             String writesVariable) {
         if (next instanceof DurableMachinePlan.Next.Node node) {
-            return literal(node.nodeId());
+            return nodeTargetExpression(node.nodeId());
         }
         DurableMachinePlan.Next.AdvanceIteration iteration = (DurableMachinePlan.Next.AdvanceIteration) next;
         return advanceLoopInvocation(iteration.iterationId(), stateVariable, framesVariable, writesVariable);
+    }
+
+    private static String nodeTargetExpression(String elementId) {
+        return "new FrontierTarget.Node(" + literal(elementId) + ")";
     }
 
     private void collectExpressions() {
@@ -1468,8 +1480,9 @@ final class DurableJavaProgramCodeGenerator {
                 DurableExecutionContext.class, FrontierExecutionOperations.class, MachineTurnResult.class,
                 MachineTurnScheduler.class, MultiInstanceFrontierOperations.class, OccurrenceKey.class,
                 OccurrenceResult.class, ResumePoint.class, ResumeDescriptor.class, SemanticCheckpoint.class,
-                FrontierStepResult.class, TurnBudget.class, DurableScheduleTime.class, Generated.class, ArrayList.class,
-                LinkedHashMap.class, LinkedHashSet.class, List.class, Map.class, Objects.class, Set.class);
+                FrontierStepResult.class, FrontierTarget.class, TurnBudget.class, DurableScheduleTime.class,
+                Generated.class, ArrayList.class, LinkedHashMap.class, LinkedHashSet.class, List.class, Map.class,
+                Objects.class, Set.class);
         if (semanticPlan
             .getNodes()
             .values()

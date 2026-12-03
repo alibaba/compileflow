@@ -13,6 +13,8 @@ SIGN_OFF_RE = re.compile(
     r"^Signed-off-by:\s*[^<>\r\n]+\s+<([^<>\s]+)>\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
+DEPENDABOT_AUTHOR_EMAIL = "49699333+dependabot[bot]@users.noreply.github.com"
+DEPENDABOT_SIGN_OFF = "Signed-off-by: dependabot[bot] <support@github.com>"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -28,10 +30,12 @@ def git(repo: Path, *args: str) -> str:
 
 def signed_off_by_author(trailers: str, author_email: str) -> bool:
     """Match an author against the trailer block already parsed by Git."""
-    return any(
-        email.casefold() == author_email.casefold()
-        for email in SIGN_OFF_RE.findall(trailers)
-    )
+    if any(email.casefold() == author_email.casefold() for email in SIGN_OFF_RE.findall(trailers)):
+        return True
+    # Dependabot uses a documented alternate sign-off identity. This is a
+    # trailer check, not authentication of the Git author or a bot exemption.
+    return (author_email.casefold() == DEPENDABOT_AUTHOR_EMAIL
+            and DEPENDABOT_SIGN_OFF in trailers.splitlines())
 
 
 def check_range(repo: Path, base: str, head: str) -> list[str]:

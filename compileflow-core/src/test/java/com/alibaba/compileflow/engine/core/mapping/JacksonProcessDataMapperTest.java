@@ -19,6 +19,7 @@ import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ProcessDataMapper;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -33,10 +34,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.xml.namespace.QName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueSerializer;
@@ -214,6 +222,158 @@ class JacksonProcessDataMapperTest {
             .hasRootCauseInstanceOf(IllegalStateException.class);
     }
 
+    @Test
+    void preservesInterruptionFromAnInputGetter() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        Thread caller = new Thread(() -> {
+            try {
+                mapper.toVariables(new InterruptibleInput(entered, release));
+            } catch (Throwable thrown) {
+                failure.set(thrown);
+                interrupted.set(Thread.currentThread().isInterrupted());
+            }
+        }, "interrupted-input-mapping-caller");
+        caller.start();
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            caller.interrupt();
+            caller.join(5_000);
+
+            assertThat(caller.isAlive()).isFalse();
+            assertThat(failure.get())
+                .isInstanceOf(CompileFlowException.ValidationException.class)
+                .hasRootCauseInstanceOf(InterruptedException.class);
+            assertThat(interrupted.get()).isTrue();
+        } finally {
+            release.countDown();
+            caller.interrupt();
+            caller.join(5_000);
+        }
+    }
+
+    @Test
+    void doesNotManufactureInterruptionFromABusinessFailureCause() {
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        try {
+            assertThatThrownBy(() -> mapper.toVariables(new HistoricalInterruptionInput()))
+                .isInstanceOf(CompileFlowException.ValidationException.class)
+                .hasRootCauseInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"setter", "creator", "getter"})
+    void preservesInterruptionDuringOutputConversion(String boundary) throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interrupted = new AtomicBoolean();
+        Thread caller = new Thread(() -> {
+            OUTPUT_CONVERSION.set(() -> {
+                entered.countDown();
+                release.await();
+            });
+            try {
+                convertOutput(boundary);
+            } catch (Throwable thrown) {
+                failure.set(thrown);
+                interrupted.set(Thread.currentThread().isInterrupted());
+            } finally {
+                OUTPUT_CONVERSION.remove();
+            }
+        }, "interrupted-output-mapping-caller");
+        caller.start();
+        try {
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            caller.interrupt();
+            caller.join(5_000);
+
+            assertThat(caller.isAlive()).isFalse();
+            assertThat(failure.get()).isInstanceOf(DatabindException.class).hasCauseInstanceOf(
+                    InterruptedException.class);
+            assertThat(interrupted.get()).isTrue();
+        } finally {
+            release.countDown();
+            caller.interrupt();
+            caller.join(5_000);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"setter", "creator", "getter"})
+    void doesNotManufactureInterruptionFromOutputConversionBusinessCauses(String boundary) {
+        IllegalStateException businessFailure =
+                new IllegalStateException("Business failure", new InterruptedException("Historical interruption"));
+        OUTPUT_CONVERSION.set(() -> {
+            throw businessFailure;
+        });
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        try {
+            assertThatThrownBy(() -> convertOutput(boundary)).isInstanceOf(DatabindException.class).hasCause(
+                    businessFailure);
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        } finally {
+            OUTPUT_CONVERSION.remove();
+            Thread.interrupted();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"setter", "creator", "getter"})
+    void preservesOutputConversionErrors(String boundary) {
+        AssertionError fatal = new AssertionError("fatal conversion");
+        OUTPUT_CONVERSION.set(() -> {
+            throw fatal;
+        });
+        try {
+            assertThatThrownBy(() -> convertOutput(boundary)).isSameAs(fatal);
+        } finally {
+            OUTPUT_CONVERSION.remove();
+        }
+    }
+
+    private void convertOutput(String boundary) {
+        switch (boundary) {
+            case "setter" -> mapper.fromVariables(Map.of("value", "input"), CallbackOutputSetter.class);
+            case "creator" -> mapper.fromVariables(Map.of("value", "input"), CallbackOutputCreator.class);
+            case "getter" -> mapper.fromVariables(Map.of("payload", new CallbackOutputValue()), JsonOutput.class);
+            default -> throw new AssertionError("Unknown conversion boundary: " + boundary);
+        }
+    }
+
+    private static final ThreadLocal<ConversionCallback> OUTPUT_CONVERSION = new ThreadLocal<>();
+
+    @FunctionalInterface
+    private interface ConversionCallback {
+        void run() throws InterruptedException;
+    }
+
+    public static final class CallbackOutputSetter {
+        public void setValue(String value) throws InterruptedException {
+            OUTPUT_CONVERSION.get().run();
+        }
+    }
+
+    public static final class CallbackOutputCreator {
+        @JsonCreator
+        public CallbackOutputCreator(@JsonProperty("value") String value) throws InterruptedException {
+            OUTPUT_CONVERSION.get().run();
+        }
+    }
+
+    public static final class CallbackOutputValue {
+        public String getValue() throws InterruptedException {
+            OUTPUT_CONVERSION.get().run();
+            return "converted";
+        }
+    }
+
     public interface InputView {
         String getState();
     }
@@ -292,6 +452,29 @@ class JacksonProcessDataMapperTest {
 
         public String getValue() {
             throw failure;
+        }
+    }
+
+    private static final class InterruptibleInput {
+        private final CountDownLatch entered;
+        private final CountDownLatch release;
+
+        private InterruptibleInput(CountDownLatch entered, CountDownLatch release) {
+            this.entered = entered;
+            this.release = release;
+        }
+
+        public String getValue() throws InterruptedException {
+            entered.countDown();
+            release.await();
+            return "released";
+        }
+    }
+
+    private static final class HistoricalInterruptionInput {
+        public String getValue() {
+            throw new IllegalStateException("Business failure with a historical cause",
+                    new InterruptedException("Historical interruption"));
         }
     }
 

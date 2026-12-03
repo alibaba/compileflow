@@ -157,9 +157,9 @@ Platform probes call the private server directly:
 /actuator/health/readiness
 ```
 
-Only `/actuator/health`, `/actuator/health/liveness`, and
-`/actuator/health/readiness` are exempt from the service API key. Browser-facing `/api/execution-capabilities` is protected like every
-other `/api/**` operation.
+In API-key mode, only the configured health endpoint and its exact `liveness` and `readiness` paths are exempt from the
+service API key. With the default Actuator paths, these are `/actuator/health`, `/actuator/health/liveness`, and
+`/actuator/health/readiness`. Browser-facing `/api/execution-capabilities` is protected like every other `/api/**` operation.
 
 ## Distribution
 

@@ -9,10 +9,10 @@ import type {
   LogPurgeResult,
 } from '@/shared/contracts'
 
-import { getMockLogs, mockLogs } from './mockLogData'
+import { listMockLogs, mockLogs } from './mockLogData'
 
-export async function getLogs(params: LogFilterParams = {}): Promise<LogListResponse> {
-  if (isOperateMockMode()) return Promise.resolve(getMockLogs(params))
+export async function listLogs(params: LogFilterParams = {}): Promise<LogListResponse> {
+  if (isOperateMockMode()) return Promise.resolve(listMockLogs(params))
   return apiClient.get<LogListResponse>('/api/execution-logs', { params })
 }
 
@@ -29,9 +29,9 @@ export async function getLogById(id: string): Promise<ExecutionLog> {
 
 export async function exportLogs(params: LogExportParams): Promise<Blob> {
   if (isOperateMockMode()) {
-    const { data } = getMockLogs({ ...params, page: 1, pageSize: mockLogs.length })
+    const { data } = listMockLogs({ ...params, page: 1, pageSize: mockLogs.length })
     const header =
-      'id,processCode,invocationId,traceId,status,startTime,endTime,duration,' +
+      'id,processCode,invocationId,traceId,status,startTime,endTime,durationMs,' +
       'namespace,requestedVersion,effectiveVersion,routingSource,' +
       'routeAlias,routeRevision,errorCode,errorMessage\n'
     const rows = data.map((log) =>
@@ -43,7 +43,7 @@ export async function exportLogs(params: LogExportParams): Promise<Blob> {
         log.status,
         log.startTime,
         log.endTime,
-        log.duration,
+        log.durationMs,
         log.namespace,
         log.requestedVersion ?? '',
         log.effectiveVersion ?? '',

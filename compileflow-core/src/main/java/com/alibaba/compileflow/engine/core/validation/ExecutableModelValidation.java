@@ -13,10 +13,10 @@
  */
 package com.alibaba.compileflow.engine.core.validation;
 
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.core.java.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.FlowModel;
 import com.alibaba.compileflow.engine.core.model.ProcessCallModel;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;

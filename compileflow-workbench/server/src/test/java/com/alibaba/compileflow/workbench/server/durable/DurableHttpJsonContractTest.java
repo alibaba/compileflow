@@ -43,7 +43,7 @@ import com.alibaba.compileflow.durable.api.validation.DurableScheduleTime;
 import com.alibaba.compileflow.durable.runtime.DurableProcessEngineConfig;
 import com.alibaba.compileflow.durable.runtime.DurableProcessEngineFactory;
 import com.alibaba.compileflow.durable.runtime.codec.RunContinuationCodec;
-import com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands;
+import com.alibaba.compileflow.durable.runtime.DurableJsonCommands;
 import com.alibaba.compileflow.durable.runtime.process.DurableProcessIdentity;
 import com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeManager;
 import com.alibaba.compileflow.durable.runtime.process.InMemoryDurableProcessRuntimeCache;
@@ -625,7 +625,7 @@ class DurableHttpJsonContractTest {
                     .getClassLoader(), 32, DurableVersionDefinitionSource.empty());
         Map<String, Object> values = new RunContinuationCodec()
             .decode(submitted.continuation().payload(), submitted.rootProcess().processId(),
-                    processes::requireValueSerializer)
+                    processes::loadValueSerializer)
             .invocations()
             .get(0)
             .continuation()

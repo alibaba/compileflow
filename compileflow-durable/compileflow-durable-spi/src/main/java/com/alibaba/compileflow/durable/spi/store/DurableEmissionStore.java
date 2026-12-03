@@ -40,7 +40,7 @@ public interface DurableEmissionStore {
      * @param limit requested maximum item count, from one through 256
      * @return committed boundary metadata and ordered items within the page byte budget
      */
-    EmissionPage emissions(ProcessRunId runId, long afterSequence, int limit);
+    EmissionPage listEmissions(ProcessRunId runId, long afterSequence, int limit);
 
     /**
      * Records a rebuildable retention hint only after the external projection transaction committed.

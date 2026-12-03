@@ -11,7 +11,14 @@ import {
   markerBpmnProcessXml,
   markerProcessXml,
 } from './integration/support/markerProcess'
-import { assertNoPageErrors, confirmModalOk, shot, TIMEOUT, trackErrors } from './journey-helpers'
+import {
+  assertNoPageErrors,
+  confirmModalOk,
+  exportDesignerXml,
+  shot,
+  TIMEOUT,
+  trackErrors,
+} from './journey-helpers'
 
 const SERVER = process.env.COMPILEFLOW_E2E_SERVER_URL ?? 'http://127.0.0.1:8080'
 
@@ -751,7 +758,7 @@ test.describe('Real-mode Operate UI tour', () => {
 
     await page.goto('/operate/monitoring')
     await expect(page.getByText(/异步|Async/i).first()).toBeVisible({ timeout: TIMEOUT })
-    const processFilter = page.getByRole('textbox', { name: /^流程编码$|^Process code$/i })
+    const processFilter = page.getByRole('searchbox', { name: /^流程编码$|^Process code$/i })
     await processFilter.fill(code)
     await processFilter.press('Enter')
     const invocationRow = page.locator('tr').filter({ hasText: invocationId })
@@ -898,7 +905,10 @@ test.describe('Real-mode Operate UI tour', () => {
       )
     })
     await more.click()
-    await page.getByRole('menuitem', { name: /发布|Publish/i }).click()
+    await page
+      .locator('.ant-dropdown-menu:visible')
+      .getByRole('menuitem', { name: /发布$|Publish$/i })
+      .click()
     expect((await publishResponse).ok()).toBeTruthy()
     await publishedProcesses
     await expect(
@@ -1002,7 +1012,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(dialog).toBeVisible({ timeout: TIMEOUT })
     // Ant Design mirrors the title in a hidden ant-modal-title; assert the visible confirm title.
     await expect(dialog.locator('.ant-modal-confirm-title')).toContainText(
-      /确定删除该流程|确认删除该流程|Are you sure/i
+      /删除此可编辑草稿|Delete this editable draft/i
     )
     await shot(page, '153-real-flow-delete-confirm')
 
@@ -1879,7 +1889,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(editDialog).toBeVisible({ timeout: TIMEOUT })
     await editDialog.getByRole('textbox', { name: /变量名|Variable name/i }).fill(varName)
     await editDialog
-      .getByRole('textbox', { name: /数据类型（Java 类名）|Data type \(Java class\)/i })
+      .getByRole('textbox', { name: /数据类型（Java 类型）|Data type \(Java type\)/i })
       .fill('java.lang.Integer')
     // Ant Design often inserts spaces into CJK button labels ("保 存").
     await editDialog.getByRole('button', { name: /保\s*存|Save/i }).click()
@@ -2073,7 +2083,10 @@ test.describe('Real-mode Operate UI tour', () => {
       code,
       name: 'Real Vite Breakpoint Draft',
       type: 'TBBPM',
-      xml: markerProcessXml(code, 'bp'),
+      // Exercise the supported local assignment path through pause, step and continue.
+      xml: markerProcessXml(code, 'bp')
+        .replace('<output target="version_marker" dataType="java.lang.String"/>', '')
+        .replace('<code><![CDATA["bp"]]></code>', '<code><![CDATA[version_marker = "bp"]]></code>'),
       tags: ['real-vite'],
     })
 
@@ -2084,7 +2097,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await page.getByRole('button', { name: /调试流程|Debug/i }).click()
     await expect(page.locator('.flow-debugger-panel')).toBeVisible({ timeout: TIMEOUT })
 
-    // Add a breakpoint on the Marker autoTask (target the collapse extra link, not the header).
+    // Add a breakpoint on the Marker scriptTask using the collapse extra link.
     await page
       .locator('.flow-debugger-panel .ant-collapse-extra')
       .getByRole('button', { name: /添加|Add/i })
@@ -2123,35 +2136,25 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(continueBtn).toBeEnabled({ timeout: TIMEOUT })
 
     await stepBtn.click()
-    await expect
-      .poll(
-        async () =>
-          page
-            .locator('.flow-debugger-panel')
-            .getByText(/已暂停|Paused|已完成|Completed|错误|Error/i)
-            .count(),
-        { timeout: TIMEOUT }
-      )
-      .toBeGreaterThan(0)
+    await expect(page.locator('.flow-debugger-panel .debugger-current-node')).toContainText('end')
+    await expect(page.locator('.flow-debugger-panel').getByText(/^(已暂停|Paused)$/i)).toBeVisible({
+      timeout: TIMEOUT,
+    })
+    const markerVariable = page
+      .locator('.flow-debugger-panel .variable-item')
+      .filter({ has: page.locator('.variable-name').filter({ hasText: /^version_marker$/ }) })
+    await expect(markerVariable.locator('.variable-value')).toHaveText('"bp"')
     await shot(page, '272-real-breakpoint-stepped')
 
-    if (
-      await page
-        .locator('.flow-debugger-panel')
-        .getByText(/已暂停|Paused/i)
-        .first()
-        .isVisible()
-        .catch(() => false)
-    ) {
-      await continueBtn.click()
-    }
+    await continueBtn.click()
 
     await expect(
       page
         .locator('.flow-debugger-panel')
-        .getByText(/已完成|Completed|错误|Error/i)
+        .getByText(/^(已完成|Completed)$/i)
         .first()
     ).toBeVisible({ timeout: TIMEOUT })
+    await expect(markerVariable.locator('.variable-value')).toHaveText('"bp"')
     await shot(page, '273-real-breakpoint-continued')
 
     await page
@@ -2182,6 +2185,10 @@ test.describe('Real-mode Operate UI tour', () => {
       type: 'TBBPM',
       // The local assignment preview deliberately rejects engine output mappings.
       xml: markerProcessXml(code, 'bpcond')
+        .replace(
+          '<var name="version_marker"',
+          '<var name="hit" dataType="java.lang.Boolean" inOutType="param"/><var name="version_marker"'
+        )
         .replace('<output target="version_marker" dataType="java.lang.String"/>', '')
         .replace(
           '<code><![CDATA["bpcond"]]></code>',
@@ -2870,7 +2877,7 @@ test.describe('Real-mode Operate UI tour', () => {
     expect(saved.xml).toMatch(/bpmn:definitions|definitions/)
     expect(saved.xml).not.toMatch(/serviceTask/i)
     expect(saved.xml).toMatch(/scriptTask/i)
-    expect(saved.name || '').toMatch(/Saved|BPMN/)
+    expect(saved.name).toBe('Real Vite BPMN Draft Saved')
     await shot(page, '323-real-bpmn-saved')
 
     const preview = await postJson<{
@@ -2882,17 +2889,151 @@ test.describe('Real-mode Operate UI tour', () => {
     }>(request, '/api/executions/preview', {
       code,
       modelType: 'BPMN',
-      xml: markerBpmnProcessXml(code, 'bpmn-preview'),
+      xml: saved.xml,
       params: {},
     })
     expect(
       preview.success,
       `BPMN preview failed: ${preview.errorCode || ''} ${preview.error || preview.message || JSON.stringify(preview)}`
     ).toBe(true)
-    expect(preview.result?.version_marker).toBe('bpmn-preview')
+    expect(preview.result?.version_marker).toBe('bpmn-seed')
     await shot(page, '324-real-bpmn-preview')
     await assertNoPageErrors(errors)
   })
+
+  for (const modelType of ['TBBPM', 'BPMN'] as const) {
+    for (const laterEdit of ['canvas', 'xml'] as const) {
+      test(`designer save response preserves later ${modelType} ${laterEdit} edits`, async ({
+        page,
+        request,
+      }) => {
+        const errors = trackErrors(page)
+        const code = `workbench.real.save-race.${crypto.randomUUID()}`
+        const apiPath = `/api/processes/${code}`
+        const seeded = await postJson<ProcessDraft>(request, '/api/processes', {
+          code,
+          name: 'Save response boundary',
+          type: modelType,
+          xml:
+            modelType === 'BPMN'
+              ? markerBpmnProcessXml(code, 'save-race-before')
+              : markerProcessXml(code, 'save-race-before'),
+          tags: ['real-save-race'],
+        })
+        await page.goto(
+          `/build/designer?source=operateProcessCode&processCode=${encodeURIComponent(code)}&modelType=${modelType.toLowerCase()}`
+        )
+        await expect(page.locator('.x6-graph')).toBeVisible({ timeout: TIMEOUT })
+        const rename = async (name: string) => {
+          await page.getByRole('button', { name: '重命名流程', exact: true }).click()
+          const input = page.getByRole('searchbox', { name: '重命名流程', exact: true })
+          await input.fill(name)
+          await input.press('Enter')
+        }
+        await rename('Saved before later edit')
+
+        let releaseResponse!: () => void
+        const responseGate = new Promise<void>((resolve) => {
+          releaseResponse = resolve
+        })
+        let savedOnServer!: (draft: ProcessDraft) => void
+        let failSave!: (error: unknown) => void
+        const firstSave = new Promise<ProcessDraft>((resolve, reject) => {
+          savedOnServer = resolve
+          failSave = reject
+        })
+        const submittedRevisions: string[] = []
+        await page.route(
+          (url) => url.pathname === apiPath,
+          async (route) => {
+            if (route.request().method() !== 'PUT') {
+              await route.continue()
+              return
+            }
+            submittedRevisions.push(route.request().postDataJSON().expectedRevision)
+            if (submittedRevisions.length > 1) {
+              await route.continue()
+              return
+            }
+            try {
+              // Persist through the real server; hold only delivery of its successful response.
+              const response = await route.fetch()
+              expect(response.status()).toBe(200)
+              savedOnServer((await response.json()) as ProcessDraft)
+              await responseGate
+              await route.fulfill({ response })
+            } catch (error) {
+              failSave(error)
+              throw error
+            }
+          }
+        )
+        const saveButton = page.locator('.header-save-btn')
+        try {
+          await saveButton.click()
+          const firstSaved = await firstSave
+          expect(firstSaved.name).toBe('Saved before later edit')
+          expect(firstSaved.revision).not.toBe(seeded.revision)
+          expect(submittedRevisions).toEqual([seeded.revision])
+          await expect(saveButton).toHaveClass(/ant-btn-loading/)
+
+          let editedXml: string | undefined
+          if (laterEdit === 'canvas') {
+            await rename('Edited while save response waits')
+          } else {
+            editedXml = firstSaved.xml
+              .replaceAll('save-race-before', 'save-race-after')
+              .replace(/\r?\n/g, ' ')
+            expect(editedXml).toContain('save-race-after')
+            await page.getByTestId('designer-tab-xml').click()
+            await waitForXmlMonaco(page)
+            await page.locator('.xml-code-editor-panel .view-lines').click()
+            const selectAll = await page.evaluate(() =>
+              /Macintosh/.test(navigator.userAgent) ? 'Meta+a' : 'Control+a'
+            )
+            await page.keyboard.press(selectAll)
+            await page.keyboard.press('Backspace')
+            await expect(page.locator('.xml-code-editor-panel .view-lines')).toHaveText('')
+            await page.keyboard.insertText(editedXml)
+          }
+
+          const stillFirstSaved = await getJson<ProcessDraft>(request, apiPath)
+          expect(stillFirstSaved.revision).toBe(firstSaved.revision)
+          expect(stillFirstSaved.xml).toContain('save-race-before')
+          releaseResponse()
+          await expect(saveButton).not.toHaveClass(/ant-btn-loading/)
+          await expect(page.locator('.modified-indicator')).toBeVisible()
+          if (editedXml !== undefined) expect(await exportDesignerXml(page)).toBe(editedXml)
+          else
+            await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+              'Edited while save response waits'
+            )
+
+          const secondResponse = page.waitForResponse(
+            (response) =>
+              response.request().method() === 'PUT' && new URL(response.url()).pathname === apiPath
+          )
+          await saveButton.click()
+          expect((await secondResponse).status()).toBe(200)
+          await expect(page.locator('.modified-indicator')).toHaveCount(0)
+          expect(submittedRevisions).toEqual([seeded.revision, firstSaved.revision])
+          const saved = await getJson<ProcessDraft>(request, apiPath)
+          expect(saved.revision).not.toBe(firstSaved.revision)
+          expect(saved.name).toBe(
+            laterEdit === 'canvas' ? 'Edited while save response waits' : 'Saved before later edit'
+          )
+          expect(saved.xml).toContain(laterEdit === 'xml' ? 'save-race-after' : 'save-race-before')
+          await page.reload()
+          await expect(page.locator('.x6-graph')).toBeVisible({ timeout: TIMEOUT })
+          await expect(page.getByRole('heading', { level: 1 })).toHaveText(saved.name)
+          expect(await exportDesignerXml(page)).toBe(saved.xml)
+          await assertNoPageErrors(errors)
+        } finally {
+          releaseResponse()
+        }
+      })
+    }
+  }
 
   test('execution-log purge confirmation can be cancelled without deleting server logs', async ({
     page,

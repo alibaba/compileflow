@@ -27,7 +27,6 @@ public sealed interface FrontierStepResult
         permits FrontierStepResult.Completed, FrontierStepResult.CheckpointOutcome, FrontierStepResult.Failed,
         FrontierStepResult.Advanced, FrontierStepResult.Forked, FrontierStepResult.AtJoin,
         FrontierStepResult.ForkedEach, FrontierStepResult.AtIterationEnd {
-    String WHILE_FAILURE_PREFIX = "\u0000failure:while-max-iterations:";
     String WHILE_MAX_ITERATIONS_EXCEEDED = "WHILE_MAX_ITERATIONS_EXCEEDED";
 
     /**

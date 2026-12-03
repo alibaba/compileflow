@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.runtime.routing;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateUpdate;
 import com.alibaba.compileflow.deploy.api.routing.ProcessAliasState;
 import com.alibaba.compileflow.deploy.spi.store.ProcessAliasRecord;
@@ -47,7 +47,7 @@ public final class DesiredRoutingState {
         this.alias = ref.alias();
         this.deleted = builder.deleted;
         this.revision = requirePositive(builder.revision, "revision");
-        this.actor = DeploymentAudit.requireActor(builder.actor);
+        this.actor = DeploymentAuditConstraints.requireActor(builder.actor);
         this.updatedAt = requirePositive(builder.updatedAt, "updatedAt");
         if (deleted) {
             if (builder.stableVersion != null || builder.candidateVersion != null || builder.candidateWeightBps != 0

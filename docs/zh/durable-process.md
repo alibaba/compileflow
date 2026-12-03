@@ -127,7 +127,7 @@ ProcessRun run = durable.start(
 
 引擎会先比较创建请求。输入对象的字段顺序不影响比较，但列表元素顺序、小数的 scale 和声明的 Java 类型会影响比较。匹配已有记录时，继续使用首次确定的定义、子流程依赖和停止策略，不会重新解析可能已经变化的 Alias，也不会重新加载定义来源。
 
-如果请求内容不同，或已有 Run 没有这类 Start 重试记录，则返回 `RUN_ALREADY_EXISTS`。通过 PostgreSQL 事务集成创建的 Run 不包含普通 Start 的重试记录；应用需根据自己持久化的受理记录决定如何重试。
+如果请求内容不同，或已有 Run 没有这类 Start 重试记录，则抛出 `DurableProcessException`，错误码为 `RUN_ALREADY_EXISTS`。通过 PostgreSQL 事务集成创建的 Run 不包含普通 Start 的重试记录；应用需根据自己持久化的受理记录决定如何重试。
 
 未收到启动响应时，如果 `getRun(runId)` 查到实例，就能确认 Run 已经创建；查不到时仍不能确定：Start 可能正在提交，Run 也可能已因数据清理而不可见或被删除。不要仅凭一次空查询，就为同一业务请求另建 Run。
 
@@ -425,7 +425,7 @@ Outbox 只暴露以下事件：
 
 Sink 正常返回前，目标系统必须已经持久保存事件，仅放入 JVM 内存队列还不够。Sink 应保存事件 ID 以识别重复投递，或把这个 ID 原样交给下游去重。CompileFlow 不保证外部操作恰好执行一次；这个 SPI 也不定义不同 Run 之间的通信协议。
 
-Run 终态事件不包含业务结果。消费方若需要长期保留完整结果，应在确认事件前调用 `getRunResult` 读取并保存，并配置足够长的保留期。
+Run 终态事件的载荷为空 JSON 对象（`{}`），不包含流程结果。消费方若需要长期保留完整结果，应在确认事件前调用 `getRunResult` 读取并保存，并配置足够长的保留期。
 
 非 Wait 事件耗尽投递次数后，可以自动变为 `ABANDONED`，此后不再阻止终态 Run 清理。如果业务要求清理前必须保存完整结果，应用需管理自己的接收记录和保留策略；仅收到终态事件并不能证明结果已保存。
 
@@ -474,7 +474,7 @@ ProcessRun started = durable.start(
 
 `start(runId, ProcessRef, input)` 接受 Version 和 Alias。Alias 还可以使用带 `AliasRoutingOptions` 的重载；精确 Version 不接受路由参数，仅有流程编码也不能启动 Durable 流程。
 
-通过 Alias 启动新 Run 时，引擎读取已提交的路由。已下线的 Alias 没有有效路由，会拒绝新 Run；只要创建记录仍在，普通 Start 的相同请求重试仍可返回已有 Run。没有候选版本时，直接选择稳定版本；有候选版本时，才调用路由指定的 `ProcessAliasTargetingPolicy`（如有）。未配置策略或策略返回 `Optional.empty()` 时，使用协议规定的确定性百分比选择器，根据路由键和候选权重选择版本。策略执行失败的处理见[版本路由](architecture/version-routing.md#定向策略与百分比分组)。没有提供路由键时，Durable 使用请求中的 Run ID。
+通过 Alias 启动新 Run 时，引擎读取已提交的路由。已下线的 Alias 没有有效路由，会拒绝新 Run；只要创建记录仍在，普通 Start 的相同请求重试仍可返回已有 Run。没有候选版本时，直接选择稳定版本；有候选版本时，才调用路由指定的 `ProcessAliasTargetingPolicy`（如有）。未配置策略或策略返回 `Optional.empty()` 时，使用协议规定的确定性百分比选择器，根据路由键和候选权重选择版本。策略执行失败的处理见[版本路由](architecture/version-routing.md#定向策略与百分比分组)。路由键为 null 或空字符串时，Durable 使用请求中的 Run ID；非空路由键原样使用，不裁剪首尾空白。
 
 Run 不保存原始路由键和属性。普通 Start 在创建记录中保存实际生效的路由参数摘要，用来识别相同请求的重试。实例可以记录选中的 Version，但工作节点执行和恢复时都使用 `processId`，不会重新查询 Alias。
 
@@ -509,7 +509,7 @@ admission.stage(connection, candidate, true);
 
 `bind` 要求引擎显式实现 `DurableAdmissionSupport`，并从中取得引擎实际使用的 `PostgresDurableStore`，不接收额外传入的另一个 Store。默认引擎已经实现该接口；自定义引擎或装饰器必须保留相同的定义准备、Store 和生命周期规则，仅实现 `DurableProcessEngine` 不够。每个 `Prepared` 对象都绑定到创建它的具体引擎对象，装饰器也不例外。
 
-`prepare` 校验并注册流程定义及其依赖，此时尚未创建 Run。随后使用连接到同一数据库、`public` schema 且已关闭 auto-commit 的连接调用 `stage`，将创建 Run 的操作加入当前事务；若 Run 已存在，严格创建检查会拒绝重复创建。示例中的 `retainEmissions=true` 要求外部消费者确认已收到发布记录后，才能清理相关数据。
+`prepare` 校验并注册流程定义及其依赖，此时尚未创建 Run。随后使用连接到同一数据库、`public` schema 且已关闭 auto-commit 的连接调用 `stage`，将严格创建 Run 的操作加入当前事务，返回当前事务内的 Run 信息，而不是提交回执；若 Run ID 已存在，则以 `RUN_ALREADY_EXISTS` 拒绝重复创建。示例中的 `retainEmissions=true` 要求外部消费者确认已收到发布记录后，才能清理相关数据。
 
 对于需要限定执行环境的集成，`prepare(runId, definition, input, requirement)` 接受 `ExecutionRequirementRef`（规范的小写 SHA-256 摘要）。应用自行定义和登记该摘要对应的能力；它不是权限或动态 Alias。使用 `Worker.withClaimSelector(ClaimSelector.registered(requirements))` 的 Worker 只领取要求精确匹配的 Run、Effect 和 Outbox 工作，默认 Worker 只领取未标记要求的工作。相关节点需预先部署对应能力；否则工作会继续等待。两种类型位于 `compileflow-durable-spi` 的 `com.alibaba.compileflow.durable.spi.store` 包，属于 Provider Preview 接入面。
 
@@ -531,7 +531,7 @@ admission.stage(connection, candidate, true);
 
 ### 由集成组件管理事务
 
-若希望由集成组件管理事务，使用 `admission.inTransaction(work)`。它从绑定的 Store 取得连接，最多执行一次同步回调，不自动重试；准备失败时可能不执行回调。通过 `PgAdmissionResult` 返回 `Committed`、`RolledBack` 或 `OutcomeUnknown`。
+若希望由集成组件管理事务，使用 `admission.inTransaction(work)`。它从绑定的 Store 取得连接，最多执行一次同步回调，不自动重试；准备失败时可能不执行回调。通过 `PostgresAdmissionResult` 返回 `Committed`、`RolledBack` 或 `OutcomeUnknown`。
 
 连接清理结果会单独报告；清理失败不会推翻已经确认的提交。事务结果不明时，不返回回调产生的值，调用方应根据原请求 ID 回查受理记录。
 
@@ -614,7 +614,7 @@ PostgreSQL 还支持执行要求（execution requirements）、按创建 Run 时
 
 ### 在 PostgreSQL 中提前停止发布
 
-`DurableTurnEmissionSource.sealEmissions(...)` 默认返回 `false`。在 PostgreSQL 上返回 `true` 时，Store 会使用原 Run 的租约，将“停止接收新记录”的标记、恢复状态和本轮待发布记录放入同一事务。租约过期、恢复状态提交失败或事务回滚时，这些记录和标记都不会生效；此前已提交的取消请求会优先处理。
+`DurableTurnEmissionSource.shouldSealEmissions(...)` 默认返回 `false`。在 PostgreSQL 上返回 `true` 时，Store 会使用原 Run 的租约，将“停止接收新记录”的标记、恢复状态和本轮待发布记录放入同一事务。租约过期、恢复状态提交失败或事务回滚时，这些记录和标记都不会生效；此前已提交的取消请求会优先处理。
 
 第一次停止接收时，Store 将已接受的记录数保存为 `sealedSequence`，将数据库时间保存为 `sealedAt`；没有记录时，序号为零。之后仍可继续执行 Turn，直到 Run 结束，但不能再添加 emission。重复调用会保留首次保存的序号和时间。
 

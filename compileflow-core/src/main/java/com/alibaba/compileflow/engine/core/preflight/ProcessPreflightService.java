@@ -15,7 +15,7 @@ package com.alibaba.compileflow.engine.core.preflight;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ProcessDefinition;
-import com.alibaba.compileflow.engine.core.runtime.ProcessFailureClassifier;
+import com.alibaba.compileflow.engine.core.runtime.failure.ProcessFailureClassifier;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.core.runtime.loading.ProcessRuntimeLoader;
@@ -154,7 +154,8 @@ public final class ProcessPreflightService {
         long totalStartedAtNanos = System.nanoTime();
         ProcessPreflightReport.Builder report = baseReport(definition);
         progress.checkRunning();
-        ProcessDefinitionSnapshot snapshot = runtimeLoader.resolve(ProcessRuntimeRequest.from(definition), classLoader);
+        ProcessDefinitionSnapshot snapshot =
+                runtimeLoader.resolveDefinition(ProcessRuntimeRequest.from(definition), classLoader);
         ProcessSemanticCompilation preparedCompilation = null;
         if (options.isLintEnabled()) {
             progress.checkRunning();
@@ -175,7 +176,7 @@ public final class ProcessPreflightService {
                     options.isLintEnabled() ? report.totalDurationMs(elapsedMillis(totalStartedAtNanos)).build() : null);
             long startedAtNanos = System.nanoTime();
             try {
-                runtimeLoader.runtimeCheckSync(snapshot, classLoader, preparedCompilation);
+                runtimeLoader.prepareForPreflight(snapshot, classLoader, preparedCompilation);
                 report.addItem(ProcessPreflightReport.ItemType.RUNTIME_CHECK, ProcessPreflightReport.ItemStatus.PASS,
                         elapsedMillis(startedAtNanos), "runtime check ok");
             } catch (Exception failure) {

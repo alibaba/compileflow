@@ -154,7 +154,7 @@ logger.info("Typed process completed: result={}", result.orElseThrow().result())
 输入映射不执行 JSON 序列化器，也不应用按值省略 JSON 属性的规则。请求对象上生效的 `@JsonValue` 和 `@JsonAnyGetter` 映射会替换或展开变量键，因此会被拒绝。参与变量绑定的属性不能使用 `@JsonUnwrapped`；已被绑定规则排除的属性不参与这项检查。
 输出类型为 `Map.class` 时，直接返回变量 Map，即使配置了自定义映射器，也不会调用它转换输出。其他类型由默认映射器通过 Jackson 转换重建目标 DTO 及嵌套值，不保证保留对象身份。
 
-输入转换发生普通异常（RuntimeException）时，流程尚未开始，返回 `CF_EXEC_010`。输出转换发生普通异常时，本次流程调用已正常返回（到达 End 或等待入口），返回 `CF_EXEC_009`，不会撤销 Action 已产生的副作用。映射器抛出的 Error 会向调用方传播；默认输入映射器会保留 getter 抛出的 Error。
+输入转换发生普通异常（RuntimeException）时，流程尚未开始，返回 `CF_EXEC_010`。输出转换发生普通异常时，本次流程调用已正常返回（到达 End 或等待入口），返回 `CF_EXEC_009`，不会撤销 Action 已产生的副作用。映射器抛出的 Error 会向调用方传播；默认输入映射器会保留 getter 抛出的 Error。若 getter 直接抛出 `InterruptedException`，默认映射器会恢复调用线程的中断标志，输入映射失败；其他异常仅在原因链中包含旧的中断异常时，不会设置中断标志。
 
 需要替换映射器时，实现 `ProcessDataMapper`，用 `@ExtensionRealization` 声明，并把实现类名加入标准 Extension 服务文件。
 实现需要 public 无参构造器。`priority` 的值越大，优先级越高，默认映射器使用 `Integer.MIN_VALUE`。

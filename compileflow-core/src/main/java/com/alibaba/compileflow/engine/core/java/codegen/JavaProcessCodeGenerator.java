@@ -27,10 +27,12 @@ import com.alibaba.compileflow.engine.core.controlflow.GatewayBranchKey;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayBranchPlan;
 import com.alibaba.compileflow.engine.core.controlflow.GatewayPlan;
 import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan;
-import com.alibaba.compileflow.engine.core.java.NamedActionMethod;
+import com.alibaba.compileflow.engine.core.java.binding.NamedActionMethod;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionSource;
 import com.alibaba.compileflow.engine.core.java.expression.JavaValueConversion;
+import com.alibaba.compileflow.engine.core.runtime.executable.ExecutableProcess;
+import com.alibaba.compileflow.engine.core.runtime.executable.TriggerableProcess;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
@@ -97,7 +99,7 @@ public final class JavaProcessCodeGenerator {
         this.semantics = Objects.requireNonNull(semantics, "semantics");
         this.structure = Objects.requireNonNull(structure, "structure");
         this.nodeNames = Map.copyOf(Objects.requireNonNull(nodeNames, "nodeNames"));
-        this.className = GeneratedProcessNames.className(semantics.getProcessCode());
+        this.className = GeneratedProcessNames.qualifiedClassName(semantics.getProcessCode());
         this.simpleName = className.substring(className.lastIndexOf('.') + 1);
         this.activityMethodNames = collectActivityMethodNames();
         this.actionMethodNames = collectActionMethodNames();
@@ -120,9 +122,8 @@ public final class JavaProcessCodeGenerator {
         line(code, 0, "// Generated CompileFlow process: " + safeComment(semantics.getProcessCode()));
         line(code, 0, "// Semantic digest: " + semantics.getDigest());
         line(code, 0, "");
-        String processInterface = triggerable()
-                ? "com.alibaba.compileflow.engine.core.runtime.executable.TriggerableProcess"
-                : "com.alibaba.compileflow.engine.core.runtime.executable.ExecutableProcess";
+        String processInterface = triggerable() ? TriggerableProcess.class.getName() : ExecutableProcess.class
+            .getName();
         String generatedValue = literal(GENERATOR_VERSION);
         String generatedComments = literal("process=" + semantics.getProcessCode());
         String generatedAnnotation = "@javax.annotation.processing.Generated(value = " + generatedValue
@@ -163,7 +164,7 @@ public final class JavaProcessCodeGenerator {
         }
     }
 
-    public String getClassFullName() {
+    public String getQualifiedClassName() {
         return className;
     }
 

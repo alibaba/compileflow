@@ -31,6 +31,7 @@ import java.util.Objects;
  * Execution completion and failure events carry the same controlled {@link ProcessExecution}
  * returned to the caller and separate operational {@link ExecutionAttribution}. Events never carry
  * routing keys, process variables, source content, arbitrary metadata, or raw exception objects.
+ * Identifiers and error messages still need to be suitable for telemetry; this is not a redaction API.
  *
  * @author yusu
  */

@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,14 +25,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class MachineTurnSchedulerTest {
-    private static final ConcurrentFork FORK = new ConcurrentFork(FrontierId.ROOT, "split", "join", Map.of(),
-            Set.of(new BranchActivation(0, "first"), new BranchActivation(1, "second"),
-                    new BranchActivation(2, "waiting"), new BranchActivation(3, "parked")));
-
     @Test
     void selectsInPersistedOrderAndPreservesTheRemainingOrder() {
-        FrontierSnapshot first = branch("first", ResumePoint.beforeElement("left"));
-        FrontierSnapshot second = branch("second", ResumePoint.beforeElement("right"));
+        ConcurrentFork fork = fork("first", "second");
+        FrontierSnapshot first = branch(fork, "first", ResumePoint.beforeElement("left"));
+        FrontierSnapshot second = branch(fork, "second", ResumePoint.beforeElement("right"));
 
         MachineTurnScheduler.Selection selection =
                 MachineTurnScheduler.select(new ContinuationSnapshot(List.of(first, second)), List.of(), 8);
@@ -43,8 +41,9 @@ class MachineTurnSchedulerTest {
 
     @Test
     void selectsTheWaitingFrontierWhoseCommittedResultWasOffered() {
-        FrontierSnapshot waiting = branch("waiting", ResumePoint.afterElement("approval"));
-        FrontierSnapshot parked = branch("parked", ResumePoint.atJoin("join"));
+        ConcurrentFork fork = fork("waiting", "parked");
+        FrontierSnapshot waiting = branch(fork, "waiting", ResumePoint.afterElement("approval"));
+        FrontierSnapshot parked = branch(fork, "parked", ResumePoint.atJoin("join"));
         OccurrenceResult result = resolved(waiting.frontierId(), "approval");
 
         MachineTurnScheduler.Selection selection =
@@ -57,7 +56,7 @@ class MachineTurnSchedulerTest {
 
     @Test
     void rejectsAmbiguousOrUnmatchedOccurrenceResults() {
-        FrontierSnapshot waiting = branch("waiting", ResumePoint.afterElement("approval"));
+        FrontierSnapshot waiting = branch(fork("waiting"), "waiting", ResumePoint.afterElement("approval"));
         OccurrenceResult result = resolved(waiting.frontierId(), "approval");
         ContinuationSnapshot continuation = new ContinuationSnapshot(List.of(waiting));
 
@@ -190,14 +189,22 @@ class MachineTurnSchedulerTest {
         }
     }
 
-    private static FrontierSnapshot branch(String branchId, ResumePoint resumePoint) {
-        BranchActivation activation = FORK
+    private static ConcurrentFork fork(String... branchIds) {
+        Set<BranchActivation> selected = new LinkedHashSet<>();
+        for (int index = 0; index < branchIds.length; index++) {
+            selected.add(new BranchActivation(index, branchIds[index]));
+        }
+        return new ConcurrentFork(FrontierId.ROOT, "split", "join", Map.of(), selected);
+    }
+
+    private static FrontierSnapshot branch(ConcurrentFork fork, String branchId, ResumePoint resumePoint) {
+        BranchActivation activation = fork
             .selectedActivations()
             .stream()
             .filter(value -> value.branchStartId().equals(branchId))
             .findFirst()
             .orElseThrow();
-        ConcurrentBranchFrame frame = new ConcurrentBranchFrame(FORK, activation);
+        ConcurrentBranchFrame frame = new ConcurrentBranchFrame(fork, activation);
         return new FrontierSnapshot(frame.frontierId(), resumePoint, Map.of(), List.of(), List.of(frame));
     }
 

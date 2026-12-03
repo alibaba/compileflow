@@ -36,8 +36,8 @@ import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessCallDepthException;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.failure.ProcessCallDepthException;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -116,8 +116,8 @@ class VersionRuntimeManagerExpansionBudgetTest {
             ProcessRef.Version child = ref("child");
             fixture.add(child);
             fixture.add(root, child);
-            assertThat(ProcessExecutionGraphPreparer.require(fixture.engine).graphLimits())
-                .isEqualTo(new ProcessExecutionGraphPreparer.Limits(2, 4_096));
+            assertThat(ProcessCallGraphPreparer.require(fixture.engine).graphLimits())
+                .isEqualTo(new ProcessCallGraphPreparer.Limits(2, 4_096));
 
             try (VersionRuntimeLease owner = await(fixture.manager.acquireInstallation(root))) {
                 assertThat(owner).isNotNull();
@@ -205,7 +205,7 @@ class VersionRuntimeManagerExpansionBudgetTest {
 
     private static ProcessArtifactRuntimeLoader fakeLoader(int maxCallSites) {
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(8, maxCallSites));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(8, maxCallSites));
         when(loader.release(any(), any(), any())).thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         return loader;
     }

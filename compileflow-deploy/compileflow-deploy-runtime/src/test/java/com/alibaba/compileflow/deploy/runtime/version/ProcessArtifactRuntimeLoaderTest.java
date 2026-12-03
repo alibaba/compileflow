@@ -34,7 +34,7 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
@@ -66,7 +66,7 @@ import org.mockito.Mockito;
 class ProcessArtifactRuntimeLoaderTest {
     private ProcessRuntimeOwnership ownership;
     private ProcessCallInspector inspector;
-    private ProcessExecutionGraphPreparer graphPreparer;
+    private ProcessCallGraphPreparer graphPreparer;
 
     private static ProcessArtifact artifact(ProcessModelType modelType, String content, String digest) {
         return artifact(modelType, "v1", content, digest);
@@ -83,7 +83,7 @@ class ProcessArtifactRuntimeLoaderTest {
         ProcessEngine engine = mock(ProcessEngine.class,
                 withSettings()
                     .extraInterfaces(ProcessRuntimeOwnership.class, ProcessCallInspector.class,
-                            ProcessExecutionGraphPreparer.class));
+                            ProcessCallGraphPreparer.class));
         when(((ProcessCallInspector) engine).inspectProcessCalls(any())).thenReturn(List.of());
         return engine;
     }
@@ -107,7 +107,7 @@ class ProcessArtifactRuntimeLoaderTest {
     void setUp() {
         ownership = mock(ProcessRuntimeOwnership.class);
         inspector = mock(ProcessCallInspector.class);
-        graphPreparer = mock(ProcessExecutionGraphPreparer.class);
+        graphPreparer = mock(ProcessCallGraphPreparer.class);
         when(inspector.inspectProcessCalls(any())).thenReturn(List.of());
     }
 
@@ -288,7 +288,7 @@ class ProcessArtifactRuntimeLoaderTest {
             successful.get(1L, TimeUnit.SECONDS);
 
             loader.prepare(artifact.getRef());
-            verify((ProcessExecutionGraphPreparer) engine).prepareExact(artifact.getRef());
+            verify((ProcessCallGraphPreparer) engine).prepareExact(artifact.getRef());
             verify(runtimeOwnership, times(2)).loadOwned(anyString(), eq(artifact.getRef()),
                     eq(artifact.getDefinition()));
         } finally {

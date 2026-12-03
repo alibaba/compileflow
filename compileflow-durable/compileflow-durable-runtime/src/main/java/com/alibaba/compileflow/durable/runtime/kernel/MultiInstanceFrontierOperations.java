@@ -15,7 +15,7 @@ package com.alibaba.compileflow.durable.runtime.kernel;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 import com.alibaba.compileflow.durable.runtime.state.ProcessStateField;
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
@@ -95,11 +95,11 @@ public final class MultiInstanceFrontierOperations {
         return List.copyOf(result);
     }
 
-    public static List<FrontierSnapshot> completeIteration(List<FrontierSnapshot> remainingFrontiers,
+    public static MachineTurnResult completeIteration(List<FrontierSnapshot> remainingFrontiers,
             FrontierSnapshot iteration, String loopId, String bodyStartId, String collectionVariable,
             String collectionOwnerIterationId, String outputSourceVariable, String outputTargetVariable,
             Supplier<?> outputSourceInitializer, Map<String, Object> iterationState, int maxActive,
-            CompletionTarget completionTarget) {
+            List<OccurrenceKey> consumed, CompletionTarget completionTarget) {
         FrontierSnapshot child = Objects.requireNonNull(iteration, "iteration");
         String loop = requireText(loopId, "loopId");
         MultiInstanceBranchFrame branch = iterationBranch(child, loop);
@@ -143,16 +143,26 @@ public final class MultiInstanceFrontierOperations {
                 writes.add(outputTargetVariable);
             }
             List<ScopeFrame> resumedScopes = new ArrayList<>(parked.scopeFrames());
-            String nextElementId = requireText(Objects
+            FrontierTarget target = Objects.requireNonNull(Objects
                         .requireNonNull(completionTarget, "completionTarget")
-                        .apply(merged, resumedScopes, writes), "nextElementId");
+                        .apply(merged, resumedScopes, writes), "target");
+            if (target instanceof FrontierTarget.Failure failure) {
+                return new MachineTurnResult(failure.outcome(), child.frontierId(), null, consumed);
+            }
+            if (!(target instanceof FrontierTarget.Node node)) {
+                throw new InvalidDurableStateException(
+                        "Parallel foreach cannot complete an enclosing parallel iteration");
+            }
             FrontierSnapshot resumed = ConcurrentFrontierOperations.progress(parked,
-                    ResumePoint.beforeElement(nextElementId), merged, resumedScopes, writes);
+                    SemanticCheckpoint.beforeExecution(node.elementId(), resumedScopes).resumePoint(), merged,
+                    resumedScopes, writes);
             result.add(resumed);
-            return List.copyOf(result);
+        } else {
+            result = issueAvailable(result, updatedController, bodyStartId, collectionVariable,
+                    collectionOwnerIterationId, outputSourceVariable, outputSourceInitializer, maxActive);
         }
-        return issueAvailable(result, updatedController, bodyStartId, collectionVariable, collectionOwnerIterationId,
-                outputSourceVariable, outputSourceInitializer, maxActive);
+        return new MachineTurnResult(new FrontierStepResult.Advanced(), child.frontierId(),
+                new ContinuationSnapshot(result), consumed);
     }
 
     private static FrontierSnapshot iteration(FrontierSnapshot parent, MultiInstanceState controller, int index,
@@ -242,6 +252,6 @@ public final class MultiInstanceFrontierOperations {
 
     @FunctionalInterface
     public interface CompletionTarget {
-        String apply(Map<String, Object> state, List<ScopeFrame> frames, Set<String> writes);
+        FrontierTarget apply(Map<String, Object> state, List<ScopeFrame> frames, Set<String> writes);
     }
 }

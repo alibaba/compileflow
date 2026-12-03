@@ -30,10 +30,12 @@ import java.util.Objects;
  * completion deadline.</p>
  *
  * @param mode closed recovery mode
- * @param maxAttempts maximum dispatch attempts, including the first dispatch
- * @param maxReconcileAttempts maximum reconciliation attempts
- * @param recoveryDelay delay between automatic recovery operations
- * @param maxRecoveryDuration optional uncertainty threshold for starting another automatic operation
+ * @param maxAttempts maximum dispatch attempts, including the first dispatch (1 to 100)
+ * @param maxReconcileAttempts maximum reconciliation attempts (0 to 1000)
+ * @param recoveryDelay delay between automatic recovery operations; when present, a positive
+ *        whole-millisecond duration of at most 24 hours
+ * @param maxRecoveryDuration optional uncertainty threshold for starting another automatic operation;
+ *        when present, a positive whole-millisecond duration of at most 30 days
  * @author yusu
  */
 public record EffectRecoveryPlan(Mode mode, int maxAttempts, int maxReconcileAttempts, Duration recoveryDelay,
@@ -95,7 +97,7 @@ public record EffectRecoveryPlan(Mode mode, int maxAttempts, int maxReconcileAtt
     }
 
     private static Duration boundedPositive(Duration value, Duration maximum, String name) {
-        return value == null ? null : DurableNumbers.requirePositiveDurationMillis(value, maximum, name);
+        return value == null ? null : DurableNumbers.requirePositiveWholeMilliseconds(value, maximum, name);
     }
 
     /**

@@ -20,7 +20,7 @@ import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.release.ReleaseMetadata;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionRecord;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionStore;
@@ -104,7 +104,7 @@ public final class VersionPublicationService {
             String normalizedExpectedDigest;
             Map<String, String> immutableMetadata;
             try {
-                normalizedActor = DeploymentAudit.requireActor(actor);
+                normalizedActor = DeploymentAuditConstraints.requireActor(actor);
                 normalizedExpectedDigest = ProcessIdentifiers.optionalSha256(expectedArtifactDigest,
                         "expectedArtifactDigest");
                 immutableMetadata = new LinkedHashMap<>(ReleaseMetadata.immutableCopy(metadata));

@@ -21,12 +21,12 @@ import java.util.Objects;
  *
  * @param processCode       process code
  * @param executionCount execution count
- * @param avgDuration    average duration in milliseconds
+ * @param averageDurationMs    average duration in milliseconds
  * @param successRate    success percentage from zero through one hundred
  * @author yusu
  */
 public record TopProcessStatsResponse(@JsonProperty(required = true) String processCode,
-        @JsonProperty(required = true) long executionCount, @JsonProperty(required = true) long avgDuration,
+        @JsonProperty(required = true) long executionCount, @JsonProperty(required = true) long averageDurationMs,
         @JsonProperty(required = true) double successRate) {
     public TopProcessStatsResponse {
         Objects.requireNonNull(processCode, "processCode");

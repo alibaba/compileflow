@@ -20,6 +20,9 @@ import java.util.Set;
 /**
  * Exact node-local selection of untagged work or registered requirements.
  *
+ * <p>An empty registered set matches no work; it does not select untagged Runs. Use
+ * {@link #untagged()} to select only untagged work.</p>
+ *
  * @param mode selection of untagged work or explicitly registered requirements
  * @param requirements immutable set of at most 1024 exact requirements; empty for untagged selection
  */

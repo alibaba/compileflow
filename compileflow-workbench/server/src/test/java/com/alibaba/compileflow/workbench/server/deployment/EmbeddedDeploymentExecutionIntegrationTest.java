@@ -20,7 +20,7 @@ import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.deploy.api.ProcessDeploymentService;
@@ -33,7 +33,7 @@ import com.alibaba.compileflow.workbench.server.process.UpdateProcessRequest;
 import com.alibaba.compileflow.workbench.server.process.DuplicateProcessRequest;
 import com.alibaba.compileflow.workbench.server.process.ProcessController;
 import com.alibaba.compileflow.workbench.server.process.PublishProcessRequest;
-import com.alibaba.compileflow.workbench.server.execution.PublishedProcessExecutionService;
+import com.alibaba.compileflow.workbench.server.execution.published.PublishedProcessExecutionService;
 import com.alibaba.compileflow.workbench.server.monitoring.ExecutionLogService;
 import com.alibaba.compileflow.workbench.server.monitoring.ExecutionLogRecord;
 import java.nio.charset.StandardCharsets;
@@ -94,7 +94,7 @@ class EmbeddedDeploymentExecutionIntegrationTest {
 
     @Test
     void composesOneEngineWithSharedRuntimeAndTooling() {
-        ProcessRuntimeManager runtime = processEngine.runtime();
+        ProcessRuntimeOperations runtime = processEngine.runtime();
         ProcessTooling tooling = processEngine.tooling();
         assertThat(runtime).isSameAs(processEngine.runtime()).isNotSameAs(processEngine);
         assertThat(tooling).isSameAs(processEngine.tooling()).isNotSameAs(processEngine);
@@ -102,7 +102,7 @@ class EmbeddedDeploymentExecutionIntegrationTest {
         assertThat(applicationContext.getBeansOfType(ProcessEngine.class)).containsOnlyKeys("processEngine");
         assertThat(applicationContext.getBeansOfType(ProcessArtifactRuntimeLoader.class))
             .containsOnlyKeys("embeddedProcessRuntimeLoader");
-        assertThat(applicationContext.getBeansOfType(ProcessRuntimeManager.class)).isEmpty();
+        assertThat(applicationContext.getBeansOfType(ProcessRuntimeOperations.class)).isEmpty();
         assertThat(applicationContext.getBeansOfType(ProcessTooling.class)).isEmpty();
     }
 

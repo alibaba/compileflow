@@ -22,7 +22,7 @@ import java.util.Objects;
  *
  * @param sequence retained Journal sequence
  * @param code stable event code
- * @param recordedAt authority timestamp
+ * @param recordedAt authority timestamp; traversal order is determined by sequence, not timestamp
  *
  * @author yusu
  */

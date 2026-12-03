@@ -32,11 +32,11 @@ abstract class DurableEmissionStoreContract extends DurableWaitStoreContract {
         var candidate = new DurableStore.TurnCommit(List.of(), List.of(),
                 new DurableStore.RunnableTurn(envelope("next")), List.of(fact("one"), fact("two")));
         assertThat(store().commitTurn(new DurableStore.RunLease(run.runId(), UUID.randomUUID()), candidate)).isFalse();
-        assertThat(store().emissions(run.runId(), 0, 256).items()).isEmpty();
+        assertThat(store().listEmissions(run.runId(), 0, 256).items()).isEmpty();
         assertThat(store().commitTurn(first.lease(), candidate)).isTrue();
         assertThat(store().commitTurn(first.lease(), candidate)).isFalse();
         var reopened = reopenStore();
-        var firstPage = reopened.emissions(run.runId(), 0, 1);
+        var firstPage = reopened.listEmissions(run.runId(), 0, 1);
         assertThat(firstPage.items())
             .singleElement()
             .satisfies(item -> assertThat(item.sequence()).isOne());
@@ -48,7 +48,7 @@ abstract class DurableEmissionStoreContract extends DurableWaitStoreContract {
                 new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.SucceededTurn(envelope("done")),
                         List.of(fact("three")))))
             .isTrue();
-        var finalPage = reopenStore().emissions(run.runId(), 1, 256);
+        var finalPage = reopenStore().listEmissions(run.runId(), 1, 256);
         assertThat(finalPage.items())
             .extracting(item -> item.sequence())
             .containsExactly(2L, 3L);
@@ -72,7 +72,7 @@ abstract class DurableEmissionStoreContract extends DurableWaitStoreContract {
             .commitTurn(claim.lease(),
                     new DurableStore.TurnCommit(List.of(), List.of(),
                             new DurableStore.SucceededTurn(envelope("must-not-publish")), List.of(fact("unaccepted"))));
-        var page = store().emissions(run.runId(), 0, 256);
+        var page = store().listEmissions(run.runId(), 0, 256);
         assertThat(page.items()).isEmpty();
         assertThat(page.finalSequence()).isZero();
     }
@@ -92,10 +92,10 @@ abstract class DurableEmissionStoreContract extends DurableWaitStoreContract {
                     new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.SucceededTurn(envelope("done")),
                             List.of(large))))
             .isTrue();
-        var first = store().emissions(run.runId(), 0, 256);
+        var first = store().listEmissions(run.runId(), 0, 256);
         assertThat(first.items()).hasSize(1);
         assertThat(first.finalSequence()).isEqualTo(2);
-        var second = store().emissions(run.runId(), first.items().get(0).sequence(), 256);
+        var second = store().listEmissions(run.runId(), first.items().get(0).sequence(), 256);
         assertThat(second.items())
             .singleElement()
             .satisfies(item -> assertThat(item.sequence()).isEqualTo(2));

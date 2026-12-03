@@ -17,7 +17,7 @@ import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.core.java.compiler.GeneratedClassCompiler;
-import com.alibaba.compileflow.engine.core.java.compiler.JavaCompiler;
+import com.alibaba.compileflow.engine.core.java.compiler.JavaSourceCompiler;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionSource;
 import com.alibaba.compileflow.engine.core.java.expression.JavaValueConversion;
 import com.alibaba.compileflow.engine.core.runtime.execution.ConditionSemantics;
@@ -42,7 +42,7 @@ public final class RuntimeExpressionCompiler {
     private static final String GENERATED_PACKAGE = "com.alibaba.compileflow.generated.expression";
     private final GeneratedClassCompiler classCompiler;
 
-    public RuntimeExpressionCompiler(JavaCompiler javaCompiler, JavaDiagnosticsConfig compilationConfig) {
+    public RuntimeExpressionCompiler(JavaSourceCompiler javaCompiler, JavaDiagnosticsConfig compilationConfig) {
         this.classCompiler = new GeneratedClassCompiler(Objects.requireNonNull(compilationConfig, "compilationConfig"),
                 Objects.requireNonNull(javaCompiler, "javaCompiler"));
     }

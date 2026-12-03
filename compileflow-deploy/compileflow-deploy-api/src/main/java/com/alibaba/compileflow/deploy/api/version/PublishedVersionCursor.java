@@ -27,7 +27,8 @@ public record PublishedVersionCursor(String value) {
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]+");
 
     /**
-     * Creates a bounded opaque cursor value.
+     * Creates a bounded opaque cursor value. Only the token format is checked here; the deployment
+     * service validates the decoded cursor and its query scope.
      */
     public PublishedVersionCursor {
         value = Objects.requireNonNull(value, "value");

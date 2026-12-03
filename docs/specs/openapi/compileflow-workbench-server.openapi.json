@@ -447,7 +447,7 @@
         "additionalProperties" : false,
         "properties" : {
           "invocationId" : {
-            "type" : "string"
+            "type" : [ "string", "null" ]
           },
           "maxAttempts" : {
             "format" : "int32",
@@ -884,7 +884,7 @@
           "deployedAt" : {
             "type" : "string"
           },
-          "duration" : {
+          "durationMs" : {
             "format" : "int64",
             "type" : "integer"
           },
@@ -1854,7 +1854,7 @@
       },
       "ExecutionLogResponse" : {
         "properties" : {
-          "duration" : {
+          "durationMs" : {
             "format" : "int64",
             "type" : "integer"
           },
@@ -1906,7 +1906,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "duration", "endTime", "id", "invocationId", "namespace", "processCode", "startTime", "status", "traceId" ],
+        "required" : [ "durationMs", "endTime", "id", "invocationId", "namespace", "processCode", "startTime", "status", "traceId" ],
         "type" : "object"
       },
       "ExecutionRoutingRequest" : {
@@ -2017,7 +2017,7 @@
       },
       "MonitoringMetricsResponse" : {
         "properties" : {
-          "avgExecutionTime" : {
+          "averageDurationMs" : {
             "format" : "int64",
             "type" : "integer"
           },
@@ -2053,7 +2053,7 @@
             "type" : "string"
           }
         },
-        "required" : [ "avgExecutionTime", "failedExecutions", "processesWithAliases", "scope", "successExecutions", "timeRange", "timestamp", "totalExecutions", "windowEnd", "windowStart" ],
+        "required" : [ "averageDurationMs", "failedExecutions", "processesWithAliases", "scope", "successExecutions", "timeRange", "timestamp", "totalExecutions", "windowEnd", "windowStart" ],
         "type" : "object"
       },
       "Outbox" : {
@@ -2163,7 +2163,7 @@
             "maxLength" : 128,
             "minLength" : 0,
             "pattern" : "^[A-Za-z0-9][A-Za-z0-9._:@-]*$",
-            "type" : "string"
+            "type" : [ "string", "null" ]
           },
           "modelType" : {
             "enum" : [ "TBBPM", "BPMN" ],
@@ -2226,7 +2226,7 @@
         "additionalProperties" : false,
         "properties" : {
           "invocationId" : {
-            "type" : "string"
+            "type" : [ "string", "null" ]
           },
           "params" : {
             "additionalProperties" : { },
@@ -2636,7 +2636,7 @@
       },
       "TopProcessStatsResponse" : {
         "properties" : {
-          "avgDuration" : {
+          "averageDurationMs" : {
             "format" : "int64",
             "type" : "integer"
           },
@@ -2652,7 +2652,7 @@
             "type" : "number"
           }
         },
-        "required" : [ "avgDuration", "executionCount", "processCode", "successRate" ],
+        "required" : [ "averageDurationMs", "executionCount", "processCode", "successRate" ],
         "type" : "object"
       },
       "UpdateCanaryRequest" : {
@@ -2717,7 +2717,7 @@
       },
       "VersionDistributionResponse" : {
         "properties" : {
-          "avgDuration" : {
+          "averageDurationMs" : {
             "format" : "int64",
             "type" : "integer"
           },
@@ -2753,7 +2753,7 @@
             "type" : "number"
           }
         },
-        "required" : [ "avgDuration", "effectiveVersion", "executions", "failed", "namespace", "processCode", "routeAlias", "routingSource", "success", "successRate" ],
+        "required" : [ "averageDurationMs", "effectiveVersion", "executions", "failed", "namespace", "processCode", "routeAlias", "routingSource", "success", "successRate" ],
         "type" : "object"
       }
     },

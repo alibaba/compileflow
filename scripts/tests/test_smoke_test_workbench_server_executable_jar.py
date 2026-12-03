@@ -30,6 +30,7 @@ class ExecutableJarDeploymentWireTest(unittest.TestCase):
             if url.endswith("/actuator/health"):
                 return {"status": "UP"}
             self.fail(f"Unexpected request: {url}")
+            raise AssertionError(f"Unexpected request: {url}")
 
         executed = {
             "success": True,

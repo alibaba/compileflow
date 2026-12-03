@@ -21,6 +21,9 @@ import java.util.Objects;
  * Options for non-executing process-definition checks.
  *
  * <p>Preflight can validate source structure and semantics, check the selected runtime backend, or both.
+ * At least one stage must be enabled. The default wait budget is one minute, including time spent
+ * queued for a worker. On timeout the engine requests cancellation; preparation work that does not
+ * respond to interruption may still be running.
  *
  * @author yusu
  */
@@ -90,7 +93,7 @@ public final class ProcessPreflightOptions {
     }
 
     /**
-     * Returns the maximum duration allowed for preflight.
+     * Returns the caller's wait budget for preflight, not a guarantee that the worker stops by that time.
      *
      * @return positive whole-millisecond timeout
      */

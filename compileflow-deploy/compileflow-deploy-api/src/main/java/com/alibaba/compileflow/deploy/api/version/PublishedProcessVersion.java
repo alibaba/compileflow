@@ -15,7 +15,7 @@ package com.alibaba.compileflow.deploy.api.version;
 
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.release.ReleaseMetadata;
 import java.time.Instant;
 import java.util.Map;
@@ -50,7 +50,7 @@ public final class PublishedProcessVersion {
         this.modelType = Objects.requireNonNull(modelType, "modelType");
         this.artifactDigest = requireDigest(artifactDigest);
         this.metadata = ReleaseMetadata.immutableCopy(metadata);
-        this.actor = DeploymentAudit.requireActor(actor);
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt");
         if (!createdAt.isAfter(Instant.EPOCH)) {
             throw new IllegalArgumentException("createdAt must be after the epoch");

@@ -4,8 +4,8 @@ import {
   getDurableDefinition,
   getDurableResult,
   getDurableRun,
-  getDurableTimeline,
-  getDurableWork,
+  listDurableTimelineEvents,
+  listDurableActiveWork,
   type DurableDefinition,
   type DurableResultDocument,
   type DurableRun,
@@ -13,7 +13,7 @@ import {
 } from '@/shared/api/durable'
 import { toError } from '@/shared/errors'
 
-type WorkPage = Awaited<ReturnType<typeof getDurableWork>>
+type WorkPage = Awaited<ReturnType<typeof listDurableActiveWork>>
 
 function available<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === 'fulfilled' ? result.value : fallback
@@ -48,8 +48,8 @@ export function useDurableRunData(runId: string) {
       const reads = await Promise.allSettled([
         getDurableRun(runId),
         getDurableDefinition(runId),
-        getDurableTimeline(runId),
-        getDurableWork(runId),
+        listDurableTimelineEvents(runId),
+        listDurableActiveWork(runId),
       ])
       if (current !== generation.current) return
       const [next, source, events, active] = reads
@@ -94,10 +94,10 @@ export function useDurableRunData(runId: string) {
     const isCurrent = () => current === generation.current && request === pageRequests.current[kind]
     try {
       if (kind === 'timeline') {
-        const next = await getDurableTimeline(runId, cursor)
+        const next = await listDurableTimelineEvents(runId, cursor)
         if (isCurrent()) setTimeline(next)
       } else {
-        const next = await getDurableWork(runId, cursor)
+        const next = await listDurableActiveWork(runId, cursor)
         if (isCurrent()) setWork(next)
       }
       if (isCurrent()) setPageErrors((errors) => ({ ...errors, [kind]: null }))

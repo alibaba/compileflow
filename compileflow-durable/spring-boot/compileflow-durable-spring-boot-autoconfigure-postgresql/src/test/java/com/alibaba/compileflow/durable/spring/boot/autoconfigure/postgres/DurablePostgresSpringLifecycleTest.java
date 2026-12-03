@@ -18,7 +18,7 @@ import com.alibaba.compileflow.durable.api.DurableProcessEngine.WorkerState;
 import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.postgres.PostgresDurableStore;
 import com.alibaba.compileflow.durable.runtime.DefaultDurableProcessEngine;
-import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeObservation;
+import com.alibaba.compileflow.durable.runtime.DurableRuntimeObservation;
 import com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurableAutoConfiguration;
 import com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurablePropertiesAutoConfiguration;
 import com.alibaba.compileflow.durable.spring.boot.autoconfigure.CompileFlowDurableStoreAutoConfiguration;

@@ -69,7 +69,7 @@ export const mockDeployments: Deployment[] = [
   },
 ]
 
-export function getMockDeployments(params?: DeploymentListParams): DeploymentListResponse {
+export function listMockDeployments(params?: DeploymentListParams): DeploymentListResponse {
   const { processCode, keyword, alias, status, cursor, limit = 20 } = params ?? {}
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw new Error('limit must be between 1 and 100')

@@ -26,7 +26,7 @@ function getMockMetrics(timeRange: MonitoringTimeRange): MonitoringMetrics {
     totalExecutions: 1250,
     successExecutions: 1198,
     failedExecutions: 52,
-    avgExecutionTime: 12,
+    averageDurationMs: 12,
     processesWithAliases: 8,
     timeRange,
     windowStart: new Date(windowEnd.getTime() - MONITORING_RANGE_MS[timeRange]).toISOString(),
@@ -53,9 +53,19 @@ function getMockTrends(timeRange: MonitoringTimeRange, interval: TrendInterval):
 
 function getMockTopProcesses(): TopProcessStats[] {
   return [
-    { processCode: 'order-approval', executionCount: 420, avgDuration: 8, successRate: 98.5 },
-    { processCode: 'payment-process', executionCount: 360, avgDuration: 15, successRate: 97.2 },
-    { processCode: 'inventory-check', executionCount: 290, avgDuration: 5, successRate: 99.1 },
+    { processCode: 'order-approval', executionCount: 420, averageDurationMs: 8, successRate: 98.5 },
+    {
+      processCode: 'payment-process',
+      executionCount: 360,
+      averageDurationMs: 15,
+      successRate: 97.2,
+    },
+    {
+      processCode: 'inventory-check',
+      executionCount: 290,
+      averageDurationMs: 5,
+      successRate: 99.1,
+    },
   ]
 }
 
@@ -89,7 +99,7 @@ function getMockVersionDistribution(): VersionDistributionStats[] {
       executions: 950,
       success: 944,
       failed: 6,
-      avgDuration: 9,
+      averageDurationMs: 9,
       successRate: 99.4,
     },
     {
@@ -101,7 +111,7 @@ function getMockVersionDistribution(): VersionDistributionStats[] {
       executions: 50,
       success: 48,
       failed: 2,
-      avgDuration: 11,
+      averageDurationMs: 11,
       successRate: 96,
     },
   ]

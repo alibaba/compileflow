@@ -64,6 +64,7 @@ public final class DurableOutboxPublisher {
         metrics.record(Operation.OUTBOX, Outcome.CLAIMED);
         DurableStore.OutboxClaim claim = claimed.orElseThrow();
         DurableLeaseRenewer.Handle heartbeat = leases.trackOutbox(claim.lease());
+        boolean interrupted = false;
         try {
             onClaimed.run();
             sink.deliver(
@@ -73,13 +74,20 @@ public final class DurableOutboxPublisher {
                             json.decode(claim.payload().payload())));
             record(store.completeOutbox(claim.lease()), Outcome.SUCCESS);
         } catch (Exception | LinkageError failure) {
+            interrupted = failure instanceof InterruptedException;
             if (claim.attempt() >= options.maxAttempts() && !"WAIT_COMMITTED".equals(claim.eventType())) {
                 record(store.abandonOutbox(claim.lease()), Outcome.ABANDONED);
             } else {
                 record(store.retryOutbox(claim.lease(), options.retryDelay(claim.attempt())), Outcome.RETRY_SCHEDULED);
             }
         } finally {
-            heartbeat.close();
+            try {
+                heartbeat.close();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
         return true;
     }

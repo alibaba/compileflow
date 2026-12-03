@@ -34,7 +34,7 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
-import com.alibaba.compileflow.engine.core.runtime.ProcessFailureClassifier;
+import com.alibaba.compileflow.engine.core.runtime.failure.ProcessFailureClassifier;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;

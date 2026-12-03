@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import java.util.Objects;
 
 /**

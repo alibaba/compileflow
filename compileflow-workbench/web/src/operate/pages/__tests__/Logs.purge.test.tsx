@@ -4,7 +4,7 @@ import type { MessageInstance } from 'antd/es/message/interface'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getLogs, purgeLogs } from '@/operate/api/logs'
+import { listLogs, purgeLogs } from '@/operate/api/logs'
 import { mockLogs } from '@/operate/api/mockLogData'
 import Logs from '@/operate/pages/Logs'
 import i18n from '@/shared/i18n'
@@ -12,7 +12,7 @@ import i18n from '@/shared/i18n'
 vi.mock('@/operate/api/logs', () => ({
   exportLogs: vi.fn(),
   getLogById: vi.fn(),
-  getLogs: vi.fn(),
+  listLogs: vi.fn(),
   purgeLogs: vi.fn(),
 }))
 
@@ -51,7 +51,30 @@ describe('Logs purge dialog', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     await i18n.changeLanguage('zh')
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+  })
+
+  it('keeps fixed twenty-row requests when more than fifty logs exist', async () => {
+    vi.mocked(listLogs).mockImplementation(async (params) => {
+      const page = params?.page ?? 1
+      return {
+        data: Array.from({ length: 20 }, (_, index) => ({
+          ...mockLogs[0],
+          id: `page-${page}-log-${index}`,
+          processCode: `page-${page}-flow-${index}`,
+        })),
+        total: 60,
+        page,
+        pageSize: 20,
+      }
+    })
+    const { container } = renderLogs()
+    await screen.findByText('page-1-flow-0')
+
+    expect(container.querySelector('.ant-pagination-options-size-changer')).toBeNull()
+    fireEvent.click(screen.getByTitle('2'))
+    await screen.findByText('page-2-flow-0')
+    expect(listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pageSize: 20 }))
   })
 
   it('recovers the last valid page after purging the only row on the final page', async () => {
@@ -62,7 +85,7 @@ describe('Logs purge dialog', () => {
       processCode: `retained-flow-${index}`,
     }))
     let purged = false
-    vi.mocked(getLogs).mockImplementation(async (params) => {
+    vi.mocked(listLogs).mockImplementation(async (params) => {
       const page = params?.page ?? 1
       return {
         data: page === 2 ? (purged ? [] : [source]) : retained,
@@ -84,7 +107,7 @@ describe('Logs purge dialog', () => {
     await waitFor(() => expect(screen.queryByText(source.processCode)).not.toBeInTheDocument())
     expect(screen.getByTitle('1')).toHaveClass('ant-pagination-item-active')
     await waitFor(() =>
-      expect(getLogs).toHaveBeenLastCalledWith(
+      expect(listLogs).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 1, keyword: 'flow' })
       )
     )

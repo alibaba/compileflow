@@ -30,6 +30,7 @@ import {
 } from '@/shared/components/page'
 import type { ProcessModelType } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
+import { readUtf8File } from '@/shared/fileText'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { formatDate } from '@/shared/i18n/dateTime'
 import { createLogger } from '@/shared/logging/logger'
@@ -221,7 +222,7 @@ function useWorkspaceActions(navigate: NavigateFunction, reload: () => Promise<v
       if (!file) return
 
       try {
-        const data: unknown = JSON.parse(await file.text())
+        const data: unknown = JSON.parse(await readUtf8File(file))
         const result = await importData(data)
         const summary = t('workspace.importSummary', {
           success: result.success,

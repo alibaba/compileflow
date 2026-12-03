@@ -95,7 +95,7 @@ class DeploymentProjectionReconcilerTest {
 
     @Test
     void matchingRouteNeedsNoCorrection() {
-        ProcessAliasRecord route = aliasRepository.resolve(NAMESPACE, CODE, ROUTE).orElseThrow();
+        ProcessAliasRecord route = aliasRepository.findAlias(NAMESPACE, CODE, ROUTE).orElseThrow();
         String key = RoutingStateKeys.aliasState(null, NAMESPACE, CODE, ROUTE);
         assertThat(projectionStore.compareAndSet(key, null,
                 RoutingStateCodec.aliasStateJson(NAMESPACE, CODE, ROUTE, route.getStableVersion(),

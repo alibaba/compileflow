@@ -62,7 +62,7 @@ Durable TBBPM 支持 `start`、`end`、`autoTask`、`scriptTask`、`exclusive`�
 子流程在同一个 Run 中创建新的 `ProcessInvocation` 调用帧，不另建 Run。
 
 排他网关、While、Timer、守卫条件和连线条件使用生成的 Java 代码。Action 可以调用已注册的 `ScriptExecutor`，
-并不限于一种脚本语言。每个 TBBPM `while` 都必须声明 `maxIterations`。
+并不限于一种脚本语言。每个 TBBPM `while` 都必须声明 `maxIterations`。达到上限后，如果条件仍为真，执行失败，而不是直接结束循环。
 这个循环次数上限与 Durable 每轮执行的步数上限分别控制；BPMN 循环的上限规则见下方“活动包装元素”。
 
 详见 [TBBPM 规范](specifications/tbbpm.md#34-durable-timer-与-effect-action)
@@ -135,6 +135,8 @@ BPMN 并行分支与汇合必须满足[网关结构规则](specifications/proces
 
 - `standardLoopCharacteristics` - 执行有条件或有次数上限的标准循环。`loopMaximum` 如存在，必须是
   `1` 到 `2147483647` 的整数；`loopCondition` 和 `loopMaximum` 至少声明一个。
+  与 TBBPM `while` 不同，达到 `loopMaximum` 时循环正常结束。未声明条件时，条件视为 `true`。
+  `testBefore="true"` 表示在每次迭代前判断条件，否则在活动执行后判断。
 - `multiInstanceLoopCharacteristics` - 顺序或并行遍历 `cf:collection`，需要收集结果时按输入顺序排列。
   并行模式仅支持 Durable，输入必须兼容 List。两种模式都可以同时设置 `cf:target` 和 `cf:source` 来有序收集结果；
   这两个属性必须成对出现。顺序模式在循环退出时写回完整结果。局部变量名必须是合法 Java 标识符，

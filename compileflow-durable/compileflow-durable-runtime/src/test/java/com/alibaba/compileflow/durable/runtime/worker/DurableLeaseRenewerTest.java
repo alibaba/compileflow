@@ -31,6 +31,11 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -78,6 +83,63 @@ class DurableLeaseRenewerTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("renewal before expiry");
         Mockito.verifyNoInteractions(store);
+    }
+
+    @Test
+    void failedLaneStartupClosesPreviouslyStartedRenewalThreads() throws Exception {
+        SecurityException expected = new SecurityException("second renewal thread creation rejected");
+        AtomicInteger threadCreations = new AtomicInteger();
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(3, runnable -> {
+            if (threadCreations.incrementAndGet() == 2) {
+                throw expected;
+            }
+            Thread thread = new Thread(runnable, "durable-lease-renewer-startup-test");
+            thread.setDaemon(true);
+            return thread;
+        });
+        DurableLeaseStore store = Mockito.mock(DurableLeaseStore.class);
+        try (var executors = Mockito.mockStatic(Executors.class)) {
+            executors
+                .when(() -> Executors.newScheduledThreadPool(Mockito.eq(3), Mockito.any(ThreadFactory.class)))
+                .thenReturn(scheduler);
+
+            assertThatThrownBy(() -> new DurableLeaseRenewer(store, Duration.ofHours(1))).isSameAs(expected);
+            assertThat(threadCreations).hasValue(2);
+            assertThat(scheduler.isShutdown()).as("failed construction releases the owned scheduler").isTrue();
+            assertThat(scheduler.awaitTermination(2, TimeUnit.SECONDS)).isTrue();
+            assertThat(scheduler.getQueue()).isEmpty();
+            Mockito.verifyNoInteractions(store);
+        } finally {
+            scheduler.shutdownNow();
+            assertThat(scheduler.awaitTermination(2, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void failedLaneStartupPreservesTheOriginalFailureWhenCleanupAlsoFails() {
+        IllegalStateException expected = new IllegalStateException("renewal scheduling failed");
+        SecurityException cleanupFailure = new SecurityException("scheduler shutdown rejected");
+        ScheduledExecutorService scheduler = Mockito.mock(ScheduledExecutorService.class);
+        ScheduledFuture<?> firstLane = Mockito.mock(ScheduledFuture.class);
+        Mockito
+            .doReturn(firstLane)
+            .doThrow(expected)
+            .when(scheduler)
+            .scheduleAtFixedRate(Mockito.any(Runnable.class), Mockito.anyLong(), Mockito.anyLong(),
+                    Mockito.eq(TimeUnit.MILLISECONDS));
+        Mockito.doThrow(cleanupFailure).when(scheduler).shutdownNow();
+        DurableLeaseStore store = Mockito.mock(DurableLeaseStore.class);
+        try (var executors = Mockito.mockStatic(Executors.class)) {
+            executors
+                .when(() -> Executors.newScheduledThreadPool(Mockito.eq(3), Mockito.any(ThreadFactory.class)))
+                .thenReturn(scheduler);
+
+            assertThatThrownBy(() -> new DurableLeaseRenewer(store, Duration.ofHours(1)))
+                .isSameAs(expected)
+                .hasSuppressedException(cleanupFailure);
+            Mockito.verify(firstLane).cancel(false);
+            Mockito.verify(scheduler).shutdownNow();
+        }
     }
 
     @Test

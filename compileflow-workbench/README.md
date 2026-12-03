@@ -81,12 +81,14 @@ Then start the Server from the repository root:
 ./mvnw package -pl :compileflow-workbench-server -am -DskipTests
 export SPRING_DATASOURCE_PASSWORD='your-local-postgres-password'
 java -jar compileflow-workbench/server/target/compileflow-workbench-server-2.0.0-SNAPSHOT.jar \
-  --spring.profiles.active=dev
+  --spring.profiles.active=dev --server.address=127.0.0.1
 ```
 
-In another terminal, start Web in real mode from `compileflow-workbench/`:
+The `dev` profile disables authentication. Keep the Server bound to loopback. In another terminal, install the Web
+workspace dependencies and start Web in real mode from `compileflow-workbench/`:
 
 ```bash
+pnpm install --frozen-lockfile
 VITE_COMPILEFLOW_OPERATE_MODE=real pnpm --filter @compileflow/workbench-web dev
 ```
 

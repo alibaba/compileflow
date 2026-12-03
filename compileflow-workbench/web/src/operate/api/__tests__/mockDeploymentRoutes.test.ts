@@ -66,7 +66,7 @@ describe('mock deployment route persistence', () => {
       /idempotency/i
     )
     expect(
-      (await api.getDeployments()).deployments.filter((item) => item.id === first.id)
+      (await api.listDeployments()).deployments.filter((item) => item.id === first.id)
     ).toHaveLength(1)
   })
 
@@ -123,7 +123,7 @@ describe('mock deployment route persistence', () => {
     const route = await api.getDeploymentRoute(code, alias)
     expect(route?.revision).toBe(retired.routeRevision)
     expect(route?.stableVersion).toBeUndefined()
-    expect((await api.getDeploymentEvents(retired.id)).data[0].type).toBe('RETIRED')
+    expect((await api.listDeploymentEvents(retired.id)).data[0].type).toBe('RETIRED')
     await expect(
       api.createDeployment({
         processCode: code,

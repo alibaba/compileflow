@@ -7,7 +7,7 @@
 - **评估 CompileFlow：** 阅读[何时使用 CompileFlow](when-to-use.md)和[支持范围](architecture/supported-surfaces.md)。
 - **运行流程：** 从[快速开始](quick-start.md)入门，然后查看[示例](../../examples/README.md)和 [API 参考](api-reference.md)。
 - **发布版本并切换流量：** 阅读[热部署](hot-deploy.md)。
-- **等待外部结果，并在重启后恢复：** 先运行[等待与恢复示例测试](../../examples/spring-boot-durable-postgresql/README.md#verification)，再按 [Durable 流程](durable-process.md)接入；排障时查看 [Durable 运维手册](durable-operations-runbook.md)。
+- **等待外部结果，并在重启后恢复：** 先运行[等待与恢复示例测试](../../examples/spring-boot-durable-postgresql/README.md#verification)，了解如何在新的引擎实例中恢复，再按 [Durable 流程](durable-process.md)接入；排障时查看 [Durable 运维手册](durable-operations-runbook.md)。
 - **可视化设计流程：** 使用 [CompileFlow Workbench](../../compileflow-workbench/README.md)。
 - **扩展引擎：** 阅读[扩展指南](extension-guide.md)。
 

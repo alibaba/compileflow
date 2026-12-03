@@ -32,7 +32,7 @@ public record DurableEffectWorkerOptions(String workerId, Duration readinessBack
     public DurableEffectWorkerOptions {
         Objects.requireNonNull(claimSelector, "claimSelector");
         workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
-        readinessBackoff = DurableNumbers.requirePositiveDurationMillis(readinessBackoff, Duration.ofHours(1),
+        readinessBackoff = DurableNumbers.requirePositiveWholeMilliseconds(readinessBackoff, Duration.ofHours(1),
                 "readinessBackoff");
     }
 }

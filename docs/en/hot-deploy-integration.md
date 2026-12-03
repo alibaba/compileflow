@@ -90,7 +90,7 @@ Only committed state is published to the projection store. The store must provid
 including create-if-absent. Reading and then writing from the client is not atomic and does not satisfy this requirement.
 The store must be thread-safe, compare exact content, honor operation deadlines, and preserve interruption. After a subscription is established, successful updates must eventually be reflected in callbacks; intermediate updates may be coalesced and callbacks may be delayed or duplicated. Isolate callback failures from the listener and other subscriptions. The caller closes its subscriptions; the application owns the store lifecycle.
 
-Projection keys use the prefixes below. Their digests identify an Alias or exact Version.
+Projection keys use the default prefixes below. If you configure custom prefixes, use matching `compileflow.deploy.routing.key-prefix` and `compileflow.deploy.artifact.key-prefix` values across the control plane and the workers. Their digests identify an Alias or exact Version.
 They are separate from the per-request routing key used to choose canary traffic:
 
 ```text

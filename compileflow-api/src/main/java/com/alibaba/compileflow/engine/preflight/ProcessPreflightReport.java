@@ -112,11 +112,11 @@ public final class ProcessPreflightReport {
      */
     public enum OverallStatus {
         /**
-         * Every required preflight stage passed.
+         * Every reported preflight stage passed.
          */
         PASS,
         /**
-         * At least one required preflight stage failed.
+         * At least one reported preflight stage failed or timed out.
          */
         FAIL
     }
@@ -148,7 +148,7 @@ public final class ProcessPreflightReport {
          */
         FAIL,
         /**
-         * Stage exceeded its configured deadline.
+         * The preflight wait budget expired while this stage was pending or running.
          */
         TIMEOUT
     }

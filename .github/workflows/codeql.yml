@@ -3,20 +3,9 @@ name: CodeQL
 on:
   push:
     branches: [ master ]
-    paths:
-      - 'compileflow-*/**'
-      - 'examples/**'
-      - 'scripts/**'
-      - 'pom.xml'
-      - '.github/workflows/**'
   pull_request:
     branches: [ master ]
-    paths:
-      - 'compileflow-*/**'
-      - 'examples/**'
-      - 'scripts/**'
-      - 'pom.xml'
-      - '.github/workflows/**'
+  merge_group:
   schedule:
     - cron: '15 3 * * 2'
   workflow_dispatch: { }
@@ -48,13 +37,13 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: none
           queries: security-and-quality
 
       - name: Analyze
-        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}

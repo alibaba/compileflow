@@ -133,6 +133,9 @@ public final class DurableValueMappings {
         } catch (RuntimeException failure) {
             throw failure;
         } catch (Exception failure) {
+            if (failure instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
             throw new IllegalArgumentException("Cannot materialize " + role, failure);
         }
     }

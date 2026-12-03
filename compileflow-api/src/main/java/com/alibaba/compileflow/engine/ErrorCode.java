@@ -31,8 +31,8 @@ public enum ErrorCode {
     CF_COMPILE_002("Java code compilation failed"),
     // ========== Runtime Readiness Errors ==========
     /**
-     * A process runtime did not become ready because loading or warm-up timed out, was interrupted,
-     * or was cancelled.
+     * A process runtime did not become ready because resident capacity was exhausted, or loading or
+     * warm-up timed out, was interrupted, or was cancelled.
      */
     CF_RUNTIME_001("Process runtime did not become ready"),
     // ========== Execution Errors ==========

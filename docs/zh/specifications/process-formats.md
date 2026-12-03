@@ -170,7 +170,9 @@ TBBPM 流程编码对应 BPMN 的 `process.id`。两种格式共用的流程编�
 TBBPM `while` 与 BPMN `standardLoopCharacteristics` 都能表达条件循环，但不能直接无损互换。
 TBBPM 在每次迭代前检查条件（`BEFORE`），要求提供 `maxIterations`；完成该次数的迭代后条件仍为真时会失败（`FAIL`）。
 BPMN 通过 `testBefore="true"` 选择 `BEFORE`；省略 `testBefore` 或设为 false 时，在循环体之后检查条件（`AFTER`）。
-BPMN 存在 `loopCondition` 时可以省略 `loopMaximum`；设置上限时，达到上限会正常结束循环（`STOP`）。
+BPMN 至少需要 `loopCondition` 或 `loopMaximum` 之一，也可以同时声明。只声明 `loopMaximum` 时，条件默认为真，
+只要执行未失败，循环就会完成指定次数的迭代。达到上限会正常结束循环（`STOP`）。TBBPM 要求显式条件，达到上限后条件仍为真则失败，
+因此将仅指定次数的 BPMN 循环转为 TBBPM 时，还需明确表达正常结束的条件。
 转换时必须显式保留这些检查时机与终止规则。
 
 `break` 与 `continue` 没有受支持的 BPMN 等价项；如果需要 BPMN 子集，应使用受支持的元素表达相同业务语义。

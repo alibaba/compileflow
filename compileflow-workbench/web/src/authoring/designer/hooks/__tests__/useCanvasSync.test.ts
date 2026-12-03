@@ -69,15 +69,19 @@ describe('initial canvas fit lifecycle', () => {
 
   function renderCanvas(initialNodes: BaseNode[], reactStrictMode = false) {
     const zoomToRect = vi.fn()
+    const graphNodes: Array<{ id: string; isNode: () => boolean }> = []
     const graph = {
       container: { clientWidth: 800, clientHeight: 500 },
-      getNodes: () => [],
+      getNodes: () => graphNodes,
       getEdges: () => [],
-      getCellById: () => null,
-      getCells: () => [cell(node.id)],
+      getSelectedCells: () => [],
+      getCellById: (id: string) => graphNodes.find((candidate) => candidate.id === id) ?? null,
+      getCells: () => graphNodes,
       getPlugin: () => undefined,
       getContentArea: () => ({ getCenter: () => ({ x: 10, y: 20 }) }),
-      addNode: vi.fn(),
+      addNode: vi.fn(({ id }: { id: string }) => {
+        graphNodes.push({ id, isNode: () => true })
+      }),
       resize: vi.fn(),
       zoomToRect,
       centerPoint: vi.fn(),
@@ -101,7 +105,7 @@ describe('initial canvas fit lifecycle', () => {
         }),
       { initialProps: { nodes: initialNodes }, reactStrictMode }
     )
-    return { ...hook, zoomToRect }
+    return { ...hook, graph, zoomToRect }
   }
 
   function flushFit() {
@@ -120,6 +124,19 @@ describe('initial canvas fit lifecycle', () => {
     expect(zoomToRect).toHaveBeenCalledOnce()
   })
 
+  it('preserves the viewport when the first node was already added by a canvas gesture', () => {
+    const { graph, rerender, zoomToRect } = renderCanvas([])
+    flushFit()
+    graph.addNode({ id: node.id })
+    rerender({ nodes: [node] })
+    flushFit()
+    expect(zoomToRect).not.toHaveBeenCalled()
+
+    rerender({ nodes: [node, { ...node, id: 'second' }] })
+    flushFit()
+    expect(zoomToRect).not.toHaveBeenCalled()
+  })
+
   it('reschedules a cancelled initial fit and does not refit on later edits', () => {
     const { rerender, zoomToRect } = renderCanvas([node])
     rerender({ nodes: [{ ...node, name: 'Before first frame' }] })
@@ -135,4 +152,88 @@ describe('initial canvas fit lifecycle', () => {
     flushFit()
     expect(zoomToRect).toHaveBeenCalledOnce()
   })
+
+  it.each(['node', 'edge'] as const)(
+    'restores the selected %s and its tools when the cell is replaced without changing its ID',
+    (kind) => {
+      const createCell = (id: string, shape: string, nodeCell: boolean) => ({
+        id,
+        shape,
+        isNode: () => nodeCell,
+        isEdge: () => !nodeCell,
+        addTools: vi.fn(),
+        removeTools: vi.fn(),
+      })
+      type TestCell = ReturnType<typeof createCell>
+      const cells = new Map<string, TestCell>()
+      const selected = new Set<TestCell>()
+      const connection = { id: 'edge', sourceId: 'task', targetId: 'peer' }
+      const connections = [connection]
+      const peer = { ...node, id: 'peer' }
+      const graph = {
+        container: { clientWidth: 800, clientHeight: 500 },
+        getNodes: () => [...cells.values()].filter((cell) => cell.isNode()),
+        getEdges: () => [...cells.values()].filter((cell) => cell.isEdge()),
+        getCellById: (id: string) => cells.get(id),
+        getSelectedCells: () => [...selected],
+        resetSelection: (cell: TestCell) => {
+          selected.clear()
+          selected.add(cell)
+        },
+        select: (cell: TestCell) => selected.add(cell),
+        addNode: ({ id, shape }: { id: string; shape: string }) => {
+          cells.set(id, createCell(id, shape, true))
+        },
+        addEdge: ({ id }: { id: string }) => cells.set(id, createCell(id, 'edge', false)),
+        removeCell: (cell: TestCell) => {
+          cells.delete(cell.id)
+          selected.delete(cell)
+          // X6 removes incident edges and unselects every removed cell.
+          if (cell.id === 'task') {
+            const edge = cells.get('edge')
+            if (edge) selected.delete(edge)
+            cells.delete('edge')
+          }
+        },
+        getCells: () => [...cells.values()],
+        getPlugin: () => undefined,
+        getContentArea: () => ({ getCenter: () => ({ x: 10, y: 20 }) }),
+        resize: vi.fn(),
+        zoomToRect: vi.fn(),
+        centerPoint: vi.fn(),
+      } as unknown as Graph
+      const graphRef = { current: graph }
+      const syncing = { current: false }
+      const selectedId = kind === 'node' ? 'task' : 'edge'
+      const { rerender } = renderHook(
+        ({ nodes }) =>
+          useCanvasSync(graphRef, syncing, {
+            nodes,
+            connections,
+            selectedNodeId: kind === 'node' ? selectedId : null,
+            selectedEdgeId: kind === 'edge' ? selectedId : null,
+            nodeToX6Cell: (value) => ({ id: value.id, shape: value.type }),
+            connectionToX6Edge: (value) => ({ id: value.id }),
+            checkNodeChanged: () => false,
+            syncNodeToCell: () => undefined,
+            checkEdgeChanged: () => false,
+            syncEdgeToCell: () => undefined,
+          }),
+        { initialProps: { nodes: [node, peer] } }
+      )
+      const original = cells.get(selectedId)!
+      const peerCell = cells.get('peer')!
+      expect(original.addTools).toHaveBeenCalledOnce()
+      selected.add(peerCell)
+      rerender({ nodes: [{ ...node, type: 'scriptTask' }, peer] })
+      const replacement = cells.get(selectedId)!
+      expect(replacement).not.toBe(original)
+      expect(selected).toEqual(new Set([peerCell, replacement]))
+      expect(replacement.addTools).toHaveBeenCalledOnce()
+      // Unrelated definition edits must not rebuild tools or discard multi-selection.
+      rerender({ nodes: [{ ...node, type: 'scriptTask', name: 'Updated' }, peer] })
+      expect(selected).toEqual(new Set([peerCell, replacement]))
+      expect(replacement.addTools).toHaveBeenCalledOnce()
+    }
+  )
 })

@@ -12,7 +12,7 @@
  * limitations under the License.
  */
 /**
- * Shared encoding rules for deployment transport keys.
+ * Shared wire encodings for published process artifacts, Alias routing updates and transport keys.
  *
  * <p>Protocol encodings are deterministic interoperability contracts and must not depend on the
  * default locale, platform charset, or object iteration order.

@@ -240,9 +240,11 @@ Effect 派发和恢复使用独立的槽位，不能互相借用。默认是 8 �
 
 ### 故障与健康状态
 
-Run 处理中的意外故障会计入指标，按 Store 保存的退避时间重试。健康状态关注领取、调度和维护是否正常；某个 Run 出错并已按规则处理，不一定表示 Worker 不健康。
+Run 处理中的意外故障会计入指标。`TURN_EXECUTION_FAULT` 按 Store 管理的指数退避策略重试。如果保存的恢复快照无效（`CONTINUATION_INVALID`）、已提交的等待或调用结果无效（`OCCURRENCE_RESULT_INVALID`），或 Store 明确拒绝发布操作（`PUBLICATION_SEAL_UNSUPPORTED`、`PUBLICATION_CLOSED`），系统会暂停自动业务执行。恢复业务执行需要运维人员修复问题并显式 Resume；运维人员也可以按 Run 原有的停止策略请求终止。严格终止仍然优先；有界终止必须校验保存的恢复快照，不能绕过 `CONTINUATION_INVALID` 导致的暂停。
 
-如果并行分支写入同一个流程变量，本轮以 `CONCURRENT_VARIABLE_WRITE_CONFLICT` 失败，并在同一次提交中记录本轮已用的 Wait 或 Effect 结果。已经开始的外部操作按 Run 的停止策略处理。重试同一组结果无法消除写入冲突。恢复状态损坏和其他意外异常有各自的故障处理规则。
+健康状态关注领取、调度和维护是否正常；某个 Run 出错并已按规则处理，不一定表示 Worker 不健康。
+
+如果并行分支写入同一个流程变量，本轮以 `CONCURRENT_VARIABLE_WRITE_CONFLICT` 失败，并在同一次提交中记录本轮已用的 Wait 或 Effect 结果。已经开始的外部操作按 Run 的停止策略处理。重试同一组结果无法消除写入冲突。
 
 诊断日志包含 Run ID、Process ID、处理阶段，以及长度受限的异常类型和调用栈摘要，不输出异常消息或流程数据。每个 Turn Worker 每 30 秒最多输出一条诊断日志，下一条会注明期间省略了多少条。
 

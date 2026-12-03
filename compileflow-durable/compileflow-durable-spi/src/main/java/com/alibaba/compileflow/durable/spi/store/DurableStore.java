@@ -249,8 +249,10 @@ public interface DurableStore
      * Versioned Engine-owned persisted payload.
      *
      * <p>The compact header identifies and validates Engine-owned payloads. New instances
-     * wrap raw payload bytes; Store implementations reconstruct validated values with
-     * {@link #fromStoredBytes(byte[])}.
+     * wrap nonempty raw payload bytes; Store implementations reconstruct values with
+     * {@link #fromStoredBytes(byte[])}. The complete envelope is limited to 4 MiB, including
+     * its four-byte header. Header and length validation do not validate the payload schema,
+     * authenticate its origin, or encrypt its contents.</p>
      */
     final class Envelope {
         private static final byte[] MAGIC = {'C', 'F', 'D'};
@@ -350,7 +352,9 @@ public interface DurableStore
     }
 
     /**
-     * Atomically creates a Run and retains every exact Process required by its continuation.
+     * Uncommitted Run creation command. The provider must create the Run and retain every exact
+     * Process required by its continuation atomically when accepting this command. The recovery
+     * set must include the root Process and contain at most 4,097 Process identities.
      */
     record NewRun(ProcessRunId runId, RunProcess rootProcess, Set<UUID> recoveryProcessIds, Envelope continuation,
             Envelope admissionFact, ProcessStopPolicy stopPolicy, Optional<ExecutionRequirementRef> executionRequirement,
@@ -663,6 +667,7 @@ public interface DurableStore
 
     /**
      * Outbox listing filters and page position; cursor time and event ID must be supplied together.
+     * A Process code requires a namespace; an empty status set imposes no status filter.
      */
     record OutboxQuery(String namespace, String code, Set<OutboxEventStatus> statuses, Instant beforeCreatedAt,
             UUID beforeEventId, int limit) {
@@ -704,7 +709,8 @@ public interface DurableStore
      * must never make a committed runnable Process unreachable.</p>
      *
      * @param workerId claiming worker identity
-     * @param leaseDuration requested authority duration
+     * @param leaseDuration positive whole-millisecond authority duration, at most one hour
+     * @param selector exact node-local selection of untagged or registered work
      */
     record RunClaimRequest(String workerId, Duration leaseDuration, ClaimSelector selector) {
         public RunClaimRequest(String workerId, Duration leaseDuration) {
@@ -714,7 +720,7 @@ public interface DurableStore
         public RunClaimRequest {
             selector = Objects.requireNonNull(selector, "selector");
             workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
-            leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+            leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                     "leaseDuration");
         }
     }
@@ -1014,6 +1020,11 @@ public interface DurableStore
      * state and accepted emissions. A publication seal closes further emissions without completing
      * the Run or relaxing its outstanding-occurrence checks. Repeating a seal with no new emissions
      * preserves the original boundary and timestamp.</p>
+     *
+     * <p>Each list is limited to 256 entries; the emission list is also limited to 4 MiB of complete
+     * persisted envelopes. Consumed and issued occurrence identities are unique and disjoint.
+     * At most one new occurrence may be issued per invocation frontier. Constructing a proposal
+     * does not grant commit authority.</p>
      */
     record TurnCommit(List<OccurrenceKey> consumedOccurrences, List<OccurrenceCommit> issuedOccurrences, TurnState state,
             List<Emission> emissions, boolean sealEmissions) {
@@ -1111,7 +1122,8 @@ public interface DurableStore
     }
 
     /**
-     * Proposed failure with a bounded diagnostic code and message.
+     * Proposed failure with a bounded diagnostic code and message. The caller must provide safe
+     * diagnostic text; length and format validation do not redact sensitive information.
      */
     record FailedTurn(String code, String message) implements TurnState {
         public FailedTurn {
@@ -1133,7 +1145,7 @@ public interface DurableStore
             selector = Objects.requireNonNull(selector, "selector");
             workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
             operation = Objects.requireNonNull(operation, "operation");
-            leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+            leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                     "leaseDuration");
         }
     }
@@ -1231,7 +1243,7 @@ public interface DurableStore
         public OutboxClaimRequest {
             selector = Objects.requireNonNull(selector, "selector");
             workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
-            leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+            leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                     "leaseDuration");
         }
     }

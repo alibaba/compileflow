@@ -269,7 +269,7 @@ function VisualInsertControls({
           placeholder={t('designer.expr.selectVariable')}
           style={{ width: '100%' }}
           options={variableOptions}
-          onChange={onInsertVariable}
+          onSelect={onInsertVariable}
           showSearch
           filterOption={(input, option) =>
             (option?.value as string).toLowerCase().includes(input.toLowerCase())

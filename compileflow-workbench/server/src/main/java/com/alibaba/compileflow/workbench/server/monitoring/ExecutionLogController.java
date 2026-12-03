@@ -218,7 +218,7 @@ public class ExecutionLogController {
 
         StringBuilder csv = new StringBuilder(
                 "id,processCode,invocationId,traceId,"
-                + "status,startTime,endTime,duration,namespace,requestedVersion,effectiveVersion,"
+                + "status,startTime,endTime,durationMs,namespace,requestedVersion,effectiveVersion,"
                 + "routingSource,routeAlias,routeRevision,errorCode,errorMessage\n");
         for (ExecutionLogEntity entity : rows) {
             ExecutionLogResponse row = toResponse(entity);
@@ -237,7 +237,7 @@ public class ExecutionLogController {
                 .append(',')
                 .append(escapeCsv(row.endTime()))
                 .append(',')
-                .append(row.duration())
+                .append(row.durationMs())
                 .append(',')
                 .append(escapeCsv(row.namespace()))
                 .append(',')

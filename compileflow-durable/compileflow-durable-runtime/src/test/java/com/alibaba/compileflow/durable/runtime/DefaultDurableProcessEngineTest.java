@@ -569,7 +569,7 @@ public class DefaultDurableProcessEngineTest {
         store.process.set(storedProcess(definition));
         try (DefaultDurableProcessEngine previous = engine(store, null)) {
             // This is a valid admitted definition while the original deployment's DTO exists.
-            assertThat(previous.getProcessRuntimeManager().requireRuntime(store.process.get().processId())).isNotNull();
+            assertThat(previous.getProcessRuntimeManager().loadRuntime(store.process.get().processId())).isNotNull();
         }
         store.result.set(
                 new DurableStore.RunResultProjection(RUN_ID, store.runProcess(), ProcessRunStatus.SUCCEEDED,
@@ -591,7 +591,7 @@ public class DefaultDurableProcessEngineTest {
                     .containsExactly(Map.entry("result", "committed")));
             assertThatThrownBy(() -> current
                 .getProcessRuntimeManager()
-                .requireValueSerializer(store.process.get().processId()))
+                .loadValueSerializer(store.process.get().processId()))
                 .isInstanceOf(RuntimeException.class);
             assertThat(current.getRuntimeCache().size()).isZero();
         }
@@ -682,7 +682,7 @@ public class DefaultDurableProcessEngineTest {
                 .isInstanceOfSatisfying(ProcessRunResult.Succeeded.class, succeeded -> assertThat(succeeded.output())
                     .containsEntry("result", "committed"));
             assertThat(engine.getRuntimeCache().size()).isZero();
-            assertThatThrownBy(() -> engine.getProcessRuntimeManager().requireRuntime(store.process.get().processId()))
+            assertThatThrownBy(() -> engine.getProcessRuntimeManager().loadRuntime(store.process.get().processId()))
                 .isInstanceOf(DurableProcessException.class);
         }
     }
@@ -974,7 +974,7 @@ public class DefaultDurableProcessEngineTest {
             assertThat(retry.getRuntimeCache().size()).isZero();
             assertThatThrownBy(() -> retry
                 .getProcessRuntimeManager()
-                .requireValueSerializer(store.process.get().processId()))
+                .loadValueSerializer(store.process.get().processId()))
                 .isInstanceOf(RuntimeException.class);
         }
     }
@@ -1021,7 +1021,7 @@ public class DefaultDurableProcessEngineTest {
             assertThat(request.reads).isOne();
             var decoded = new RunContinuationCodec()
                 .decode(store.started.get().continuation().payload(), store.started.get().rootProcess().processId(),
-                        engine.getProcessRuntimeManager()::requireValueSerializer);
+                        engine.getProcessRuntimeManager()::loadValueSerializer);
             Map<String, Object> variables = decoded.invocations().get(0).continuation().variables();
             assertThat(((ReadOnceRequest) variables.get("request")).getValue()).isEqualTo(7);
             assertThat((BigDecimal) variables.get("amount")).isEqualTo(amount);
@@ -1342,7 +1342,7 @@ public class DefaultDurableProcessEngineTest {
     void concreteCodecControlAcceptsDeclaredContainerTypes() {
         CapturingStore store = waitStore(concreteContainerType());
         try (DefaultDurableProcessEngine engine = engine(store, null)) {
-            var serializer = engine.getProcessRuntimeManager().requireValueSerializer(store.process.get().processId());
+            var serializer = engine.getProcessRuntimeManager().loadValueSerializer(store.process.get().processId());
             byte[] encoded = serializer.encodeWaitPayload("approval", concreteContainerInput());
             Object decoded = serializer.decodeWaitPayload("approval", encoded).get("approved");
             assertThat(decoded).isInstanceOf(ArrayList.class);

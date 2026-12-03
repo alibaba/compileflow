@@ -1,1 +1,1 @@
-com.alibaba.compileflow.engine.core.DefaultProcessEngineProvider
+com.alibaba.compileflow.engine.core.assembly.DefaultProcessEngineProvider

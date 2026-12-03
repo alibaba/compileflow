@@ -22,8 +22,9 @@ import java.util.Objects;
 /**
  * Structured deployment failure with a bounded error code and optional process context.
  *
- * <p>Context fields are normalized to {@code null} when blank. They are intended for transport
- * mapping and structured logs; callers must not expose exception messages or causes as stable
+ * <p>Context fields are trimmed with {@link String#trim()} and empty results become {@code null}.
+ * These fields are not length-validated or redacted. Callers must choose safe diagnostic values
+ * for transport mapping and structured logs; exception messages and causes are not stable
  * machine contracts.
  *
  * @author yusu
@@ -259,9 +260,9 @@ public final class DeploymentException extends RuntimeException {
     }
 
     /**
-     * Returns bounded non-null context fields for structured logging.
+     * Returns non-null context fields for structured logging. The values are not redacted.
      *
-     * @return immutable insertion-ordered field map containing at least {@code errorCode}
+     * @return immutable insertion-ordered field map containing {@code errorCode} and {@code commitOutcome}
      */
     public Map<String, String> toLogFields() {
         Map<String, String> fields = new LinkedHashMap<>(8);
@@ -283,7 +284,7 @@ public final class DeploymentException extends RuntimeException {
     }
 
     /**
-     * Mutable construction helper for one immutable {@link DeploymentException}.
+     * Mutable construction helper for one {@link DeploymentException} with fixed structured fields.
      *
      * <p>A builder is not thread-safe and should be discarded after {@link #build()}.
      */
@@ -347,7 +348,7 @@ public final class DeploymentException extends RuntimeException {
         }
 
         /**
-         * Constructs the exception. {@code fillInStackTrace()} is invoked exactly once here.
+         * Constructs a new exception with the configured structured fields.
          *
          * @return deployment exception with the configured context fields
          */

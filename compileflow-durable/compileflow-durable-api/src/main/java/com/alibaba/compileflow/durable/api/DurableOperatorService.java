@@ -152,7 +152,10 @@ public interface DurableOperatorService {
     OutboxEventPage listOutboxEvents(OutboxEventQuery query);
 
     /**
-     * Applies an audited resolution to one uncertain Effect.
+     * Applies an audited resolution to one uncertain Effect or known-not-executed Effect requiring review.
+     *
+     * <p>Known-not-executed work can only be retried or failed; it cannot be confirmed successful.
+     * A successful resolution records the operator's decision, not independent proof of the external outcome.</p>
      *
      * @param command audited Effect resolution command
      * @return committed owning Run

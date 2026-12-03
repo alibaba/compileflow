@@ -4,8 +4,8 @@ import type { PropsWithChildren } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getMockProcesses } from '@/shared/api/mockProcessData'
-import { createProcess, duplicateProcess, getProcesses } from '@/shared/api/processes'
+import { listMockProcesses } from '@/shared/api/mockProcessData'
+import { createProcess, duplicateProcess, listProcesses } from '@/shared/api/processes'
 import i18n from '@/shared/i18n'
 import * as identifiers from '@/shared/identifiers'
 
@@ -15,7 +15,7 @@ vi.mock('@/shared/api/processes', () => ({
   createProcess: vi.fn(),
   deleteProcess: vi.fn(),
   duplicateProcess: vi.fn(),
-  getProcesses: vi.fn(),
+  listProcesses: vi.fn(),
   importProcessXml: vi.fn(),
   publishProcess: vi.fn(),
 }))
@@ -36,7 +36,7 @@ function wrapper({ children }: PropsWithChildren) {
 describe('process duplication identity', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    vi.mocked(getProcesses).mockResolvedValue(getMockProcesses())
+    vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
   })
 
   it.each([
@@ -96,11 +96,11 @@ describe('process duplication identity', () => {
       wrapper,
     })
     await waitFor(() => expect(result.current.loading).toBe(false))
-    const reads = vi.mocked(getProcesses).mock.calls.length
+    const reads = vi.mocked(listProcesses).mock.calls.length
     await act(async () => result.current.handleDuplicate('order', 'Order'))
 
     expect(duplicateProcess).toHaveBeenCalledOnce()
-    expect(getProcesses).toHaveBeenCalledTimes(reads)
+    expect(listProcesses).toHaveBeenCalledTimes(reads)
     expect(screen.getByText(i18n.t('process.duplicateError'))).toBeInTheDocument()
     expect(screen.queryByText(i18n.t('process.duplicateSuccess'))).not.toBeInTheDocument()
   })

@@ -13,8 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalReadOnlyExpression;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.optionalReadOnlyExpression;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireIdentity;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.util.HashSet;
 import java.util.List;

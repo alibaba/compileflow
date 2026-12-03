@@ -50,8 +50,7 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
     private final List<String> stateKeys;
     private final Duration operationTimeout;
     private final ProjectionStoreSubscriptionManager subscriptions;
-    private final Map<String, ValidatedUpdate> lastAcceptedRevision = new ConcurrentHashMap<>();
-    private final Map<String, Object> keyLocks = new ConcurrentHashMap<>();
+    private final Map<String, KeyState> keyStates = new ConcurrentHashMap<>();
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final ReentrantReadWriteLock lifecycleLock = new ReentrantReadWriteLock();
     private volatile OperationGate callbackGate = new OperationGate("DesiredRoutingStateSubscriber callbacks");
@@ -98,8 +97,7 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
             if (callbackGate.activeOperations() != 0L) {
                 throw new IllegalStateException("Previous routing state callbacks are still draining");
             }
-            lastAcceptedRevision.clear();
-            keyLocks.clear();
+            keyStates.clear();
             OperationGate callbacks = new OperationGate("DesiredRoutingStateSubscriber callbacks");
             callbackGate = callbacks;
             this.onDesiredState = callback;
@@ -134,12 +132,19 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
                     emit(bufferedUpdate, UpdatePhase.INITIAL_SNAPSHOT, callbacks);
                 }
             } catch (Exception | Error failure) {
+                boolean interrupted = failure instanceof InterruptedException || Thread
+                            .currentThread()
+                            .isInterrupted();
                 started.set(false);
                 try {
                     closeSubscriptions(callbackGate, false);
                 } catch (RuntimeException | Error cleanupFailure) {
                     if (failure != cleanupFailure) {
                         failure.addSuppressed(cleanupFailure);
+                    }
+                } finally {
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
                     }
                 }
                 if (failure instanceof Error error) {
@@ -214,8 +219,7 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
                 failure.addSuppressed(closeFailure);
             }
         } finally {
-            lastAcceptedRevision.clear();
-            keyLocks.clear();
+            keyStates.clear();
         }
         if (failure instanceof RuntimeException runtimeFailure) {
             throw runtimeFailure;
@@ -272,18 +276,36 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
             }
             String stateKey = update.key();
             RoutingStateUpdate routingStateUpdate = update.state();
-            Object keyLock = keyLocks.computeIfAbsent(stateKey, ignored -> new Object());
-            synchronized (keyLock) {
+            KeyState keyState = keyStates.computeIfAbsent(stateKey, ignored -> new KeyState());
+            synchronized (keyState) {
                 try {
                     if (!started.get()) {
                         return;
                     }
-                    if (shouldIgnoreAsStale(update)) {
+                    if (shouldIgnoreAsStale(keyState.accepted, update)) {
                         return;
                     }
 
-                    onDesiredState.accept(DesiredRoutingState.from(routingStateUpdate));
-                    lastAcceptedRevision.put(stateKey, update);
+                    ValidatedUpdate inFlight = keyState.inFlight;
+                    if (inFlight != null) {
+                        rejectConflictingRevision(inFlight, update);
+                        // Only synchronous reentry can observe an admission while holding this key's monitor.
+                        if (routingStateUpdate.getAliasRevision() <= inFlight.state().getAliasRevision()) {
+                            return;
+                        }
+                    }
+                    keyState.inFlight = update;
+                    try {
+                        onDesiredState.accept(DesiredRoutingState.from(routingStateUpdate));
+                        // A synchronous callback may have admitted a newer revision before returning.
+                        if (keyState.accepted == null
+                                || keyState.accepted.state().getAliasRevision() < routingStateUpdate.getAliasRevision()) {
+                            keyState.accepted = update;
+                        }
+                    } finally {
+                        // Failed admissions must remain retryable after this callback stack unwinds.
+                        keyState.inFlight = inFlight;
+                    }
                 } catch (Exception failure) {
                     if (phase.failFast()) {
                         throw new IllegalStateException("Failed to apply routing state during startup: key=" + stateKey
@@ -321,8 +343,7 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
         }
     }
 
-    private boolean shouldIgnoreAsStale(ValidatedUpdate update) {
-        ValidatedUpdate accepted = lastAcceptedRevision.get(update.key());
+    private static boolean shouldIgnoreAsStale(ValidatedUpdate accepted, ValidatedUpdate update) {
         if (accepted == null) {
             return false;
         }
@@ -350,6 +371,13 @@ public final class ProjectionStoreRoutingStateSubscriber implements DesiredRouti
                 && Objects.equals(first.getTargeting(), second.getTargeting())
                 && first.isDeleted() == second.isDeleted() && first.getAliasRevision() == second.getAliasRevision()
                 && first.getActor().equals(second.getActor()) && first.getUpdatedAt() == second.getUpdatedAt();
+    }
+
+    // Both revisions are owned by this key's monitor. A detached callback from
+    // a stopped subscription cannot repopulate the map after lifecycle cleanup.
+    private static final class KeyState {
+        private ValidatedUpdate accepted;
+        private ValidatedUpdate inFlight;
     }
 
     private record ValidatedUpdate(String key, RoutingStateUpdate state) {}

@@ -20,7 +20,7 @@ import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import java.util.Objects;
 
 /**
- * Audited, revision-fenced request to resume one paused Run.
+ * Audited, revision-fenced request to resume one paused Run or withdraw an outstanding pause request.
  *
  * @param runId exact Run identity
  * @param expectedControlRevision expected current control revision

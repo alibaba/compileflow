@@ -89,7 +89,7 @@ abstract class MySqlDurableStoreContract extends DurableJdbcWaitContract {
         assertThatThrownBy(() -> store().commitTurn(claim.lease(), commit))
             .isInstanceOfSatisfying(TurnRejectedException.class, rejected -> assertThat(rejected.code())
                 .isEqualTo(RunRetryCode.PUBLICATION_SEAL_UNSUPPORTED));
-        assertThat(store().emissions(started.runId(), 0, 10).items()).isEmpty();
+        assertThat(store().listEmissions(started.runId(), 0, 10).items()).isEmpty();
         assertThat(store()
             .commitTurn(claim.lease(),
                     new DurableStore.TurnCommit(List.of(), List.of(),

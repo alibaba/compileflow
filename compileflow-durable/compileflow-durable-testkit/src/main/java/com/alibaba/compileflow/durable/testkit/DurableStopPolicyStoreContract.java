@@ -96,7 +96,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
             ProcessRun sealed = store().findRun(run.runId()).orElseThrow();
             assertThat(sealed.status()).isEqualTo(failure ? ProcessRunStatus.FAILED : ProcessRunStatus.CANCELLED);
             assertThat(sealed.termination().drainDeadline()).isEqualTo(firstStop.drainDeadline());
-            var publication = store().emissions(run.runId(), 0, 256);
+            var publication = store().listEmissions(run.runId(), 0, 256);
             assertThat(publication.items())
                 .singleElement()
                 .satisfies(fact -> {
@@ -141,14 +141,14 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
             assertThat(sealed.termination().drainDeadline()).isEqualTo(firstStop.drainDeadline());
             assertThat(sealed.termination().unresolvedAtSeal()).containsExactly(uncertain.lease().effectId());
             var sealedResult = reopened.findRunResult(run.runId()).orElseThrow();
-            var sealedPublication = reopened.emissions(run.runId(), 0, 256);
+            var sealedPublication = reopened.listEmissions(run.runId(), 0, 256);
             assertThat(reopened.recordEffectResult(uncertain, envelope("late-proof")))
                 .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
             ProcessRun settled = reopened.findRun(run.runId()).orElseThrow();
             assertTerminalRunUnchanged(sealed, settled);
             assertThat(settled.activeWork().isEmpty()).isTrue();
             assertThat(reopened.findRunResult(run.runId())).contains(sealedResult);
-            assertThat(reopened.emissions(run.runId(), 0, 256)).isEqualTo(sealedPublication);
+            assertThat(reopened.listEmissions(run.runId(), 0, 256)).isEqualTo(sealedPublication);
         }
     }
 
@@ -160,7 +160,8 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
             var firstStop = acceptStop(run, failure).termination();
             DurableStore.RunClaim validator = claimRun();
             assertThat(validator.continuation()).isEqualTo(running.continuation());
-            assertThat(store().releaseRunFault(validator.lease(), Duration.ZERO, RunRetryCode.CONTINUATION_INVALID)).isTrue();
+            assertThat(store()
+                .releaseRunAfterFault(validator.lease(), Duration.ZERO, RunRetryCode.CONTINUATION_INVALID)).isTrue();
             Thread.sleep(10);
             ProcessRun parked = store().findRun(run.runId()).orElseThrow();
             assertThat(parked.control().state()).isEqualTo(ProcessRunControlState.PAUSED);
@@ -401,7 +402,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         store().requestCancel(new DurableStore.CancelCommand(run.runId()));
         DurableStore reopened = reopenStore();
         ProcessRun sealed = awaitBoundedSeal(reopened, run.runId());
-        var publication = reopened.emissions(run.runId(), 0, 256);
+        var publication = reopened.listEmissions(run.runId(), 0, 256);
         assertThat(publication.finalSequence()).isOne();
         var delivery =
                 reopened.claimOutbox(new DurableStore.OutboxClaimRequest("terminal-delivery", LEASE)).orElseThrow();
@@ -418,7 +419,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
                         "terminal-result-winner")))
             .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DurableErrorCode.CONCURRENT_MODIFICATION));
-        var settledPublication = reopened.emissions(run.runId(), 0, 256);
+        var settledPublication = reopened.listEmissions(run.runId(), 0, 256);
         var evidence = reopened.findEffectResultEvidence(effect.lease()).orElseThrow();
         assertThat(reopened.recordEffectResult(effect, envelope("authenticated-late-result"))).isEqualTo(receipt);
         assertThat(reopened.beginEffectInvocation(effect.lease())).isFalse();
@@ -743,7 +744,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
     void boundedStopCanSettleARejectedPublicationWithoutResumingBusinessExecution() {
         ProcessRun run = startBoundedRun(Duration.ofHours(1));
         DurableStore.RunClaim claimed = claimRun();
-        assertThat(store().releaseRunFault(claimed.lease(), Duration.ZERO, RunRetryCode.PUBLICATION_CLOSED)).isTrue();
+        assertThat(store().releaseRunAfterFault(claimed.lease(), Duration.ZERO, RunRetryCode.PUBLICATION_CLOSED)).isTrue();
         assertThat(store().findRun(run.runId()).orElseThrow().control().state()).isEqualTo(
                 ProcessRunControlState.PAUSED);
         store().requestCancel(new DurableStore.CancelCommand(run.runId()));
@@ -759,7 +760,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         store().requestCancel(new DurableStore.CancelCommand(run.runId()));
         var stop = store().findRun(run.runId()).orElseThrow().termination();
         DurableStore.RunClaim claimed = claimRun();
-        assertThat(store().releaseRunFault(claimed.lease(), Duration.ZERO, RunRetryCode.CONTINUATION_INVALID)).isTrue();
+        assertThat(store().releaseRunAfterFault(claimed.lease(), Duration.ZERO, RunRetryCode.CONTINUATION_INVALID)).isTrue();
         Thread.sleep(10);
         ProcessRun parked = store().findRun(run.runId()).orElseThrow();
         assertThat(parked.control().state()).isEqualTo(ProcessRunControlState.PAUSED);

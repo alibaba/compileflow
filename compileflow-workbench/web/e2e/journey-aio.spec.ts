@@ -10,6 +10,34 @@ const SERVER = process.env.COMPILEFLOW_E2E_SERVER_URL ?? 'http://127.0.0.1:8083'
  * Complements Vite→thin-server real suite and API_KEY integration suite.
  */
 test.describe('All-in-one Workbench smoke', () => {
+  test('all bundled SPA entry routes serve HTML and mount their pages', async ({ page }) => {
+    test.setTimeout(120_000)
+    const errors = trackErrors(page)
+    const consoleErrors: string[] = []
+    page.on('console', (message) => {
+      if (message.type() === 'error') consoleErrors.push(message.text())
+    })
+    for (const route of [
+      '/',
+      '/learn',
+      '/learn/examples/learn.tbbpm.greeting',
+      '/build',
+      '/build/designer?modelType=tbbpm&source=new',
+      '/operate',
+      '/operate/processes',
+      '/settings',
+      '/500',
+    ]) {
+      const response = await page.goto(route)
+      expect(response?.status(), route).toBe(200)
+      expect(response?.headers()['content-type'], route).toMatch(/text\/html/)
+      await expect(page.locator('main')).toBeVisible({ timeout: TIMEOUT })
+      await expect(page.getByRole('heading', { level: 1 })).toBeAttached({ timeout: TIMEOUT })
+    }
+    expect(consoleErrors).toEqual([])
+    await assertNoPageErrors(errors)
+  })
+
   test('bundled UI loads; Operate draft round-trips through embedded API', async ({
     page,
     request,
@@ -34,7 +62,13 @@ test.describe('All-in-one Workbench smoke', () => {
         code,
         name: 'All-in-one Smoke Draft',
         type: 'TBBPM',
-        xml: markerProcessXml(code, 'aio'),
+        // Local simulation supports assignment scripts; engine output mappings are verified below.
+        xml: markerProcessXml(code, 'aio')
+          .replace('<output target="version_marker" dataType="java.lang.String"/>', '')
+          .replace(
+            '<code><![CDATA["aio"]]></code>',
+            '<code><![CDATA[version_marker = "aio"]]></code>'
+          ),
         tags: ['aio-smoke'],
       },
       headers: { 'Content-Type': 'application/json' },
@@ -128,9 +162,13 @@ test.describe('All-in-one Workbench smoke', () => {
     await expect(
       page
         .locator('.flow-debugger-panel')
-        .getByText(/已完成|Completed|错误|Error/i)
+        .getByText(/^(已完成|Completed)$/i)
         .first()
     ).toBeVisible({ timeout: TIMEOUT })
+    const markerVariable = page
+      .locator('.flow-debugger-panel .variable-item')
+      .filter({ has: page.locator('.variable-name').filter({ hasText: /^version_marker$/ }) })
+    await expect(markerVariable.locator('.variable-value')).toHaveText('"aio"')
     await shot(page, '259-aio-sim-complete')
 
     await page.goto('/learn/examples')

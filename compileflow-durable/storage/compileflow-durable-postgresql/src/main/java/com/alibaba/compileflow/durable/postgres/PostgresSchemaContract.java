@@ -774,6 +774,7 @@ public final class PostgresSchemaContract {
                     "cf_durable_require_hold_protocol:31:A:false:false"),
             Map.entry("cf_durable_run.trg_cf_hold_shape_run", "cf_durable_verify_hold_shape:29:A:true:true"),
             Map.entry("cf_durable_run_hold.trg_cf_hold_shape_cause", "cf_durable_verify_hold_shape:29:A:true:true"));
+    // PostgreSQL 18 can set attnotnull before a NOT VALID constraint has checked existing rows.
     private static final String COLUMNS_QUERY =
             """
                 SELECT t.relname || '.' || a.attname,
@@ -785,6 +786,11 @@ public final class PostgresSchemaContract {
                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
                 WHERE n.nspname = 'public' AND t.relkind = 'r' AND t.relpersistence = 'p'
                 AND a.attnum > 0 AND NOT a.attisdropped
+                AND NOT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_constraint c
+                    WHERE c.conrelid = a.attrelid AND c.contype = 'n'
+                    AND NOT c.convalidated AND a.attnum = ANY(c.conkey)
+                )
                 """;
     private static final String DEFAULTS_QUERY =
             """

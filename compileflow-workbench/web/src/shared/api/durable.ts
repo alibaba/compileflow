@@ -187,11 +187,11 @@ export async function getDurableResult(id: string): Promise<DurableResultDocumen
   const result = requireRunIdentity(resultSchema.parse(JSON.parse(json)), id)
   return { outcome: result.outcome, json }
 }
-export const getDurableTimeline = (id: string, cursor?: string) =>
+export const listDurableTimelineEvents = (id: string, cursor?: string) =>
   readForRun(timelineSchema, id, apiClient.get(`${runPath(id)}/timeline`, { params: { cursor } }))
-export const getDurableWork = (id: string, cursor?: string) =>
+export const listDurableActiveWork = (id: string, cursor?: string) =>
   read(page(workSchema), apiClient.get(`${runPath(id)}/active-work`, { params: { cursor } }))
-export const getDurableOutbox = (code?: string, cursor?: string) =>
+export const listDurableOutboxEvents = (code?: string, cursor?: string) =>
   read(page(outboxSchema), apiClient.get('/api/durable/outbox', { params: { code, cursor } }))
 // Mutations are never automatically retried. The caller allocates and retains the Run ID before submission.
 export const startDurableRun = (request: {

@@ -14,13 +14,15 @@
 package com.alibaba.compileflow.deploy.api.rollout;
 
 /**
- * Durable lifecycle of a rollout operation.
+ * Durable lifecycle of a rollout operation in the authoritative deployment state.
+ * The phase does not guarantee node-local runtime convergence.
  *
  * @author yusu
  */
 public enum RolloutPhase {
     /**
-     * The Alias currently splits traffic between the stable and candidate versions.
+     * The operation has committed a canary route and remains open for weight changes,
+     * promotion or abort.
      */
     IN_PROGRESS,
     /**

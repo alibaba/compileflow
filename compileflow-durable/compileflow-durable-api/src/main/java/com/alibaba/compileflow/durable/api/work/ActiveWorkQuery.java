@@ -22,7 +22,7 @@ import java.util.Objects;
  *
  * @param runId exact Run identity
  * @param cursor optional keyset continuation
- * @param limit maximum page size
+ * @param limit maximum page size, from 1 to 200
  *
  * @author yusu
  */

@@ -105,8 +105,9 @@ The runtime limit counts entries owned by the engine cache, including those reta
 An in-flight invocation may still hold an evicted runtime until it finishes, so this setting does not cap all live
 runtimes or JVM memory.
 
-As soon as `close()` starts, the engine rejects new public API calls, including calls through objects previously returned
-by `runtime()` and `tooling()`. Accepted operations and the follow-up calls they make within the engine may finish.
+Once `close()` stops admission, the engine rejects new operations, including those invoked through objects returned
+by `runtime()` and `tooling()`. These accessors still return their views; obtaining a view does not admit work.
+Accepted operations and the follow-up calls they make within the engine may finish.
 The caller waits for those operations to complete, executors to exit, and resources to be released.
 One timeout covers all three phases: `compileflow.engine.shutdown.timeout`, which defaults to 15 seconds.
 For programmatic configuration, use `ProcessEngineConfig.Builder.shutdownTimeout(...)`.

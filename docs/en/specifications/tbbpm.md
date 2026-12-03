@@ -21,6 +21,9 @@ A definition is checked in three stages:
 2. The parser resolves nodes and transitions into a model.
 3. Model validation and strict preflight check graph structure, loops, actions, and compilation requirements.
 
+Passing XSD validation alone is not sufficient. For example, the schema permits an `autoTask` with no `action`,
+but model validation rejects it.
+
 Unknown elements and invalid attributes are rejected. Definitions use UTF-8; the XML encoding declaration may be
 omitted or must identify UTF-8. DOCTYPE declarations are not allowed. Integer execution attributes (`maxIterations`, `maxAttempts`, `maxReconcileAttempts`) and `backoffMultiplier` follow the [shared numeric syntax](process-formats.md#2-execution-model), even with schema validation disabled.
 
@@ -258,7 +261,7 @@ leaving it empty initializes this enum variable to null. Non-empty enum defaults
 are not currently supported; use a typed `param` input or Action output for a non-null initial value. Use `return` to expose
 the value directly in the process result. For each resolved occurrence, the Worker overwrites the target with that occurrence's outcome and
 writes any accepted business values in the same resume state update. These values survive execution-budget yields,
-restarts, and backend changes. A later Action can also bind the enum with `source="approvalOutcome"`.
+restarts, and switches between compiled and interpreted execution. This does not imply migration between database providers. A later Action can also bind the enum with `source="approvalOutcome"`.
 
 The variable is a result value, not the current Wait's lifecycle state. Before the current occurrence resumes, its null,
 default, input, or previous value does not indicate whether this Wait is pending, completed, or timed out. Ordinary Actions
@@ -672,6 +675,26 @@ one normal outgoing transition. `continue` is also
 valid per iteration in parallel `foreach`; `break` is forbidden there because a single iteration cannot cancel its
 already-issued siblings deterministically. They may be nested through embedded `subBpm` scopes and always bind to the
 nearest enclosing loop; a nested loop therefore owns its own controls.
+
+This ProcessEngine example assumes `Item` has a boolean `skip()` accessor and `itemService.handle(Item item)` accepts the current item. The loop skips marked items and stops after handling the first non-skipped item at index `1` or higher (if any).
+When either condition is false, the conditional node follows its normal transition. Use `condition`, not
+`expression`, for both guards. For Durable, declare the Action execution mode and use an allowed accessor (for example, a `skip` record component):
+
+```xml
+<foreach id="itemsLoop" collection="items" item="item" itemType="com.example.Item" index="i">
+    <start id="itemsStart"><transition to="skip"/></start>
+    <continue id="skip" condition="item.skip()"><transition to="handle"/></continue>
+    <autoTask id="handle">
+        <action type="bean" bean="itemService" class="com.example.ItemService" method="handle">
+            <input source="item" target="item" dataType="com.example.Item"/>
+        </action>
+        <transition to="stopAfterSecond"/>
+    </autoTask>
+    <break id="stopAfterSecond" condition="i >= 1"><transition to="itemsEnd"/></break>
+    <end id="itemsEnd"/>
+    <transition to="afterItems"/>
+</foreach>
+```
 
 Sequential loops may be nested. A parallel collection loop may be nested under a sequential loop. In Durable, a parallel
 collection loop cannot be nested inside another parallel collection loop or a concurrent gateway scope, and its iterations

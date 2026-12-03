@@ -16,7 +16,7 @@ package com.alibaba.compileflow.durable.runtime.program;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibility;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibility;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryCompletion;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryKind;
 import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
@@ -354,38 +354,38 @@ class TbbpmDurableParallelForEachTest {
 
     @Test
     void parallelParentCannotOwnAnotherParallelForEach() {
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(parallelParentParallelFlow()));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(parallelParentParallelFlow()));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_NESTED_PARALLELISM_UNSUPPORTED");
     }
 
     @Test
     void gatewayConcurrentBranchCannotEnterParallelForEach() {
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(gatewayConcurrentParallelFlow()));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(gatewayConcurrentParallelFlow()));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_NESTED_PARALLELISM_UNSUPPORTED");
     }
 
     @Test
     void inclusiveGatewayBranchCannotEnterParallelForEach() {
-        DurableModelEligibility eligibility =
+        DurableProcessEligibility eligibility =
                 DurableCompilerTestSupport.check(parse(inclusiveGatewayConcurrentParallelFlow()));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_NESTED_PARALLELISM_UNSUPPORTED");
     }
 
     @Test
     void childProcessIsRejectedUntilGroupFailureAndCancellationHaveOneLaw() {
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(parallelChildFlow()));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(parallelChildFlow()));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_CONCURRENT_CHILD_FAILURE_UNSUPPORTED");
     }
 

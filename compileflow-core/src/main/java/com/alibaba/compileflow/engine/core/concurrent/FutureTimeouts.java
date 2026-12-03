@@ -37,9 +37,9 @@ public final class FutureTimeouts {
         }
         try {
             return future.get(timeoutMs, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ie) {
+        } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw ie;
+            throw interrupted;
         }
     }
 

@@ -46,10 +46,11 @@ To run Web and Server separately, follow the [Server quick start](server/README.
 Web in real mode:
 
 ```bash
+pnpm install --frozen-lockfile
 VITE_COMPILEFLOW_OPERATE_MODE=real pnpm --filter @compileflow/workbench-web dev
 ```
 
-The Server's `dev` profile applies the packaged database migrations at startup. In production, apply migrations before starting the Server, using a separate database account authorized to change the schema.
+The Server's `dev` profile applies the packaged database migrations at startup and disables authentication. Bind the Server to loopback as shown in the Server quick start. In production, apply migrations before starting the Server, using a separate database account authorized to change the schema.
 
 ## Verify container delivery
 

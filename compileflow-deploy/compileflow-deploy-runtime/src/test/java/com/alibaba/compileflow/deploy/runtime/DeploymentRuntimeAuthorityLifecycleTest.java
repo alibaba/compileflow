@@ -51,7 +51,7 @@ class DeploymentRuntimeAuthorityLifecycleTest {
         AtomicReference<DeploymentRuntime> runtimeRef = new AtomicReference<>();
         AtomicBoolean firstRead = new AtomicBoolean(true);
         CompletableFuture<Throwable> callbackFailure = new CompletableFuture<>();
-        when(source.resolveAll(anyList())).thenAnswer(ignored -> {
+        when(source.findAliases(anyList())).thenAnswer(ignored -> {
             if (firstRead.compareAndSet(true, false)) {
                 callbackFailure.complete(catchThrowable(() -> transition(runtimeRef.get(), operation)));
             }
@@ -93,7 +93,7 @@ class DeploymentRuntimeAuthorityLifecycleTest {
         CountDownLatch readEntered = new CountDownLatch(1);
         CountDownLatch releaseCallback = new CountDownLatch(1);
         CompletableFuture<Throwable> callbackFailure = new CompletableFuture<>();
-        when(source.resolveAll(anyList())).thenAnswer(ignored -> {
+        when(source.findAliases(anyList())).thenAnswer(ignored -> {
             readEntered.countDown();
             assertThat(releaseCallback.await(5, TimeUnit.SECONDS)).isTrue();
             callbackFailure.complete(catchThrowable(() -> transition(runtimeRef.get(), operation)));

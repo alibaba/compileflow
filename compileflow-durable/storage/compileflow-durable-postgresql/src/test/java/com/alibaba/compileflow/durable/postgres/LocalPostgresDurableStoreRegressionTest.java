@@ -353,7 +353,7 @@ class LocalPostgresDurableStoreRegressionTest {
                 case "REDISPATCH" -> store.scheduleEffectRedispatch(recovery.lease(), Duration.ZERO);
                 case "NOT_EXECUTED" -> store.confirmEffectNotExecuted(recovery.lease(), Duration.ZERO);
                 case "UNKNOWN" -> store.markEffectUnknown(recovery.lease(), Duration.ZERO, "still unknown");
-                case "REVIEW" -> store.requireEffectReview(recovery.lease(), "REVIEW_REQUIRED");
+                case "REVIEW" -> store.requestEffectReview(recovery.lease(), "REVIEW_REQUIRED");
                 default -> throw new AssertionError("Unknown transition: " + transition);
             });
             try {
@@ -611,7 +611,7 @@ class LocalPostgresDurableStoreRegressionTest {
                             Duration.ofSeconds(10)))
             .orElseThrow();
         var faulted = claim(Duration.ofSeconds(10));
-        assertThat(store.releaseRunFault(faulted.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
+        assertThat(store.releaseRunAfterFault(faulted.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
         var running = claim(Duration.ofSeconds(10));
         store.requestCancel(new DurableStore.CancelCommand(runId));
         assertThat(store.commitRunTermination(running.lease())).isTrue();

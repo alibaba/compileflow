@@ -22,7 +22,7 @@ import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import com.alibaba.compileflow.engine.config.ProcessExecutorConfig;
@@ -64,11 +64,11 @@ public class ProcessEngineDeferredCloseIntegrationTest {
         try {
             install(engine, false);
             Resources resources = Resources.capture(engine);
-            ProcessRuntimeManager runtime = engine.runtime();
+            ProcessRuntimeOperations runtime = engine.runtime();
             ProcessTooling tooling = engine.tooling();
             assertThat(engine.runtime()).isSameAs(runtime);
             assertThat(engine.tooling()).isSameAs(tooling);
-            assertThat(engine).isNotInstanceOf(ProcessRuntimeManager.class).isNotInstanceOf(ProcessTooling.class);
+            assertThat(engine).isNotInstanceOf(ProcessRuntimeOperations.class).isNotInstanceOf(ProcessTooling.class);
             AtomicBoolean nestedTooling = new AtomicBoolean();
             call.afterRelease = () -> {
                 assertThat(tooling.generateJavaCode(child())).isNotBlank();

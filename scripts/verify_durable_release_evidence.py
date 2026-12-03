@@ -403,7 +403,19 @@ KERNEL_REQUIRED_TEST_CASES |= frozenset({
     'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#definitivePublicationRejectionParksWithoutAcceptingTheProposedTurn(RunRetryCode)[2]',
     'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#callbackCannotClassifyItsOwnFailureAsStoreRejection(ProcessRuntimeMode)[1]',
     'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#callbackCannotClassifyItsOwnFailureAsStoreRejection(ProcessRuntimeMode)[2]',
-    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#persistedCoordinateAndJsonCorruptionParkAtTheRealWorkerDecodeBoundary',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnContinuationIntegrityTest#persistedCoordinateAndJsonCorruptionParkAtTheRealWorkerDecodeBoundary',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnContinuationIntegrityTest#rejectsAContinuationBelongingToAnotherRootProcess(boolean)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnContinuationIntegrityTest#rejectsAContinuationBelongingToAnotherRootProcess(boolean)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnContinuationIntegrityTest#missingActiveChildParksAtWorkerDecodeBeforeExecutionOrBoundedTermination(boolean)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableTurnContinuationIntegrityTest#missingActiveChildParksAtWorkerDecodeBeforeExecutionOrBoundedTermination(boolean)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableConcurrentParentIntegrityTest#rejectsAConcurrentParentBesideItsChildrenOrNestedDescendants(boolean)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableConcurrentParentIntegrityTest#rejectsAConcurrentParentBesideItsChildrenOrNestedDescendants(boolean)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableConcurrentParentIntegrityTest#corruptPersistedParentParksBeforeBusinessExecutionOrBoundedTermination(ProcessRuntimeMode, boolean)[1]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableConcurrentParentIntegrityTest#corruptPersistedParentParksBeforeBusinessExecutionOrBoundedTermination(ProcessRuntimeMode, boolean)[2]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableConcurrentParentIntegrityTest#corruptPersistedParentParksBeforeBusinessExecutionOrBoundedTermination(ProcessRuntimeMode, boolean)[3]',
+    'com.alibaba.compileflow.durable.runtime.worker.DurableConcurrentParentIntegrityTest#corruptPersistedParentParksBeforeBusinessExecutionOrBoundedTermination(ProcessRuntimeMode, boolean)[4]',
+    'com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshotTest#concurrentForkReplacesItsParentFrontier',
+    'com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshotTest#parentFrontierCannotOwnDifferentConcurrentSplitsAtOnce',
     'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#temporaryApplicationRestorationFailureRetriesWithoutParking(RestorationFailure)[1]',
     'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#temporaryApplicationRestorationFailureRetriesWithoutParking(RestorationFailure)[2]',
     'com.alibaba.compileflow.durable.runtime.worker.DurableTurnWorkerTest#temporaryApplicationRestorationFailureRetriesWithoutParking(RestorationFailure)[3]',
@@ -770,6 +782,14 @@ POSTGRES_REQUIRED_TEST_CASES |= frozenset(
         "cursorKeepsEffectAndBegunResultFreeAttemptAtOneReadCommittedSnapshot",
     )
 )
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresSchemaNotNullValidationTest#" + method
+    for method in (
+        "validatesCurrentSchemaOnSupportedPostgresVersions",
+        "fullValidationRejectsMissingOrUnvalidatedNotNull",
+        "admissionValidationRejectsMissingOrUnvalidatedRequiredColumn",
+    )
+)
 MYSQL_REQUIRED_TEST_CASES |= runtime_required_cases("mysql", "MySql")
 EXAMPLE_REQUIRED_TEST_CASES = frozenset(
     {
@@ -788,7 +808,7 @@ REQUIRED_TEST_CASES = {
 }
 SUITE_POLICIES = {
     "durable-kernel": (None, 250, 165, False),
-    "postgres-contract": (15, 50, 50, True),
+    "postgres-contract": (16, 50, 50, True),
     "mysql-contract": (5, 45, 45, True),
     "durable-postgres-example": (1, 5, 5, True),
 }

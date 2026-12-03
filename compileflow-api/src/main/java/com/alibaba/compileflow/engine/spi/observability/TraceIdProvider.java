@@ -29,8 +29,8 @@ import java.util.UUID;
  * <p>
  * Implementations must be thread-safe, bounded, and non-blocking. A thrown {@link RuntimeException}
  * is treated as an unavailable value and falls through to MDC/random correlation. These fallbacks
- * do not change the Process result; {@link Error} instances are not isolated. Framework-created providers belong to their
- * engine and are closed on shutdown when they implement AutoCloseable.
+ * do not change the Process result; {@link Error} instances are not isolated. Framework-created
+ * providers belong to their engine and are closed on shutdown when they implement AutoCloseable.
  *
  * @author yusu
  */
@@ -54,8 +54,9 @@ public interface TraceIdProvider extends Extension<ExtensionContext> {
      * Returns the next trace identifier.
      *
      * <p>The engine accepts exact values from 1 through
-     * {@value ProcessIdentifiers#MAX_TRACE_ID_LENGTH} characters.
-     * Blank, control-containing, whitespace-padded, or oversized values are treated as unavailable
+     * {@value ProcessIdentifiers#MAX_TRACE_ID_LENGTH} Unicode scalar values.
+     * Blank values, malformed Unicode, control or format characters, surrounding whitespace,
+     * and oversized values are treated as unavailable
      * and fall through to the next correlation source; values are never normalized or truncated.
      *
      * @return trace identifier, or blank/null when unavailable

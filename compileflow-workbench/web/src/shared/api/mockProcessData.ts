@@ -195,7 +195,7 @@ function toProcessSummary(flow: ProcessDefinition): ProcessSummary {
   }
 }
 
-export function getMockProcesses(params: ProcessListParams = {}): ProcessListResponse {
+export function listMockProcesses(params: ProcessListParams = {}): ProcessListResponse {
   const { page = 1, pageSize = 10, type, keyword } = params
 
   let filtered = mockProcesses
@@ -314,7 +314,7 @@ export function publishMockProcess(
   return version
 }
 
-export function getMockProcessVersions(
+export function listMockProcessVersions(
   code: string,
   params: ProcessVersionListParams = {}
 ): ProcessVersionListResponse {
@@ -362,7 +362,7 @@ function requireRevision(flow: ProcessDefinition, expectedRevision: string): voi
   }
 }
 
-export function getMockPublishedProcesses(
+export function listMockPublishedProcesses(
   params: PublishedProcessListParams = {}
 ): PublishedProcessListResponse {
   const { cursor, limit = 100 } = params

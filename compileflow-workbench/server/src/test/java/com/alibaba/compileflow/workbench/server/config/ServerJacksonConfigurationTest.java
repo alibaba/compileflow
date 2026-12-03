@@ -15,7 +15,7 @@ package com.alibaba.compileflow.workbench.server.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationSubmitRequest;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationSubmitRequest;
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionRequest;
 import com.alibaba.compileflow.workbench.server.monitoring.PurgeExecutionLogsRequest;
 import java.math.BigDecimal;

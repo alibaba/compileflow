@@ -23,10 +23,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationAttemptListResponse;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationAttemptOutcome;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationAttemptResponse;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationService;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationAttemptListResponse;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationAttemptOutcome;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationAttemptResponse;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationService;
 import com.alibaba.compileflow.workbench.server.monitoring.ExecutionLogEntity;
 import com.alibaba.compileflow.workbench.server.monitoring.ExecutionLogService;
 import java.util.List;
@@ -115,7 +115,7 @@ class LongIdentityHttpContractTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.routeRevision").isString())
             .andExpect(jsonPath("$.routeRevision").value(revision))
-            .andExpect(jsonPath("$.duration").value(12));
+            .andExpect(jsonPath("$.durationMs").value(12));
         mvc
             .perform(get("/api/execution-logs").param("routeRevision", revision))
             .andExpect(status().isOk())

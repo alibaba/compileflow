@@ -19,7 +19,7 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.release.ReleaseMetadata;
 import java.util.Collections;
 import java.util.List;
@@ -32,6 +32,9 @@ import java.util.stream.Collectors;
  *
  * <p>Existence of this record is the publication fact. Runtime readiness is tracked by each
  * execution node and is not a property of the published version.
+ * Construction checks that the artifact digest matches the definition and call bindings; it
+ * does not authenticate the artifact's origin. The diagnostic string includes the actor and
+ * metadata keys, which should not contain secrets.
  *
  * @author yusu
  */
@@ -64,7 +67,7 @@ public final class ProcessVersionRecord {
             throw new IllegalArgumentException("artifactDigest does not match the executable process artifact");
         }
         metadata = ReleaseMetadata.immutableCopy(builder.metadata);
-        actor = DeploymentAudit.requireActor(builder.actor);
+        actor = DeploymentAuditConstraints.requireActor(builder.actor);
         if (builder.createdAt <= 0L) {
             throw new IllegalArgumentException("createdAt must be positive");
         }

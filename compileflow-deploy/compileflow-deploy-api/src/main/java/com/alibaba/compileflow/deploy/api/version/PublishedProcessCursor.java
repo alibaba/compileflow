@@ -26,7 +26,8 @@ public record PublishedProcessCursor(String value) {
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]+");
 
     /**
-     * Creates a bounded opaque cursor.
+     * Creates a bounded opaque cursor. Only the token format is checked here; the deployment
+     * service validates the decoded cursor and its query scope.
      */
     public PublishedProcessCursor {
         value = Objects.requireNonNull(value, "value");

@@ -101,6 +101,9 @@ final class ProjectionStoreSubscriptionManager implements AutoCloseable {
                 subscriptions.put(subscriptionKey, subscription);
                 return true;
             } catch (Exception failure) {
+                if (failure instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
                 throw new IllegalStateException("subscribe failed: key=" + subscriptionKey, failure);
             }
         }

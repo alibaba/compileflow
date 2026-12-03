@@ -41,6 +41,10 @@ public sealed interface ProcessDefinition permits ProcessDefinition.Inline, Proc
     /**
      * Creates a classpath-backed definition.
      *
+     * <p>Resource names use forward slashes. Backslashes are converted to slashes,
+     * empty and {@code .} path segments are removed, and {@code ..} segments are rejected.
+     * Creating the definition does not read the resource.
+     *
      * @param modelType process definition format
      * @param code process code
      * @param resourcePath classpath resource name

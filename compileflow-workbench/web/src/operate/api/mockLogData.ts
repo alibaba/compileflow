@@ -19,7 +19,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T09:15:00Z',
     endTime: '2026-02-10T09:15:32Z',
-    duration: 32000,
+    durationMs: 32000,
   },
   {
     id: 'log-002',
@@ -27,7 +27,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T09:20:15Z',
     endTime: '2026-02-10T09:20:18Z',
-    duration: 3000,
+    durationMs: 3000,
   },
   {
     id: 'log-003',
@@ -35,7 +35,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'failed',
     startTime: '2026-02-10T09:25:00Z',
     endTime: '2026-02-10T09:25:05Z',
-    duration: 5000,
+    durationMs: 5000,
     errorCode: 'EXECUTION_TIMEOUT',
     errorMessage: 'Email verification timeout',
   },
@@ -45,7 +45,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T09:30:00Z',
     endTime: '2026-02-10T09:30:04Z',
-    duration: 4000,
+    durationMs: 4000,
   },
   {
     id: 'log-005',
@@ -53,7 +53,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T09:35:10Z',
     endTime: '2026-02-10T09:35:25Z',
-    duration: 15000,
+    durationMs: 15000,
   },
   {
     id: 'log-006',
@@ -61,7 +61,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T09:40:00Z',
     endTime: '2026-02-10T09:40:02Z',
-    duration: 2000,
+    durationMs: 2000,
   },
   {
     id: 'log-007',
@@ -69,7 +69,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'failed',
     startTime: '2026-02-10T09:45:00Z',
     endTime: '2026-02-10T09:45:10Z',
-    duration: 10000,
+    durationMs: 10000,
     errorCode: 'UPSTREAM_UNAVAILABLE',
     errorMessage: 'SMS service unavailable',
   },
@@ -79,7 +79,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T09:50:00Z',
     endTime: '2026-02-10T09:50:45Z',
-    duration: 45000,
+    durationMs: 45000,
   },
   {
     id: 'log-009',
@@ -87,7 +87,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T10:00:00Z',
     endTime: '2026-02-10T10:00:18Z',
-    duration: 18000,
+    durationMs: 18000,
   },
   {
     id: 'log-010',
@@ -95,7 +95,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'failed',
     startTime: '2026-02-10T10:05:00Z',
     endTime: '2026-02-10T10:05:03Z',
-    duration: 3000,
+    durationMs: 3000,
     errorCode: 'INSUFFICIENT_BALANCE',
     errorMessage: 'Insufficient balance',
   },
@@ -105,7 +105,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T10:10:00Z',
     endTime: '2026-02-10T10:10:15Z',
-    duration: 15000,
+    durationMs: 15000,
   },
   {
     id: 'log-012',
@@ -113,7 +113,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'failed',
     startTime: '2026-02-10T10:15:00Z',
     endTime: '2026-02-10T10:15:01Z',
-    duration: 1000,
+    durationMs: 1000,
     errorCode: 'INSUFFICIENT_INVENTORY',
     errorMessage: 'Insufficient inventory',
   },
@@ -123,7 +123,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T10:20:00Z',
     endTime: '2026-02-10T10:21:20Z',
-    duration: 80000,
+    durationMs: 80000,
   },
   {
     id: 'log-014',
@@ -131,7 +131,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T10:25:00Z',
     endTime: '2026-02-10T10:25:05Z',
-    duration: 5000,
+    durationMs: 5000,
   },
   {
     id: 'log-015',
@@ -139,7 +139,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T10:30:00Z',
     endTime: '2026-02-10T10:30:07Z',
-    duration: 7000,
+    durationMs: 7000,
   },
   {
     id: 'log-016',
@@ -147,7 +147,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-10T10:35:00Z',
     endTime: '2026-02-10T10:35:02Z',
-    duration: 2000,
+    durationMs: 2000,
   },
   {
     id: 'log-017',
@@ -155,7 +155,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-09T14:00:00Z',
     endTime: '2026-02-09T14:02:30Z',
-    duration: 150000,
+    durationMs: 150000,
   },
   {
     id: 'log-018',
@@ -163,7 +163,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-09T15:30:00Z',
     endTime: '2026-02-09T15:30:45Z',
-    duration: 45000,
+    durationMs: 45000,
   },
   {
     id: 'log-019',
@@ -171,7 +171,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'failed',
     startTime: '2026-02-09T16:00:00Z',
     endTime: '2026-02-09T16:00:08Z',
-    duration: 8000,
+    durationMs: 8000,
     errorCode: 'EMAIL_ALREADY_REGISTERED',
     errorMessage: 'Email already registered',
   },
@@ -181,7 +181,7 @@ const baseMockLogs: MockExecutionLog[] = [
     status: 'success',
     startTime: '2026-02-09T17:00:00Z',
     endTime: '2026-02-09T17:00:01Z',
-    duration: 1000,
+    durationMs: 1000,
   },
 ]
 
@@ -219,7 +219,7 @@ function matchesKeyword(log: ExecutionLog, keyword: string): boolean {
   ].some((value) => value?.toLowerCase().includes(keyword))
 }
 
-export function getMockLogs(params: LogFilterParams = {}): LogListResponse {
+export function listMockLogs(params: LogFilterParams = {}): LogListResponse {
   if (params.routeRevision != null) routeRevisionSchema.parse(params.routeRevision)
   const { page = 1, pageSize = 20 } = params
   const filtered = mockLogs

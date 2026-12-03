@@ -113,15 +113,16 @@ They do not choose a different overload based on the runtime class of an object 
 
 ## Runtime conversion
 
-Runtime conversion applies at input Map, literal, Action output, and called-process parameter/result boundaries.
-Authored Action input expressions use the Java assignment rules above.
+Runtime value conversion applies at input Map, Action output, and called-process parameter/result boundaries.
+Authored Action input expressions use the Java assignment rules above. Declared `value` literals and variable defaults
+also undergo literal syntax validation before conversion.
 
 `null` remains `null`, and a value already assignable to the target type is returned unchanged. Other supported
 conversions are listed below. The finite-number rule applies when conversion is needed; an already assignable `Float` or `Double` is not revalidated. Validate non-finite values in the application if your process does not accept them.
 
 | Target                                               | Accepted source                                                 | Rule                                                                                                                        |
 | ---------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Integral numbers and `BigInteger`                    | `Number` or decimal text                                        | Conversion must be exact and in range; fractional values, overflow, separators, and non-finite numbers fail                 |
+| Integral numbers and `BigInteger`                    | `Number` or decimal text                                        | Conversion must be exact and in range; nonzero fractional parts, overflow, grouping separators, and non-finite numbers fail                 |
 | `float` / `double`                                   | `Number` or Java floating-point text                            | Conversion may round; result must be finite                                                                                                       |
 | `BigDecimal`                                         | `Number` or decimal text                                        | Java locale-independent decimal syntax only                                                                                 |
 | `boolean`                                            | `Boolean` or `true` / `false` text                              | No numeric, yes/no, or on/off guessing                                                                                      |
@@ -133,6 +134,8 @@ conversions are listed below. The finite-number rule applies when conversion is 
 
 The `Date`-to-`Instant` and `Date`-to-`Timestamp` conversions do not accept JDBC `Date` or `Time`, because these types do not support `toInstant()`.
 
+Runtime integral conversion accepts decimal text such as `"42.0"` when the value is exactly integral.
+Declared integral literals and defaults use integer syntax instead: write `value="42"`, not `value="42.0"`.
 Floating-point text uses `Float.parseFloat` / `Double.parseDouble`, including decimal and hexadecimal forms.
 Boolean text is case-insensitive. Numeric and boolean parsing removes surrounding whitespace; characters and strings preserve it.
 Text parsing is locale-independent. An absolute instant must include its offset; the engine does not infer one.

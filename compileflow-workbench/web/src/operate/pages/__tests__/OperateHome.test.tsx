@@ -1,11 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getDeployments } from '@/operate/api/deployments'
+import { listDeployments } from '@/operate/api/deployments'
 import { getMetrics } from '@/operate/api/monitoring'
 import { useOperateDashboardData } from '@/operate/pages/OperateHome'
 
-vi.mock('@/operate/api/deployments', () => ({ getDeployments: vi.fn() }))
+vi.mock('@/operate/api/deployments', () => ({ listDeployments: vi.fn() }))
 vi.mock('@/operate/api/monitoring', () => ({ getMetrics: vi.fn() }))
 
 describe('Operate home recovery', () => {
@@ -18,7 +18,7 @@ describe('Operate home recovery', () => {
       id: 'deployment-1',
       processCode: 'order-process',
     }
-    vi.mocked(getDeployments)
+    vi.mocked(listDeployments)
       .mockRejectedValueOnce(new Error('deployments unavailable'))
       .mockResolvedValueOnce({ deployments: [deployment], nextCursor: null } as never)
     vi.mocked(getMetrics)
@@ -39,7 +39,7 @@ describe('Operate home recovery', () => {
     expect(result.current.loadFailed).toBe(false)
     expect(result.current.recentDeployments).toEqual([deployment])
     expect(result.current.metrics.map((metric) => metric.value)).toEqual([1, 2, '100.0', 0])
-    expect(getDeployments).toHaveBeenCalledTimes(2)
+    expect(listDeployments).toHaveBeenCalledTimes(2)
     expect(getMetrics).toHaveBeenCalledTimes(2)
   })
 })

@@ -96,7 +96,7 @@ class DefaultProcessDeploymentServiceTest {
         when(versions.find("tenant", "order", "v1")).thenReturn(Optional.of(wrongRecord));
         var wrongAlias = mock(ProcessAliasRecord.class);
         when(wrongAlias.getNamespace()).thenReturn("other");
-        when(aliases.resolve("tenant", "order", "production")).thenReturn(Optional.of(wrongAlias));
+        when(aliases.findAlias("tenant", "order", "production")).thenReturn(Optional.of(wrongAlias));
         var service = new DefaultProcessDeploymentService(mock(VersionPublicationService.class),
                 ArtifactProjectionCoordinator.source(), new DeploymentOperationMetrics(), mock(RolloutService.class),
                 versions, aliases, Optional.empty());

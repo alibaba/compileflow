@@ -714,7 +714,7 @@ def check_store_contract() -> None:
 
     workflow = read(".github/workflows/durable-ci.yml")
     for suite, name, reports, minimum in (
-        ("postgres-contract", "Reject missing or skipped PostgreSQL evidence", 15, 50),
+        ("postgres-contract", "Reject missing or skipped PostgreSQL evidence", 16, 50),
         ("mysql-contract", "Reject missing or skipped MySQL evidence", 5, 45),
     ):
         step = re.search(
@@ -936,7 +936,7 @@ def check_optional_observability() -> None:
     )
     observation = read(
         "compileflow-durable/compileflow-durable-runtime/src/main/java/"
-        "com/alibaba/compileflow/durable/runtime/observability/DurableRuntimeObservation.java"
+        "com/alibaba/compileflow/durable/runtime/DurableRuntimeObservation.java"
     )
     require("observation.snapshot()" in health and "store.checkAvailability()" in observation,
             "Durable health must probe its engine-owned authority through the read-only observer")

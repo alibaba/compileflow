@@ -232,7 +232,7 @@ Workbench Server 使用 `PROCESS` 执行目标时，会记录已发布流程返�
 `TraceIdProvider` 为一次调用提供关联日志和事件的标识，不负责分布式追踪或上下文传播。
 公开无参实现用 `@ExtensionRealization` 声明，并将类名加入标准 Extension 服务文件。框架要求最高优先级实现唯一，
 并列时装配失败；Spring provider Bean 不参与选择。
-标识长度必须为 1–128 个字符，首尾不能有空白。引擎优先复用当前执行上下文中的合法 ID；否则依次尝试配置的提供方和标准 MDC `traceId`。
+标识必须包含 1–128 个 Unicode 标量值，首尾不能有空白，也不能包含控制字符或 Unicode 格式字符。引擎优先复用当前执行上下文中的合法 ID；否则依次尝试配置的提供方和标准 MDC `traceId`。
 提供方返回缺失或非法值，或抛出 `RuntimeException` 时，仍会继续尝试 MDC。只有两者都没有合法 ID 时，才生成由 32 个十六进制字符组成的本地 ID。
 非法值会被跳过，不会修剪或截断。提供方抛出的 `Error` 会向外传播，不会触发回退。
 
@@ -433,12 +433,14 @@ Sink 只有在下游已持久接收事件后才能正常返回；空实现不能
 | `compileflow.durable.worker.id`                               |   自动生成 | 所有工作类型共享的可选运行时标识，最多 96 个 Unicode 标量值，首尾不能有空白                                                                                                                  |
 | `compileflow.durable.worker.lease-duration`                   |      `30s` | 任务租约时长，范围 2 毫秒至 1 小时；续租方式见下文 |
 | `compileflow.durable.worker.idle-poll-delay`                  |    `100ms` | 初始空闲获取延迟，至少 `1ms` 且不超过 1 分钟；运行时自动指数退避并加入抖动                                                                                                     |
-| `compileflow.durable.worker.turn-fault-backoff`               |       `1s` | 执行轮次发生非预期故障后的重试延迟，至少 `1ms` 且不超过 1 小时                                                                                                                 |
+| `compileflow.durable.worker.turn-fault-backoff`               |       `1s` | 执行轮次故障自动重试的初始延迟，范围 `1ms` 至 1 小时；内置 JDBC Store 使用有上限的指数退避                                                                                                                 |
 | `compileflow.durable.worker.turn-max-steps`                   |    `10000` | 每次领取 Run 后可处理的流程节点步数上限，由各条执行路径和子流程调用共用，范围 `1..1000000`；达到上限时保存执行进度并让出执行权，不把流程实例判为故障                                                             |
 | `compileflow.durable.worker.max-active-iterations`            |       `32` | 每个 Durable 并行集合范围内同时活动的迭代数上限，范围 `1..64`；属于运行时策略，不进入流程身份                                                                       |
 | `compileflow.durable.worker.turn-concurrency`                 |        `2` | 执行轮次最大并行数，范围 `1..256`；不是数据库轮询器数量                                                                                                           |
 | `compileflow.durable.worker.effect-dispatch-concurrency`      |        `8` | Effect 派发调用最大并行数，范围 `1..256`；容量与恢复调用相互隔离 |
 | `compileflow.durable.worker.effect-recovery-concurrency`      |        `1` | 为 UNKNOWN Effect 恢复处理（策略判断及对账）预留的最大并行数，范围 `1..256` |
+
+内置 PostgreSQL 和 MySQL Store 将执行轮次故障的自动重试延迟限制在 1 小时以内。需要人工 Resume 的故障会暂停等待处理，而非自动重试；已受理的严格停止请求优先于暂停。
 
 Spring 的这些 Worker 属性默认只领取未标记执行要求的工作。PostgreSQL 集成可以通过 Java 程序化组装设置 `DurableProcessEngineConfig.Worker.withClaimSelector(ClaimSelector.registered(requirements))`，使节点只领取明确登记的执行要求对应的 Turn、Effect 和 Outbox 工作。集合最多包含 1,024 项；空集合不领取这些工作。它不与未标记任务混合匹配，也不按 namespace 筛选。普通 Spring 属性不提供此选择器或 Run 停止策略的绑定；需要这些能力时，提供自行构建的 `DurableProcessEngineConfig`。详见 [PostgreSQL 应用事务](durable-process.md#在-postgresql-中参与应用事务)。
 

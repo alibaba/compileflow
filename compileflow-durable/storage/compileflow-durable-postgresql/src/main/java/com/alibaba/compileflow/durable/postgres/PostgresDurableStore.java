@@ -164,7 +164,7 @@ public final class PostgresDurableStore implements DurableStore {
     /**
      * Uses this Store's actual connection owner for the bound admission facade.
      */
-    <T> PgAdmissionResult<T> inAdmissionTransaction(PgAdmissionWork<T> work) {
+    <T> PostgresAdmissionResult<T> inAdmissionTransaction(PostgresAdmissionWork<T> work) {
         return transactions.inAdmissionTransaction(work);
     }
 
@@ -1057,14 +1057,14 @@ public final class PostgresDurableStore implements DurableStore {
     }
 
     @Override
-    public EmissionPage emissions(ProcessRunId runId, long afterSequence, int limit) {
-        return transactions.inTransaction(connection -> emissions(connection, runId, afterSequence, limit));
+    public EmissionPage listEmissions(ProcessRunId runId, long afterSequence, int limit) {
+        return transactions.inTransaction(connection -> listEmissions(connection, runId, afterSequence, limit));
     }
 
     /**
      * Reads immutable publication facts in a caller-owned transaction without taking the Run write lock.
      */
-    public EmissionPage emissions(Connection connection, ProcessRunId runId, long afterSequence, int limit)
+    public EmissionPage listEmissions(Connection connection, ProcessRunId runId, long afterSequence, int limit)
             throws SQLException {
         if (connection.getAutoCommit()) {
             throw new IllegalArgumentException("Emission reads require a caller-owned transaction");
@@ -1416,7 +1416,7 @@ public final class PostgresDurableStore implements DurableStore {
     }
 
     @Override
-    public boolean releaseRunFault(RunLease lease, Duration delay, RunRetryCode code) {
+    public boolean releaseRunAfterFault(RunLease lease, Duration delay, RunRetryCode code) {
         RunLease authority = Objects.requireNonNull(lease, "lease");
         long delayMillis = delayMillis(delay);
         Objects.requireNonNull(code, "code");
@@ -2480,7 +2480,7 @@ public final class PostgresDurableStore implements DurableStore {
     }
 
     @Override
-    public boolean requireEffectReview(EffectLease lease, String reason) {
+    public boolean requestEffectReview(EffectLease lease, String reason) {
         EffectLease authority = Objects.requireNonNull(lease, "lease");
         Objects.requireNonNull(reason, "reason");
         return transactions.inTransaction(connection -> transitionEffectToRecovery(connection, authority, 0L,

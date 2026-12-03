@@ -170,7 +170,7 @@ public final class DataTypes {
     }
 
     private static Class<?> getJavaClassInner(String type, ClassLoader classLoader) {
-        Class<?> result = TypeRegistry.getJavaClass(type);
+        Class<?> result = TypeAliases.getJavaClass(type);
         return result != null ? result : loadClass(type, classLoader);
     }
 
@@ -209,7 +209,7 @@ public final class DataTypes {
             return type;
         }
 
-        Class<?> known = TypeRegistry.getJavaClass(type);
+        Class<?> known = TypeAliases.getJavaClass(type);
         if (known != null && (known.isPrimitive() || Primitives.isWrapperType(known))) {
             return Primitives.wrap(known).getName();
         }

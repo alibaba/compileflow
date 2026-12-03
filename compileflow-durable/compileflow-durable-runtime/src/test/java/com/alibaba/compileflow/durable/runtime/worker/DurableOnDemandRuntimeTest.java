@@ -87,7 +87,7 @@ class DurableOnDemandRuntimeTest {
             var retained = fixture.cache.snapshot();
             fixture.enqueue("demand.new");
             fixture.cache.clear();
-            retained.forEach(fixture.cache::put);
+            retained.forEach(fixture.cache::cacheExact);
             assertThat(fixture.cache.size()).isEqualTo(capacity);
             assertThat(turns.runOnce()).isTrue();
             assertThat(fixture.completed).hasValue(count + 1);
@@ -119,7 +119,7 @@ class DurableOnDemandRuntimeTest {
         xml.append("<end id=\"e\"/></bpm>");
         var root =
                 fixture.manager.register(ProcessDefinition.inline(ProcessModelType.TBBPM, "graph.root", xml.toString()));
-        var runtime = fixture.manager.requireRuntime(root.processId());
+        var runtime = fixture.manager.loadRuntime(root.processId());
         Map<RunContinuation.ProcessCallSite, UUID> targets = new LinkedHashMap<>();
         childrenBySite.forEach((site, id) -> targets.put(new RunContinuation.ProcessCallSite(root.processId(), site), id));
         var continuation = RunContinuation.start(root.processId(), ContinuationSnapshot.start(Map.of()), targets);

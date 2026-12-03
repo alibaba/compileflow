@@ -15,7 +15,7 @@ package com.alibaba.compileflow.deploy.runtime.version;
 
 import com.alibaba.compileflow.deploy.api.runtime.ProcessVersionRuntime;
 import com.alibaba.compileflow.deploy.api.runtime.VersionRuntimeLease;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -124,7 +124,7 @@ class VersionRuntimeManagerReconciliationTest {
     @BeforeEach
     void setUp() throws Exception {
         localRoutingState = new LocalRoutingState();
-        Mockito.lenient().when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        Mockito.lenient().when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         executor = Executors.newFixedThreadPool(2);
         retryScheduler = Executors.newSingleThreadScheduledExecutor();
         resolver = VersionRuntimeManagerReconciliationTest::artifact;

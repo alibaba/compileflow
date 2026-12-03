@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.api.command;
 
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 
 /**
@@ -41,7 +41,7 @@ public final class RollbackRolloutCommand {
         this.idempotencyKey = RolloutConstraints.requireIdempotencyKey(idempotencyKey);
         this.expectedAliasRevision = RolloutConstraints.requirePositiveRevision(expectedAliasRevision,
                 "expectedAliasRevision");
-        this.actor = DeploymentAudit.requireActor(actor);
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
     }
 
     /**

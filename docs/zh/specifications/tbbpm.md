@@ -21,6 +21,8 @@ TBBPM 不内置人工任务服务，也不提供通用的 BPMN 消息关联。
 2. 解析器把节点和连线解析为模型。
 3. 模型校验和严格预检检查流程图、循环、动作及编译要求。
 
+仅通过 XSD 校验还不够。例如，Schema 允许 `autoTask` 不包含 `action`，但模型校验会拒绝这种定义。
+
 未知元素和非法属性会被拒绝。流程定义使用 UTF-8，XML 编码声明可以省略，声明时必须指向 UTF-8。
 不允许 DOCTYPE 声明。整数执行属性（`maxIterations`、`maxAttempts`、`maxReconcileAttempts`）及 `backoffMultiplier` 遵循[共用数值语法](process-formats.md#2-执行模型)，即使关闭 Schema 校验也必须满足这些规则。
 
@@ -241,7 +243,7 @@ Durable Wait 收到合法完成或到达期限后，都会结束本次等待并�
 默认值沿用通用类型解码：省略 `defaultValue` 或设置 `defaultValue=""` 时，该枚举变量初始化为 null；
 目前不支持非空枚举默认值，包括字符串 `"null"` 或枚举名表达式。需要非空初值时，使用类型正确的 `param` 输入或 Action 输出。
 使用 `return` 可以直接返回该值。每次 Wait 得到结果后，Worker 在同一次恢复状态更新中，
-用本次等待结果覆盖目标变量，并写入已接受的业务值。这些值能够跨执行预算让出、重启和执行后端切换保留；
+用本次等待结果覆盖目标变量，并写入已接受的业务值。这些值能够跨执行预算让出、重启及编译执行与解释执行之间的切换保留；这不表示支持跨数据库提供方迁移。
 后续 Action 也可用 `source="approvalOutcome"` 读取枚举。
 
 这个变量是结果值，不是当前 Wait 的生命周期状态。在本次等待恢复前，null、默认值、输入值或上一次的值，
@@ -611,6 +613,25 @@ TBBPM 用 `while` 表示按条件重复，用 `foreach` 表示遍历集合；不
 并行 `foreach` 中仍允许每个迭代独立 `continue`，但禁止
 `break`，因为单次迭代无法按确定的规则取消其他已创建的迭代。它们也可以位于循环内嵌套的 `subBpm` 作用域中，
 并始终绑定最近的外层循环，因此嵌套循环拥有自己的控制节点。
+
+下面的 ProcessEngine 示例假设 `Item` 提供返回 boolean 的 `skip()` 访问器，`itemService.handle(Item item)` 接收当前元素。循环跳过已标记的元素，在处理完第一个索引大于或等于 `1` 且未被跳过的元素后退出（如果存在）。
+条件为假时，循环控制节点沿普通出边继续执行。两个条件都使用 `condition`，不是 `expression`。用于 Durable 时，还须声明 Action 的执行模式，并使用允许的访问器（例如 record 的 `skip` 组件访问器）：
+
+```xml
+<foreach id="itemsLoop" collection="items" item="item" itemType="com.example.Item" index="i">
+    <start id="itemsStart"><transition to="skip"/></start>
+    <continue id="skip" condition="item.skip()"><transition to="handle"/></continue>
+    <autoTask id="handle">
+        <action type="bean" bean="itemService" class="com.example.ItemService" method="handle">
+            <input source="item" target="item" dataType="com.example.Item"/>
+        </action>
+        <transition to="stopAfterSecond"/>
+    </autoTask>
+    <break id="stopAfterSecond" condition="i >= 1"><transition to="itemsEnd"/></break>
+    <end id="itemsEnd"/>
+    <transition to="afterItems"/>
+</foreach>
+```
 
 顺序循环可以嵌套；并行集合循环可以位于顺序循环内。在 Durable 中，并行集合循环不能嵌套在另一个并行集合循环或并发网关作用域内，
 其迭代也不能包含并发网关分支。结构化并发网关可以嵌套在其他并发网关作用域内。

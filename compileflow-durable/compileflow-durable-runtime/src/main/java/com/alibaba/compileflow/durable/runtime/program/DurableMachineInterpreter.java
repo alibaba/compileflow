@@ -25,6 +25,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.ForEachFrame;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierExecutionOperations;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierSnapshot;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierStepResult;
+import com.alibaba.compileflow.durable.runtime.kernel.FrontierTarget;
 import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnResult;
 import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnScheduler;
 import com.alibaba.compileflow.durable.runtime.kernel.MultiInstanceFrontierOperations;
@@ -66,7 +67,6 @@ import java.util.Set;
  * @author yusu
  */
 public final class DurableMachineInterpreter implements DurableProgram {
-    private static final String PARALLEL_END_PREFIX = "\0parallel-end:";
     private final DurableMachinePlan machinePlan;
     private final DurableExpressionEvaluator expressions;
     private final String entryNodeId;
@@ -123,11 +123,12 @@ public final class DurableMachineInterpreter implements DurableProgram {
         if (point.isStart()) {
             requireNoResolvedOccurrence(resolved, "START");
             context.initializeState(state);
-            outcome = advanceFrontier(entryNodeId, state, frames, writes, activeConcurrentJoin(active), budget, context);
+            outcome = advanceFrontier(new FrontierTarget.Node(entryNodeId), state, frames, writes,
+                    activeConcurrentJoin(active), budget, context);
         } else if (point.isBeforeElement() || point.isBeforeIterationBody()) {
             requireNoResolvedOccurrence(resolved, point.kind().name());
-            outcome = advanceFrontier(point.elementId(), state, frames, writes, activeConcurrentJoin(active), budget,
-                    context);
+            outcome = advanceFrontier(new FrontierTarget.Node(point.elementId()), state, frames, writes,
+                    activeConcurrentJoin(active), budget, context);
         } else if (point.isAfterElement()) {
             if (resolved == null) {
                 throw new IllegalArgumentException("AFTER_ELEMENT requires its occurrence result");
@@ -137,7 +138,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 throw new IllegalArgumentException("Occurrence result does not match continuation");
             }
             DurableMachinePlan.Next next = resumeBoundary(point, completion, context, state, frames, writes);
-            String target = resolveNext(next, state, frames, writes);
+            FrontierTarget target = resolveNext(next, state, frames, writes);
             outcome = advanceFrontier(target, state, frames, writes, activeConcurrentJoin(active), budget, context);
             consumed = List.of(resolved.occurrence());
         } else {
@@ -146,18 +147,18 @@ public final class DurableMachineInterpreter implements DurableProgram {
         return completeTurn(active, frontiers, outcome, writes, consumed, budget);
     }
 
-    private FrontierStepResult advanceFrontier(String initialNodeId, Map<String, Object> state, List<ScopeFrame> frames,
-            Set<String> writes, String activeConcurrentJoin, TurnBudget budget, DurableExecutionContext context)
-            throws Exception {
-        String nodeId = initialNodeId;
+    private FrontierStepResult advanceFrontier(FrontierTarget initialTarget, Map<String, Object> state,
+            List<ScopeFrame> frames, Set<String> writes, String activeConcurrentJoin, TurnBudget budget,
+            DurableExecutionContext context) throws Exception {
+        FrontierTarget target = initialTarget;
         while (true) {
-            if (nodeId.startsWith(FrontierStepResult.WHILE_FAILURE_PREFIX)) {
-                return FrontierStepResult.whileMaxIterationsExceeded(nodeId.substring(FrontierStepResult.WHILE_FAILURE_PREFIX.length()));
+            if (target instanceof FrontierTarget.Failure failure) {
+                return failure.outcome();
             }
-            if (nodeId.startsWith(PARALLEL_END_PREFIX)) {
-                return new FrontierStepResult.AtIterationEnd(nodeId.substring(PARALLEL_END_PREFIX.length()), state,
-                        frames);
+            if (target instanceof FrontierTarget.IterationEnd iteration) {
+                return new FrontierStepResult.AtIterationEnd(iteration.loopId(), state, frames);
             }
+            String nodeId = ((FrontierTarget.Node) target).elementId();
             if (!budget.tryConsumeStep()) {
                 return new FrontierStepResult.Yielded(SemanticCheckpoint.beforeExecution(nodeId, frames), state);
             }
@@ -167,7 +168,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
 
             DurableMachinePlan.Step step = machinePlan.requireStep(nodeId);
             if (step instanceof DurableMachinePlan.Step.Advance advance) {
-                nodeId = resolveNext(advance.next(), state, frames, writes);
+                target = resolveNext(advance.next(), state, frames, writes);
             } else if (step instanceof DurableMachinePlan.Step.Complete) {
                 if (!frames.isEmpty()) {
                     throw new IllegalArgumentException("Root end reached with active control frames");
@@ -178,7 +179,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 if (failure != null) {
                     return failure;
                 }
-                nodeId = resolveNext(replayable.next(), state, frames, writes);
+                target = resolveNext(replayable.next(), state, frames, writes);
             } else if (step instanceof DurableMachinePlan.Step.Await await) {
                 return wait(nodeId, await.deadlineExpression(), state, frames, context);
             } else if (step instanceof DurableMachinePlan.Step.Timer timer) {
@@ -188,39 +189,32 @@ public final class DurableMachineInterpreter implements DurableProgram {
             } else if (step instanceof DurableMachinePlan.Step.ProcessCall) {
                 return processCall(nodeId, state, frames, context);
             } else if (step instanceof DurableMachinePlan.Step.ChooseOne choose) {
-                nodeId = choose(nodeId, choose, state, frames);
+                target = new FrontierTarget.Node(choose(nodeId, choose, state, frames));
             } else if (step instanceof DurableMachinePlan.Step.ForkAll fork) {
                 return new FrontierStepResult.Forked(nodeId, fork.joinNodeId(), fork.activations(), state, frames);
             } else if (step instanceof DurableMachinePlan.Step.ForkSelected fork) {
                 return forkSelected(nodeId, fork, state, frames);
             } else if (step instanceof DurableMachinePlan.Step.EnterIteration enter) {
                 DurableMachinePlan.Iteration iteration = machinePlan.requireIteration(enter.iterationId());
-                if (iterationBodyActive(enter.iterationId(), iteration, frames)) {
-                    OperationResult result =
-                            executeIterationOperation(enter.iterationId(), iteration, state, frames, writes, context);
-                    if (result.outcome() != null) {
-                        return result.outcome();
-                    }
-                    nodeId = result.nextNodeId();
-                } else {
-                    IterationEntry entry = enterIteration(enter.iterationId(), iteration, state, frames, writes);
-                    if (entry.outcome() != null) {
-                        return entry.outcome();
-                    }
-                    nodeId = entry.nextNodeId();
+                IterationTransition transition = iterationBodyActive(enter.iterationId(), iteration, frames)
+                        ? executeIterationOperation(enter.iterationId(), iteration, state, frames, writes, context)
+                        : enterIteration(enter.iterationId(), iteration, state, frames, writes);
+                if (transition.outcome() != null) {
+                    return transition.outcome();
                 }
+                target = transition.nextTarget();
             } else if (step instanceof DurableMachinePlan.Step.BreakIteration control) {
                 if (control.condition() == null || evaluateBoolean(control.condition(), state, frames)) {
-                    nodeId = breakIteration(control.iterationId(), state, frames, writes);
+                    target = breakIteration(control.iterationId(), state, frames, writes);
                 } else {
-                    nodeId = resolveNext(control.whenNotTaken(), state, frames, writes);
+                    target = resolveNext(control.whenNotTaken(), state, frames, writes);
                 }
             } else if (step instanceof DurableMachinePlan.Step.ContinueIteration control) {
                 DurableMachinePlan.Next next = control.condition() == null
                         || evaluateBoolean(control.condition(), state, frames)
                         ? new DurableMachinePlan.Next.AdvanceIteration(control.iterationId())
                         : control.whenNotTaken();
-                nodeId = resolveNext(next, state, frames, writes);
+                target = resolveNext(next, state, frames, writes);
             } else {
                 throw unsupported(step);
             }
@@ -250,9 +244,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
             return advanced(active, frontiers, consumed);
         }
         if (outcome instanceof FrontierStepResult.AtIterationEnd iteration) {
-            frontiers = new ArrayList<>(
-                    completeMultiInstance(frontiers, active, iteration, budget.maxActiveIterations()));
-            return advanced(active, frontiers, consumed);
+            return completeMultiInstance(frontiers, active, iteration, budget.maxActiveIterations(), consumed);
         }
         if (outcome instanceof FrontierStepResult.AtJoin atJoin) {
             FrontierSnapshot parked = ConcurrentFrontierOperations.parkAtJoin(active, atJoin.joinId(), atJoin.state(),
@@ -441,16 +433,16 @@ public final class DurableMachineInterpreter implements DurableProgram {
         return new FrontierStepResult.Forked(nodeId, fork.joinNodeId(), List.copyOf(selected), state, frames);
     }
 
-    private IterationEntry enterIteration(String iterationId, DurableMachinePlan.Iteration iteration,
+    private IterationTransition enterIteration(String iterationId, DurableMachinePlan.Iteration iteration,
             Map<String, Object> state, List<ScopeFrame> frames, Set<String> writes) {
         if (iteration instanceof DurableMachinePlan.Iteration.While loop) {
             frames.add(new WhileFrame(iterationId, 0));
             if (loop.timing() == IterationPlan.ConditionTiming.BEFORE
                     && !evaluateBoolean(loop.condition(), state, frames)) {
                 FrontierExecutionOperations.popTopFrame(frames, iterationId);
-                return IterationEntry.next(resolveNext(loop.exit(), state, frames, writes));
+                return IterationTransition.next(resolveNext(loop.exit(), state, frames, writes));
             }
-            return IterationEntry.next(bodyStart(iterationId, loop.body()));
+            return IterationTransition.next(new FrontierTarget.Node(bodyStart(iterationId, loop.body())));
         }
         if (iteration instanceof DurableMachinePlan.Iteration.ForEach loop) {
             List<Object> snapshot = FrontierExecutionOperations.snapshot(FrontierExecutionOperations.loopCollection(state,
@@ -460,19 +452,19 @@ public final class DurableMachineInterpreter implements DurableProgram {
                     state.put(loop.outputTargetVariable(), List.of());
                     writes.add(loop.outputTargetVariable());
                 }
-                return IterationEntry.next(resolveNext(loop.exit(), state, frames, writes));
+                return IterationTransition.next(resolveNext(loop.exit(), state, frames, writes));
             }
             if (loop.execution() == IterationPlan.Execution.PARALLEL) {
-                return IterationEntry.outcome(new FrontierStepResult.ForkedEach(iterationId, state, frames));
+                return IterationTransition.outcome(new FrontierStepResult.ForkedEach(iterationId, state, frames));
             }
             frames.add(new ForEachFrame(iterationId, 0, snapshot));
             resetSequentialOutput(loop, state, writes);
-            return IterationEntry.next(bodyStart(iterationId, loop.body()));
+            return IterationTransition.next(new FrontierTarget.Node(bodyStart(iterationId, loop.body())));
         }
         throw unsupported(iteration);
     }
 
-    private OperationResult executeIterationOperation(String iterationId, DurableMachinePlan.Iteration iteration,
+    private IterationTransition executeIterationOperation(String iterationId, DurableMachinePlan.Iteration iteration,
             Map<String, Object> state, List<ScopeFrame> frames, Set<String> writes, DurableExecutionContext context)
             throws Exception {
         ProcessSemanticPlan.NodePlan owner = machinePlan.semanticPlan().requireNode(iterationId);
@@ -480,22 +472,22 @@ public final class DurableMachineInterpreter implements DurableProgram {
         OperationPlan operation = owner.operation();
         if (operation instanceof ActionPlan action) {
             if (action.execution() == ActionExecution.EFFECT) {
-                return OperationResult.outcome(effect(iterationId, state, frames, context));
+                return IterationTransition.outcome(effect(iterationId, state, frames, context));
             }
             FrontierStepResult.Failed failure = invokeReplayable(iterationId, state, frames, writes, context);
             return failure != null
-                    ? OperationResult.outcome(failure)
-                    : OperationResult.next(
+                    ? IterationTransition.outcome(failure)
+                    : IterationTransition.next(
                             resolveNext(new DurableMachinePlan.Next.AdvanceIteration(iterationId), state, frames, writes));
         }
         if (operation instanceof AwaitPlan) {
-            return OperationResult.outcome(wait(iterationId, body.scheduleExpression(), state, frames, context));
+            return IterationTransition.outcome(wait(iterationId, body.scheduleExpression(), state, frames, context));
         }
         if (operation instanceof TimerPlan) {
-            return OperationResult.outcome(timer(iterationId, body.scheduleExpression(), state, frames));
+            return IterationTransition.outcome(timer(iterationId, body.scheduleExpression(), state, frames));
         }
         if (operation instanceof ProcessCallPlan) {
-            return OperationResult.outcome(processCall(iterationId, state, frames, context));
+            return IterationTransition.outcome(processCall(iterationId, state, frames, context));
         }
         throw unsupported(operation);
     }
@@ -506,10 +498,10 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 && frames.get(frames.size() - 1).loopId().equals(iterationId);
     }
 
-    private String resolveNext(DurableMachinePlan.Next next, Map<String, Object> state, List<ScopeFrame> frames,
+    private FrontierTarget resolveNext(DurableMachinePlan.Next next, Map<String, Object> state, List<ScopeFrame> frames,
             Set<String> writes) {
         if (next instanceof DurableMachinePlan.Next.Node node) {
-            return node.nodeId();
+            return new FrontierTarget.Node(node.nodeId());
         }
         if (next instanceof DurableMachinePlan.Next.AdvanceIteration iteration) {
             return advanceIteration(iteration.iterationId(), state, frames, writes);
@@ -517,7 +509,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
         throw unsupported(next);
     }
 
-    private String advanceIteration(String iterationId, Map<String, Object> state, List<ScopeFrame> frames,
+    private FrontierTarget advanceIteration(String iterationId, Map<String, Object> state, List<ScopeFrame> frames,
             Set<String> writes) {
         DurableMachinePlan.Iteration iteration = machinePlan.requireIteration(iterationId);
         if (iteration instanceof DurableMachinePlan.Iteration.ForEach loop) {
@@ -526,7 +518,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 if (!(raw instanceof ParallelForEachFrame)) {
                     throw new IllegalArgumentException("Parallel foreach frame does not match iteration");
                 }
-                return PARALLEL_END_PREFIX + iterationId;
+                return new FrontierTarget.IterationEnd(iterationId);
             }
             ForEachFrame frame = (ForEachFrame) raw;
             if (loop.outputTargetVariable() != null) {
@@ -535,7 +527,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
             if (frame.position() + 1 < frame.snapshotSize()) {
                 FrontierExecutionOperations.replaceTopFrame(frames, iterationId, frame.advance());
                 resetSequentialOutput(loop, state, writes);
-                return bodyStart(iterationId, loop.body());
+                return new FrontierTarget.Node(bodyStart(iterationId, loop.body()));
             }
             FrontierExecutionOperations.popTopFrame(frames, iterationId);
             publishSequentialResults(loop, frame, state, writes);
@@ -553,9 +545,9 @@ public final class DurableMachineInterpreter implements DurableProgram {
             if (evaluateBoolean(loop.condition(), state, frames)) {
                 if (loop.limitBehavior() == IterationPlan.LimitBehavior.FAIL && loop.maxIterations() != null
                         && nextPosition >= loop.maxIterations()) {
-                    return FrontierStepResult.WHILE_FAILURE_PREFIX + iterationId;
+                    return new FrontierTarget.Failure(FrontierStepResult.whileMaxIterationsExceeded(iterationId));
                 }
-                return bodyStart(iterationId, loop.body());
+                return new FrontierTarget.Node(bodyStart(iterationId, loop.body()));
             }
             FrontierExecutionOperations.popTopFrame(frames, iterationId);
             return resolveNext(loop.exit(), state, frames, writes);
@@ -563,7 +555,7 @@ public final class DurableMachineInterpreter implements DurableProgram {
         throw unsupported(iteration);
     }
 
-    private String breakIteration(String iterationId, Map<String, Object> state, List<ScopeFrame> frames,
+    private FrontierTarget breakIteration(String iterationId, Map<String, Object> state, List<ScopeFrame> frames,
             Set<String> writes) {
         DurableMachinePlan.Iteration iteration = machinePlan.requireIteration(iterationId);
         ScopeFrame raw = FrontierExecutionOperations.requireTopFrame(frames, iterationId);
@@ -652,14 +644,14 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 () -> outputSourceInitialValue(loop), maxActive);
     }
 
-    private List<FrontierSnapshot> completeMultiInstance(List<FrontierSnapshot> frontiers, FrontierSnapshot iteration,
-            FrontierStepResult.AtIterationEnd outcome, int maxActive) {
+    private MachineTurnResult completeMultiInstance(List<FrontierSnapshot> frontiers, FrontierSnapshot iteration,
+            FrontierStepResult.AtIterationEnd outcome, int maxActive, List<OccurrenceKey> consumed) {
         String loopId = outcome.loopId();
         DurableMachinePlan.Iteration.ForEach loop = requireParallelForEach(loopId);
         return MultiInstanceFrontierOperations.completeIteration(frontiers, iteration, loopId,
                 bodyStart(loopId, loop.body()), loop.collectionVariable(), loop.collectionOwnerIterationId(),
                 loop.outputSourceVariable(), loop.outputTargetVariable(), () -> outputSourceInitialValue(loop),
-                outcome.state(), maxActive, completionTarget(loop.exit()));
+                outcome.state(), maxActive, consumed, completionTarget(loop.exit()));
     }
 
     private MultiInstanceFrontierOperations.CompletionTarget completionTarget(DurableMachinePlan.Next exit) {
@@ -740,23 +732,13 @@ public final class DurableMachineInterpreter implements DurableProgram {
                 "Unsupported Durable Machine variant " + (value == null ? "null" : value.getClass().getName()));
     }
 
-    private record IterationEntry(String nextNodeId, FrontierStepResult outcome) {
-        private static IterationEntry next(String nodeId) {
-            return new IterationEntry(Objects.requireNonNull(nodeId, "nodeId"), null);
+    private record IterationTransition(FrontierTarget nextTarget, FrontierStepResult outcome) {
+        private static IterationTransition next(FrontierTarget target) {
+            return new IterationTransition(Objects.requireNonNull(target, "target"), null);
         }
 
-        private static IterationEntry outcome(FrontierStepResult outcome) {
-            return new IterationEntry(null, Objects.requireNonNull(outcome, "outcome"));
-        }
-    }
-
-    private record OperationResult(String nextNodeId, FrontierStepResult outcome) {
-        private static OperationResult next(String nodeId) {
-            return new OperationResult(Objects.requireNonNull(nodeId, "nodeId"), null);
-        }
-
-        private static OperationResult outcome(FrontierStepResult outcome) {
-            return new OperationResult(null, Objects.requireNonNull(outcome, "outcome"));
+        private static IterationTransition outcome(FrontierStepResult outcome) {
+            return new IterationTransition(null, Objects.requireNonNull(outcome, "outcome"));
         }
     }
 }

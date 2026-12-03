@@ -4,8 +4,8 @@ import { App } from 'antd'
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getMockProcesses } from '@/shared/api/mockProcessData'
-import { deleteProcess, getProcesses } from '@/shared/api/processes'
+import { listMockProcesses } from '@/shared/api/mockProcessData'
+import { deleteProcess, listProcesses } from '@/shared/api/processes'
 import i18n from '@/shared/i18n'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
@@ -15,7 +15,7 @@ vi.mock('@/shared/api/processes', () => ({
   createProcess: vi.fn(),
   deleteProcess: vi.fn(),
   duplicateProcess: vi.fn(),
-  getProcesses: vi.fn(),
+  listProcesses: vi.fn(),
   importProcessXml: vi.fn(),
   publishProcess: vi.fn(),
 }))
@@ -27,7 +27,7 @@ describe('process deletion confirmation ownership', () => {
   })
 
   it('recovers the last valid page after deleting the only row on the final page', async () => {
-    const source = getMockProcesses().data[0]
+    const source = listMockProcesses().data[0]
     const retained = Array.from({ length: 10 }, (_, index) => ({
       ...source,
       code: `retained-${index}`,
@@ -38,7 +38,7 @@ describe('process deletion confirmation ownership', () => {
     const retainedPage = new Promise<void>((resolve) => {
       resolveRetainedPage = resolve
     })
-    vi.mocked(getProcesses).mockImplementation(async (params) => {
+    vi.mocked(listProcesses).mockImplementation(async (params) => {
       const page = params?.page ?? 1
       if (deleted && page === 1) await retainedPage
       return {
@@ -68,7 +68,7 @@ describe('process deletion confirmation ownership', () => {
 
     await waitFor(() => expect(screen.queryByText(source.code)).not.toBeInTheDocument())
     await waitFor(() =>
-      expect(getProcesses).toHaveBeenLastCalledWith(
+      expect(listProcesses).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 1, keyword: 'order' })
       )
     )
@@ -80,14 +80,14 @@ describe('process deletion confirmation ownership', () => {
       expect(new URLSearchParams(router.state.location.search).get('page')).toBeNull()
     )
     expect(new URLSearchParams(router.state.location.search).get('keyword')).toBe('order')
-    expect(getProcesses).toHaveBeenLastCalledWith(
+    expect(listProcesses).toHaveBeenLastCalledWith(
       expect.objectContaining({ page: 1, keyword: 'order' })
     )
   })
 
   it('closes its confirmation when browser history leaves the process page', async () => {
-    const source = getMockProcesses().data[0]
-    vi.mocked(getProcesses).mockResolvedValue({
+    const source = listMockProcesses().data[0]
+    vi.mocked(listProcesses).mockResolvedValue({
       data: [source],
       total: 1,
       page: 1,

@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Outcome;
-import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeObservation;
+import com.alibaba.compileflow.durable.runtime.DurableRuntimeObservation;
 import com.alibaba.compileflow.durable.runtime.process.InMemoryDurableProcessRuntimeCache;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import io.micrometer.core.instrument.Meter;

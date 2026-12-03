@@ -58,8 +58,10 @@ Network-backed classpath URLs are rejected. Remote artifacts must be fetched and
 ## 3. Compilation Fails Or Runtime Does Not Become Ready
 
 `CF_COMPILE_001` and `CF_COMPILE_002` identify process compilation failure and generated-Java
-compilation failure. `CF_RUNTIME_001` means runtime loading or warm-up did not become ready because it timed out, was
-interrupted, or was cancelled.
+compilation failure. `CF_RUNTIME_001` means runtime loading or warm-up did not become ready because of a timeout,
+interruption, cancellation, or exhausted resident runtime capacity.
+When diagnostics report `cause=CAPACITY`, release unused retained runtimes or review
+`compileflow.engine.max-resident-runtimes`; increasing the runtime-load timeout does not free capacity.
 
 1. Run strict preflight on the exact definition:
 

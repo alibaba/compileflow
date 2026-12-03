@@ -19,9 +19,9 @@ import org.junit.jupiter.api.Test;
 class GeneratedProcessNamesTest {
     @Test
     void placesProcessClassesInTheGeneratedProcessNamespace() {
-        assertThat(GeneratedProcessNames.className("order.payment"))
+        assertThat(GeneratedProcessNames.qualifiedClassName("order.payment"))
             .isEqualTo("com.alibaba.compileflow.generated.process.order.PaymentFlow");
-        assertThat(GeneratedProcessNames.className("hello")).isEqualTo(
-                "com.alibaba.compileflow.generated.process.HelloFlow");
+        assertThat(GeneratedProcessNames.qualifiedClassName("hello"))
+            .isEqualTo("com.alibaba.compileflow.generated.process.HelloFlow");
     }
 }

@@ -25,7 +25,7 @@ import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessObservabilityConfig;
 import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
 import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
-import com.alibaba.compileflow.engine.core.assembly.EngineDependencies;
+import com.alibaba.compileflow.engine.core.EngineDependencies;
 import com.alibaba.compileflow.engine.core.event.ProcessEventPublisher;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;

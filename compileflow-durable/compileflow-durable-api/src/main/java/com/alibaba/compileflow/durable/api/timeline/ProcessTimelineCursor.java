@@ -19,7 +19,8 @@ import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
  * Opaque continuation cursor bound to one exact Run and its frozen retained Journal snapshot.
  * Reusing it for another Run is rejected before querying the Store.
  *
- * @param value opaque cursor value
+ * @param value opaque cursor value, a bounded identity of at most 1024 Unicode code points;
+ *        decoding and Run-identity validation occur when the cursor is used
  *
  * @author yusu
  */

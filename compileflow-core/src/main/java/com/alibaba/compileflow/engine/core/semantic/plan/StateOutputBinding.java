@@ -13,8 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireIdentity;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 
 /**
  * Maps one named boundary result field to a declared Process variable.

@@ -14,14 +14,17 @@
 package com.alibaba.compileflow.deploy.api.routing;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.time.Instant;
 import java.util.Objects;
 
 /**
- * Immutable public view of one authoritative published Alias.
+ * Immutable public view of one authoritative published Alias at a particular revision.
+ * A retired Alias retains its identity and positive revision, but has no stable Version,
+ * candidate Version, candidate weight or named targeting. This state does not guarantee
+ * node-local runtime convergence.
  *
  * @author yusu
  */
@@ -73,7 +76,7 @@ public final class ProcessAliasState {
         this.candidateWeightBps = candidateWeightBps;
         this.targeting = targeting;
         this.aliasRevision = aliasRevision;
-        this.actor = DeploymentAudit.requireActor(actor);
+        this.actor = DeploymentAuditConstraints.requireActor(actor);
         this.updatedAt = Objects.requireNonNull(updatedAt, "updatedAt");
         validate();
     }

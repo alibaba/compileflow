@@ -63,7 +63,7 @@ For example, run the Core event-publishing test. Replace the module and test cla
 ./mvnw -pl compileflow-core -am -Dtest=ProcessEventPublisherTest -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-Afterward, inspect the target module's `target/surefire-reports`. Confirm that the selected test ran with no failures or errors. `failIfNoSpecifiedTests=false` allows prerequisite modules to have no matching tests; a successful build alone does not establish that the target test ran.
+Afterward, inspect the target module's `target/surefire-reports`. Confirm that the selected test ran with no failures, errors, or unexpected skips. `failIfNoSpecifiedTests=false` allows prerequisite modules to have no matching tests; a successful build alone does not establish that the target test ran.
 
 Replace `<module>` and `<TestClass>` in the following commands with actual names before running them.
 
@@ -96,9 +96,10 @@ python3 scripts/check_spec_impl_parity.py
 git diff --check
 ```
 
-Run the Workbench checks from `compileflow-workbench` using the scripts in its `package.json`, normally:
+Run the Workbench checks from `compileflow-workbench` using the Node.js and pnpm versions specified by `.node-version` and `package.json`:
 
 ```bash
+pnpm install --frozen-lockfile
 pnpm type-check
 pnpm test
 pnpm build

@@ -698,7 +698,7 @@ MODULE_MAP_REQUIRED_FRAGMENTS = [
             ("ProcessRuntimeResolver", "core runtime provider"),
             ("AliasAdmission", "published Alias router"),
             ("DeterministicAliasSelector", "deterministic alias target selector"),
-            ("ProcessRuntimeManager", "current runtime management entrypoint"),
+            ("ProcessRuntimeOperations", "current runtime management entrypoint"),
         ],
     ),
 ]
@@ -716,7 +716,7 @@ EXECUTION_FLOW_REQUIRED_FRAGMENTS = [
             ("InflightRuntimeLoadRegistry", "single-flight compilation registry"),
             ("runtimeCache.install", "conditional runtime cache installation"),
             ("DefaultProcessDefinitionLoader", "explicit source-loading boundary"),
-            ("runtimeCheckSync", "preflight dry-run compilation"),
+            ("prepareForPreflight", "preflight dry-run compilation"),
             ("TriggerableProcess", "trigger-entry execution boundary"),
         ],
     ),
@@ -783,6 +783,7 @@ CODEQL_REQUIRED_GATES = [
     ("python", "CodeQL must analyze Python release tooling"),
     ("build-mode: none", "CodeQL must avoid a duplicate Java build"),
     ("queries: security-and-quality", "CodeQL must run security and quality queries"),
+    ("merge_group:", "CodeQL must run for merge queue validation"),
     ("security-events: write", "CodeQL analysis must be able to publish code-scanning results"),
 ]
 SUPPLY_CHAIN_REQUIRED_GATES = [
@@ -1226,8 +1227,12 @@ def markdown_heading_anchors(text: str) -> set[str]:
         base_slug = re.sub(r"[^\w\- ]", "", title)
         base_slug = re.sub(r"\s+", "-", base_slug)
         duplicate = slug_counts.get(base_slug, 0)
+        slug = base_slug if duplicate == 0 else f"{base_slug}-{duplicate}"
+        while slug in anchors:
+            duplicate += 1
+            slug = f"{base_slug}-{duplicate}"
         slug_counts[base_slug] = duplicate + 1
-        anchors.add(base_slug if duplicate == 0 else f"{base_slug}-{duplicate}")
+        anchors.add(slug)
     return anchors
 
 
@@ -1329,7 +1334,12 @@ def check_markdown_links() -> list[str]:
             if link.scheme or link.netloc:
                 continue
             link_path, fragment = unquote(link.path), link.fragment
-            resolved = md_file.resolve() if not link_path else (md_file.parent / link_path).resolve()
+            if not link_path:
+                resolved = md_file.resolve()
+            elif link_path.startswith("/"):
+                resolved = (ROOT / link_path.lstrip("/")).resolve()
+            else:
+                resolved = (md_file.parent / link_path).resolve()
             try:
                 relative = resolved.relative_to(ROOT)
             except ValueError:
@@ -2086,6 +2096,10 @@ def check_codeql_workflow() -> list[str]:
     for required, message in CODEQL_REQUIRED_GATES:
         if required not in text:
             errors.append(f"{path.relative_to(ROOT)}: {message}")
+    if re.search(r"(?m)^\s+paths:\s*$", text):
+        errors.append(
+            f"{path.relative_to(ROOT)}: CodeQL must analyze every pull request so security rulesets always receive results"
+        )
     return errors
 
 

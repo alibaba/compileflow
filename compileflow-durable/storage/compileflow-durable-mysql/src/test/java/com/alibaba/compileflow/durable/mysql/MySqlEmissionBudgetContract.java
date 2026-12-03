@@ -80,7 +80,7 @@ abstract class MySqlEmissionBudgetContract {
             connection.setAutoCommit(false);
             AtomicLong returnedBytes = new AtomicLong();
             AtomicBoolean unreadRows = new AtomicBoolean(true);
-            var page = store.emissions(inspectPayloadRows(connection, returnedBytes, unreadRows), runId, 0, 256);
+            var page = store.listEmissions(inspectPayloadRows(connection, returnedBytes, unreadRows), runId, 0, 256);
             assertThat(page.items())
                 .extracting(item -> item.sequence())
                 .containsExactly(1L, 2L);
@@ -90,7 +90,7 @@ abstract class MySqlEmissionBudgetContract {
             assertThat(returnedBytes.get()).as("SQL may transfer only the 3 MiB ordered prefix").isEqualTo(
                     3L * 1024 * 1024);
             assertThat(unreadRows).as("No budget-excluded row remains in the SQL result").isFalse();
-            var tail = store.emissions(connection, runId, 2, 256);
+            var tail = store.listEmissions(connection, runId, 2, 256);
             assertThat(tail.items())
                 .extracting(item -> item.sequence())
                 .containsExactly(3L);
@@ -108,14 +108,14 @@ abstract class MySqlEmissionBudgetContract {
             connection.setAutoCommit(false);
             AtomicLong returnedBytes = new AtomicLong();
             AtomicBoolean unreadRows = new AtomicBoolean(true);
-            var first = store.emissions(inspectPayloadRows(connection, returnedBytes, unreadRows), runId, 0, 256);
+            var first = store.listEmissions(inspectPayloadRows(connection, returnedBytes, unreadRows), runId, 0, 256);
             assertThat(first.items())
                 .extracting(item -> item.sequence())
                 .containsExactly(1L);
             assertThat(first.items().get(0).payload()).isEqualTo(exact.payload());
             assertThat(returnedBytes.get()).isEqualTo(PAGE_BYTES);
             assertThat(unreadRows).isFalse();
-            var second = store.emissions(connection, runId, 1, 256);
+            var second = store.listEmissions(connection, runId, 1, 256);
             assertThat(second.items())
                 .extracting(item -> item.sequence())
                 .containsExactly(2L);
@@ -128,7 +128,7 @@ abstract class MySqlEmissionBudgetContract {
     void emptyAndExhaustedPagesRetainOriginalBoundaryAndMissingRunsStayMissing() throws Exception {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
-            var empty = store.emissions(connection, runId, 0, 256);
+            var empty = store.listEmissions(connection, runId, 0, 256);
             assertThat(empty.runId()).isEqualTo(runId);
             assertThat(empty.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
             assertThat(empty.lastSequence()).isZero();
@@ -140,7 +140,7 @@ abstract class MySqlEmissionBudgetContract {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             for (long cursor : new long[] {1, Long.MAX_VALUE}) {
-                var exhausted = store.emissions(connection, runId, cursor, 256);
+                var exhausted = store.listEmissions(connection, runId, cursor, 256);
                 assertThat(exhausted.runId()).isEqualTo(runId);
                 assertThat(exhausted.status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
                 assertThat(exhausted.lastSequence()).isEqualTo(1);
@@ -148,7 +148,7 @@ abstract class MySqlEmissionBudgetContract {
                 assertThat(exhausted.sealedSequence()).isEqualTo(1);
                 assertThat(exhausted.items()).isEmpty();
             }
-            assertThatThrownBy(() -> store.emissions(connection, ProcessRunId.random(), 0, 256))
+            assertThatThrownBy(() -> store.listEmissions(connection, ProcessRunId.random(), 0, 256))
                 .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
                     .isEqualTo(DurableErrorCode.RUN_NOT_FOUND));
             connection.rollback();
@@ -183,7 +183,7 @@ abstract class MySqlEmissionBudgetContract {
             long backend = connectionId(connection);
             // Connector/J permits named savepoints only on writable connections.
             var boundary = readOnly ? null : connection.setSavepoint("emission_boundary");
-            assertThat(borrowed.emissions(connection, runId, 0, 256).items()).hasSize(1);
+            assertThat(borrowed.listEmissions(connection, runId, 0, 256).items()).hasSize(1);
             assertThat(connection.isClosed()).isFalse();
             assertThat(connection.getAutoCommit()).isFalse();
             assertThat(connection.isReadOnly()).isEqualTo(readOnly);

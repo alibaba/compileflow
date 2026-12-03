@@ -15,7 +15,7 @@ java -version
 ./mvnw -version
 ```
 
-Maven 输出的 `Java version` 必须为 17、21 或 25。它可能与 `java -version` 不同；版本不符时，先通过 JDK 管理工具或 `JAVA_HOME` 切换到支持的 JDK。
+两条命令都必须显示受支持的 JDK（17、21 或 25）。Maven 和 `java` 命令可能使用不同的 JDK。继续前，请通过 JDK 管理工具统一使用同一个完整 JDK，或将 `JAVA_HOME` 指向该 JDK 目录并把 `$JAVA_HOME/bin` 放在 `PATH` 最前面，然后重新执行两条检查命令。
 
 ## 运行现有的普通 Java 示例
 

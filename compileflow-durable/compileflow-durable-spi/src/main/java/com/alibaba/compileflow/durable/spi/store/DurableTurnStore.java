@@ -63,7 +63,7 @@ public interface DurableTurnStore {
      * @param code bounded classification of the Turn fault
      * @return whether the current lease committed the release or its authoritative stop transition
      */
-    boolean releaseRunFault(DurableStore.RunLease lease, Duration delay, RunRetryCode code);
+    boolean releaseRunAfterFault(DurableStore.RunLease lease, Duration delay, RunRetryCode code);
 
     boolean releaseRunAfterCapabilityLoss(DurableStore.RunLease lease, Duration delay);
 

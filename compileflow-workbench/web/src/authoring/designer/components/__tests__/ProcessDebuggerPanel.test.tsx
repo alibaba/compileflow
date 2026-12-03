@@ -31,7 +31,8 @@ function fakeEngine() {
       variables = new Map()
     }),
     getState: () => state,
-    getContext: () => ({ variables }),
+    getContext: () => ({ variables, currentNodeId: null }),
+    getEvents: () => [],
     getBreakpoints: () => [],
     on: (listener: (event: unknown) => void) => listeners.add(listener),
     off: (listener: (event: unknown) => void) => listeners.delete(listener),
@@ -69,6 +70,25 @@ const breakpointFlow: UnifiedProcessDefinition = {
 
 describe('simulation debugger caller request ownership', () => {
   beforeEach(() => vi.clearAllMocks())
+
+  it('keeps execution event pages fixed at ten without offering an ineffective size control', () => {
+    const engine = fakeEngine()
+    const { container } = render(
+      <ProcessDebuggerPanel
+        flowDefinition={flow}
+        simulationEngine={engine as unknown as ProcessSimulationEngine}
+      />
+    )
+    act(() => {
+      for (let index = 0; index < 61; index += 1) engine.enter(`event-node-${index}`)
+    })
+    fireEvent.click(screen.getByText('designer.debug.sim.eventLog'))
+    const pagination = container.querySelector('.ant-pagination')!
+    expect(pagination).toBeInTheDocument()
+    expect(pagination.querySelector('.ant-pagination-options-size-changer')).toBeNull()
+    fireEvent.click(within(pagination as HTMLElement).getByTitle('2'))
+    expect(pagination.querySelector('.ant-pagination-item-active')).toHaveAttribute('title', '2')
+  })
 
   it('projects external breakpoint changes without adding them to execution history', () => {
     const engine = createSimulationEngine(breakpointFlow)
@@ -147,6 +167,41 @@ describe('simulation debugger caller request ownership', () => {
       expect(screen.getByText('__proto__')).toBeInTheDocument()
       expect(screen.getByText('regular')).toBeInTheDocument()
       expect(screen.getByText(/"retained": true/)).toBeInTheDocument()
+    }
+  )
+
+  it.each(['paused', 'completed'] as const)(
+    'restores the engine-owned %s run when returning from engine debugging',
+    async (expectedState) => {
+      const engine = createSimulationEngine(breakpointFlow)
+      if (expectedState === 'paused') engine.addBreakpoint('start')
+      render(<ProcessDebuggerPanel flowDefinition={breakpointFlow} simulationEngine={engine} />)
+      fireEvent.change(screen.getByRole('textbox'), {
+        target: { value: '{"retained":7}' },
+      })
+      await act(async () =>
+        fireEvent.click(screen.getByText('designer.debug.sim.start').closest('button')!)
+      )
+      expect(engine.getState()).toBe(expectedState)
+      const events = engine.getEvents()
+
+      fireEvent.click(screen.getByText('designer.debug.modeEngine'))
+      fireEvent.click(screen.getByText('designer.debug.modeSimulation'))
+
+      expect(screen.getByText(`designer.debug.state.${expectedState}`)).toBeInTheDocument()
+      expect(screen.getByText('retained')).toBeInTheDocument()
+      fireEvent.click(screen.getByText('designer.debug.sim.eventLog'))
+      expect(screen.getAllByText('designer.debug.detail.node').length).toBeGreaterThan(0)
+      expect(engine.getEvents()).toEqual(events)
+      const continueButton = screen.getByText('designer.debug.sim.continue').closest('button')!
+      if (expectedState === 'paused') {
+        expect(continueButton).toBeEnabled()
+        await act(async () => fireEvent.click(continueButton))
+        expect(engine.getState()).toBe('completed')
+        expect(screen.getByText('designer.debug.state.completed')).toBeInTheDocument()
+      } else {
+        expect(continueButton).toBeDisabled()
+      }
     }
   )
 
@@ -251,6 +306,10 @@ describe('simulation debugger caller request ownership', () => {
           />
         )
       if (invalidate === 'unmount') view.unmount()
+      if (invalidate === 'document') {
+        act(() => engine.enter('obsolete-node'))
+        expect(screen.queryByText('obsolete-node')).not.toBeInTheDocument()
+      }
       await act(async () => {
         engine.complete()
         if (outcome === 'resolve')

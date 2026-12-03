@@ -65,7 +65,7 @@ class DurableScheduleFailureWorkerTest {
     void storeTimeRangeFailureRetainsConsumedResultsAndRechecksTheSameLease(ProcessRuntimeMode mode) {
         DurableProcessRuntime program = program(mode);
         var cache = new InMemoryDurableProcessRuntimeCache();
-        cache.put(program);
+        cache.cacheExact(program);
         var lease = new DurableStore.RunLease(ProcessRunId.random(), UUID.randomUUID());
         var process = new DurableStore.RunProcess(program.processId(), "test", program.processCode(),
                 ProcessRef.version("test", program.processCode(), "v1"));
@@ -164,7 +164,7 @@ class DurableScheduleFailureWorkerTest {
                     }
                     yield true;
                 }
-                case "releaseRunFault" -> {
+                case "releaseRunAfterFault" -> {
                     releasedFaults++;
                     yield true;
                 }

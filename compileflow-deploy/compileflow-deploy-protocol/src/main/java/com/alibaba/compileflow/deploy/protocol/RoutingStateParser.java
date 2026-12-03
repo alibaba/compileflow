@@ -17,7 +17,7 @@ import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.math.BigInteger;
 import java.util.LinkedHashMap;
@@ -80,7 +80,7 @@ final class RoutingStateParser {
             }
             ProcessRef.Alias ref = ProcessRef.alias(readRequiredText(payload, "namespace"),
                     readRequiredText(payload, "code"), readRequiredText(payload, "alias"));
-            String actor = DeploymentAudit.requireActor(readRequiredText(payload, "actor"));
+            String actor = DeploymentAuditConstraints.requireActor(readRequiredText(payload, "actor"));
             long revision = readRequiredLong(payload, "revision");
             if (revision <= 0) {
                 throw invalid("Routing state payload requires a positive revision");

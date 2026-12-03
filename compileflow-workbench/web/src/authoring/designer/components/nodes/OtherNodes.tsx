@@ -9,6 +9,8 @@ import { Node } from '@antv/x6'
 
 import { useNodeDisplayLabel } from '../../hooks/useNodeDisplayLabel'
 
+import { NodeDiamond } from './NodeDiamond'
+
 import './nodes.css'
 
 export function TimerTaskNode({ node }: { node: Node }) {
@@ -31,10 +33,7 @@ export function ParallelNode({ node }: { node: Node }) {
   const label = useNodeDisplayLabel('parallel', data.label)
   return (
     <div className="tbbpm-node tbbpm-node-parallel">
-      <div className="node-diamond">
-        <div className="node-icon">+</div>
-        <div className="node-label">{label}</div>
-      </div>
+      <NodeDiamond icon="+" label={label} />
     </div>
   )
 }
@@ -44,10 +43,7 @@ export function InclusiveNode({ node }: { node: Node }) {
   const label = useNodeDisplayLabel('inclusive', data.label)
   return (
     <div className="tbbpm-node tbbpm-node-inclusive">
-      <div className="node-diamond">
-        <div className="node-icon">○</div>
-        <div className="node-label">{label}</div>
-      </div>
+      <NodeDiamond icon="○" label={label} />
     </div>
   )
 }

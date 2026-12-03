@@ -80,7 +80,7 @@ See [Durable Architecture](../docs/en/architecture/durable-architecture.md) for 
 
 `DurableProcessEngineFactory.create(config)` creates a `DurableProcessEngine` and the resources it manages. Call `engine.operator()` to inspect Runs and saved source or issue audited recovery commands. Call `engine.tooling()` to prepare a definition and all of its dependencies without creating a Run. These objects share the engine's lifecycle; close the engine, not each returned object.
 
-Call `startWorkers()` to start configured workers. Use `stopWorkers()` to stop acquisition and drain them, or `stopWorkersAsync()` to observe their actual termination without blocking. These operations do not close Run admission. With Spring Boot, Spring manages the workers on the same engine.
+Call `startWorkers()` to start configured workers. `stopWorkers()` stops acquisition and waits up to the configured drain budget; unfinished workers are interrupted and reported as a failure. Use `stopWorkersAsync()` to observe actual termination without blocking the caller, including workers that outlive that budget. Restart requires the previous workers to have terminated. Neither stop operation closes Run admission. With Spring Boot, Spring manages the workers on the same engine.
 
 ## Operations
 
@@ -154,3 +154,5 @@ For contributors changing Durable, run these checks from the repository root:
   -am
 python3 scripts/check_durable_delivery.py
 ```
+
+Use disposable databases for the provider suites. Follow [Provider Testing](../docs/en/durable-testing.md) to run with Docker or configure dedicated local PostgreSQL and MySQL databases. Inspect the Surefire reports: a successful Maven exit with required database tests skipped is not evidence that the Store works.

@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;

@@ -80,7 +80,8 @@ public record ActiveEffect(String effectId, String frontierId, String elementId,
     }
 
     /**
-     * Whether automatic work has yielded to an operator.
+     * Whether automatic work has yielded to an operator. Review may be required even when
+     * the external operation is known not to have executed; review alone does not establish uncertainty.
      */
     public boolean reviewRequired() {
         return reviewRequiredAt != null;

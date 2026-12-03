@@ -13,9 +13,9 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalIdentity;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireReadOnlyExpression;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.optionalIdentity;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireReadOnlyExpression;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireIdentity;
 import java.util.Objects;
 
 /**

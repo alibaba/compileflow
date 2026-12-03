@@ -16,6 +16,16 @@ package com.alibaba.compileflow.workbench.server.config;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.workbench.server.config.WorkbenchExecutionProperties.Environment;
 import com.alibaba.compileflow.workbench.server.config.WorkbenchExecutionProperties.Target;
+import com.alibaba.compileflow.workbench.server.deployment.CanaryHealthService;
+import com.alibaba.compileflow.workbench.server.deployment.DeploymentControlController;
+import com.alibaba.compileflow.workbench.server.durable.DurablePreviewReaper;
+import com.alibaba.compileflow.workbench.server.durable.DurableRunController;
+import com.alibaba.compileflow.workbench.server.durable.WorkbenchDurableConfiguration;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationTestComponents;
+import com.alibaba.compileflow.workbench.server.execution.preview.PreviewExecutionController;
+import com.alibaba.compileflow.workbench.server.execution.preview.PreviewExecutionService;
+import com.alibaba.compileflow.workbench.server.execution.published.PublishedProcessExecutionService;
+import com.alibaba.compileflow.workbench.server.monitoring.DeploymentRuntimeDiagnosticsController;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -30,20 +40,21 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.AnnotatedBeanDefinitionReader;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
-import org.springframework.util.ClassUtils;
 
 class WorkbenchExecutionSelectionTest {
     private static final String PREFIX = "compileflow.workbench.execution.";
-    private static final String SERVER_PACKAGE = "com.alibaba.compileflow.workbench.server.";
-    private static final Set<String> PROCESS_COMPONENTS = Set.of("execution.AsyncInvocationService",
-            "execution.AsyncInvocationWorker", "execution.PreviewExecutionController",
-            "execution.PublishedProcessExecutionService", "execution.AsyncInvocationSchedulingConfiguration",
-            "execution.AsyncInvocationController", "execution.PreviewExecutionService",
-            "deployment.DeploymentControlController", "deployment.CanaryHealthService",
-            "monitoring.DeploymentRuntimeDiagnosticsController");
-    private static final Set<String> DURABLE_COMPONENTS =
-            Set.of("durable.WorkbenchDurableConfiguration", "durable.DurableRunController");
-    private static final String PREVIEW_REAPER = "durable.DurablePreviewReaper";
+    private static final Set<Class<?>> PROCESS_COMPONENTS = processComponents();
+    private static final Set<Class<?>> DURABLE_COMPONENTS =
+            Set.of(WorkbenchDurableConfiguration.class, DurableRunController.class);
+    private static final Class<?> PREVIEW_REAPER = DurablePreviewReaper.class;
+
+    private static Set<Class<?>> processComponents() {
+        Set<Class<?>> components = new LinkedHashSet<>(AsyncInvocationTestComponents.types());
+        components.addAll(Set.of(PreviewExecutionController.class, PublishedProcessExecutionService.class,
+                PreviewExecutionService.class, DeploymentControlController.class, CanaryHealthService.class,
+                DeploymentRuntimeDiagnosticsController.class));
+        return Set.copyOf(components);
+    }
 
     @ParameterizedTest
     @MethodSource("targets")
@@ -100,13 +111,13 @@ class WorkbenchExecutionSelectionTest {
     }
 
     private static void assertSelection(Map<String, Object> values, Target target, Environment environment) {
-        Set<String> selected = new LinkedHashSet<>();
+        Set<Class<?>> selected = new LinkedHashSet<>();
         contextRunner(values, selected).run(context -> {
             assertThat(context).hasNotFailed();
             WorkbenchExecutionProperties properties = context.getBean(WorkbenchExecutionProperties.class);
             assertThat(properties.target()).isEqualTo(target);
             assertThat(properties.environment()).isEqualTo(environment);
-            Set<String> expected =
+            Set<Class<?>> expected =
                     new LinkedHashSet<>(target == Target.PROCESS ? PROCESS_COMPONENTS : DURABLE_COMPONENTS);
             if (target == Target.DURABLE && environment == Environment.PREVIEW) {
                 expected.add(PREVIEW_REAPER);
@@ -115,7 +126,7 @@ class WorkbenchExecutionSelectionTest {
         });
     }
 
-    private static ApplicationContextRunner contextRunner(Map<String, Object> values, Set<String> selected) {
+    private static ApplicationContextRunner contextRunner(Map<String, Object> values, Set<Class<?>> selected) {
         return new ApplicationContextRunner()
             .withUserConfiguration(BindingConfiguration.class)
             .withInitializer(context -> {
@@ -126,16 +137,16 @@ class WorkbenchExecutionSelectionTest {
                 BeanDefinitionRegistry registry = (BeanDefinitionRegistry) context.getBeanFactory();
                 AnnotatedBeanDefinitionReader reader =
                         new AnnotatedBeanDefinitionReader(registry, context.getEnvironment());
-                Set<String> components = new LinkedHashSet<>(PROCESS_COMPONENTS);
+                Set<Class<?>> components = new LinkedHashSet<>(PROCESS_COMPONENTS);
                 components.addAll(DURABLE_COMPONENTS);
                 components.add(PREVIEW_REAPER);
-                for (String component : components) {
-                    Class<?> type = ClassUtils.resolveClassName(SERVER_PACKAGE + component, context.getClassLoader());
-                    reader.registerBean(type, component);
-                    if (registry.containsBeanDefinition(component)) {
+                for (Class<?> component : components) {
+                    String beanName = component.getName();
+                    reader.registerBean(component, beanName);
+                    if (registry.containsBeanDefinition(beanName)) {
                         selected.add(component);
                         // Exercise the real conditions without starting workers, services, or a server.
-                        registry.removeBeanDefinition(component);
+                        registry.removeBeanDefinition(beanName);
                     }
                 }
             });

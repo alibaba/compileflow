@@ -18,9 +18,12 @@ import com.alibaba.compileflow.engine.ProcessIdentifiers;
 /**
  * Bounded keyset traversal of process codes with at least one immutable published version.
  * Publication, not the existence of a draft or Alias, determines membership.
+ * This is a live keyset query, not a snapshot. Keep the namespace and prefix unchanged when
+ * continuing a traversal; the page size may change.
  *
  * @param namespace process namespace
- * @param codePrefix optional literal, case-sensitive code prefix
+ * @param codePrefix optional literal, case-sensitive code prefix; blank means no filter,
+ *                   otherwise trimmed and validated
  * @param cursor continuation cursor for the same namespace and prefix, or {@code null}
  * @param limit requested result limit in {@code 1..100}
  * @author yusu

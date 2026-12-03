@@ -10,10 +10,10 @@ overrides:
   dompurify: 3.4.17
   # These lint tools use the named minimatch or Minimatch API. Scope the patched
   # matcher to their current releases until their upstream constraints allow v11.
-  '@eslint/config-array@0.23.5>minimatch': 11.0.3
-  '@typescript-eslint/typescript-estree@8.72.1>minimatch': 11.0.3
-  'eslint@10.14.0>minimatch': 11.0.3
-  'eslint-plugin-jsx-a11y-x@0.2.0>minimatch': 11.0.3
+  '@eslint/config-array@0.23.5>minimatch': 11.0.10
+  '@typescript-eslint/typescript-estree@8.72.1>minimatch': 11.0.10
+  'eslint@10.14.0>minimatch': 11.0.10
+  'eslint-plugin-jsx-a11y-x@0.2.0>minimatch': 11.0.10
 packageExtensions:
   # X6 3.1.8 imports tslib at runtime but only declares it as a development dependency.
   '@antv/x6@3.1.8':

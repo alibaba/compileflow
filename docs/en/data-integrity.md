@@ -37,6 +37,8 @@ Library versions, process coordinates, content digests, and storage format marke
 
 Readers verify the format marker and required fields before decoding. Unknown markers, missing required fields, and malformed values fail validation.
 
+A content digest checks integrity against an expected identity; it does not authenticate the publisher. Obtain the expected digest and version binding through a trusted publication or distribution channel. An attacker able to replace both the content and its expected digest is not stopped by digest verification alone.
+
 The same-version recovery path reads committed values using the same limits and type rules as the writer. Tests also check fixed byte and digest values to catch format changes that a round trip can miss.
 
 Keep all Durable clients and workers that write to one Store on the same CompileFlow release unless the target release explicitly documents mixed-version operation. A format marker is not a promise of cross-release recovery. Before upgrading, stop all writers, back up the complete Store and its migration history, and follow the target release’s documented migration and recovery requirements. If no supported migration path is documented, do not resume old persisted Runs with the new release.

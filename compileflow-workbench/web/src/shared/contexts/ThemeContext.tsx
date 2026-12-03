@@ -1,7 +1,7 @@
 // ThemeContext wraps the app in Ant Design's ConfigProvider so antd components
 // switch themes automatically via the dark algorithm instead of manual CSS overrides.
 import { App as AntdApp, ConfigProvider, theme as antdTheme } from 'antd'
-import zhCN from 'antd/locale/zh_CN'
+import zhCN from 'antd/es/locale/zh_CN'
 import type { ReactNode } from 'react'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'

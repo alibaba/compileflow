@@ -171,7 +171,7 @@ public final class ProcessEngineConfig {
     }
 
     /**
-     * Returns parent class loader used by generated process classes.
+     * Returns the class loader used for provider and extension discovery and as the parent of generated classes.
      *
      * @return parent class loader used by generated process classes
      */
@@ -295,7 +295,7 @@ public final class ProcessEngineConfig {
          * Timeout fails {@code close()} while cleanup continues after active work exits; it never
          * authorizes releasing resources still used by that work.
          *
-         * @param value duration of at least one millisecond
+         * @param value positive whole-millisecond duration representable as a long
          * @return this builder
          */
         public Builder shutdownTimeout(Duration value) {
@@ -306,7 +306,7 @@ public final class ProcessEngineConfig {
         /**
          * Sets how long synchronous callers wait for local runtime loading.
          *
-         * @param timeout positive runtime-load wait timeout
+         * @param timeout positive whole-millisecond duration representable as a long
          * @return this builder
          */
         public Builder runtimeLoadTimeout(Duration timeout) {
@@ -365,7 +365,8 @@ public final class ProcessEngineConfig {
          * Sets the application class loader used for extension and provider discovery and as the
          * parent of generated process classes.
          *
-         * @param classLoader non-null application class loader
+         * @param classLoader non-null application class loader; defaults to the builder thread's context
+         *                    class loader, falling back to this API's class loader
          * @return this builder
          */
         public Builder classLoader(ClassLoader classLoader) {

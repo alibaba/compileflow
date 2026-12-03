@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
 import { exportDesignerXml } from './journey-helpers'
+import { expectTaskScriptSource, replaceMonacoText } from './monaco-test-helpers'
 
 const TIMEOUT = 20_000
 
@@ -118,7 +119,7 @@ async function addProcessVariable(page: Page, name: string, type = 'java.lang.St
   await expect(editor).toBeVisible({ timeout: TIMEOUT })
   await expect(editor).not.toHaveClass(/ant-zoom-(?:appear|enter)/, { timeout: TIMEOUT })
   await editor.getByRole('textbox', { name: /变量名/ }).fill(name)
-  await editor.getByRole('textbox', { name: '数据类型（Java 类名）' }).fill(type)
+  await editor.getByRole('textbox', { name: '数据类型（Java 类型）' }).fill(type)
   await editor.getByRole('button', { name: /保\s*存/ }).click()
   await expect(variables.getByText(name)).toBeVisible({ timeout: TIMEOUT })
   await variables.getByRole('button', { name: /关闭/ }).click()
@@ -196,10 +197,7 @@ async function importXml(page: Page, modelType: 'tbbpm' | 'bpmn', xml: string) {
 
 async function fillScriptSource(scope: Locator, source: string) {
   const editor = scope.locator('.monaco-editor')
-  await expect(editor).toBeVisible({ timeout: 60_000 })
-  await editor.locator('.view-lines').click()
-  await scope.page().keyboard.press('ControlOrMeta+A')
-  await scope.page().keyboard.insertText(source)
+  await replaceMonacoText(editor, source)
   await expect(editor.locator('.view-lines')).toContainText(source)
 }
 
@@ -240,6 +238,7 @@ test.describe('complex action properties', () => {
       } else {
         await expect(pane.getByRole('combobox', { name: '动作类型', exact: true })).toHaveCount(0)
         await pane.getByRole('combobox', { name: '语言' }).fill('qlexpress')
+        await fillScriptSource(pane, 'resultValue = amount;')
         await fillScriptSource(pane, 'resultValue = amount + 1;')
       }
 
@@ -247,6 +246,8 @@ test.describe('complex action properties', () => {
       await pane.getByRole('textbox', { name: '调用总超时' }).fill('PT20S')
       await pane.getByRole('spinbutton', { name: '最大调用次数' }).fill('3')
       const ordinaryXml = await exportDesignerXml(page)
+      if (actionCase.implementation === 'script')
+        await expectTaskScriptSource(page, ordinaryXml, 'resultValue = amount + 1;')
       expect(ordinaryXml).toMatch(/<(?:cf:)?invocationPolicy timeout="PT20S"/)
       expect(ordinaryXml).toContain('maxAttempts="3"')
 
@@ -294,6 +295,7 @@ test.describe('complex action properties', () => {
       } else {
         expect(xml).toContain('qlexpress')
         expect(xml).toContain('resultValue = amount + 1;')
+        await expectTaskScriptSource(page, xml, 'resultValue = amount + 1;')
       }
       expect(xml).toContain('execution="effect"')
       expect(xml).not.toMatch(/<(?:cf:)?invocationPolicy/)
@@ -301,6 +303,17 @@ test.describe('complex action properties', () => {
       expect(xml).toContain('recoveryDelay="PT1S"')
       expect(xml).toContain('source="payload"')
       expect(xml).toContain('target="requestValue"')
+      if (actionCase.implementation === 'script') {
+        const save = page.getByRole('button', { name: /^(?:保存(?:\s*\*)?|已保存)$/ })
+        if (await save.isEnabled()) await save.click()
+        await expect(page.getByRole('button', { name: '已保存', exact: true })).toBeVisible({
+          timeout: TIMEOUT,
+        })
+        await page.reload()
+        await expect(page.locator('.x6-node')).toHaveCount(1, { timeout: TIMEOUT })
+        const savedXml = await exportDesignerXml(page)
+        await expectTaskScriptSource(page, savedXml, 'resultValue = amount + 1;')
+      }
     })
   }
 

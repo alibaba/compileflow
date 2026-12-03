@@ -6,7 +6,7 @@ import {
   abortCanary,
   evaluateCanaryHealth,
   getDeployment,
-  getDeploymentEvents,
+  listDeploymentEvents,
   getDeploymentRoute,
   promoteCanary,
   retireDeploymentAlias,
@@ -27,7 +27,7 @@ vi.mock('@/operate/api/deployments', () => ({
   abortCanary: vi.fn(),
   evaluateCanaryHealth: vi.fn(),
   getDeployment: vi.fn(),
-  getDeploymentEvents: vi.fn(),
+  listDeploymentEvents: vi.fn(),
   getDeploymentRoute: vi.fn(),
   promoteCanary: vi.fn(),
   retireDeploymentAlias: vi.fn(),
@@ -120,11 +120,29 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
+function healthResult(deployment = canary): CanaryHealthEvaluationResponse {
+  return {
+    deployment,
+    metricsScope: 'workbench_server',
+    metricsSource: 'execution_logs',
+    decision: 'healthy',
+    reason: 'Canary metrics are within configured thresholds.',
+    canary: { version: 'v2', samples: 20, failures: 0, errorRate: 0, p95DurationMs: 15 },
+    baseline: { version: 'v1', samples: 20, failures: 0, errorRate: 0, p95DurationMs: 16 },
+    thresholds: {
+      lookbackMs: 600_000,
+      minCanarySamples: 20,
+      maxCanaryErrorRate: 0.05,
+      maxCanaryP95Ms: 0,
+    },
+  }
+}
+
 describe('useDeploymentDetailData', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(getDeployment).mockResolvedValue(canary)
-    vi.mocked(getDeploymentEvents).mockResolvedValue(eventPage([started]))
+    vi.mocked(listDeploymentEvents).mockResolvedValue(eventPage([started]))
     vi.mocked(getDeploymentRoute).mockResolvedValue(route)
   })
 
@@ -192,20 +210,20 @@ describe('useDeploymentDetailData', () => {
     const first = { ...started, id: '9223372036854775806', sequence: '9007199254740993' }
     const second = { ...started, id: '9223372036854775807', sequence: '9007199254740994' }
     const pending = deferred<DeploymentEventListResponse>()
-    vi.mocked(getDeploymentEvents)
+    vi.mocked(listDeploymentEvents)
       .mockResolvedValueOnce(eventPage([first], first.sequence))
       .mockReturnValueOnce(pending.promise)
     const { result } = renderDetail()
     await waitFor(() => expect(result.current.hasMoreEvents).toBe(true))
-    expect(getDeploymentEvents).toHaveBeenCalledOnce()
+    expect(listDeploymentEvents).toHaveBeenCalledOnce()
 
     let firstClick!: Promise<void>, repeatedClick!: Promise<void>
     act(() => {
       firstClick = result.current.loadMoreEvents()
       repeatedClick = result.current.loadMoreEvents()
     })
-    expect(getDeploymentEvents).toHaveBeenCalledTimes(2)
-    expect(getDeploymentEvents).toHaveBeenLastCalledWith(canary.id, {
+    expect(listDeploymentEvents).toHaveBeenCalledTimes(2)
+    expect(listDeploymentEvents).toHaveBeenLastCalledWith(canary.id, {
       afterSequence: '9007199254740993',
     })
     expect(result.current.events).toEqual([first])
@@ -219,12 +237,12 @@ describe('useDeploymentDetailData', () => {
     await act(async () => {
       await result.current.loadMoreEvents()
     })
-    expect(getDeploymentEvents).toHaveBeenCalledTimes(2)
+    expect(listDeploymentEvents).toHaveBeenCalledTimes(2)
   })
 
   it('keeps previously read pages and retries the same cursor when loading more fails', async () => {
     const second = { ...started, id: '2', sequence: '2' }
-    vi.mocked(getDeploymentEvents)
+    vi.mocked(listDeploymentEvents)
       .mockResolvedValueOnce(eventPage([started], '1'))
       .mockRejectedValueOnce(new Error('temporary history failure'))
       .mockResolvedValueOnce(eventPage([second]))
@@ -240,7 +258,7 @@ describe('useDeploymentDetailData', () => {
       await result.current.loadMoreEvents()
     })
     expect(result.current.events).toEqual([started, second])
-    expect(vi.mocked(getDeploymentEvents).mock.calls.slice(1)).toEqual([
+    expect(vi.mocked(listDeploymentEvents).mock.calls.slice(1)).toEqual([
       [canary.id, { afterSequence: '1' }],
       [canary.id, { afterSequence: '1' }],
     ])
@@ -253,7 +271,7 @@ describe('useDeploymentDetailData', () => {
       const current = deferred<DeploymentEventListResponse>()
       const second = { ...started, id: '2', sequence: '2' }
       const stale = { ...started, id: '3', sequence: '3' }
-      vi.mocked(getDeploymentEvents)
+      vi.mocked(listDeploymentEvents)
         .mockResolvedValueOnce(eventPage([started], '1'))
         .mockReturnValueOnce(previous.promise)
         .mockResolvedValueOnce(eventPage([started], '1'))
@@ -297,7 +315,7 @@ describe('useDeploymentDetailData', () => {
       vi.mocked(getDeployment).mockImplementation((id) =>
         Promise.resolve(id === next.id ? next : canary)
       )
-      vi.mocked(getDeploymentEvents)
+      vi.mocked(listDeploymentEvents)
         .mockResolvedValueOnce(eventPage([started], '1'))
         .mockReturnValueOnce(previous.promise)
         .mockResolvedValueOnce(eventPage([]))
@@ -319,7 +337,7 @@ describe('useDeploymentDetailData', () => {
       await act(async () => {
         await staleCallback()
       })
-      expect(getDeploymentEvents).toHaveBeenCalledTimes(4)
+      expect(listDeploymentEvents).toHaveBeenCalledTimes(4)
       act(() => {
         newRequest = result.current.loadMoreEvents()
       })
@@ -341,7 +359,7 @@ describe('useDeploymentDetailData', () => {
 
   it('retains readable history and continuation if a mutation refresh fails', async () => {
     const second = { ...started, id: '2', sequence: '2' }
-    vi.mocked(getDeploymentEvents)
+    vi.mocked(listDeploymentEvents)
       .mockResolvedValueOnce(eventPage([started], '1'))
       .mockRejectedValueOnce(new Error('refresh failed'))
       .mockResolvedValueOnce(eventPage([second]))
@@ -385,7 +403,7 @@ describe('useDeploymentDetailData', () => {
     vi.mocked(getDeployment).mockImplementation((id) =>
       id === canary.id ? first : Promise.resolve(next)
     )
-    vi.mocked(getDeploymentEvents).mockResolvedValue(eventPage([]))
+    vi.mocked(listDeploymentEvents).mockResolvedValue(eventPage([]))
     vi.mocked(getDeploymentRoute).mockImplementation((processCode) =>
       Promise.resolve({ ...route, processCode })
     )
@@ -416,7 +434,7 @@ describe('useDeploymentDetailData', () => {
     vi.mocked(getDeployment).mockImplementation((id) =>
       Promise.resolve(id === next.id ? next : canary)
     )
-    vi.mocked(getDeploymentEvents).mockResolvedValue(eventPage([]))
+    vi.mocked(listDeploymentEvents).mockResolvedValue(eventPage([]))
     vi.mocked(getDeploymentRoute).mockImplementation((processCode) =>
       Promise.resolve({ ...route, processCode })
     )
@@ -483,6 +501,82 @@ describe('useDeploymentDetailData', () => {
       promotion.resolve({ ...canary, status: 'completed', revision: '2' })
       await Promise.all([first, second])
     })
+  })
+
+  it('does not let a queued health evaluation supersede an admitted deployment mutation', async () => {
+    const promotion = deferred<Deployment>()
+    const promoted: Deployment = {
+      ...canary,
+      status: 'completed',
+      revision: '2',
+      routeRevision: '3',
+    }
+    vi.mocked(promoteCanary).mockReturnValue(promotion.promise)
+    vi.mocked(evaluateCanaryHealth).mockResolvedValue(healthResult())
+    vi.mocked(getDeploymentRoute)
+      .mockResolvedValueOnce(route)
+      .mockResolvedValue({
+        ...route,
+        revision: promoted.routeRevision,
+        stableVersion: promoted.version,
+        candidateVersion: undefined,
+      })
+    const { result } = renderDetail()
+    await waitFor(() => expect(result.current.deployment).toEqual(canary))
+
+    let mutation!: Promise<Deployment | undefined>
+    let evaluation!: Promise<void>
+    act(() => {
+      mutation = result.current.promote()
+      evaluation = result.current.evaluateHealth()
+    })
+    await act(async () => {
+      await evaluation
+    })
+    const actionDuringMutation = result.current.action
+
+    await act(async () => {
+      promotion.resolve(promoted)
+      expect(await mutation).toEqual(promoted)
+    })
+    expect(evaluateCanaryHealth).not.toHaveBeenCalled()
+    expect(actionDuringMutation).toBe('promote')
+    expect(result.current.deployment).toEqual(promoted)
+    expect(result.current.route?.revision).toBe(promoted.routeRevision)
+    expect(result.current.action).toBeUndefined()
+    expect(message.success).toHaveBeenCalledOnce()
+  })
+
+  it('supersedes an older read-only evaluation when a mutation is admitted', async () => {
+    const evaluation = deferred<CanaryHealthEvaluationResponse>()
+    const promoted: Deployment = {
+      ...canary,
+      status: 'completed',
+      revision: '2',
+      routeRevision: '3',
+    }
+    vi.mocked(evaluateCanaryHealth).mockReturnValue(evaluation.promise)
+    vi.mocked(promoteCanary).mockResolvedValue(promoted)
+    vi.mocked(getDeploymentRoute)
+      .mockResolvedValueOnce(route)
+      .mockResolvedValue({
+        ...route,
+        revision: promoted.routeRevision,
+      })
+    const { result } = renderDetail()
+    await waitFor(() => expect(result.current.deployment).toEqual(canary))
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.evaluateHealth()
+    })
+    await act(async () => {
+      await result.current.promote()
+      evaluation.resolve(healthResult())
+      await pending
+    })
+    expect(result.current.deployment).toEqual(promoted)
+    expect(result.current.health).toBeUndefined()
+    expect(result.current.action).toBeUndefined()
   })
 
   it('keeps each deployment locked across A to B to A navigation', async () => {
@@ -587,12 +681,12 @@ describe('useDeploymentDetailData', () => {
       current = result.current.evaluateHealth()
     })
     await act(async () => {
-      old.resolve({ reason: 'old' } as CanaryHealthEvaluationResponse)
+      old.resolve({ ...healthResult(), reason: 'old' })
       await previous
     })
     const observed = { health: result.current.health, action: result.current.action }
     await act(async () => {
-      fresh.resolve({ reason: 'new' } as CanaryHealthEvaluationResponse)
+      fresh.resolve({ ...healthResult(), reason: 'new' })
       await current
     })
     expect(staleDispatches).toBe(0)
@@ -619,7 +713,7 @@ describe('useDeploymentDetailData', () => {
       })
       await act(async () => {
         if (fail) old.reject(new Error('old request'))
-        else old.resolve({ reason: 'old' } as CanaryHealthEvaluationResponse)
+        else old.resolve({ ...healthResult(), reason: 'old' })
         await previous
       })
       const observed = {
@@ -628,7 +722,7 @@ describe('useDeploymentDetailData', () => {
         errors: vi.mocked(message.error).mock.calls.length,
       }
       await act(async () => {
-        fresh.resolve({ reason: 'current' } as CanaryHealthEvaluationResponse)
+        fresh.resolve({ ...healthResult(), reason: 'current' })
         await current
       })
       expect(observed).toEqual({ health: undefined, action: 'evaluate-health', errors: 0 })
@@ -654,7 +748,7 @@ describe('useDeploymentDetailData', () => {
       targetWeightBps: 10_000,
     }
     vi.mocked(promoteCanary).mockResolvedValue(promoted)
-    vi.mocked(getDeploymentEvents)
+    vi.mocked(listDeploymentEvents)
       .mockResolvedValueOnce(eventPage([started]))
       .mockResolvedValueOnce(eventPage([started, promotedEvent]))
     vi.mocked(getDeploymentRoute)
@@ -693,22 +787,80 @@ describe('useDeploymentDetailData', () => {
     expect(message.error).toHaveBeenCalled()
   })
 
+  it('discards previous health evidence while reevaluating and after a failed reevaluation', async () => {
+    const refresh = deferred<CanaryHealthEvaluationResponse>()
+    vi.mocked(evaluateCanaryHealth)
+      .mockResolvedValueOnce(healthResult())
+      .mockReturnValueOnce(refresh.promise)
+    const { result } = renderDetail()
+    await waitFor(() => expect(result.current.deployment).toEqual(canary))
+    await act(() => result.current.evaluateHealth())
+    expect(result.current.health?.decision).toBe('healthy')
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.evaluateHealth()
+    })
+    const whilePending = result.current.health
+    await act(async () => {
+      refresh.reject(new Error('metrics unavailable'))
+      await pending
+    })
+
+    expect(whilePending).toBeUndefined()
+    expect(result.current.health).toBeUndefined()
+    expect(result.current.action).toBeUndefined()
+    expect(message.error).toHaveBeenCalledOnce()
+  })
+
+  it('invalidates health evidence when a reload observes a newer deployment revision', async () => {
+    vi.mocked(evaluateCanaryHealth).mockResolvedValueOnce(healthResult())
+    const { result } = renderDetail()
+    await waitFor(() => expect(result.current.deployment).toEqual(canary))
+    await act(() => result.current.evaluateHealth())
+    const updated = { ...canary, revision: '2', routeRevision: '3', canaryWeightBps: 1_000 }
+    vi.mocked(getDeployment).mockResolvedValue(updated)
+    vi.mocked(getDeploymentRoute).mockResolvedValue({
+      ...route,
+      revision: updated.routeRevision,
+      candidateWeightBps: updated.canaryWeightBps,
+    })
+
+    await act(() => result.current.reload(false))
+    const afterReload = result.current.health
+    vi.mocked(evaluateCanaryHealth).mockResolvedValueOnce(healthResult(updated))
+    await act(() => result.current.evaluateHealth())
+
+    expect(result.current.deployment).toEqual(updated)
+    expect(afterReload).toBeUndefined()
+    expect(result.current.health).toEqual(healthResult(updated))
+  })
+
+  it('rejects late health evidence for the revision that preceded a reload', async () => {
+    const evaluation = deferred<CanaryHealthEvaluationResponse>()
+    vi.mocked(evaluateCanaryHealth).mockReturnValueOnce(evaluation.promise)
+    const { result } = renderDetail()
+    await waitFor(() => expect(result.current.deployment).toEqual(canary))
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.evaluateHealth()
+    })
+    const updated = { ...canary, revision: '2', routeRevision: '3' }
+    vi.mocked(getDeployment).mockResolvedValue(updated)
+    vi.mocked(getDeploymentRoute).mockResolvedValue({ ...route, revision: updated.routeRevision })
+    await act(() => result.current.reload(false))
+    await act(async () => {
+      evaluation.resolve(healthResult())
+      await pending
+    })
+
+    expect(result.current.deployment).toEqual(updated)
+    expect(result.current.health).toBeUndefined()
+    expect(result.current.action).toBeUndefined()
+  })
+
   it('keeps the evaluated health evidence with the current canary view', async () => {
-    const health: CanaryHealthEvaluationResponse = {
-      deployment: canary,
-      metricsScope: 'workbench_server',
-      metricsSource: 'execution_logs',
-      decision: 'healthy',
-      reason: 'Canary metrics are within configured thresholds.',
-      canary: { version: 'v2', samples: 20, failures: 0, errorRate: 0, p95DurationMs: 15 },
-      baseline: { version: 'v1', samples: 20, failures: 0, errorRate: 0, p95DurationMs: 16 },
-      thresholds: {
-        lookbackMs: 600_000,
-        minCanarySamples: 20,
-        maxCanaryErrorRate: 0.05,
-        maxCanaryP95Ms: 0,
-      },
-    }
+    const health = healthResult()
     vi.mocked(evaluateCanaryHealth).mockResolvedValue(health)
     const { result } = renderDetail()
     await waitFor(() => expect(result.current.deployment).toEqual(canary))

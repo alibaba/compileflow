@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -70,7 +70,7 @@ class VersionRuntimeManagerCapacityTest {
     @BeforeEach
     void setUp() {
         localRoutingState = new LocalRoutingState();
-        Mockito.lenient().when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        Mockito.lenient().when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         executor = Executors.newFixedThreadPool(3);
         manager = VersionRuntimeManager.withOwnedRetryScheduler(resolver, loader, executor, localRoutingState,
                 Duration.ofMinutes(1), 2);

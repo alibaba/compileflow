@@ -48,9 +48,9 @@ Subscription subscribe(
 
 CAS compares exact content atomically. A null expected value means “create only if absent.” There is no unconditional write: a delayed route publisher must not replace a newer revision, and concurrent artifact publishers must not assign different content to the same immutable version key. Adapters must use a server-side atomic operation; a client-side read followed by a write is insufficient.
 
-Each timeout is a positive deadline for the entire remote operation or subscription setup. The adapter must fail the call when the deadline expires so a worker cannot remain blocked indefinitely.
+Each timeout is a positive deadline for the entire remote operation or subscription setup. The adapter must fail the call when the deadline expires so a worker cannot remain blocked indefinitely. Implementations must be thread-safe and preserve interruption. The application or dependency-injection container owns the store; callers own the subscriptions, whose `close()` must be idempotent.
 
-Notifications prompt the runtime to check the current state. They may be duplicated, delayed, or combined. After `subscribe` returns, a later successful update must eventually produce a callback that reflects it. At startup, the runtime subscribes before its initial read and validates all configured initial values before applying any of them. This avoids missing a concurrent update or partially applying a set containing a corrupt value.
+Notifications prompt the runtime to check the current state. They may be duplicated, delayed, or combined. After `subscribe` returns, a later successful update must eventually produce a callback that reflects it. Isolate callback failures from the transport's listener thread and other subscriptions; respect the executor supplied by `UpdateCallback.executor()` when dispatching callbacks. At startup, the runtime subscribes before its initial read and validates all configured initial values before applying any of them. This avoids missing a concurrent update or partially applying a set containing a corrupt value.
 
 `InMemoryDeploymentProjectionStore` is for deterministic tests. A distributed deployment must supply a production adapter; none is bundled. Test that adapter against its actual backing service and verify:
 

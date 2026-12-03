@@ -6,6 +6,8 @@
 
 按接入任务查阅：[运行平台](#目标平台基线)、[通用扩展与文本](#通用扩展与文本)、[Java API](#java-api-与-spicompileflow-api)、[部署 API](#部署-api-与-spicompileflow-deploy-api)、[Durable 接入](#durable-apispi-与接入方式)、[Spring 配置](#spring-配置)或 [Workbench REST](#server-rest-与-workbench-operate)。
 
+Engine 和 Operator 的资源查询使用 `get…` 读取精确身份的资源，使用 `list…` 查询有界集合。是否存在由 `Optional` 返回值表达，不由动词决定。Provider 与 Source 契约使用 `find…` 查找记录，运行时解析与租约获取则使用各自的操作名称。
+
 ## 支持范围分类
 
 | 类别 | 含义 |
@@ -66,7 +68,7 @@ Core 提供引擎实现，格式模块提供语义编译器，集成模块提供
 | `ProcessResult`, `ProcessError`, `ProcessExecution`, `ProcessExecutionOptions`                                  | 类型化执行结果、执行信息与请求选项                                              |
 | `ProcessAliasTarget`、`AliasRoutingOptions`、`ProcessTrigger`、`ProcessDataMapper`、`ProcessExecutionException` | 执行辅助值、路由控制、类型映射与失败传播                                        |
 | `ProcessDefinitionDigest`、`ProcessIdentifiers` | 流程定义的稳定摘要计算与标识符校验 |
-| `ProcessRuntimeManager`, `ProcessTooling`                                                                | 管理本地运行时，以及检查定义、查看生成源码等不执行流程的操作                                          |
+| `ProcessRuntimeOperations`, `ProcessTooling`                                                                | 管理本地运行时，以及检查定义、查看生成源码等不执行流程的操作                                          |
 | `CompileFlowException`, `ErrorCode`, `ProcessModelType`                                                         | 错误分类与流程模型类型                                                          |
 | `config.*`                                                                                                      | 不可变的 `ProcessEngineConfig` 配置及校验器                                         |
 | `preflight.*`                                                                                                   | `ProcessPreflightOptions`, `ProcessPreflightReport`                             |
@@ -201,8 +203,8 @@ PostgreSQL 和 MySQL 的 SQL、表结构、索引和事务属于 Provider 内部
 ### 定义来源与数据发布
 
 每次通过 Version 或 Alias 启动新 Run，都要从 `DurableVersionDefinitionSource` 读取精确版本定义，即使 Store 已有副本。
-恢复只用保存的定义，不再调用该来源。具名 `ProcessAliasTargetingPolicy` 只能选择路由中的稳定目标或候选目标，
-不能替换协议定义的百分比分桶算法。
+恢复只用保存的定义，不再调用该来源。存在候选版本时，具名 `ProcessAliasTargetingPolicy` 只能显式选择稳定目标或候选目标。
+返回 `Optional.empty()` 时使用 CompileFlow 固定的确定性百分比分桶算法；没有候选版本时直接选择稳定目标，不调用策略。
 
 已发布定义来源返回 `VersionDefinition`，其中包含带模型类型的内联定义，以及指定子流程版本的 `callBindings`。
 启动时用这些绑定检查源码与指定子流程版本是否一致，不另建一套可变执行图。每份定义声明自己的模型类型：
@@ -232,9 +234,9 @@ PostgreSQL 可以在 Run 结束前停止发布新的 emission，并保留已经�
 
 要将业务写入与 Run 创建纳入同一个 PostgreSQL 事务，使用 `compileflow-durable-postgresql` 中的
 `PostgresDurableAdmission` 及其嵌套类型 `PostgresDurableAdmission.Prepared`。
-配套的 `PgAdmissionWork`、`PgAdmissionResult`、`PgAdmissionFailure`、`PgAdmissionPhase`、
-`PgConnectionCleanup` 和 `PgConnectionDisposition` 是同一包中的顶级类型。
-`PgAdmissionResult` 的嵌套结果类型包括 `Committed`、`RolledBack` 和 `OutcomeUnknown`。
+配套的 `PostgresAdmissionWork`、`PostgresAdmissionResult`、`PostgresAdmissionFailure`、`PostgresAdmissionPhase`、
+`PostgresConnectionCleanup` 和 `PostgresConnectionDisposition` 是同一包中的顶级类型。
+`PostgresAdmissionResult` 的嵌套结果类型包括 `Committed`、`RolledBack` 和 `OutcomeUnknown`。
 这些文档明确列出的集成类型必须与引擎及 Store 使用匹配版本，不表示其余 PostgreSQL 实现也成为扩展接口。
 事务所有权与结果处理见 [Durable Process](../durable-process.md)。
 
@@ -258,7 +260,7 @@ PostgreSQL 可以在 Run 结束前停止发布新的 emission，并保留已经�
 ### Workbench JSON 集成
 
 Workbench JSON 命令使用一个集成类型：
-`com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands`。
+`com.alibaba.compileflow.durable.runtime.DurableJsonCommands`。
 它随 `compileflow-durable-runtime` 发布，必须使用匹配版本，只供框架集成，不是应用 API 或编解码器 SPI，
 也不表示可以依赖其他 Runtime 内部类型。
 

@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import tools.jackson.databind.BeanDescription;
+import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.ObjectMapper;
@@ -161,9 +162,14 @@ public final class JacksonProcessDataMapper implements ProcessDataMapper {
         try {
             return accessor.getValue(value);
         } catch (IllegalArgumentException failure) {
-            // Jackson wraps getter failures; Errors must remain outside ordinary mapping failures.
-            if (failure.getCause() instanceof InvocationTargetException invocation && invocation.getCause() instanceof Error fatal) {
-                throw fatal;
+            // Preserve the direct getter outcome without interpreting historical business causes.
+            if (failure.getCause() instanceof InvocationTargetException invocation) {
+                if (invocation.getCause() instanceof Error fatal) {
+                    throw fatal;
+                }
+                if (invocation.getCause() instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
             }
             throw failure;
         }
@@ -176,6 +182,14 @@ public final class JacksonProcessDataMapper implements ProcessDataMapper {
         if (type == Map.class) {
             return type.cast(variables);
         }
-        return objectMapper.convertValue(variables, type);
+        try {
+            return objectMapper.convertValue(variables, type);
+        } catch (DatabindException failure) {
+            // Jackson unwraps reflection, but retains a business exception as the direct cause.
+            if (failure.getCause() instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            throw failure;
+        }
     }
 }

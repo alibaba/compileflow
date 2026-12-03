@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.observability;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -33,7 +33,7 @@ class ProcessArtifactRuntimeLoaderMetricsTest {
     void loaderCountsDigestMismatchAtTheRuntimeTrustBoundary() {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         ProcessArtifactRuntimeLoader loader = new ProcessArtifactRuntimeLoader(mock(ProcessRuntimeOwnership.class),
-                ignored -> List.of(), mock(ProcessExecutionGraphPreparer.class), metrics);
+                ignored -> List.of(), mock(ProcessCallGraphPreparer.class), metrics);
         ProcessArtifact artifact = new ProcessArtifact(ProcessRef.version("default", "metrics.flow", "v1"),
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "metrics.flow", "<definitions/>"), "0".repeat(64));
 

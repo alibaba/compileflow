@@ -80,7 +80,7 @@ class DeployStoreAuthorityAutoConfigurationTest {
                 assertThat(service.countProcessesWithLiveAliases("orders")).isEqualTo(3L);
 
                 verify(store).find(version.namespace(), version.code(), version.version());
-                verify(store).resolve(alias.namespace(), alias.code(), alias.alias());
+                verify(store).findAlias(alias.namespace(), alias.code(), alias.alias());
                 verify(store).find("rollout-1");
                 verifyNoInteractions(foreignVersions, foreignAliases, foreignRollouts);
             });

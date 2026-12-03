@@ -18,7 +18,10 @@ import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
 /**
  * Opaque continuation cursor for Outbox traversal in the embedded Java API.
  *
- * @param value opaque cursor value
+ * The constructor checks the value as a bounded identity; the service decodes it and checks
+ * that it belongs to the supplied query filters.
+ *
+ * @param value opaque cursor value of at most 1024 Unicode code points
  *
  * @author yusu
  */

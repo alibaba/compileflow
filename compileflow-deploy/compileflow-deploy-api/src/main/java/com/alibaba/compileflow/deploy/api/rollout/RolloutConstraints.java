@@ -32,7 +32,7 @@ public final class RolloutConstraints {
     }
 
     /**
-     * Validates a bounded rollout identifier.
+     * Validates an exact rollout identifier of at most 64 Unicode code points.
      *
      * @param value identifier value
      * @param name field name used in validation failures
@@ -43,7 +43,8 @@ public final class RolloutConstraints {
     }
 
     /**
-     * Validates a stable uppercase rollout event type.
+     * Validates an event type starting with an uppercase ASCII letter, followed by
+     * uppercase ASCII letters, digits or underscores, up to 64 characters.
      *
      * @param value event type
      * @return validated event type
@@ -72,7 +73,8 @@ public final class RolloutConstraints {
     }
 
     /**
-     * Validates a bounded visible-ASCII idempotency key.
+     * Validates a non-empty visible-ASCII idempotency key of at most 128 characters.
+     * Spaces are not allowed.
      *
      * @param value idempotency key
      * @return validated idempotency key

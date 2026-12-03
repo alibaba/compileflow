@@ -92,7 +92,7 @@ const enAuthoring = {
 
   'exec.error': 'Execution error: {{error}}',
 
-  'exec.paramError': 'Enter valid JSON parameters.',
+  'exec.paramError': 'Enter parameters as a valid JSON object.',
 
   'exec.noCode': 'No flow to run',
 
@@ -208,6 +208,11 @@ const enAuthoring = {
   'designer.status.local': 'Local',
 
   'designer.xmlEditor.dirtyHint': 'Click Apply to update the canvas with your XML changes.',
+  'designer.xmlEditor.conflictTitle': 'XML and canvas both have changes',
+  'designer.xmlEditor.conflictHint':
+    'The canvas changed after you began editing XML. Both edits are retained. Keep the canvas or explicitly replace it with your XML. Export XML downloads your current input.',
+  'designer.xmlEditor.keepCanvas': 'Keep canvas and discard XML changes',
+  'designer.xmlEditor.overwrite': 'Replace canvas with XML',
 
   'designer.xmlEditor.parseError': 'XML parse error',
 
@@ -267,7 +272,7 @@ const enAuthoring = {
 
   'designer.debug.engineMissingCode': 'Enter a process code before running the flow',
 
-  'designer.debug.engineInvalidParams': 'Enter valid JSON parameters',
+  'designer.debug.engineInvalidParams': 'Enter parameters as a valid JSON object',
 
   'designer.debug.engineStart': 'Running {{code}} on the server',
 
@@ -636,7 +641,8 @@ const enAuthoring = {
 
   'designer.palette.tbbpm.node.foreach': 'Foreach loop',
 
-  'designer.palette.tbbpm.node.foreachDesc': 'Process every element sequentially or in parallel',
+  'designer.palette.tbbpm.node.foreachDesc':
+    'Process every element sequentially or in Durable parallel mode',
 
   'designer.palette.tbbpm.node.continue': 'Continue loop',
 
@@ -906,7 +912,7 @@ const enAuthoring = {
   'designer.props.node.parallel.title': 'Parallel gateway',
 
   'designer.props.node.parallel.desc':
-    'Fork activates all outgoing edges; join waits for all incoming edges',
+    'Fork activates all outgoing branches; join waits for the logical branches activated by its matching fork',
 
   'designer.props.node.parallel.noConfig': 'No additional configuration',
 
@@ -1083,7 +1089,7 @@ const enAuthoring = {
   'designer.props.node.exclusiveGateway.title': 'Exclusive gateway (XOR)',
 
   'designer.props.node.exclusiveGateway.desc':
-    'Execute one branch when its edge condition is true. Configure conditions on edges.',
+    'Select the first branch whose condition is true, or the default flow (if configured) when none match. Configure conditions on edges.',
 
   'designer.props.node.inclusiveGateway.title': 'Inclusive gateway',
 
@@ -1184,6 +1190,9 @@ const enAuthoring = {
 
   'designer.validation.property.node.inapplicableProperty':
     'Property "{{property}}" is not valid for TBBPM node type "{{nodeType}}"',
+
+  'designer.validation.property.condition.invalidType':
+    'A condition must be a Java expression stored as text',
 
   'designer.validation.property.condition.directMutation':
     'Java expressions must be side-effect free; direct mutation "{{operator}}" is not allowed',
@@ -1582,12 +1591,11 @@ const enAuthoring = {
 
   'designer.validation.issue.multiStart.multiple': 'Flow has {{count}} start nodes',
 
-  'designer.validation.issue.multiStart.multipleSuggestion':
-    'A flow should usually have only one start node',
+  'designer.validation.issue.multiStart.multipleSuggestion': 'Keep exactly one Start node',
 
   'designer.validation.issue.noEnd.message': 'Flow has no end node',
 
-  'designer.validation.issue.noEnd.suggestion': 'Add at least one End node',
+  'designer.validation.issue.noEnd.suggestion': 'Add an End node',
 
   'designer.validation.issue.multiEnd.message': 'Flow has {{count}} end nodes',
 
@@ -1878,7 +1886,7 @@ const enAuthoring = {
   'designer.props.node.receiveTask.eventName': 'Runtime event name',
 
   'designer.props.node.receiveTask.eventNameHelp':
-    'ProcessTrigger.on(nodeId, message.name) starts a new invocation with caller-supplied state. Changing this name affects every task referencing the message.',
+    'For an eligible ProcessEngine trigger entry, pass ProcessTrigger.on(nodeId, message.name) to the trigger API with caller-supplied state. Changing this name affects every task referencing the message.',
 
   'designer.props.node.receiveTask.eventNamePlaceholder': 'payment.received',
 
@@ -2012,7 +2020,7 @@ const enAuthoring = {
   'designer.edge.advancedEdit': 'Advanced editor',
 
   'designer.edge.expressionTooltip':
-    'Exclusive/inclusive gateway exits require a condition expression',
+    'Non-default outgoing branches of exclusive or inclusive splits require a condition.',
 
   'designer.edge.expressionHelp':
     'Use a side-effect-free Java boolean expression, e.g. amount > 1000',
@@ -2058,7 +2066,7 @@ const enAuthoring = {
   'designer.variableManager.empty': 'No variables yet. Click Add variable to create one.',
 
   'designer.variableManager.tip':
-    'Use a fully qualified Java class name for the data type, such as java.lang.String.',
+    'Use a Java type declaration, such as int, java.lang.String, or java.util.List&lt;java.lang.String&gt;.',
 
   'designer.variableManager.col.name': 'Name',
 
@@ -2098,12 +2106,11 @@ const enAuthoring = {
 
   'designer.variableManager.field.namePlaceholder': 'e.g. orderData',
 
-  'designer.variableManager.field.dataType': 'Data type (Java class)',
+  'designer.variableManager.field.dataType': 'Data type (Java type)',
 
-  'designer.variableManager.field.dataTypeRequired': 'Enter a Java class name',
+  'designer.variableManager.field.dataTypeRequired': 'Enter a Java type',
 
-  'designer.variableManager.field.dataTypePlaceholder':
-    'e.g. java.lang.String or com.example.OrderData',
+  'designer.variableManager.field.dataTypePlaceholder': 'e.g. int or java.lang.String',
 
   'designer.variableManager.field.direction': 'Direction',
 
@@ -2259,7 +2266,7 @@ const enAuthoring = {
 
   'designer.condition.help.notesTitle': 'Notes',
 
-  'designer.condition.help.note1': 'Expression must evaluate to boolean',
+  'designer.condition.help.note1': 'Use boolean or java.lang.Boolean; only true selects a branch',
 
   'designer.condition.help.note2': 'Variable names are case-sensitive',
 
@@ -2547,7 +2554,7 @@ const enAuthoring = {
   'designer.help.quickStart.step2.li1':
     'Drag from one node connector to another to create a connection',
 
-  'designer.help.quickStart.step2.li2': 'Click a connection to edit its condition expression',
+  'designer.help.quickStart.step2.li2': 'Select a connection to edit its condition where supported',
 
   'designer.help.quickStart.step3.title': 'Step 3: Configure properties',
 
@@ -2563,7 +2570,8 @@ const enAuthoring = {
 
   'designer.help.quickStart.step4.li1': 'Click Validate in the toolbar to check for errors',
 
-  'designer.help.quickStart.step4.li2': 'Select Debug to simulate the flow in the browser',
+  'designer.help.quickStart.step4.li2':
+    'Select Debug for browser simulation of supported nodes; it uses simulated action results, not real Java methods or scripts',
 
   'designer.help.quickStart.step4.li3': 'Set breakpoints and step through the flow',
 
@@ -2606,7 +2614,8 @@ const enAuthoring = {
 
   'designer.help.nodeTypes.bpmCall': 'BPM call — invoke another BPM definition',
 
-  'designer.help.nodeTypes.while': 'While loop — repeat while a Java condition is true',
+  'designer.help.nodeTypes.while':
+    'TBBPM While loop — repeat while a Java condition is true, with a required iteration limit',
 
   'designer.help.nodeTypes.foreach':
     'Foreach loop — traverse a collection sequentially or in Durable parallel mode',
@@ -2615,7 +2624,8 @@ const enAuthoring = {
 
   'designer.help.nodeTypes.continue': 'Continue — skip to next iteration',
 
-  'designer.help.nodeTypes.break': 'Break — exit the loop',
+  'designer.help.nodeTypes.break':
+    'Break — exit the nearest loop; not supported in parallel foreach',
 
   'designer.help.nodeTypes.other': 'Other',
 
@@ -2624,7 +2634,7 @@ const enAuthoring = {
   'designer.help.faq.branch.q': 'How do I create conditional branches?',
 
   'designer.help.faq.branch.a':
-    'Use an Exclusive gateway, then set a condition on each outgoing connection.',
+    'Use an exclusive split with at least two outgoing flows. Set conditions on the non-default flows; an optional default flow has no condition.',
 
   'designer.help.faq.branch.example': 'Example: edge 1 → amount > 1000, edge 2 → amount <= 1000',
 
@@ -2662,11 +2672,12 @@ const enAuthoring = {
 
   'designer.help.faq.debug.q': 'How do I use the debugger?',
 
-  'designer.help.faq.debug.a': 'To debug a flow:',
+  'designer.help.faq.debug.a':
+    'Browser simulation is limited to supported nodes and conditions. Use server execution to verify real actions and Durable behavior:',
 
   'designer.help.faq.debug.li1': 'Open the Debug panel from the toolbar',
 
-  'designer.help.faq.debug.li2': 'Enter initial variables as JSON',
+  'designer.help.faq.debug.li2': 'Enter initial variables as a JSON object',
 
   'designer.help.faq.debug.li3': 'Optionally set breakpoints on nodes',
 

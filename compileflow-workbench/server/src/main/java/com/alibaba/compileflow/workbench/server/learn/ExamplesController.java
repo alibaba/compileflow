@@ -60,7 +60,7 @@ public class ExamplesController {
     /**
      * Filters learning examples.
      *
-     * @param level    optional difficulty level
+     * @param level    optional non-negative learning progression level (not difficulty)
      * @param category optional example category
      * @param tag      optional tag
      * @return matching examples, or {@code 400} when an input is invalid

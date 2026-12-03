@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   abortCanary,
   getDeploymentRoute,
-  getDeployments,
+  listDeployments,
   rollbackDeployment,
 } from '@/operate/api/deployments'
 import type { Deployment, DeploymentListParams } from '@/shared/contracts'
@@ -90,10 +90,12 @@ function useRestoreBaselineAction(
             await reloadRef.current()
             return
           }
-          const isCanary = deployment.status === 'in_progress'
+          const isCanaryInProgress = deployment.status === 'in_progress'
           modal.confirm({
-            title: t(isCanary ? 'deployment.abortConfirm' : 'deployment.rollbackConfirm'),
-            content: t(isCanary ? 'deployment.abortWarning' : 'deployment.rollbackWarning'),
+            title: t(isCanaryInProgress ? 'deployment.abortConfirm' : 'deployment.rollbackConfirm'),
+            content: t(
+              isCanaryInProgress ? 'deployment.abortWarning' : 'deployment.rollbackWarning'
+            ),
             okButtonProps: { danger: true },
             onOk: async () => {
               if (
@@ -111,7 +113,7 @@ function useRestoreBaselineAction(
               mutationInFlight.current = true
               setLoading(true)
               try {
-                if (isCanary) {
+                if (isCanaryInProgress) {
                   await abortCanary(id, deployment.revision, 'Operator restored the stable version')
                 } else {
                   const intent = `${id}\u0000${deployment.routeRevision}`
@@ -122,12 +124,12 @@ function useRestoreBaselineAction(
                 }
                 if (!mounted.current || mutationGeneration !== actionGeneration.current) return
                 message.success(
-                  t(isCanary ? 'deployment.abortSuccess' : 'deployment.rollbackSuccess')
+                  t(isCanaryInProgress ? 'deployment.abortSuccess' : 'deployment.rollbackSuccess')
                 )
                 await reloadRef.current()
               } catch {
                 if (!mounted.current || mutationGeneration !== actionGeneration.current) return
-                message.error(t(isCanary ? 'error.abortFailed' : 'error.rollbackFailed'))
+                message.error(t(isCanaryInProgress ? 'error.abortFailed' : 'error.rollbackFailed'))
               } finally {
                 mutationInFlight.current = false
                 if (mounted.current && mutationGeneration === actionGeneration.current) {
@@ -180,7 +182,7 @@ export function useDeploymentManagementData(
     try {
       setListLoading(true)
       setError(false)
-      const response = await getDeployments({ ...query, limit: 100 })
+      const response = await listDeployments({ ...query, limit: 100 })
       if (generation === requestGeneration.current) {
         setDeployments(response.deployments)
         setNextCursor(response.nextCursor)
@@ -211,7 +213,7 @@ export function useDeploymentManagementData(
       try {
         setListLoading(true)
         setError(false)
-        const response = await getDeployments({ ...query, cursor: nextCursor, limit: 100 })
+        const response = await listDeployments({ ...query, cursor: nextCursor, limit: 100 })
         if (generation !== requestGeneration.current) return
         setDeployments((current) => [...current, ...response.deployments])
         setNextCursor(response.nextCursor)

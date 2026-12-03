@@ -134,6 +134,22 @@ class DurableConcurrentSerializationTest {
         assertThat(innerOwner).isNotSameAs(outerOwner);
         assertThat(((NoEqualityValue) innerOwner.baselineVariables().get("value")).value()).isEqualTo(7);
         assertThat(serializer.encode(restored)).containsExactly(encoded);
+
+        List<FrontierSnapshot> innerArrivals = List
+            .of(restored.frontiers().get(0), restored.frontiers().get(2))
+            .stream()
+            .map(frontier -> ConcurrentFrontierOperations.parkAtJoin(frontier, "innerJoin", frontier.variables(),
+                    frontier.scopeFrames(), Set.of()))
+            .toList();
+        FrontierSnapshot joinedInner = ConcurrentFrontierOperations.join(innerArrivals, "innerJoin", "approval");
+        ContinuationSnapshot afterJoin = new ContinuationSnapshot(List.of(restored.frontiers().get(1), joinedInner));
+        byte[] joinedBytes = serializer.encode(afterJoin);
+        ContinuationSnapshot restoredJoin = serializer.decode(joinedBytes);
+        assertThat(restoredJoin.frontiers())
+            .extracting(FrontierSnapshot::frontierId)
+            .containsExactly(outer.get(1).frontierId(), outer.get(0).frontierId());
+        assertThat(JsonMapper.builder().build().readTree(joinedBytes).get("forks").size()).isOne();
+        assertThat(serializer.encode(restoredJoin)).containsExactly(joinedBytes);
     }
 
     @Test
@@ -164,6 +180,26 @@ class DurableConcurrentSerializationTest {
             assertThat(changed).isNotEqualTo(encoded);
             assertThatThrownBy(() -> serializer.decode(changed)).isInstanceOf(InvalidDurableStateException.class);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsAMissingSelectedBranchAtEveryForkDepth(boolean nestedBranch) {
+        DurableValueSerializer serializer = serializer("java.lang.String");
+        FrontierSnapshot root = FrontierSnapshot.root(POSITION, Map.of("value", "accepted"), List.of());
+        List<FrontierSnapshot> outer = ConcurrentFrontierOperations.fork(root, "outer", "outerJoin", selected());
+        List<FrontierSnapshot> inner = ConcurrentFrontierOperations.fork(outer.get(0), "inner", "innerJoin", selected());
+        ContinuationSnapshot complete = new ContinuationSnapshot(List.of(inner.get(0), outer.get(1), inner.get(1)));
+        byte[] encoded = serializer.encode(complete);
+        assertThat(serializer.decode(encoded).frontiers()).hasSize(3);
+
+        var json = JsonMapper.builder().build();
+        ObjectNode damaged = json.readTree(encoded).asObject();
+        damaged.get("frontiers").asArray().remove(nestedBranch ? 2 : 1);
+
+        assertThatThrownBy(() -> serializer.decode(json.writeValueAsBytes(damaged)))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("selected branch");
     }
 
     private static ObjectNode firstBranch(ObjectNode root) {

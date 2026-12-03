@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.core.assembly;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import com.alibaba.compileflow.engine.core.EngineDependencies;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;

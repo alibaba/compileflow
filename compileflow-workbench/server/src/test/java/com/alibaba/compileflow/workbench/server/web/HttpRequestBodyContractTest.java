@@ -38,10 +38,11 @@ import com.alibaba.compileflow.workbench.server.deployment.CanaryHealthService;
 import com.alibaba.compileflow.workbench.server.deployment.DeploymentControlController;
 import com.alibaba.compileflow.workbench.server.deployment.DeploymentController;
 import com.alibaba.compileflow.workbench.server.deployment.DeploymentService;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationController;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationService;
-import com.alibaba.compileflow.workbench.server.execution.PreviewExecutionController;
-import com.alibaba.compileflow.workbench.server.execution.PreviewExecutionService;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationController;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationService;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationSubmitRequest;
+import com.alibaba.compileflow.workbench.server.execution.preview.PreviewExecutionController;
+import com.alibaba.compileflow.workbench.server.execution.preview.PreviewExecutionService;
 import com.alibaba.compileflow.workbench.server.monitoring.ExecutionLogController;
 import com.alibaba.compileflow.workbench.server.monitoring.ExecutionLogService;
 import com.alibaba.compileflow.workbench.server.monitoring.MonitoringController;
@@ -50,7 +51,7 @@ import com.alibaba.compileflow.workbench.server.learn.ExamplesController;
 import com.alibaba.compileflow.workbench.server.process.ProcessController;
 import com.alibaba.compileflow.workbench.server.process.ProcessDraftService;
 import com.alibaba.compileflow.workbench.server.process.ProcessDefinitionPreflightService;
-import com.alibaba.compileflow.workbench.server.execution.PublishedProcessExecutionService;
+import com.alibaba.compileflow.workbench.server.execution.published.PublishedProcessExecutionService;
 import com.alibaba.compileflow.workbench.server.security.ServerIdentity;
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -222,6 +223,48 @@ class HttpRequestBodyContractTest {
             .execute(eq(ProcessRef.version("payment.approve", "v1")),
                     eq(Map.of("first", Map.of("key", "one"), "second", Map.of("key", "two"))),
                     any(ProcessExecutionOptions.class));
+    }
+
+    @Test
+    void acceptsExplicitNullInvocationIdForPublishedExecution() throws Exception {
+        mockMvc
+            .perform(post("/api/processes/payment.approve/execute")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"invocationId":null,"routing":{"version":"v1"}}
+                    """))
+            .andExpect(status().isOk());
+        var options = ArgumentCaptor.forClass(ProcessExecutionOptions.class);
+        verify(executionService).execute(eq(ProcessRef.version("payment.approve", "v1")), eq(Map.of()),
+                options.capture());
+        assertThat(options.getValue().getInvocationId()).isNull();
+    }
+
+    @Test
+    void acceptsExplicitNullInvocationIdForPreview() throws Exception {
+        mockMvc
+            .perform(post("/api/executions/preview")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(
+                        """
+                    {"code":"draft.payment","modelType":"TBBPM","xml":"<bpm/>","invocationId":null}
+                    """))
+            .andExpect(status().isOk());
+        verify(previewExecutionService).execute("draft.payment", ProcessModelType.TBBPM, "<bpm/>", null, Map.of());
+    }
+
+    @Test
+    void acceptsExplicitNullInvocationIdForAsyncSubmission() throws Exception {
+        mockMvc
+            .perform(post("/api/processes/payment.approve/async-invocations")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"invocationId":null,"routing":{"version":"v1"}}
+                    """))
+            .andExpect(status().isAccepted());
+        var request = ArgumentCaptor.forClass(AsyncInvocationSubmitRequest.class);
+        verify(asyncInvocationService).submit(eq("payment.approve"), request.capture());
+        assertThat(request.getValue().invocationId()).isNull();
     }
 
     @Test

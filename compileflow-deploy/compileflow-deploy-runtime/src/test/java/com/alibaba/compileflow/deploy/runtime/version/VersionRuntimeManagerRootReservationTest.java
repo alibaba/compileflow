@@ -61,6 +61,7 @@ class VersionRuntimeManagerRootReservationTest {
         ProcessArtifactRuntimeLoader loader = spy(new ProcessArtifactRuntimeLoader(engine));
         CountDownLatch directPrepared = new CountDownLatch(1);
         CountDownLatch finishDirectPreparation = new CountDownLatch(1);
+        CountDownLatch installationsFinished = new CountDownLatch(2);
         AtomicInteger preparations = new AtomicInteger();
         doAnswer(invocation -> {
             invocation.callRealMethod();
@@ -71,16 +72,21 @@ class VersionRuntimeManagerRootReservationTest {
             return null;
         }).when(loader).prepare(direct);
         ExecutorService executor = Executors.newFixedThreadPool(2);
-        VersionRuntimeManager manager =
-                VersionRuntimeManager.withOwnedRetryScheduler(ref -> {
-                            if (ref.equals(direct)) {
-                                return directArtifact;
-                            }
-                            if (ref.equals(parent)) {
-                                return parentArtifact;
-                            }
-                            throw new IllegalStateException("expected dependency resolution failure");
-                        }, loader, executor, routing, Duration.ofHours(1), 2);
+        VersionRuntimeManager manager = VersionRuntimeManager.withOwnedRetryScheduler(ref -> {
+                    if (ref.equals(direct)) {
+                        return directArtifact;
+                    }
+                    if (ref.equals(parent)) {
+                        return parentArtifact;
+                    }
+                    throw new IllegalStateException("expected dependency resolution failure");
+                }, loader, task -> executor.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        installationsFinished.countDown();
+                    }
+                }), routing, Duration.ofHours(1), 2);
         try {
             CompletableFuture<VersionRuntimeLease> directInstallation = manager.acquireInstallation(direct);
             assertThat(directPrepared.await(10, TimeUnit.SECONDS)).isTrue();
@@ -91,15 +97,22 @@ class VersionRuntimeManagerRootReservationTest {
                 .hasRootCauseMessage("expected dependency resolution failure");
             assertThat(preparations).hasValue(2);
 
+            verify(loader, times(0)).release(direct.namespace(), direct.code(), direct.version());
+            // Close the lease from the completion callback while the installation task still
+            // owns its root reservation. Completing the Future does not end that task.
+            CompletableFuture<Void> execution = directInstallation.thenAccept(lease -> {
+                try (lease) {
+                    assertThat(engine.execute(direct, Map.of()).isSuccess())
+                        .as("A successful direct-root installation lease must retain an executable runtime")
+                        .isTrue();
+                    assertThat(manager.snapshot().getRetainedRuntimeCount()).isEqualTo(1);
+                    verify(loader, times(0)).release(direct.namespace(), direct.code(), direct.version());
+                }
+            });
             finishDirectPreparation.countDown();
-            try (VersionRuntimeLease lease = directInstallation.get(10, TimeUnit.SECONDS)) {
-                assertThat(lease).isNotNull();
-                assertThat(engine.execute(direct, Map.of()).isSuccess())
-                    .as("A successful direct-root installation lease must retain an executable runtime")
-                    .isTrue();
-                assertThat(manager.snapshot().getRetainedRuntimeCount()).isEqualTo(1);
-                verify(loader, times(0)).release(direct.namespace(), direct.code(), direct.version());
-            }
+            execution.get(10, TimeUnit.SECONDS);
+            // Observe cleanup after both installation tasks have released their reservations.
+            assertThat(installationsFinished.await(10, TimeUnit.SECONDS)).isTrue();
             assertThat(manager.snapshot().getRetainedRuntimeCount()).isZero();
             verify(loader, times(1)).release(direct.namespace(), direct.code(), direct.version());
         } finally {

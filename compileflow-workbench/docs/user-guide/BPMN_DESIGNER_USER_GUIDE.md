@@ -44,7 +44,7 @@ and diagram layout when you switch between XML and visual editing.
 - Use the visual, XML, or split view for the same underlying process.
 - Fix validation errors and review warnings before saving or exporting.
 
-When you edit XML, Workbench reads it back into the designer. If the XML cannot be parsed, fix the reported error before returning to the canvas.
+XML edits stay in a separate buffer until you apply them or save. If parsing fails, fix the reported error before applying the XML. If you also change the canvas, Workbench will not silently overwrite either set of edits. Choose **Keep canvas and discard XML changes** or explicitly replace the canvas with the XML before saving.
 
 ## Save, Snapshots, And Export
 
@@ -52,7 +52,9 @@ Save writes a local draft to this browser's IndexedDB storage. Workbench also ke
 
 For a draft opened from Operate, Save updates the Server draft and checks that nobody has replaced the revision you opened. It does not create local snapshots or publish a Version.
 
-Use workspace export to back up local flows, snapshots, and templates in one JSON file. Use BPMN XML export when you need a process definition for the engine. A workspace backup cannot be used as a BPMN definition.
+Deleting a Server draft also requires the revision you opened. If deletion succeeds, the editor closes without saving pending edits. Export any XML you want to keep before deleting the draft. If deletion fails because the revision has changed, review the latest draft before deciding whether to delete it. Deleting the draft does not remove its published Versions.
+
+Use workspace export to back up local flows, snapshots, and templates in one JSON file. Use BPMN XML export when you need a process definition for the engine. A workspace backup cannot be used as a BPMN definition. XML export preserves unapplied XML exactly, even when it is incomplete or invalid; export does not apply or save the XML.
 
 Browser storage is tied to the site's address, including its protocol and port, and can be cleared by browser policy or user action. Use workspace export when the
 local draft must be retained or moved to another device.
@@ -79,7 +81,7 @@ To execute a published definition, use Operate and select its Version or Alias. 
 | `Ctrl/Cmd + F`                           | Search                      |
 | `Ctrl/Cmd + /`                           | Shortcut help               |
 
-Open the shortcut dialog to check the bindings for your platform.
+Open the shortcut dialog to check the bindings for your platform. Designer shortcuts do not apply when focus is in an input, the XML editor, or a dialog.
 
 ## Troubleshooting
 

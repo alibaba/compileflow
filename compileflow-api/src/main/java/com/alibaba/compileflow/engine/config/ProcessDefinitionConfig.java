@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.engine.config;
 
 /**
- * Immutable size limit for loading process definitions.
+ * Immutable size limit for loading process definitions. The default is 4 MiB.
  *
  * @author yusu
  */

@@ -47,7 +47,7 @@ Core 自动配置已启用且应用未自行提供 `ProcessEngine` 时，Spring 
 
 | 入口 | 返回类型 | 职责 |
 | --- | --- | --- |
-| `engine.runtime()` | `ProcessRuntimeManager` | 预热运行时、加载和卸载指定版本，管理本地绑定 |
+| `engine.runtime()` | `ProcessRuntimeOperations` | 预热运行时、加载和卸载指定版本，管理本地绑定 |
 | `engine.tooling()` | `ProcessTooling` | 检查流程定义、查看生成的 Java 源码 |
 
 ## 2. 流程身份与内容
@@ -208,6 +208,8 @@ ProcessResult<Map<String, Object>> result = engine.trigger(
 ```
 
 `trigger(...)` 与 `execute(...)` 使用相同的流程加载、路由和结果处理方式，但从指定节点开始一次新的内存执行。
+`ProcessRef` 和 `ProcessDefinition` 均支持 Map 和对象映射两种触发重载，可显式传入执行选项，也可使用默认选项。
+对象映射重载通过 `ProcessDataMapper` 转换初始状态，并像对象映射的 `execute` 一样接收 `Class<O>` 指定输出类型。
 它不恢复已持久化的流程实例，也不负责持久化消息、关联消息或恢复状态。未限定事件的 TBBPM `waitTask` 使用 `ProcessTrigger.at(nodeId)`；带事件名称的 `waitTask` 和受支持的 BPMN 消息入口使用 `ProcessTrigger.on(nodeId, event)`。`on` 必须提供事件名，它对应 TBBPM 声明的事件或 BPMN 引用的消息名称，而不是消息声明 ID。未限定事件的 TBBPM `waitTask` 只按节点 ID 匹配，不过滤调用方附带的事件；已声明事件时必须精确匹配。节点 ID 与传入的事件名均须为非空白的有效 Unicode 文本，最长 512 个码点，且不得含首尾空白、ISO 控制字符或 Unicode 格式字符。
 
 ## 7. 本地管理与工具
@@ -217,8 +219,8 @@ ProcessResult<Map<String, Object>> result = engine.trigger(
 | `preflight` | 包含各检查阶段结果的报告 | 可复用缓存；不安装新运行时或在检查后保留它，也不绑定版本 |
 | `generateJavaCode` | 编译执行后端生成的 Java 源码 | 不切换后端，也不安装运行时 |
 | `warmUp` | 完成给定定义的预热 | 放入缓存，不创建 Version 绑定 |
-| `load` | 将给定定义绑定到指定版本 | 建立本地绑定；当前管理对象幂等地持有该绑定 |
-| `unload` | 释放当前管理对象的持有 | 移除无持有者的绑定；其他持有者或绑定仍可能保留运行时 |
+| `load` | 将给定定义绑定到指定版本 | 建立本地绑定；当前运行时接口幂等地持有该绑定 |
+| `unload` | 释放当前运行时接口持有的绑定 | 移除无持有者的绑定；其他持有者或绑定仍可能保留运行时 |
 
 ### 管理本地运行时
 
@@ -233,14 +235,14 @@ void unload(ProcessRef.Version... refs);
 `warmUp` 根据给定定义准备运行时并放入本地缓存，不会创建或修改流程编码或 Version 绑定。缓存容量和淘汰策略仍然生效；
 一次预热多个定义时，先放入的条目也可能在预热结束前被淘汰。
 
-`load` 把指定 Version 绑定到给定定义，并由当前管理对象持有该绑定。重复加载相同引用和内容，不会增加需要逐次释放的持有次数。
+`load` 把指定 Version 绑定到给定定义，并由当前运行时接口持有该绑定。重复加载相同引用和内容，不会增加需要逐次释放的持有次数。
 它只加载所提供的定义，不会安装或校验其完整的子流程调用图；引用的子流程版本需要分别准备。
 
 这两个方法只管理本地运行时，不发布持久化状态，也不修改 Alias。同一个 Version 必须始终对应相同的模型类型和原始内容，
 包括卸载后、重启后以及在其他引擎中加载时。调用方或发布服务负责遵守这一规则：引擎只能发现当前仍保留的绑定存在内容冲突，
 不会保存永久版本登记。因此，修改内容需要使用新的 Version。
 
-`unload` 释放当前管理对象对绑定的持有；没有其他持有者时才移除绑定。其他持有者可能仍在使用该绑定，其他绑定也可能共用同一运行时。
+`unload` 释放当前运行时接口对绑定的持有；没有其他持有者时才移除绑定。其他持有者可能仍在使用该绑定，其他绑定也可能共用同一运行时。
 卸载不会取消正在执行的调用，也不保证 JVM 立即卸载类。调用方或发布服务仍须保证同一 Version 始终对应相同的模型类型和原始内容。
 最后一个持有者释放绑定后，引擎不保证保留用于检测该 Version 后续内容冲突的历史记录。
 
@@ -306,7 +308,9 @@ Map<String, Object> toVariables(Object input);
 `toVariables` 返回的字段仍受调用入口限制：`execute` 只接受 `param` 变量；`trigger` 可以用任意已声明的根变量设置本次调用的初始值。
 引擎会根据实际流程定义做最终校验，多余字段不会被忽略。
 
-映射错误按引擎错误返回。输出映射发生在流程执行之后；转换失败不会撤销流程动作已经产生的副作用。
+对象映射调用的输入转换失败时返回 `CF_EXEC_010`。调用成功后转换输出，包括在 Wait 处停止的调用。
+当指定的输出类型为 `Map.class` 时，引擎直接返回输出 Map，不调用 `fromVariables`。
+其他输出转换失败时返回 `CF_EXEC_009`，保留执行信息，但不会撤销 Action 已经产生的副作用。
 
 ## 9. 扩展 SPI
 
@@ -340,8 +344,10 @@ Map<String, Object> toVariables(Object input);
 
 应用通过该模块的命令和查询结果调用部署功能，不直接依赖控制面存储库或运行时实现包。
 若需要执行尚未在本节点安装的已发布版本，通过 `com.alibaba.compileflow.deploy.api.runtime` 中的
-`ProcessVersionRuntime.acquireInstallation(version)` 准备完整调用图，执行结束后关闭返回的 `VersionRuntimeLease`。
-租约的 `version()` 返回其持有的精确版本身份，不表示租约仍处于打开状态。
+`ProcessVersionRuntime.acquireInstallation(version)` 准备完整调用图，返回 `CompletableFuture<VersionRuntimeLease>`。
+成功取得租约后，将其持有至执行结束，再关闭租约。租约的 `version()` 返回其持有的精确版本身份，不表示租约仍处于打开状态。
+等待超时或被中断时，应取消原始获取 Future，或确保获取成功后关闭租约。如果获取先于取消完成，调用方仍须关闭取得的租约。
+不要从外部完成该 Future。安装可能在调用线程上开始，因此等待 Future 的超时时间不是整个安装过程的截止时间。
 该操作不改变 Alias 流量。Spring Boot 内嵌拓扑及启用 Core 执行节点的部署提供该接口；仅控制面的部署不提供。
 参见[执行指定发布版本](hot-deploy.md#执行指定发布版本)。
 HTTP 等传输使用的载荷、解析器、规范 JSON 编解码器和投影键由 `compileflow-deploy-protocol` 提供；`compileflow-deploy-api` 不依赖该模块。
@@ -385,7 +391,7 @@ public interface DurableProcessEngine extends AutoCloseable {
 `STOPPED`（没有仍活跃的 Worker generation）、`RUNNING`（已开始获取工作）或
 `STOPPING`（正在停止获取新工作，Worker generation 尚未彻底退出）。
 这是一项即时观测，不代表健康状态或执行进度。要等待本次停止所对应的 Worker 全部退出，请使用 `stopWorkersAsync()`。
-`close()` 停止接收新调用，先等待已受理的应用操作结束，再停止 Worker 并释放本地资源。如果 Worker 超过等待期限仍未退出，关闭操作报告失败，资源保留至 Worker 实际退出。关闭应由应用生命周期管理方调用，不能在进行中的操作或引擎管理的回调内调用。应用传入的共享 Store 仍由应用管理。
+`close()` 停止接收新调用，先等待已受理的应用操作结束，再停止 Worker 并释放本地资源。如果 Worker 超过等待期限仍未退出，关闭操作报告失败，资源保留至 Worker 实际退出。再次调用 `close()` 会等待这次资源清理，并报告已记录的清理失败；若无法启动异步排空，关闭调用方会等待 Worker 退出并清理资源，再收到失败结果。关闭应由应用生命周期管理方调用，不能在进行中的操作或引擎管理的回调内调用。应用传入的共享 Store 仍由应用管理。
 
 `start`、`completeWait` 和 `cancel` 返回操作提交后的 Run 快照，不表示整个业务流程已经完成。`cancel` 记录停止请求，
 之后按创建 Run 时保存的停止策略处理；通过 `getRunResult` 查询最终结果。
@@ -396,7 +402,7 @@ public interface DurableProcessEngine extends AutoCloseable {
 只要原始创建记录仍在，使用相同的定义来源或流程引用、实际路由选项和类型转换后的输入重试 `start(runId, ...)`，会返回原 Run。
 首次保存的定义、依赖绑定和停止策略仍然有效，不受 Alias 后续修改或下线的影响。若使用类路径定义，保留记录期间的重试使用原资源路径，不重新读取该资源。
 
-若创建请求不同，或该 Run 缺少这个 API 保存的重试记录，则返回 `RUN_ALREADY_EXISTS`。重试输入仍按首次保存的定义校验；
+若创建请求不同，或该 Run 缺少这个 API 保存的重试记录，则抛出 `DurableProcessException`，错误码为 `RUN_ALREADY_EXISTS`。重试输入仍按首次保存的定义校验；
 输入类型不合法时报告输入错误，不会把它当成创建请求冲突。
 
 遇到超时等不确定响应时，可以调用 `getRun(runId)`：查到记录可确认创建已提交，查不到则不能据此认定从未提交。

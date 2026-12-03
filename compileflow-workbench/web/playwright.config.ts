@@ -78,6 +78,7 @@ export default defineConfig({
         ...process.env,
         COMPILEFLOW_DEV_GATEWAY_PORT: '3001',
         VITE_COMPILEFLOW_OPERATE_MODE: 'mock',
+        VITE_COMPILEFLOW_DEBUG: 'true',
         VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES: 'true',
       },
     },

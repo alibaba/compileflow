@@ -50,7 +50,7 @@ Preserve a stable business-request-to-`ProcessRunId` association, supply notific
   CompileFlow Run.
 - Durable saves Run state and each individual Wait. Your application still decides who handles a Wait and who may submit its result. Treat `WaitToken` as a credential bound to one specific Wait; never put it in logs, metric labels, browser URLs, or third-party metadata. See [Repeated completion](durable-process.md#repeated-completion) for completion and retry rules, and [Wait-token security](durable-wait-token-security.md) for storage and exposure handling.
 
-- Typed output mapping happens after a successful ordinary execution. A mapping failure can return `CF_EXEC_009` after business effects have occurred; `isFailure()` alone is not permission to rerun them. See [Handling results](quick-start.md#handle-results-without-replaying-effects).
+- Typed output mapping happens after an ordinary invocation returns successfully, including when it stops at a Wait rather than reaching End. A mapping failure can return `CF_EXEC_009` after business effects have occurred; `isFailure()` alone is not permission to rerun them. See [Handling results](quick-start.md#handle-results-without-replaying-effects).
 
 ## Related guides
 

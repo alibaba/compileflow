@@ -13,7 +13,7 @@ body:
 
         Describe the proposed contract and how it will be tested. Discuss the
         design with maintainers before implementation.
-        This issue is public; redact credentials, Wait tokens, personal data, and private business details from all evidence and attachments.
+        This issue is public; redact credentials, Wait tokens, routing keys, personal data, and business payloads from all evidence and attachments.
         Report suspected vulnerabilities privately through the [security policy](https://github.com/alibaba/compileflow/security/policy).
 
   - type: checkboxes

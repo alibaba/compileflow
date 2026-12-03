@@ -15,7 +15,8 @@
  * Script-language execution extension contracts.
  *
  * <p>Script executors are declared extensions that define language policy. Implementations are responsible
- * for sandboxing, resource limits, and any language-specific security controls they require.
+ * for enforcing their documented runtime access restrictions and resource limits. The extension
+ * protocol itself does not provide a security sandbox.
  *
  * @author yusu
  */

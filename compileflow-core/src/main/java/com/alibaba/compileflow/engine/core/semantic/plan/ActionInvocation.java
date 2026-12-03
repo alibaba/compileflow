@@ -13,8 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireExpression;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireExpression;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireIdentity;
 import com.alibaba.compileflow.engine.core.java.JavaNames;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 

@@ -117,7 +117,7 @@ public final class RoutingStateUpdate {
     }
 
     /**
-     * Reports whether this update removes the published Alias.
+     * Reports whether this update represents a retired Alias with no live routing targets.
      *
      * @return {@code true} for a tombstone
      */
@@ -126,7 +126,8 @@ public final class RoutingStateUpdate {
     }
 
     /**
-     * Returns the monotonic Alias revision.
+     * Returns the positive Alias revision carried by this update.
+     * The consumer must compare revisions to enforce ordering.
      *
      * @return positive revision
      */
@@ -135,7 +136,8 @@ public final class RoutingStateUpdate {
     }
 
     /**
-     * Returns the authenticated mutation actor.
+     * Returns the actor identity carried by the mutation payload.
+     * Parsing does not authenticate this identity.
      *
      * @return actor identity
      */
@@ -144,7 +146,7 @@ public final class RoutingStateUpdate {
     }
 
     /**
-     * Returns the authority timestamp.
+     * Returns the authority timestamp carried by the update, not an ordering guarantee.
      *
      * @return positive epoch milliseconds
      */

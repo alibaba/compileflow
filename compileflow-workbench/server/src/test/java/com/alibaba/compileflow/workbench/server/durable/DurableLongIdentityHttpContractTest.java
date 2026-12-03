@@ -50,7 +50,7 @@ import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineCursor;
 import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineEvent;
 import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineEventCode;
 import com.alibaba.compileflow.durable.api.timeline.ProcessTimelinePage;
-import com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands;
+import com.alibaba.compileflow.durable.runtime.DurableJsonCommands;
 import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;

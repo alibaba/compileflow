@@ -3,10 +3,10 @@ import { App, ConfigProvider } from 'antd'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { exportLogs, getLogs } from '@/operate/api/logs'
+import { exportLogs, listLogs } from '@/operate/api/logs'
 import Logs from '@/operate/pages/Logs'
 vi.mock('@/operate/api/logs', () => ({
-  getLogs: vi.fn(),
+  listLogs: vi.fn(),
   getLogById: vi.fn(),
   exportLogs: vi.fn(),
   purgeLogs: vi.fn(),
@@ -23,7 +23,7 @@ describe('date-only log range', () => {
     { date: '2026-03-08', month: 2, day: 8 },
     { date: '2026-11-01', month: 10, day: 1 },
   ])('includes the whole selected $date in both list and export', async ({ date, month, day }) => {
-    vi.mocked(getLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+    vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
     render(
       <MemoryRouter>
         <ConfigProvider theme={{ token: { motion: false } }}>
@@ -33,7 +33,7 @@ describe('date-only log range', () => {
         </ConfigProvider>
       </MemoryRouter>
     )
-    await waitFor(() => expect(getLogs).toHaveBeenCalled())
+    await waitFor(() => expect(listLogs).toHaveBeenCalled())
     const start = screen.getByPlaceholderText('开始日期')
     const end = screen.getByPlaceholderText('结束日期')
     fireEvent.focus(start)
@@ -43,8 +43,8 @@ describe('date-only log range', () => {
     fireEvent.change(end, { target: { value: date } })
     fireEvent.keyDown(end, { key: 'Enter', keyCode: 13 })
     fireEvent.blur(end)
-    await waitFor(() => expect(vi.mocked(getLogs).mock.lastCall?.[0]?.startTime).toBeDefined())
-    const query = vi.mocked(getLogs).mock.lastCall?.[0]
+    await waitFor(() => expect(vi.mocked(listLogs).mock.lastCall?.[0]?.startTime).toBeDefined())
+    const query = vi.mocked(listLogs).mock.lastCall?.[0]
     expect(new Date(query!.startTime!)).toEqual(new Date(2026, month, day, 0, 0, 0, 0))
     expect(new Date(query!.endTime!)).toEqual(new Date(2026, month, day, 23, 59, 59, 999))
     if (Intl.DateTimeFormat().resolvedOptions().timeZone === 'America/New_York') {

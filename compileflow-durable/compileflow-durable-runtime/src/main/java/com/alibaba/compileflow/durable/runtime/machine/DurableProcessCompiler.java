@@ -63,14 +63,14 @@ public final class DurableProcessCompiler {
     /**
      * Returns deterministic eligibility without lowering an ineligible Process.
      */
-    public DurableModelEligibility check(ProcessSemanticPlan semanticPlan) {
+    public DurableProcessEligibility check(ProcessSemanticPlan semanticPlan) {
         ProcessSemanticPlan semantics = Objects.requireNonNull(semanticPlan, "semanticPlan");
         StructuredControlFlowPlan structure;
         try {
             structure = analyzer.analyze(semantics);
         } catch (RuntimeException failure) {
-            return new DurableModelEligibility(List.of(
-                    new DurableModelEligibility.Problem("DURABLE_CONTROL_FLOW_INVALID", null,
+            return new DurableProcessEligibility(List.of(
+                    new DurableProcessEligibility.Problem("DURABLE_CONTROL_FLOW_INVALID", null,
                             Objects.toString(failure.getMessage(), "Invalid control flow"))));
         }
         return deploymentCapabilities
@@ -81,7 +81,7 @@ public final class DurableProcessCompiler {
     /**
      * Returns deterministic eligibility from the already analyzed shared structure.
      */
-    public DurableModelEligibility check(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
+    public DurableProcessEligibility check(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
         ProcessSemanticPlan semantics = Objects.requireNonNull(semanticPlan, "semanticPlan");
         StructuredControlFlowPlan structure = Objects.requireNonNull(structuredPlan, "structuredPlan");
         return deploymentCapabilities
@@ -98,12 +98,12 @@ public final class DurableProcessCompiler {
         try {
             structure = analyzer.analyze(semantics);
         } catch (RuntimeException failure) {
-            throw new DurableModelEligibilityException(
-                    new DurableModelEligibility(List.of(
-                            new DurableModelEligibility.Problem("DURABLE_CONTROL_FLOW_INVALID", null,
+            throw new DurableProcessEligibilityException(
+                    new DurableProcessEligibility(List.of(
+                            new DurableProcessEligibility.Problem("DURABLE_CONTROL_FLOW_INVALID", null,
                                     Objects.toString(failure.getMessage(), "Invalid control flow")))));
         }
-        DurableModelEligibility eligibility = deploymentCapabilities
+        DurableProcessEligibility eligibility = deploymentCapabilities
                 ? eligibilityChecker.checkForLowering(semantics, structure)
                 : eligibilityChecker.checkStructure(semantics, structure);
         eligibility.requireEligible();
@@ -116,7 +116,7 @@ public final class DurableProcessCompiler {
     public DurableMachinePlan lower(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
         ProcessSemanticPlan semantics = Objects.requireNonNull(semanticPlan, "semanticPlan");
         StructuredControlFlowPlan structure = Objects.requireNonNull(structuredPlan, "structuredPlan");
-        DurableModelEligibility eligibility = deploymentCapabilities
+        DurableProcessEligibility eligibility = deploymentCapabilities
                 ? eligibilityChecker.checkForLowering(semantics, structure)
                 : eligibilityChecker.checkStructure(semantics, structure);
         eligibility.requireEligible();
@@ -126,7 +126,7 @@ public final class DurableProcessCompiler {
     /**
      * Checks reconcile request mappings before registering a Process definition.
      */
-    public DurableModelEligibility checkRequestMappings(ProcessSemanticPlan semantics) {
+    public DurableProcessEligibility checkRequestMappings(ProcessSemanticPlan semantics) {
         return eligibilityChecker.checkRequestMappings(semantics);
     }
 
@@ -137,7 +137,7 @@ public final class DurableProcessCompiler {
      * @param semanticPlan normalized Process with its declared Action contracts
      * @return signature errors indexed by their owning node
      */
-    public DurableModelEligibility checkJavaActions(ProcessSemanticPlan semanticPlan) {
+    public DurableProcessEligibility checkJavaActions(ProcessSemanticPlan semanticPlan) {
         return eligibilityChecker.checkJavaActions(semanticPlan);
     }
 

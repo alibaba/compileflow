@@ -19,6 +19,9 @@ import com.alibaba.compileflow.common.text.UnicodeText;
 /**
  * Filters and keyset traversal for rollout history.
  * Continuation cursors are bound to the filters, not the page size. This is a live keyset query, not a snapshot.
+ * A code filter requires a namespace; an Alias filter also requires a code.
+ * An optional keyword is trimmed, must be nonempty, well-formed Unicode without NUL,
+ * and must not exceed 128 UTF-16 code units.
  *
  * @author yusu
  */

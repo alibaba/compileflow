@@ -2,6 +2,8 @@ import { Node } from '@antv/x6'
 
 import { useNodeDisplayLabel } from '../../hooks/useNodeDisplayLabel'
 
+import { NodeDiamond } from './NodeDiamond'
+
 import './nodes.css'
 
 export function ExclusiveNode({ node }: { node: Node }) {
@@ -10,10 +12,7 @@ export function ExclusiveNode({ node }: { node: Node }) {
 
   return (
     <div className="tbbpm-node tbbpm-node-exclusive">
-      <div className="node-diamond">
-        <div className="node-icon">?</div>
-        <div className="node-label">{label}</div>
-      </div>
+      <NodeDiamond icon="?" label={label} />
     </div>
   )
 }

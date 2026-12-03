@@ -116,7 +116,7 @@ class EmbeddedEngineRoutingStateTest {
                 ProcessEngine engine = context.getBean(ProcessEngine.class);
                 ProcessVersionRuntime runtime = context.getBean(ProcessVersionRuntime.class);
                 AtomicReference<ProcessAliasRecord> committed = new AtomicReference<>(aliasRecord(VERSION.version(), 1));
-                when(store.resolve(ALIAS.namespace(), ALIAS.code(), ALIAS.alias()))
+                when(store.findAlias(ALIAS.namespace(), ALIAS.code(), ALIAS.alias()))
                     .thenAnswer(invocation -> Optional.of(committed.get()));
 
                 propagator.propagate(ALIAS, 1);

@@ -15,6 +15,7 @@ package com.alibaba.compileflow.durable.api.control;
 
 /**
  * Exact original command identity; possession of this value does not authenticate a caller.
+ * Both components contain 1 to 256 ASCII letters, digits, dots, underscores, tildes or hyphens.
  *
  * @param scope bounded namespace in which the external command identity is unique
  * @param commandId exact original command identity within that scope

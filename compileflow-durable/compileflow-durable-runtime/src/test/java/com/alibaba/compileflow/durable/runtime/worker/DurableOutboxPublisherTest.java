@@ -136,6 +136,25 @@ class DurableOutboxPublisherTest {
         assertThat(recovered.terminalCall.get()).isEqualTo("complete");
     }
 
+    @Test
+    void interruptedDeliveryPreservesCancellationAndTheFencedFailureDecision() {
+        for (int attempt : List.of(1, 3)) {
+            CapturingStore store = new CapturingStore(Optional.of(claim(attempt)));
+            DurableOutboxPublisher publisher = publisher(store, event -> {
+                throw new InterruptedException("delivery cancelled");
+            }, 3);
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+            try {
+                assertThat(publisher.runOnce()).isTrue();
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(store.terminalCall.get()).isEqualTo(attempt == 3 ? "abandon" : "retry");
+                assertThat(store.lease.get()).isEqualTo(new DurableStore.OutboxLease(RUN_ID, EVENT_ID, LEASE_TOKEN));
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
+
     private DurableOutboxPublisher publisher(CapturingStore store, DurableOutboxSink sink, int maxAttempts) {
         return publisher(store, sink, maxAttempts, new DurableRuntimeMetrics());
     }

@@ -26,6 +26,6 @@ From the repository root, build and test either implementation with its reactor 
 Add the module as a Maven dependency. No manual executor registration is required.
 Custom public no-argument executors use `@ExtensionRealization` from `com.alibaba.compileflow.common.extension` and list
 the implementation class in `META-INF/services/com.alibaba.compileflow.common.extension.Extension`.
-If several implementations return the same `language()`, the unique highest-priority implementation wins; a tie fails assembly.
+If several implementations return the same canonical `language()`, the unique highest-priority implementation wins; a tie at the highest priority fails assembly.
 The framework creates instances per engine. Spring executor beans do not participate.
 See the [QLExpress guide](compileflow-script-qlexpress/README.md) and [MVEL guide](compileflow-script-mvel/README.md) for their different input and execution policies, or the [extension guide](../docs/en/extension-guide.md) to implement a custom executor.

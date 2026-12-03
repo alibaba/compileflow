@@ -59,7 +59,7 @@ public final class DurableLeaseRenewer implements AutoCloseable {
 
     public DurableLeaseRenewer(DurableLeaseStore store, Duration leaseDuration, DurableRuntimeMetrics metrics) {
         DurableLeaseStore value = Objects.requireNonNull(store, "store");
-        this.leaseDuration = DurableNumbers.requirePositiveDurationMillis(leaseDuration, Duration.ofHours(1),
+        this.leaseDuration = DurableNumbers.requirePositiveWholeMilliseconds(leaseDuration, Duration.ofHours(1),
                 "leaseDuration");
         if (this.leaseDuration.toMillis() < 2L) {
             throw new IllegalArgumentException("leaseDuration must be at least 2ms to allow renewal before expiry");
@@ -83,9 +83,20 @@ public final class DurableLeaseRenewer implements AutoCloseable {
         this.effects = new LeaseLane<>(value::renewEffectLeases);
         this.outbox = new LeaseLane<>(value::renewOutboxLeases);
         long intervalMillis = Math.max(1L, this.leaseDuration.toMillis() / 3L);
-        runs.start(intervalMillis);
-        effects.start(intervalMillis);
-        outbox.start(intervalMillis);
+        try {
+            runs.start(intervalMillis);
+            effects.start(intervalMillis);
+            outbox.start(intervalMillis);
+        } catch (RuntimeException | Error failure) {
+            try {
+                close();
+            } catch (RuntimeException | Error cleanupFailure) {
+                if (cleanupFailure != failure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            }
+            throw failure;
+        }
     }
 
     public Duration leaseDuration() {

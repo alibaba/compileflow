@@ -68,7 +68,7 @@ for (const deployment of mockDeployments) {
   appendMockDeploymentCreation(deployment, deployment.deployedAt ?? deployment.createdAt)
 }
 
-export function getMockDeploymentEvents(
+export function listMockDeploymentEvents(
   id: string,
   { afterSequence = '0', limit = 20 }: DeploymentEventListParams = {}
 ): DeploymentEventListResponse {

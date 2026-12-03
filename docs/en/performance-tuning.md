@@ -113,7 +113,7 @@ Configure a custom `ProcessAliasRouteSource` only if the application supplies it
 
 ### Targeting policy declaration and route binding
 
-See the [targeting example in the extension guide](extension-guide.md#alias-routing-and-target-selection) for the implementation declaration and route binding. A declaration alone does not activate the policy; bind its name in the Alias route. An empty result uses the default deterministic selector, based on the routing key and configured weights.
+See the [targeting example in the extension guide](extension-guide.md#alias-routing-and-target-selection) for the implementation declaration and route binding. A declaration alone does not activate the policy; bind its name in the Alias route. An empty result uses the default deterministic selector, based on the routing key and configured weights. If the configured policy is missing, selection fails; if an installed policy throws a runtime exception or linkage error, the engine selects the stable target and records a targeting failure. Returning `null` instead of an `Optional` also counts as a policy failure.
 
 ## Logging & MDC
 
@@ -138,4 +138,4 @@ Prepare hot definitions with the [startup warmup example](advanced-features.md#c
 `warmUp` prepares only the supplied definitions; it does not recursively prepare child processes. Include classpath child definitions explicitly.
 It caches runtimes locally without binding a Version, and warmed entries remain subject to eviction, so successful warmup does not guarantee a preparation-free first request.
 For Deploy-managed Version or Alias requests, first let Deploy finish installing the required versions and route.
-For locally managed Versions, load the root and every referenced child Version through the runtime manager before accepting traffic.
+For locally managed Versions, load the root and every referenced child Version through `engine.runtime()` before accepting traffic.

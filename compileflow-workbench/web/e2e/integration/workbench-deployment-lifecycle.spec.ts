@@ -243,11 +243,15 @@ test('publishes, canaries, promotes, rolls back, and executes the effective vers
   const candidateKey = routingKeyFor(code, v2.version, true)
   const stableKey = routingKeyFor(code, v2.version, false)
   const stableExecution = await executeAlias(request, code, 'lifecycle-stable', stableKey)
-  expect(stableExecution.routing).toEqual(
+  expect(stableExecution).toEqual(
     expect.objectContaining({
-      effectiveVersion: v1.version,
-      routeRevision: canary.routeRevision,
-      target: 'STABLE',
+      success: true,
+      result: expect.objectContaining({ version_marker: 'v1' }),
+      routing: expect.objectContaining({
+        effectiveVersion: v1.version,
+        routeRevision: canary.routeRevision,
+        target: 'STABLE',
+      }),
     })
   )
   const candidateExecution = await executeAlias(

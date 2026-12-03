@@ -12,7 +12,12 @@
  * limitations under the License.
  */
 /**
- * Closed operator decisions for Durable Process authority transitions.
+ * Audited, revision-fenced commands for Durable Process authority transitions.
+ *
+ * <p>Commands require a nonnegative expected revision, an authenticated actor asserted by the host,
+ * and a nonblank reason of at most 2,048 Unicode code points. Reasons are preserved exactly.
+ * The optional audit correlation identity is absent only when null and is limited to 128 Unicode
+ * code points. Validation does not authenticate the actor or redact audit material.</p>
  *
  * @author yusu
  */

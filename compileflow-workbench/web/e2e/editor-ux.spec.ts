@@ -182,6 +182,8 @@ test.describe('editor interaction feedback', () => {
     await expect(page.getByRole('tab', { name: /任务属性/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /创建选中节点的副本/ })).toBeEnabled()
     await expect(page.getByRole('button', { name: /删除选中节点/ })).toBeEnabled()
+    await page.getByRole('button', { name: '收起属性面板' }).click()
+    await expect(page.locator('.tbbpm-designer-right-sider')).toHaveAttribute('aria-hidden', 'true')
     await page.getByRole('button', { name: '更多画布操作' }).click()
     await expect(page.getByRole('menuitem', { name: /左对齐/ })).toHaveAttribute(
       'aria-disabled',

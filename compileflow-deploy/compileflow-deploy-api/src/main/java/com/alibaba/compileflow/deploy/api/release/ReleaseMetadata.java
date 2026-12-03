@@ -37,6 +37,13 @@ public final class ReleaseMetadata {
     /**
      * Creates a bounded immutable metadata snapshot.
      *
+     * <p>Accepts at most 64 entries, with keys of at most 128 Unicode code points, values of at
+     * most 2,048 code points and at most 32 KiB of UTF-8 key and value bytes in total.
+     * Values may be empty but must be non-null, well-formed Unicode without NUL. Keys must be
+     * distinct valid exact identities; only defined {@code compileflow.} keys are accepted in
+     * that reserved namespace. No redaction is performed. Do not include secrets.
+     * The caller should provide a stable map while the snapshot is created.
+     *
      * @param source source metadata, or {@code null} for an empty snapshot
      * @return immutable validated metadata
      */
