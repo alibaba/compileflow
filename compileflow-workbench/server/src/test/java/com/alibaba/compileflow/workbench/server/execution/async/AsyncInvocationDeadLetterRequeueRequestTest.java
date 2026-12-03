@@ -16,6 +16,7 @@ package com.alibaba.compileflow.workbench.server.execution.async;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.workbench.server.api.RequestValidationException;
+import java.util.AbstractList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
@@ -89,13 +90,13 @@ class AsyncInvocationDeadLetterRequeueRequestTest {
             Consumer<CopyOnWriteArrayList<AsyncInvocationDeadLetterRequeueRequest.Invocation>> mutation)
             throws Exception {
         var original = new AsyncInvocationDeadLetterRequeueRequest.Invocation("inv-0", 0);
-        var source = new SnapshotGateList();
-        source.add(original);
+        var backing = new CopyOnWriteArrayList<>(List.of(original));
+        var source = new SnapshotGateList(backing);
         var executor = Executors.newSingleThreadExecutor();
         try {
             var constructed = executor.submit(() -> new AsyncInvocationDeadLetterRequeueRequest(source));
             assertThat(source.snapshotCaptured.await(5, TimeUnit.SECONDS)).isTrue();
-            mutation.accept(source);
+            mutation.accept(backing);
             source.resumeIterator.countDown();
 
             var request = constructed.get(5, TimeUnit.SECONDS);
@@ -107,16 +108,30 @@ class AsyncInvocationDeadLetterRequeueRequestTest {
         }
     }
 
-    // Only delays returning the JDK's real snapshot iterator; all collection semantics remain unchanged.
+    // Delays returning the backing list's real snapshot iterator without changing the source's mutation semantics.
     private static final class SnapshotGateList
-            extends CopyOnWriteArrayList<AsyncInvocationDeadLetterRequeueRequest.Invocation> {
-        private static final long serialVersionUID = 1L;
-        private final transient CountDownLatch snapshotCaptured = new CountDownLatch(1);
-        private final transient CountDownLatch resumeIterator = new CountDownLatch(1);
+            extends AbstractList<AsyncInvocationDeadLetterRequeueRequest.Invocation> {
+        private final CopyOnWriteArrayList<AsyncInvocationDeadLetterRequeueRequest.Invocation> backing;
+        private final CountDownLatch snapshotCaptured = new CountDownLatch(1);
+        private final CountDownLatch resumeIterator = new CountDownLatch(1);
+
+        private SnapshotGateList(CopyOnWriteArrayList<AsyncInvocationDeadLetterRequeueRequest.Invocation> backing) {
+            this.backing = backing;
+        }
+
+        @Override
+        public AsyncInvocationDeadLetterRequeueRequest.Invocation get(int index) {
+            return backing.get(index);
+        }
+
+        @Override
+        public int size() {
+            return backing.size();
+        }
 
         @Override
         public Iterator<AsyncInvocationDeadLetterRequeueRequest.Invocation> iterator() {
-            var snapshot = super.iterator();
+            var snapshot = backing.iterator();
             snapshotCaptured.countDown();
             try {
                 if (!resumeIterator.await(5, TimeUnit.SECONDS)) {

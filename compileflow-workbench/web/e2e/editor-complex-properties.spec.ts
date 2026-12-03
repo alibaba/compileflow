@@ -119,7 +119,7 @@ async function addProcessVariable(page: Page, name: string, type = 'java.lang.St
   await expect(editor).toBeVisible({ timeout: TIMEOUT })
   await expect(editor).not.toHaveClass(/ant-zoom-(?:appear|enter)/, { timeout: TIMEOUT })
   await editor.getByRole('textbox', { name: /变量名/ }).fill(name)
-  await editor.getByRole('textbox', { name: '数据类型（Java 类名）' }).fill(type)
+  await editor.getByRole('textbox', { name: '数据类型（Java 类型）' }).fill(type)
   await editor.getByRole('button', { name: /保\s*存/ }).click()
   await expect(variables.getByText(name)).toBeVisible({ timeout: TIMEOUT })
   await variables.getByRole('button', { name: /关闭/ }).click()

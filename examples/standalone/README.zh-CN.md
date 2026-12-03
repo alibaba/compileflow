@@ -4,15 +4,16 @@
 
 这个示例演示如何在普通 Java 应用中调用 CompileFlow。它计算三件单价 500 分的商品打九折后的金额：`3 × 500 × 0.9 = 1,350` 分。应用通过 BOM 引入 TBBPM 和 BPMN 模块，不需要继承 CompileFlow 的父 POM，也不需要 Spring 容器或数据库。
 
-使用包含 `jdk.compiler` 的完整 JDK 17、21 或 25；示例的编译目标为 Java 17。下方仓库验证命令使用 Python；
-把示例复制到仓库外后，需要使用自行安装的 Maven 打包。
+使用包含 `jdk.compiler` 的完整 JDK 17、21 或 25；示例的编译目标为 Java 17。先确认 `java -version` 和
+`./mvnw -version` 使用同一个受支持的 JDK（见[快速开始](../../docs/zh/quick-start.md#前置条件)）。
+下方仓库验证命令使用 Python 3.12；把示例复制到仓库外后，需要使用自行安装的 Maven 打包。
 
 ## 从当前仓库验证
 
 下面的命令会构建 SDK，并运行打包后的报价示例和资源生命周期探针。在仓库根目录执行（脚本会执行 Maven `clean`，如果有其他构建正在运行，请使用独立检出目录）：
 
 ```bash
-python3 scripts/verify_bom_consumers.py --case standalone --output /tmp/cf-standalone-evidence
+python3.12 scripts/verify_bom_consumers.py --case standalone --output /tmp/cf-standalone-evidence
 ```
 
 脚本会安装当前 BOM 和 Java SDK 模块，把示例复制到仓库外，再打包并启动应用。成功时，终端会显示以下摘要：

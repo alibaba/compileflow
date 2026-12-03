@@ -13,7 +13,7 @@ The public framework is in `com.alibaba.compileflow.common.extension`:
 - `@ExtensionRealization(priority)` declares an implementation's ordering.
 - `ExtensionManager` discovers declared types and owns their instances.
 - `ExtensionInvoker` and `ExtensionCallback` support typed first-match calls and observer broadcasts.
-- `ExtensionException` reports invalid declarations, discovery, construction or initialization failures, and a missing match.
+- `ExtensionException` reports invalid declarations, discovery and extension setup failures. `invokeFirst` also throws it when no candidate matches; `getExtension` returns `null` when absent.
 
 Implement an extension interface, annotate its public concrete implementation with `@ExtensionRealization`, and provide
 a public no-argument constructor. List its binary name in:
@@ -44,7 +44,8 @@ The component that creates the manager owns it and must stop using its extension
 once, in reverse initialization order. Bound resources remain application-owned and must stay usable until the manager has
 finished closing its extensions; neither the manager nor its extensions close borrowed resources.
 The operation code selects candidates; the typed callback performs the invocation.
-Context-aware invocation binds the context to the interface's context type and evaluates `support(context)` for each call.
+Context-aware invocation evaluates `support(context)` on candidates for each call; a null context skips the predicate.
+`invokeFirst` propagates predicate and callback failures rather than falling back. `invokeAll` is for best-effort observers: predicate and callback exceptions are logged, but initialization failures and errors propagate. Use the manager's candidates directly for operations that require their own failure policy.
 See the [English Extension Guide](../docs/en/extension-guide.md) or
 [中文扩展指南](../docs/zh/extension-guide.md) for complete examples and invocation behavior.
 

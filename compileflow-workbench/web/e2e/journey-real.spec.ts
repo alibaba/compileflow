@@ -1889,7 +1889,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(editDialog).toBeVisible({ timeout: TIMEOUT })
     await editDialog.getByRole('textbox', { name: /变量名|Variable name/i }).fill(varName)
     await editDialog
-      .getByRole('textbox', { name: /数据类型（Java 类名）|Data type \(Java class\)/i })
+      .getByRole('textbox', { name: /数据类型（Java 类型）|Data type \(Java type\)/i })
       .fill('java.lang.Integer')
     // Ant Design often inserts spaces into CJK button labels ("保 存").
     await editDialog.getByRole('button', { name: /保\s*存|Save/i }).click()

@@ -4,10 +4,13 @@ Add this module to execute TBBPM flows in a standalone Java application. It incl
 
 For a runnable application using this module, see the [standalone Java example](../examples/standalone/README.md).
 
+Set `ProcessModelType.TBBPM` on each TBBPM `ProcessDefinition`. The same engine can also execute BPMN when `compileflow-bpmn` is installed.
+
 This module reads TBBPM XML, checks it against the schema and validation rules, and converts it to the shared process model. `compileflow-core` supplies the engine and executes the validated model in compiled or interpreted mode.
 
 The supported XML elements and attributes are documented in the
-[TBBPM specification](../docs/en/specifications/tbbpm.md). Types under the module's model, parser, validation,
+[TBBPM specification](../docs/en/specifications/tbbpm.md), and the XML structure is defined by
+[`TBBPM.xsd`](src/main/resources/TBBPM.xsd). Types under the module's model, parser, validation,
 and semantic packages are implementation details, not supported application APIs.
 
 ## Module development

@@ -176,7 +176,7 @@ test('a real editor preserves conflicting edits, exports/copies them and reloads
     .fill('My preserved edits')
   await second.getByRole('searchbox', { name: '重命名流程', exact: true }).press('Enter')
   await second.locator('.designer-header').getByRole('button', { name: /^保存/ }).click()
-  await expect(second.getByText('已保留当前编辑，自动保存已暂停')).toBeVisible()
+  await expect(second.getByText('已保留当前编辑，保存已暂停')).toBeVisible()
   const download = second.waitForEvent('download')
   await second.getByRole('button', { name: '导出当前编辑' }).click()
   expect((await download).suggestedFilename()).toContain('My preserved edits')
@@ -201,7 +201,7 @@ test('a real editor preserves conflicting edits, exports/copies them and reloads
   await expect(dialog).not.toHaveClass(/ant-zoom-(appear|enter)/)
   await dialog.getByRole('button', { name: '加载最新版本' }).click()
   await expect(dialog).toBeHidden()
-  await expect(second.getByText('已保留当前编辑，自动保存已暂停')).toHaveCount(0)
+  await expect(second.getByText('已保留当前编辑，保存已暂停')).toHaveCount(0)
   await expect(second.getByRole('button', { name: '重命名流程', exact: true })).toContainText(
     'Saved elsewhere'
   )

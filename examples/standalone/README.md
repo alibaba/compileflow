@@ -4,15 +4,16 @@
 
 This example calls CompileFlow from a plain Java application. It calculates the price of three 500-cent items with a 10% discount: `3 × 500 × 0.9 = 1,350` cents. The Maven application uses the CompileFlow BOM and the TBBPM/BPMN modules, without a CompileFlow parent, Spring container, or database.
 
-Use a full JDK 17, 21, or 25 with `jdk.compiler`. The example targets Java 17. The source-checkout command below uses
-Python; the copied standalone application uses your own Maven installation.
+Use a full JDK 17, 21, or 25 with `jdk.compiler`. The example targets Java 17. Check that `java -version` and
+`./mvnw -version` use the same supported JDK (see [Quick Start](../../docs/en/quick-start.md#prerequisites)).
+The source-checkout command below uses Python 3.12; the copied standalone application uses your own Maven installation.
 
 ## Verify from a source checkout
 
 This command builds the SDK and runs the packaged quote example and resource lifecycle probe. Run it from the repository root (use a separate checkout if another build is running, because the script runs Maven `clean`):
 
 ```bash
-python3 scripts/verify_bom_consumers.py --case standalone --output /tmp/cf-standalone-evidence
+python3.12 scripts/verify_bom_consumers.py --case standalone --output /tmp/cf-standalone-evidence
 ```
 
 The script installs the current BOM and Java SDK modules, copies the example outside the checkout, then packages and launches it. A successful run prints this summary in the terminal:

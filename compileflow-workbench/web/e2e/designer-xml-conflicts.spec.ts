@@ -109,7 +109,7 @@ test('a recovery copy reveals hidden XML conflicts before preserving the chosen 
       ).toBeVisible()
     }
   }
-  await expect(editor.getByText('已保留当前编辑，自动保存已暂停')).toBeVisible()
+  await expect(editor.getByText('已保留当前编辑，保存已暂停')).toBeVisible()
   await editXml(editor, xmlDraft)
   await editor.getByTestId('designer-tab-visual').click()
   await editor.getByRole('button', { name: '点击或拖拽添加节点：结束', exact: true }).focus()

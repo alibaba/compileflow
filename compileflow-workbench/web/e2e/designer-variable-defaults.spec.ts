@@ -89,7 +89,7 @@ for (const model of ['tbbpm', 'bpmn'] as const) {
     let { variables, editor } = await openVariableEditor(page, true)
     await editor.getByRole('textbox', { name: '变量名', exact: true }).fill(NAME)
     await editor
-      .getByRole('textbox', { name: '数据类型（Java 类名）', exact: true })
+      .getByRole('textbox', { name: '数据类型（Java 类型）', exact: true })
       .fill('java.lang.String')
     await editor.getByRole('textbox', { name: '描述', exact: true }).fill(DESCRIPTION)
     await expect(editor.getByRole('switch', { name: '配置默认值', exact: true })).not.toBeChecked()
