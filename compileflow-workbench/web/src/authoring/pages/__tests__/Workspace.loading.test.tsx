@@ -83,7 +83,9 @@ describe('Workspace loading state', () => {
       await screen.findByText(i18n.t('workspace.noRecentProjects'))
 
       const file = new File(['{}'], 'backup.json', { type: 'application/json' })
-      Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('{}') })
+      Object.defineProperty(file, 'arrayBuffer', {
+        value: vi.fn().mockResolvedValue(new TextEncoder().encode('{}').buffer),
+      })
       fireEvent.change(screen.getByLabelText(i18n.t('workspace.importFileLabel')), {
         target: { files: [file] },
       })

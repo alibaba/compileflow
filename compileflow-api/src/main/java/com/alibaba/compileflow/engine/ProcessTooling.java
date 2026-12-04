@@ -30,6 +30,7 @@ public interface ProcessTooling {
      *
      * <p>Definition-check failures are reported as stage results. The check may reuse an existing
      * runtime, but does not install a runtime, acquire a Version binding, or invoke process actions.
+     * This is not a security sandbox: use only trusted definitions and configured extensions.
      *
      * @param definition explicit process definition
      * @param options    validation stages and timeouts

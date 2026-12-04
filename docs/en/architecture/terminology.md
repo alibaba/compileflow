@@ -12,8 +12,8 @@ Other engine and deployment terms are in the [project glossary](../glossary.md).
 | Term | Meaning |
 | --- | --- |
 | Process definition | Model source supplied by the caller. `ProcessDefinition.Inline` contains model type, process code, and exact text, without a version, Alias, or deployment metadata. |
-| Process artifact | Execution data supplied by Deploy: exact version, verified definition, digest, and direct call bindings. Release metadata stays in the publication record. Durable separately saves its definition and recovery state. |
-| Process version | An immutable published identifier, `(namespace, code, version)`. Version identifiers cannot be reused. |
+| Process artifact | Execution data supplied by Deploy: exact version, inline definition, declared digest, and direct call bindings. Protocol parsers and runtime loaders verify the digest at their trust boundaries. Release metadata stays in the publication record. Durable separately saves its definition and recovery state. |
+| Process version | An immutable coordinate, `(namespace, code, version)`, bound locally or published by Deploy. Always use the same model type and exact definition for a coordinate, even after unloading or restarting the engine; local bindings do not form a permanent version registry. |
 | Alias | A route to published versions. Changes can send new invocations or Runs to another version; an existing Run never resolves it during recovery. |
 | Process invocation | One `ProcessEngine.execute` or `trigger` call. The engine does not save progress across calls; the application manages any state needed between them. |
 | Durable run | An execution that can be recovered, bound to an exact stored Process. Its optional Version records the start source; recovery uses the saved Process. |
@@ -46,7 +46,7 @@ and the Run's updated state in one Store transaction.
 | --- | --- |
 | Journal | Append-only audit and diagnostic records. Recovery does not replay the Journal, and its records do not correspond one-to-one with Outbox events. |
 | Outbox | Persists supported integration events for delivery. Delivery can repeat; consumers deduplicate by event ID. See the [Outbox runbook](../durable-operations-runbook.md#6-outbox-failure) for failed deliveries. |
-| Run view | Lifecycle information returned by `getRun` and `listRuns`, sanitized and without business payloads. |
+| Run view | Lifecycle information returned by `getRun` and `listRuns`, without business payloads, Wait tokens or lease data. Authorize access to these records; application-supplied identifiers can still carry sensitive information. |
 | Run result | `getRunResult` returns `NotFound`, `NotCompleted`, `Succeeded`, `Failed`, or `Cancelled`. Only `Succeeded` includes business output. `NotFound` does not prove that Start never committed; a failed or cancelled Run may still have unresolved external Effects. |
 | Command | Groups fields that must be checked together for privileged or deployment operations, such as revision, actor, reason, and audit context. Frequent application calls take direct arguments. |
 | Query | Immutable filters, ordering, limits, and cursor for a read operation. |

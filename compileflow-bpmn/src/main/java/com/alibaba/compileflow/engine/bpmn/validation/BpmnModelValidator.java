@@ -40,7 +40,7 @@ import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.validation.AbstractFlowModelValidator;
 import com.alibaba.compileflow.engine.core.validation.ExecutableModelValidation;
 import com.alibaba.compileflow.engine.core.validation.ValidationFailure;
-import com.alibaba.compileflow.engine.core.semantic.ProtocolDuration;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProtocolDuration;
 import com.alibaba.compileflow.engine.core.model.AbstractFlowElement;
 import com.alibaba.compileflow.engine.core.model.EndElement;
 import com.alibaba.compileflow.engine.core.model.FlowModel;

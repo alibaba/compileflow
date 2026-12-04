@@ -120,7 +120,7 @@ describe.each(['BPMN', 'TBBPM'] as const)('%s canvas connection round-trip', (ty
       position: vi.fn(() => node.position),
       getSize: () => ({ width: 100, height: 80 }),
       getData: () => ({ label: 'Task' }),
-      setData: vi.fn(),
+      replaceData: vi.fn(),
       resize: vi.fn(),
     }
     expect(options.checkNodeChanged(cell as unknown as Node, node)).toBe(true)
@@ -335,7 +335,7 @@ describe.each(['BPMN', 'TBBPM'] as const)('%s canvas connection round-trip', (ty
       getSourcePortId: () => 'right',
       getTargetPortId: () => 'left',
       getVertices: () => original.waypoints,
-      setData: vi.fn(),
+      replaceData: vi.fn(),
       setLabels: vi.fn(),
       setVertices: vi.fn(),
       setSource: vi.fn(),

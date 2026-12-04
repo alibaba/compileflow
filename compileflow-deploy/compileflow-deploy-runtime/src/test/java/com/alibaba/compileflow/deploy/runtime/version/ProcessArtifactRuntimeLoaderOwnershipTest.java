@@ -30,7 +30,7 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.runtime.observability.DeploymentRuntimeMetrics;
 import java.util.List;
@@ -48,7 +48,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         ProcessEngine engine = mock(ProcessEngine.class,
                 withSettings()
                     .extraInterfaces(ProcessRuntimeOwnership.class, ProcessCallInspector.class,
-                            ProcessExecutionGraphPreparer.class));
+                            ProcessCallGraphPreparer.class));
         when(((ProcessCallInspector) engine).inspectProcessCalls(any())).thenReturn(List.of());
         return engine;
     }
@@ -60,7 +60,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         ProcessDefinition.Inline definition =
                 ProcessDefinition.inline(ProcessModelType.BPMN, "order.owner", "<definitions/>");
         ProcessArtifactRuntimeLoader loader = new ProcessArtifactRuntimeLoader(ownership, ignored -> List.of(),
-                mock(ProcessExecutionGraphPreparer.class), new DeploymentRuntimeMetrics());
+                mock(ProcessCallGraphPreparer.class), new DeploymentRuntimeMetrics());
         when(ownership.releaseOwned(ArgumentMatchers.anyString(), ArgumentMatchers.eq(ref)))
             .thenReturn(ProcessRuntimeOwnership.ReleaseOutcome.RETAINED);
 
@@ -102,7 +102,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         assertThat(owner.getAllValues()).containsOnly(owner.getValue());
         verify(runtimeOwnership).releaseOwned(owner.getValue(), ref);
         verify((ProcessCallInspector) engine, times(2)).inspectProcessCalls(definition);
-        verify((ProcessExecutionGraphPreparer) engine).prepareExact(ref);
+        verify((ProcessCallGraphPreparer) engine).prepareExact(ref);
     }
 
     @Test
@@ -148,7 +148,7 @@ class ProcessArtifactRuntimeLoaderOwnershipTest {
         reload.get(2, TimeUnit.SECONDS);
         assertThat(secondLoadEntered.getCount()).isZero();
         loader.prepare(ref);
-        verify((ProcessExecutionGraphPreparer) engine).prepareExact(ref);
+        verify((ProcessCallGraphPreparer) engine).prepareExact(ref);
     }
 
     @Test

@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -112,7 +112,7 @@ class DeploymentRuntimeLocalReadyTest {
         InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
         LocalRoutingState localRoutingState = snapshotsWithLocalRoute("v1", 1L);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         CountDownLatch loadStarted = new CountDownLatch(1);
         CountDownLatch releaseLoad = new CountDownLatch(1);
         doAnswer(invocation -> {
@@ -148,7 +148,7 @@ class DeploymentRuntimeLocalReadyTest {
         InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
         LocalRoutingState localRoutingState = snapshotsWithLocalRoute("v1", 1L);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         doThrow(new IllegalStateException("compile failed")).when(loader).load(any(ProcessArtifact.class));
 
         DeploymentRuntime runtime = runtime(projectionStore, localRoutingState, loader, Runnable::run);

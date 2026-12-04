@@ -34,7 +34,7 @@ import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionPage;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionQuery;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
-import com.alibaba.compileflow.workbench.server.execution.PublishedProcessExecutionService;
+import com.alibaba.compileflow.workbench.server.execution.published.PublishedProcessExecutionService;
 import com.alibaba.compileflow.workbench.server.security.ServerIdentity;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;

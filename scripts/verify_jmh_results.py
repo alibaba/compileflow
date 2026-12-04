@@ -13,6 +13,7 @@ from typing import Any
 
 NON_FINITE_TOKENS = frozenset({"NaN", "Infinity", "+Infinity", "-Infinity", "+INF", "-INF"})
 SAMPLE_TIME_MODE = "sample"
+MEASUREMENT_MODES = frozenset({"thrpt", "avgt", SAMPLE_TIME_MODE, "ss"})
 REQUIRED_SAMPLE_PERCENTILES = ("0.0", "50.0", "90.0", "95.0", "99.0", "100.0")
 
 
@@ -30,6 +31,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--expected-forks", type=int, required=True)
     parser.add_argument("--expected-iterations", type=int, required=True)
     parser.add_argument("--expected-threads", type=int)
+    parser.add_argument("--expected-mode", choices=sorted(MEASUREMENT_MODES), required=True)
     parser.add_argument(
         "--expected-param",
         action="append",
@@ -182,24 +184,27 @@ def verify_measurement_matrix(
     return errors
 
 
-def verify_primary_metric_identity(
-    primary_metric: dict[str, Any], location: str, benchmark: str
+def verify_metric_identity(
+    metric: dict[str, Any], location: str, benchmark: str,
+    metric_path: str = "primaryMetric", *,
+    allow_undefined_error: bool = False,
+    allow_undefined_confidence: bool = False,
 ) -> list[str]:
     errors: list[str] = []
-    if not is_finite_number(primary_metric.get("score")):
+    if not is_finite_number(metric.get("score")):
         errors.append(
-            f"{location} {benchmark}: primaryMetric.score must be a finite number"
+            f"{location} {benchmark}: {metric_path}.score must be a finite number"
         )
-    if not is_finite_number(primary_metric.get("scoreError")):
-        errors.append(f"{location} {benchmark}: primaryMetric.scoreError must be a finite number")
-    confidence = primary_metric.get("scoreConfidence")
-    if (not isinstance(confidence, list) or len(confidence) != 2
-            or any(not is_finite_number(value) for value in confidence)):
-        errors.append(f"{location} {benchmark}: primaryMetric.scoreConfidence must contain two finite numbers")
-    if not isinstance(primary_metric.get("scoreUnit"), str) or not primary_metric[
-        "scoreUnit"
-    ]:
-        errors.append(f"{location} {benchmark}: primaryMetric.scoreUnit is missing")
+    if not allow_undefined_error and not is_finite_number(metric.get("scoreError")):
+        errors.append(f"{location} {benchmark}: {metric_path}.scoreError must be a finite number")
+    confidence = metric.get("scoreConfidence")
+    if not allow_undefined_confidence and (
+        not isinstance(confidence, list) or len(confidence) != 2
+        or any(not is_finite_number(value) for value in confidence)
+    ):
+        errors.append(f"{location} {benchmark}: {metric_path}.scoreConfidence must contain two finite numbers")
+    if not isinstance(metric.get("scoreUnit"), str) or not metric["scoreUnit"]:
+        errors.append(f"{location} {benchmark}: {metric_path}.scoreUnit is missing")
     return errors
 
 
@@ -278,6 +283,7 @@ def verify_results(
     expected_iterations: int,
     expected_threads: int | None = None,
     expected_params: dict[str, str] | None = None,
+    expected_mode: str | None = None,
 ) -> list[str]:
     if expected_forks <= 0:
         return ["expected_forks must be greater than zero"]
@@ -285,6 +291,8 @@ def verify_results(
         return ["expected_iterations must be greater than zero"]
     if expected_threads is not None and expected_threads <= 0:
         return ["expected_threads must be greater than zero"]
+    if expected_mode is not None and expected_mode not in MEASUREMENT_MODES:
+        return [f"unsupported expected measurement mode: {expected_mode!r}"]
 
     try:
         results = json.loads(result_path.read_text(encoding="utf-8"))
@@ -336,22 +344,26 @@ def verify_results(
                 f"{location} {benchmark}: measurementIterations="
                 f"{result.get('measurementIterations')!r}, expected {expected_iterations}"
             )
-        if expected_threads is not None and (
-            not is_positive_integer(result.get("threads")) or result["threads"] != expected_threads
-        ):
-            errors.append(
-                f"{location} {benchmark}: threads={result.get('threads')!r}, "
-                f"expected {expected_threads}"
-            )
+        threads = result.get("threads")
+        if not is_positive_integer(threads):
+            errors.append(f"{location} {benchmark}: threads={threads!r}, expected a positive integer")
+        elif expected_threads is not None and threads != expected_threads:
+            errors.append(f"{location} {benchmark}: threads={threads!r}, expected {expected_threads}")
+
+        mode = result.get("mode")
+        if not isinstance(mode, str) or mode not in MEASUREMENT_MODES:
+            errors.append(f"{location} {benchmark}: mode={mode!r}, expected a JMH measurement mode")
+        elif expected_mode is not None and mode != expected_mode:
+            errors.append(f"{location} {benchmark}: mode={mode!r}, expected {expected_mode!r}")
 
         primary_metric = result.get("primaryMetric")
         if not isinstance(primary_metric, dict):
             errors.append(f"{location} {benchmark}: primaryMetric is missing")
             continue
         errors.extend(
-            verify_primary_metric_identity(primary_metric, location, benchmark)
+            verify_metric_identity(primary_metric, location, benchmark)
         )
-        if result.get("mode") == SAMPLE_TIME_MODE:
+        if mode == SAMPLE_TIME_MODE:
             errors.extend(
                 verify_sample_time_metric(
                     primary_metric,
@@ -378,18 +390,45 @@ def verify_results(
             errors.append(f"{location} {benchmark}: secondaryMetrics is missing")
         else:
             for name, metric in secondary_metrics.items():
-                checked_metric = metric
-                if has_known_gc_sum_error(
+                metric_path = f"secondaryMetrics.{name}"
+                if not isinstance(metric, dict):
+                    errors.append(f"{location} {benchmark}: {metric_path} must be an object")
+                    continue
+                known_gc_error = has_known_gc_sum_error(
                     name, metric, expected_forks, expected_iterations
-                ):
+                )
+                known_percentile_error = mode == SAMPLE_TIME_MODE and has_known_sample_percentile_error(
+                    name, metric, primary_metric, expected_forks, expected_iterations
+                )
+                errors.extend(verify_metric_identity(
+                    metric, location, benchmark, metric_path,
+                    allow_undefined_error=known_gc_error or known_percentile_error,
+                    allow_undefined_confidence=known_percentile_error,
+                ))
+                # JMH retains one array per fork but omits iterations where a
+                # secondary result is absent, including trial-level profilers.
+                raw_data = metric.get("rawData")
+                if not isinstance(raw_data, list) or len(raw_data) != expected_forks:
+                    errors.append(
+                        f"{location} {benchmark}: {metric_path}.rawData must contain {expected_forks} fork arrays"
+                    )
+                else:
+                    for fork_index, measurements in enumerate(raw_data):
+                        if (not isinstance(measurements, list)
+                                or len(measurements) > expected_iterations
+                                or any(not is_finite_number(value) for value in measurements)):
+                            errors.append(
+                                f"{location} {benchmark}: {metric_path}.rawData[{fork_index}] "
+                                f"must contain at most {expected_iterations} finite measurements"
+                            )
+                checked_metric = metric
+                if known_gc_error:
                     # SUM has no sampling error; every actual value and the point
                     # interval still passed the exact shape checks above.
                     checked_metric = {
                         key: value for key, value in metric.items() if key != "scoreError"
                     }
-                elif result.get("mode") == SAMPLE_TIME_MODE and has_known_sample_percentile_error(
-                    name, metric, primary_metric, expected_forks, expected_iterations
-                ):
+                elif known_percentile_error:
                     # Percentile derivatives contain one finite value; only their
                     # statistical uncertainty is undefined in JMH's JSON output.
                     checked_metric = {
@@ -439,6 +478,7 @@ def main() -> int:
         args.expected_iterations,
         args.expected_threads,
         expected_params,
+        args.expected_mode,
     )
     if errors:
         print("JMH result verification failed:", file=sys.stderr)

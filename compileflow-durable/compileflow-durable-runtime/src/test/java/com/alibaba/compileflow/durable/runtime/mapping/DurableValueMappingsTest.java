@@ -42,7 +42,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
-import com.alibaba.compileflow.engine.core.java.compiler.JavaCompiler;
+import com.alibaba.compileflow.engine.core.java.compiler.JavaSourceCompiler;
 import com.alibaba.compileflow.engine.core.runtime.expression.RuntimeExpressionCompiler;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
@@ -109,7 +109,7 @@ public class DurableValueMappingsTest {
     @Test
     void actionsWithoutTypedInputsOrOutputsDoNotCompileAMappingProgram() throws Exception {
         DurableMachinePlan plan = plan("nothing", null, "java.lang.String");
-        JavaCompiler compiler = mock(JavaCompiler.class);
+        JavaSourceCompiler compiler = mock(JavaSourceCompiler.class);
         var mappings = DurableValueMappings.compile(plan, getClass().getClassLoader(),
                 new RuntimeExpressionCompiler(compiler, JavaDiagnosticsConfig.defaults()));
         ActionPlan action = (ActionPlan) plan.semanticPlan().requireNode("a").operation();
@@ -301,6 +301,51 @@ public class DurableValueMappingsTest {
         assertThat(EXPRESSION_CALLS).hasValue(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void interruptedInputExpressionPreservesCancellationBeforeAnyInvocation(boolean interpreted) throws Exception {
+        for (String execution : List.of("replayable", "effect")) {
+            DurableMachinePlan plan = lower("typed.input",
+                    inputXml("java.lang.String", "int", execution,
+                            Actions.class.getCanonicalName() + ".interrupted(value)"));
+            DurableProgramCompiler compiler =
+                    interpreted ? new DurableInterpretedProgramCompiler() : new DurableJavaProgramCompiler();
+            var program = compiler.compile(plan, getClass().getClassLoader());
+            var context = DurableCompilerTestSupport.context(plan, DurableActionInvoker.unavailable(),
+                    DurableWaitDescriptionProvider.defaults(), new DurableValueSerializer(plan));
+            ACTION_CALLS.set(0);
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+            try {
+                assertThatThrownBy(() -> program.advance(ContinuationSnapshot.start(Map.of("value", "input")), List.of(),
+                        TurnBudget.defaults(), context))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasCauseInstanceOf(InterruptedException.class);
+                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(ACTION_CALLS).hasValue(0);
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
+
+    @Test
+    void businessExceptionWithInterruptedCauseDoesNotSetCancellation() {
+        DurableMachinePlan plan = lower("typed.input",
+                inputXml("java.lang.String", "int", "effect",
+                        Actions.class.getCanonicalName() + ".wrappedInterruption(value)"));
+        var mappings = DurableValueMappings.compile(plan, getClass().getClassLoader(), JavaDiagnosticsConfig.defaults());
+        ActionPlan action = (ActionPlan) plan.semanticPlan().requireNode("a").operation();
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        try {
+            assertThatThrownBy(() -> mappings.mapInput("a", action.inputs().get(0), Map.of("value", "input"), Map.of()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasCauseInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     private DurableMachinePlan inputPlan(String sourceType, String inputType, String execution) {
         return lower("typed.input", inputXml(sourceType, inputType, execution, "value"));
     }
@@ -333,6 +378,14 @@ public class DurableValueMappingsTest {
     }
 
     public static final class Actions {
+        public static int interrupted(String value) throws InterruptedException {
+            throw new InterruptedException("input expression cancelled");
+        }
+
+        public static int wrappedInterruption(String value) {
+            throw new IllegalStateException("business failure", new InterruptedException("nested diagnostic"));
+        }
+
         public int number(int value) {
             ACTION_CALLS.incrementAndGet();
             return value;

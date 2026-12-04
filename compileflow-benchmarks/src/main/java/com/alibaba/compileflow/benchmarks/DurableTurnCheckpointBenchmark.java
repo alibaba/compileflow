@@ -131,7 +131,7 @@ public class DurableTurnCheckpointBenchmark {
         var manager = new DurableProcessRuntimeManager(store, new InMemoryDurableProcessRuntimeCache(), compiler,
                 ProcessDefinitionConfig.defaults(), getClass().getClassLoader(), 32,
                 DurableVersionDefinitionSource.empty());
-        runtime = manager.requireRuntime(processId);
+        runtime = manager.loadRuntime(processId);
         var actions = new DurableActionInvoker(ProcessComponentResolver.disabled(),
                 ScriptExecutorRegistry.from(List.of()), getClass().getClassLoader());
         var context = new DurableExecutionContext(runtime.machinePlan(), runtime.valueMappings(), actions,

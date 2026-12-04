@@ -171,7 +171,7 @@ apply value-based JSON inclusion. Effective `@JsonValue` and `@JsonAnyGetter` ma
 A `Map.class` output request returns the variable map directly, without calling even a custom mapper for output conversion. For other output types, the default mapper uses Jackson conversion to rebuild the requested DTO, including nested values; object identity is not guaranteed.
 
 Ordinary input conversion failures (RuntimeException) return `CF_EXEC_010` before process execution starts. Ordinary output conversion failures return `CF_EXEC_009`
-after execution has returned normally (at an End or Wait entry). They do not roll back action side effects. An Error that escapes a mapper propagates to the caller; the default input mapper preserves Errors thrown by getters.
+after execution has returned normally (at an End or Wait entry). They do not roll back action side effects. An Error that escapes a mapper propagates to the caller; the default input mapper preserves Errors thrown by getters. If a getter directly throws `InterruptedException`, the default mapper restores the calling thread's interrupt flag and the input mapping fails. An unrelated exception with a nested historical interruption does not set the flag.
 
 To replace the mapper, implement `ProcessDataMapper`, annotate it with `@ExtensionRealization`, and list the implementation class in the standard Extension service file.
 Use a public no-argument constructor. Higher priorities take precedence; the default mapper uses `Integer.MIN_VALUE`.

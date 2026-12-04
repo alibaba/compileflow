@@ -268,7 +268,7 @@ const zhCommon = {
 
   'error.exampleNotFound': '示例不存在',
 
-  'error.networkError': '网络错误，请重试',
+  'error.networkError': '无法加载示例，请重试',
 
   'error.deleteFailed': '删除失败',
 
@@ -328,7 +328,7 @@ const zhCommon = {
 
   'mockBanner.prefix': '演示模式显示本地模拟数据，不代表引擎实际输出。请设置',
 
-  'mockBanner.suffix': '，并通过同源网关连接后端服务。',
+  'mockBanner.suffix': '，然后重新构建或启动 Web 应用，并通过同源网关连接后端服务。',
 
   'mockBanner.dismiss': '关闭提示',
 
@@ -433,7 +433,7 @@ const zhCommon = {
 
   'search.close': '关闭',
 
-  'search.openShortcut': '打开全局搜索（⌘K）',
+  'search.openShortcut': '打开全局搜索（Ctrl+K 或 ⌘K）',
 
   'search.quickLink.examplesDesc': '浏览流程示例',
 

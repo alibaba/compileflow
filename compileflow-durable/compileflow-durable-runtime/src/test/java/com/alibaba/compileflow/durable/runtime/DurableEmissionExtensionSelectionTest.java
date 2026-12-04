@@ -115,7 +115,7 @@ public class DurableEmissionExtensionSelectionTest {
             commits.add(call.getArgument(1));
             return true;
         });
-        when(store.releaseRunFault(any(), any(), any())).thenAnswer(ignored -> {
+        when(store.releaseRunAfterFault(any(), any(), any())).thenAnswer(ignored -> {
             faulted.countDown();
             return true;
         });
@@ -178,7 +178,7 @@ public class DurableEmissionExtensionSelectionTest {
         private Map<String, Object> terminal;
 
         @Override
-        public List<DurableStore.Emission> emissions(ProcessRunId runId, UUID processId,
+        public List<DurableStore.Emission> deriveEmissions(ProcessRunId runId, UUID processId,
                 List<Map<String, Object>> previous, List<Map<String, Object>> next, Map<String, Object> terminal) {
             CALLS.add(getClass().getName() + ".emissions");
             if (failExtraction) {
@@ -191,7 +191,7 @@ public class DurableEmissionExtensionSelectionTest {
         }
 
         @Override
-        public boolean sealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
+        public boolean shouldSealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
                 List<Map<String, Object>> next, Map<String, Object> terminal) {
             CALLS.add(getClass().getName() + ".seal");
             assertThat(previous).isSameAs(this.previous);

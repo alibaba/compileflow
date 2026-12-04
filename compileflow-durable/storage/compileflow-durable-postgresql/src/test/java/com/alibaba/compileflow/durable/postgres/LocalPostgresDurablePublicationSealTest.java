@@ -86,7 +86,7 @@ class LocalPostgresDurablePublicationSealTest {
                 new DurableStore.TurnCommit(List.of(), List.of(effect),
                         new DurableStore.RunnableTurn(envelope("foreground-done")), List.of(fact("foreground")), true)))
             .isTrue();
-        var sealed = new PostgresDurableStore(database).emissions(runId, 0, 256);
+        var sealed = new PostgresDurableStore(database).listEmissions(runId, 0, 256);
         assertThat(sealed.sealedSequence()).isEqualTo(1);
         assertThat(sealed.sealedAt()).isNotNull();
         assertThat(sealed.finalSequence()).isNull();
@@ -98,7 +98,7 @@ class LocalPostgresDurablePublicationSealTest {
                 new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.RunnableTurn(envelope("settling")),
                         List.of(), true)))
             .isTrue();
-        var repeated = store.emissions(runId, 0, 256);
+        var repeated = store.listEmissions(runId, 0, 256);
         assertThat(repeated.sealedSequence()).isEqualTo(sealed.sealedSequence());
         assertThat(repeated.sealedAt()).isEqualTo(sealed.sealedAt());
 
@@ -107,7 +107,7 @@ class LocalPostgresDurablePublicationSealTest {
                 new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.SucceededTurn(envelope("too-early")),
                         List.of(), true)))
             .hasMessageContaining("Succeeded Turn cannot leave issued or unconsumed occurrences");
-        assertThat(store.emissions(runId, 0, 256).finalSequence()).isNull();
+        assertThat(store.listEmissions(runId, 0, 256).finalSequence()).isNull();
         var dispatch = store
             .claimEffect(
                     new DurableStore.EffectClaimRequest("context-worker", DurableStore.EffectOperation.DISPATCH, LEASE))
@@ -119,7 +119,7 @@ class LocalPostgresDurablePublicationSealTest {
                 new DurableStore.TurnCommit(List.of(occurrence), List.of(),
                         new DurableStore.SucceededTurn(envelope("done")), List.of(), false)))
             .isTrue();
-        var settled = new PostgresDurableStore(database).emissions(runId, 0, 256);
+        var settled = new PostgresDurableStore(database).listEmissions(runId, 0, 256);
         assertThat(settled.status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
         assertThat(settled.finalSequence()).isEqualTo(1);
         assertThat(settled.sealedAt()).isEqualTo(sealed.sealedAt());
@@ -134,7 +134,7 @@ class LocalPostgresDurablePublicationSealTest {
                 new DurableStore.WaitingTurn(envelope("no-occurrence")), List.of(fact("must-rollback")), true);
         assertThatThrownBy(() -> store.commitTurn(lease, invalid))
             .hasMessageContaining("Waiting Turn must leave an active or resolved occurrence");
-        var page = store.emissions(runId, 0, 256);
+        var page = store.listEmissions(runId, 0, 256);
         assertThat(page.items()).isEmpty();
         assertThat(page.lastSequence()).isZero();
         assertThat(page.sealedSequence()).isNull();
@@ -150,30 +150,30 @@ class LocalPostgresDurablePublicationSealTest {
         assertThat(store.claimEffect(
                 new DurableStore.EffectClaimRequest("not-issued", DurableStore.EffectOperation.DISPATCH, LEASE)))
             .isEmpty();
-        assertThat(store.emissions(runId, 0, 256).sealedSequence()).isNull();
-        assertThat(store.emissions(runId, 0, 256).lastSequence()).isZero();
+        assertThat(store.listEmissions(runId, 0, 256).sealedSequence()).isNull();
+        assertThat(store.listEmissions(runId, 0, 256).lastSequence()).isZero();
         assertThat(store.commitTurn(lease,
                 new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.RunnableTurn(envelope("valid")),
                         List.of(fact("accepted")), true)))
             .isTrue();
-        assertThat(store.emissions(runId, 0, 256).lastSequence()).isOne();
+        assertThat(store.listEmissions(runId, 0, 256).lastSequence()).isOne();
     }
 
     @Test
     void lostLeaseCannotPublishOrSealAnotherWorkersRun() {
         var stale = claim().lease();
-        assertThat(store.releaseRunFault(stale, Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
+        assertThat(store.releaseRunAfterFault(stale, Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
         var current = claim().lease();
         var candidate = new DurableStore.TurnCommit(List.of(), List.of(),
                 new DurableStore.RunnableTurn(envelope("next")), List.of(fact("original")), true);
         assertThat(store.commitTurn(stale, candidate)).isFalse();
-        var missing = store.emissions(runId, 0, 256);
+        var missing = store.listEmissions(runId, 0, 256);
         assertThat(missing.lastSequence()).isZero();
         assertThat(missing.sealedSequence()).isNull();
         assertThat(missing.items()).isEmpty();
         assertThat(store.commitTurn(current, candidate)).isTrue();
         assertThat(store.commitTurn(current, candidate)).isFalse();
-        var accepted = store.emissions(runId, 0, 256);
+        var accepted = store.listEmissions(runId, 0, 256);
         assertThat(accepted.lastSequence()).isOne();
         assertThat(accepted.sealedSequence()).isEqualTo(1);
         assertThat(accepted.items()).hasSize(1);
@@ -185,7 +185,7 @@ class LocalPostgresDurablePublicationSealTest {
                 new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.RunnableTurn(envelope("next")),
                         List.of(fact("accepted")), true)))
             .isTrue();
-        var before = store.emissions(runId, 0, 256);
+        var before = store.listEmissions(runId, 0, 256);
         var lease = claim().lease();
         assertThatThrownBy(() -> store.commitTurn(lease,
                 new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.RunnableTurn(envelope("late")),
@@ -216,7 +216,7 @@ class LocalPostgresDurablePublicationSealTest {
                     .hasMessageContaining("Publication seal is immutable");
             }
         }
-        var after = store.emissions(runId, 0, 256);
+        var after = store.listEmissions(runId, 0, 256);
         assertThat(after.lastSequence()).isEqualTo(before.lastSequence());
         assertThat(after.sealedAt()).isEqualTo(before.sealedAt());
         assertThat(after.items()).hasSize(1);
@@ -233,7 +233,7 @@ class LocalPostgresDurablePublicationSealTest {
                 new DurableStore.TurnCommit(List.of(), List.of(), new DurableStore.SucceededTurn(envelope("unaccepted")),
                         List.of(fact("unaccepted")), true)))
             .isTrue();
-        var page = store.emissions(runId, 0, 256);
+        var page = store.listEmissions(runId, 0, 256);
         assertThat(page.status()).isEqualTo(ProcessRunStatus.CANCELLED);
         assertThat(page.items()).isEmpty();
         assertThat(page.finalSequence()).isZero();
@@ -298,7 +298,7 @@ class LocalPostgresDurablePublicationSealTest {
             executor.shutdownNow();
             assertThat(executor.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         }
-        var page = store.emissions(runId, 0, 256);
+        var page = store.listEmissions(runId, 0, 256);
         assertThat(page.sealedSequence()).isZero();
         assertThat(page.items()).isEmpty();
         assertThat(page.finalSequence()).isNull();

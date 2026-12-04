@@ -58,6 +58,7 @@ CompileFlow Durable 是可嵌入的持久化执行引擎，适用于跨系统业
 ## 快速开始
 
 使用包含 `jdk.compiler` 的完整 JDK 17、21 或 25，生成的字节码以 Java 17 为目标。
+检查 `java -version` 和 `./mvnw -version` 是否使用同一个受支持的 JDK；如不一致，参照[工具链配置](docs/zh/quick-start.md#前置条件)调整。
 
 从源码构建并安装所需模块：
 

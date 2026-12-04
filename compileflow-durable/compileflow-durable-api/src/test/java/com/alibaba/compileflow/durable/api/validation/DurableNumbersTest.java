@@ -25,22 +25,22 @@ class DurableNumbersTest {
     @ValueSource(strings = {"PT0.001S", "PT1H"})
     void acceptsInclusivePositiveMillisecondBounds(String value) {
         Duration duration = Duration.parse(value);
-        assertThat(DurableNumbers.requirePositiveDurationMillis(duration, Duration.ofHours(1), "delay")).isSameAs(
+        assertThat(DurableNumbers.requirePositiveWholeMilliseconds(duration, Duration.ofHours(1), "delay")).isSameAs(
                 duration);
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"PT0S", "PT-0.001S", "PT0.000001S", "PT1.000001S", "PT1H0.001S"})
     void rejectsNonPositiveLossyAndOutOfRangeDurations(String value) {
-        assertThatThrownBy(() -> DurableNumbers.requirePositiveDurationMillis(Duration.parse(value), Duration.ofHours(1),
-                "delay"))
+        assertThatThrownBy(() -> DurableNumbers.requirePositiveWholeMilliseconds(Duration.parse(value),
+                Duration.ofHours(1), "delay"))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("delay");
     }
 
     @Test
     void nonNegativeDurationContractStillAcceptsZero() {
-        assertThat(DurableNumbers.requireDurationMillis(Duration.ZERO, Duration.ofHours(1), "retention"))
+        assertThat(DurableNumbers.requireNonNegativeWholeMilliseconds(Duration.ZERO, Duration.ofHours(1), "retention"))
             .isEqualTo(Duration.ZERO);
     }
 }

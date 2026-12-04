@@ -18,7 +18,7 @@ import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.bpmn.model.MultiInstanceLoopCharacteristics;
 import com.alibaba.compileflow.engine.bpmn.model.StandardLoopCharacteristics;
 import com.alibaba.compileflow.engine.core.java.JavaNames;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import java.util.Objects;
 import org.apache.commons.lang3.StringUtils;
 

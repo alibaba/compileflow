@@ -374,11 +374,11 @@ function DeploymentDetail() {
   }
 
   const confirmRestoreBaseline = () => {
-    const isCanary = detail.deployment?.status === 'in_progress'
+    const isCanaryInProgress = detail.deployment?.status === 'in_progress'
     modal.confirm({
-      title: t(isCanary ? 'deployment.abortConfirm' : 'deployment.rollbackConfirm'),
-      content: t(isCanary ? 'deployment.abortWarning' : 'deployment.rollbackWarning'),
-      okText: t(isCanary ? 'deployment.abort' : 'deployment.rollback'),
+      title: t(isCanaryInProgress ? 'deployment.abortConfirm' : 'deployment.rollbackConfirm'),
+      content: t(isCanaryInProgress ? 'deployment.abortWarning' : 'deployment.rollbackWarning'),
+      okText: t(isCanaryInProgress ? 'deployment.abort' : 'deployment.rollback'),
       cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
       onOk: async () => {

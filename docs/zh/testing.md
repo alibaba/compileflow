@@ -62,7 +62,7 @@
 ./mvnw -pl compileflow-core -am -Dtest=ProcessEventPublisherTest -Dsurefire.failIfNoSpecifiedTests=false test
 ```
 
-执行后检查目标模块的 `target/surefire-reports`，确认指定测试确实运行，且没有失败或错误。`failIfNoSpecifiedTests=false` 只是允许前置模块没有匹配测试，不能用构建成功代替这项检查。
+执行后检查目标模块的 `target/surefire-reports`，确认指定测试确实运行，且没有失败、错误或非预期跳过。`failIfNoSpecifiedTests=false` 只是允许前置模块没有匹配测试，不能用构建成功代替这项检查。
 
 下面命令中的 `<module>` 和 `<TestClass>` 是占位符，运行前应替换为实际值。
 
@@ -95,9 +95,10 @@ python3 scripts/check_spec_impl_parity.py
 git diff --check
 ```
 
-在 `compileflow-workbench` 中使用 `package.json` 定义的脚本运行 Workbench 检查，通常包括：
+在 `compileflow-workbench` 中使用 `.node-version` 和 `package.json` 指定的 Node.js 与 pnpm 版本运行检查：
 
 ```bash
+pnpm install --frozen-lockfile
 pnpm type-check
 pnpm test
 pnpm build

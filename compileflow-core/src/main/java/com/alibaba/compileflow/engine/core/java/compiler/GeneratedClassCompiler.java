@@ -34,7 +34,7 @@ public final class GeneratedClassCompiler {
     private static final Logger LOGGER = LoggerFactory.getLogger(GeneratedClassCompiler.class);
     private final JavaDiagnosticsConfig compilationConfig;
     private final CompilationDebugExporter debugExporter;
-    private final JavaCompiler javaCompiler;
+    private final JavaSourceCompiler javaCompiler;
 
     public GeneratedClassCompiler() {
         this(JavaDiagnosticsConfig.defaults());
@@ -44,7 +44,7 @@ public final class GeneratedClassCompiler {
         this(compilationConfig, new JdkJavaCompiler());
     }
 
-    public GeneratedClassCompiler(JavaDiagnosticsConfig compilationConfig, JavaCompiler javaCompiler) {
+    public GeneratedClassCompiler(JavaDiagnosticsConfig compilationConfig, JavaSourceCompiler javaCompiler) {
         this.compilationConfig = Objects.requireNonNull(compilationConfig, "compilationConfig");
         this.debugExporter = new CompilationDebugExporter(compilationConfig);
         this.javaCompiler = Objects.requireNonNull(javaCompiler, "javaCompiler");
@@ -105,10 +105,16 @@ public final class GeneratedClassCompiler {
                     failure.getErrorCode().getCode(), failureType(failure)));
             throw failure;
         } catch (Exception failure) {
-            BestEffortLogging.run(() -> LOGGER.error("Compilation failed: errorCode={}, failureType={}",
-                    ErrorCode.CF_COMPILE_002.getCode(), failureType(failure)));
-            throw new CompileFlowException(ErrorCode.CF_COMPILE_002,
-                    "Failed to compile java code for class: " + validatedClassName, failure);
+            try {
+                BestEffortLogging.run(() -> LOGGER.error("Compilation failed: errorCode={}, failureType={}",
+                        ErrorCode.CF_COMPILE_002.getCode(), failureType(failure)));
+                throw new CompileFlowException(ErrorCode.CF_COMPILE_002,
+                        "Failed to compile java code for class: " + validatedClassName, failure);
+            } finally {
+                if (failure instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 }

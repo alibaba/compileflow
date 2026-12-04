@@ -20,8 +20,10 @@ import java.time.Instant;
 /**
  * One portable time domain for Durable scheduling and its persisted authority timestamps.
  *
- * <p>This is the documented intersection of PostgreSQL timestamps and MySQL DATETIME
- * at millisecond precision. It does not restrict Instant values in ordinary business payloads.</p>
+ * <p>The inclusive portable range is {@link #MINIMUM} through {@link #MAXIMUM}. Stored authority
+ * timestamps retain their precision; absolute Wait deadlines require whole milliseconds, while
+ * absolute Timer thresholds round upward to a whole millisecond. This range does not restrict
+ * Instant values in ordinary business payloads.</p>
  *
  * @author yusu
  */
@@ -102,7 +104,7 @@ public final class DurableScheduleTime {
      */
     public static Duration requireDelay(Duration value, String name) {
         try {
-            return DurableNumbers.requireDurationMillis(value, MAX_DELAY, name);
+            return DurableNumbers.requireNonNegativeWholeMilliseconds(value, MAX_DELAY, name);
         } catch (IllegalArgumentException | NullPointerException invalid) {
             throw new InvalidValueException(invalid.getMessage(), invalid);
         }

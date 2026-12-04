@@ -15,7 +15,7 @@ package com.alibaba.compileflow.engine.core.runtime.cache;
 
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
-import com.alibaba.compileflow.engine.core.semantic.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import java.util.List;
 import java.util.Objects;
 

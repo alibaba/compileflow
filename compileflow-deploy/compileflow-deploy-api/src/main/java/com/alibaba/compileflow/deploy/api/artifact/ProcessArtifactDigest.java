@@ -43,6 +43,10 @@ public final class ProcessArtifactDigest {
     /**
      * Computes the digest of one published artifact and its direct exact call edges.
      *
+     * <p>Bindings are sorted by call-site ID, so map iteration order does not affect the digest.
+     * The method does not parse the definition or verify that the supplied bindings match its calls.
+     * A digest is not proof of the artifact source's identity.
+     *
      * @param definition   exact inline definition
      * @param callBindings exact target Version selected for every direct call site
      * @return lowercase SHA-256 digest

@@ -16,7 +16,7 @@ package com.alibaba.compileflow.durable.runtime.program;
 import static com.alibaba.compileflow.durable.runtime.kernel.DurableProgramTestSupport.advanceStart;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibilityException;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibilityException;
 import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierStepResult;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
@@ -104,7 +104,7 @@ class TbbpmDurableScriptTaskTest {
     @Test
     void missingCurrentProviderFailsCompilationWithoutBecomingProcessIdentity() {
         assertThatThrownBy(() -> DurableCompilerTestSupport.lower(parse(scriptFlow())))
-            .isInstanceOf(DurableModelEligibilityException.class)
+            .isInstanceOf(DurableProcessEligibilityException.class)
             .hasMessageContaining("DURABLE_SCRIPT_EXECUTOR_NOT_REGISTERED");
     }
 

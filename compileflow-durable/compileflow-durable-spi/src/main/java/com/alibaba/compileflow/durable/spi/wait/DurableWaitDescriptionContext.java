@@ -21,7 +21,11 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Immutable inputs for describing one outward-facing Durable Wait.
+ * Inputs for describing one outward-facing Durable Wait.
+ *
+ * <p>The constructor copies the top-level maps into unmodifiable maps; it does not recursively
+ * copy their values. The runtime supplies detached state and lexical bindings. Providers must treat
+ * all supplied values as read-only.</p>
  *
  * @param processCode lexical Process identity
  * @param semanticDigest exact Process semantic digest

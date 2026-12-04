@@ -27,9 +27,27 @@ import java.util.Optional;
 public interface DurableOutboxDeliveryStore {
     Optional<DurableStore.OutboxClaim> claimOutbox(DurableStore.OutboxClaimRequest request);
 
+    /**
+     * Records confirmed destination acceptance under a current, unexpired delivery lease.
+     * Completion clears the retained bearer payload for a Wait notification.
+     * @param lease current delivery authority
+     * @return whether this lease committed delivery
+     */
     boolean completeOutbox(DurableStore.OutboxLease lease);
 
+    /**
+     * Releases current delivery authority and schedules another attempt of the same event.
+     * @param lease current delivery authority
+     * @param delay delay before eligibility, measured from Store time
+     * @return whether this lease committed the retry
+     */
     boolean retryOutbox(DurableStore.OutboxLease lease, Duration delay);
 
+    /**
+     * Settles a non-Wait event without confirmed destination acceptance under the current lease.
+     * A {@code WAIT_COMMITTED} notification cannot be abandoned through this transition.
+     * @param lease current delivery authority
+     * @return whether this lease committed abandonment
+     */
     boolean abandonOutbox(DurableStore.OutboxLease lease);
 }

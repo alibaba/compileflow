@@ -39,7 +39,7 @@ import java.util.UUID;
  * @param systemControlRevision revision of the native system control state
  * @param termination first native stop intent, when present
  * @param ordinaryRunInFlight zero or one admitted ordinary Run turn still in flight
- * @param ordinaryDispatches number of currently running Effect DISPATCH operations
+ * @param ordinaryDispatches number of currently running Effect DISPATCH operations, from 0 to 4096
  * @param activeCauses active causes for this Run authority, copied and ordered by scoped identity
  * @param observedAt source observation time with microsecond precision
  */

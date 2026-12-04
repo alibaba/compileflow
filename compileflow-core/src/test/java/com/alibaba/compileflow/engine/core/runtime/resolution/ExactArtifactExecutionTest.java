@@ -190,11 +190,11 @@ class ExactArtifactExecutionTest {
                     throw new AssertionError("Runtime load interrupted", failure);
                 }
             }
-            return entry(resolve(request, cl), cl);
+            return entry(resolveDefinition(request, cl), cl);
         }
 
         @Override
-        public ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader cl) {
+        public ProcessDefinitionSnapshot resolveDefinition(ProcessRuntimeRequest request, ClassLoader cl) {
             String source = null;
             ProcessDefinition definition = request.getDefinition();
             if (definition instanceof ProcessDefinition.Inline inline) {
@@ -210,7 +210,7 @@ class ExactArtifactExecutionTest {
         }
 
         @Override
-        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader cl,
+        public ProcessRuntimeEntry prepareForPreflight(ProcessDefinitionSnapshot definition, ClassLoader cl,
                 ProcessSemanticCompilation preparedCompilation) {
             return entry(definition, cl);
         }

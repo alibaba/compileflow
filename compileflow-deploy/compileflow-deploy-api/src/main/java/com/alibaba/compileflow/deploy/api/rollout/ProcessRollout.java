@@ -14,13 +14,19 @@
 package com.alibaba.compileflow.deploy.api.rollout;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.time.Instant;
 import java.util.Objects;
 
 /**
- * Immutable, evolvable state of one rollout operation.
+ * Immutable view of the state of one rollout operation at a particular rollout revision.
+ * This is not a view of the current Alias after later operations. Query the Alias separately
+ * to obtain its current authoritative routing state. A terminal phase does not guarantee
+ * node-local runtime convergence.
+ *
+ * <p>Retirement captures a baseline, has no target Version and completes with zero target
+ * weight. Authority timestamps are independent wall-clock observations; they need not be ordered.
  *
  * @author yusu
  */
@@ -68,8 +74,8 @@ public final class ProcessRollout {
         this.idempotencyKey = RolloutConstraints.requireIdempotencyKey(builder.idempotencyKey);
         this.operationKind = Objects.requireNonNull(builder.operationKind, "operationKind");
         this.requestFingerprint = RolloutConstraints.requireSha256(builder.requestFingerprint, "requestFingerprint");
-        this.createdBy = DeploymentAudit.requireActor(builder.createdBy);
-        this.notes = DeploymentAudit.optionalNotes(builder.notes, "notes");
+        this.createdBy = DeploymentAuditConstraints.requireActor(builder.createdBy);
+        this.notes = DeploymentAuditConstraints.optionalNotes(builder.notes, "notes");
         this.createdAt = Objects.requireNonNull(builder.createdAt, "createdAt");
         this.updatedAt = Objects.requireNonNull(builder.updatedAt, "updatedAt");
         this.completedAt = builder.completedAt;
@@ -102,6 +108,11 @@ public final class ProcessRollout {
         return alias;
     }
 
+    /**
+     * Returns the stable Version captured before this rollout, if an active baseline existed.
+     *
+     * @return captured baseline, or {@code null} when none existed
+     */
     public ProcessRef.Version getBaselineVersion() {
         return baselineVersion;
     }
@@ -131,6 +142,11 @@ public final class ProcessRollout {
         return phase;
     }
 
+    /**
+     * Returns the target weight at this rollout revision, not the current Alias traffic split.
+     *
+     * @return target weight in basis points; zero for abort or retirement
+     */
     public int getTargetWeightBps() {
         return targetWeightBps;
     }
@@ -171,6 +187,11 @@ public final class ProcessRollout {
         return updatedAt;
     }
 
+    /**
+     * Returns the authority time recorded for terminal completion or abort.
+     *
+     * @return terminal timestamp, or {@code null} while in progress
+     */
     public Instant getCompletedAt() {
         return completedAt;
     }

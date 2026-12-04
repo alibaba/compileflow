@@ -129,8 +129,8 @@ class WaitOutcomeDifferentialTest {
         DurableMachinePlan machine = new DurableProcessCompiler()
             .lower(validatedSemantics(format, withResolvedAt(format, withChoiceOutput(format, source(format)))));
         assertThat(machine.semanticPlan().getDigest())
-            .isEqualTo("2e1d37e8e03e6fc330a6523031a815815a403545ac667aae428aa55bb9cec329");
-        assertThat(machine.digest()).isEqualTo("e1869569eca6bde0ea2748b83cc9752cbe649f23f6a0d77278e86c3b6e18415a");
+            .isEqualTo("b896bfa22acd244cb97c334a502d2138baa3e8f7c1871ac35189a558494d0d67");
+        assertThat(machine.digest()).isEqualTo("74b9835c546067c19b2105b97745445fc3d3cde275956cc89392f1ba589c2d7b");
         for (boolean timedOut : List.of(false, true)) {
             Programs programs = programs(machine);
             MachineTurnResult waiting =

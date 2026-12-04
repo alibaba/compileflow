@@ -20,6 +20,14 @@ vi.mock('@/shared/config/buildConfig', () => ({
   isOperateMockMode: mockIsOperateMockMode,
 }))
 
+function fileForImport(content: string | Uint8Array, name = 'import.xml'): File {
+  const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : content
+  const buffer = new Uint8Array(bytes).buffer
+  const file = new File([buffer], name, { type: 'application/xml' })
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => buffer })
+  return file
+}
+
 describe('operate api truth strategy', () => {
   beforeEach(() => {
     vi.resetModules()
@@ -30,15 +38,15 @@ describe('operate api truth strategy', () => {
   it('returns mock process data only in explicit operate mock mode', async () => {
     mockIsOperateMockMode.mockReturnValue(true)
 
-    const [{ getProcesses }, { getMockProcesses }] = await Promise.all([
+    const [{ listProcesses }, { listMockProcesses }] = await Promise.all([
       import('@/shared/api/processes'),
       import('@/shared/api/mockProcessData'),
     ])
 
     const params = { page: 1, pageSize: 2, keyword: '订单' }
-    const result = await getProcesses(params)
+    const result = await listProcesses(params)
 
-    expect(result).toEqual(getMockProcesses(params))
+    expect(result).toEqual(listMockProcesses(params))
     expect(mockApiClient.get).not.toHaveBeenCalled()
   })
 
@@ -51,7 +59,7 @@ describe('operate api truth strategy', () => {
     }
     mockApiClient.get.mockResolvedValue(apiResponse)
 
-    const { getProcesses } = await import('@/shared/api/processes')
+    const { listProcesses } = await import('@/shared/api/processes')
     const params = {
       page: 1,
       pageSize: 20,
@@ -61,7 +69,7 @@ describe('operate api truth strategy', () => {
       sortOrder: 'desc' as const,
     }
 
-    await expect(getProcesses(params)).resolves.toEqual(apiResponse)
+    await expect(listProcesses(params)).resolves.toEqual(apiResponse)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/processes', { params })
   })
 
@@ -91,11 +99,11 @@ describe('operate api truth strategy', () => {
 
   it('keeps mock published versions separate from editable drafts', async () => {
     mockIsOperateMockMode.mockReturnValue(true)
-    const { getProcessByCode, getProcessVersions, publishProcess } =
+    const { getProcessByCode, listProcessVersions, publishProcess } =
       await import('@/shared/api/processes')
 
     const draft = await getProcessByCode('order-approval-bpmn')
-    const initial = await getProcessVersions('order-approval-bpmn')
+    const initial = await listProcessVersions('order-approval-bpmn')
     const published = await publishProcess(
       'order-approval-bpmn',
       draft.revision,
@@ -108,7 +116,7 @@ describe('operate api truth strategy', () => {
       'mock-publication-intent',
       'Mock release'
     )
-    const updated = await getProcessVersions('order-approval-bpmn')
+    const updated = await listProcessVersions('order-approval-bpmn')
 
     expect(draft).not.toHaveProperty('status')
     expect(draft).not.toHaveProperty('version')
@@ -147,16 +155,15 @@ describe('operate api truth strategy', () => {
   it('detects BPMN imports from XML content in mock mode', async () => {
     mockIsOperateMockMode.mockReturnValue(true)
     const { importProcessXml } = await import('@/shared/api/processes')
-    const file = new File([], 'misleading.tbbpm.xml', { type: 'application/xml' })
-    Object.defineProperty(file, 'text', {
-      value: async () =>
-        [
-          '<?xml version="1.0"?>',
-          '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">',
-          '<process id="imported.order" name="Imported Order"/>',
-          '</definitions>',
-        ].join(''),
-    })
+    const file = fileForImport(
+      [
+        '<?xml version="1.0"?>',
+        '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">',
+        '<process id="imported.order" name="Imported Order"/>',
+        '</definitions>',
+      ].join(''),
+      'misleading.tbbpm.xml'
+    )
 
     const imported = await importProcessXml(file)
 
@@ -166,6 +173,91 @@ describe('operate api truth strategy', () => {
       type: 'BPMN',
       revision: expect.any(String),
     })
+  })
+
+  it.each([
+    ['DOCTYPE', '<!DOCTYPE bpm><bpm code="blocked"/>', 'DOCTYPE declarations'],
+    ['ENTITY', '<!ENTITY value "expanded"><bpm code="blocked"/>', 'ENTITY declarations'],
+    [
+      'conflicting encoding',
+      '<?xml version="1.0" encoding="ISO-8859-1"?><bpm code="blocked"/>',
+      'UTF-8 encoding',
+    ],
+    ['foreign TBBPM namespace', '<bpm xmlns="urn:foreign" code="blocked"/>', 'TBBPM <bpm>'],
+  ])('rejects %s before creating a mock draft', async (_label, xml, error) => {
+    mockIsOperateMockMode.mockReturnValue(true)
+    const { importProcessXml, listProcesses } = await import('@/shared/api/processes')
+    const before = await listProcesses()
+
+    await expect(importProcessXml(fileForImport(xml))).rejects.toThrow(error)
+
+    expect(await listProcesses()).toEqual(before)
+    expect(mockApiClient.post).not.toHaveBeenCalled()
+  })
+
+  it('rejects malformed UTF-8 without changing the mock catalog', async () => {
+    mockIsOperateMockMode.mockReturnValue(true)
+    const { importProcessXml, listProcesses } = await import('@/shared/api/processes')
+    const before = await listProcesses()
+    const bytes = new Uint8Array([
+      ...new TextEncoder().encode('<bpm code="blocked" name="'),
+      0xff,
+      ...new TextEncoder().encode('"/>'),
+    ])
+
+    await expect(importProcessXml(fileForImport(bytes))).rejects.toThrow('valid UTF-8')
+
+    expect(await listProcesses()).toEqual(before)
+    expect(mockApiClient.post).not.toHaveBeenCalled()
+  })
+
+  it('retains valid UTF-8 text and inert declaration-like content in mock imports', async () => {
+    mockIsOperateMockMode.mockReturnValue(true)
+    const { importProcessXml } = await import('@/shared/api/processes')
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<bpm code="imported.unicode" name="支付🚀\uFFFD">',
+      '<!-- <!DOCTYPE literal> --><start id="start"><transition to="task"/></start>',
+      '<scriptTask id="task"><action type="script" language="qlexpress">',
+      '<code><![CDATA["<!ENTITY literal>"]]></code></action><transition to="end"/></scriptTask>',
+      '<end id="end"/></bpm>',
+    ].join('')
+
+    await expect(importProcessXml(fileForImport('\uFEFF' + xml))).resolves.toMatchObject({
+      code: 'imported.unicode',
+      name: '支付🚀\uFFFD',
+      type: 'TBBPM',
+      xml,
+    })
+    expect(mockApiClient.post).not.toHaveBeenCalled()
+  })
+
+  it('forwards the original real import file without decoding it', async () => {
+    const { importProcessXml } = await import('@/shared/api/processes')
+    const file = new File([new Uint8Array([0xff])], 'raw.xml', { type: 'application/xml' })
+    const read = vi.fn()
+    Object.defineProperty(file, 'arrayBuffer', { value: read })
+    const response = {
+      code: 'imported.real',
+      name: 'Imported Real',
+      type: 'TBBPM',
+      xml: '<bpm code="imported.real"/>',
+      revision: '00000000-0000-4000-8000-000000000001',
+      createdBy: 'tester',
+      createdAt: '2026-07-25T00:00:00Z',
+      updatedAt: '2026-07-25T00:00:00Z',
+      tags: [],
+    }
+    mockApiClient.post.mockResolvedValue(response)
+
+    await expect(importProcessXml(file)).resolves.toEqual(response)
+
+    expect(mockApiClient.post).toHaveBeenCalledOnce()
+    const [path, body] = mockApiClient.post.mock.calls[0]
+    expect(path).toBe('/api/processes/import')
+    expect(body).toBeInstanceOf(FormData)
+    expect((body as FormData).get('file')).toBe(file)
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('loads published versions from the real control-plane endpoint', async () => {
@@ -183,10 +275,10 @@ describe('operate api truth strategy', () => {
       hasMore: false,
     }
     mockApiClient.get.mockResolvedValue(versions)
-    const { getProcessVersions } = await import('@/shared/api/processes')
+    const { listProcessVersions } = await import('@/shared/api/processes')
 
     const params = { limit: 20, versionPrefix: 'r-' }
-    await expect(getProcessVersions('order.approve', params)).resolves.toEqual(versions)
+    await expect(listProcessVersions('order.approve', params)).resolves.toEqual(versions)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/processes/order.approve/versions', {
       params,
     })
@@ -210,10 +302,10 @@ describe('operate api truth strategy', () => {
     }
     mockApiClient.get.mockResolvedValue(apiResponse)
 
-    const { getDeployments } = await import('../deployments')
+    const { listDeployments } = await import('../deployments')
     const params = { cursor: 'deployment-cursor', limit: 5, status: 'completed' as const }
 
-    await expect(getDeployments(params)).resolves.toEqual(apiResponse)
+    await expect(listDeployments(params)).resolves.toEqual(apiResponse)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/deployments', { params })
   })
 
@@ -236,10 +328,10 @@ describe('operate api truth strategy', () => {
       nextAfterSequence: '9007199254740993',
     }
     mockApiClient.get.mockResolvedValue(response)
-    const { getDeploymentEvents } = await import('../deployments')
+    const { listDeploymentEvents } = await import('../deployments')
     const params = { afterSequence: '9007199254740992', limit: 1 }
 
-    await expect(getDeploymentEvents('deploy-real-1', params)).resolves.toEqual(response)
+    await expect(listDeploymentEvents('deploy-real-1', params)).resolves.toEqual(response)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/deployments/deploy-real-1/events', {
       params,
     })
@@ -254,7 +346,7 @@ describe('operate api truth strategy', () => {
     }
     mockApiClient.get.mockResolvedValue(apiResponse)
 
-    const { getLogs } = await import('../logs')
+    const { listLogs } = await import('../logs')
     const params = {
       processCode: 'order.approve',
       status: 'success' as const,
@@ -272,7 +364,7 @@ describe('operate api truth strategy', () => {
       pageSize: 20,
     }
 
-    await expect(getLogs(params)).resolves.toEqual(apiResponse)
+    await expect(listLogs(params)).resolves.toEqual(apiResponse)
     expect(mockApiClient.get).toHaveBeenCalledWith('/api/execution-logs', { params })
   })
 
@@ -448,9 +540,9 @@ describe('operate api truth strategy', () => {
     const apiError = new Error('logs request failed')
     mockApiClient.get.mockRejectedValue(apiError)
 
-    const { getLogs } = await import('../logs')
+    const { listLogs } = await import('../logs')
 
-    await expect(getLogs({ page: 1, pageSize: 10 })).rejects.toThrow('logs request failed')
+    await expect(listLogs({ page: 1, pageSize: 10 })).rejects.toThrow('logs request failed')
   })
 
   it('uses the blob channel for process XML export in real mode', async () => {

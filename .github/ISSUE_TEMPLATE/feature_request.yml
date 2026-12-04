@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Describe the user problem, expected behavior, and affected product area.
-        This issue is public; remove credentials, personal data, and private business details from all fields and attachments.
+        This issue is public; remove credentials, Wait tokens, routing keys, personal data, and business payloads from all fields and attachments.
         Report suspected vulnerabilities privately through the [security policy](https://github.com/alibaba/compileflow/security/policy).
 
   - type: checkboxes

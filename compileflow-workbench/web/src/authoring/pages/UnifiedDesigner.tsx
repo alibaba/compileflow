@@ -284,12 +284,10 @@ function DesignerCanvas({
 function DesignerBody({
   children,
   xmlDraft,
-  isModified,
   viewMode,
 }: {
   children: React.ReactNode
   xmlDraft: ReturnType<typeof useXmlDraft>
-  isModified: boolean
   viewMode: DesignerViewMode
 }) {
   const showXml = viewMode === 'xml' || viewMode === 'split'
@@ -307,10 +305,7 @@ function DesignerBody({
 
       {showXml && (
         <div className="unified-designer-xml-pane">
-          <XmlCodeEditorPanel
-            editor={xmlDraft}
-            showCanvasStaleHint={viewMode === 'split' && isModified}
-          />
+          <XmlCodeEditorPanel editor={xmlDraft} />
         </div>
       )}
     </div>
@@ -375,16 +370,23 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
     entryPayload,
     operateBinding,
     beginXmlReplacement: xmlDraft.beginReplacement,
+    xmlForExport: xmlDraft.isDirty ? xmlDraft.draft : undefined,
   })
+  const revealXmlDraft = useCallback(() => dispatch(switchView('xml')), [dispatch])
+  const applyXmlDraft = useCallback(() => {
+    const applied = xmlDraft.handleApply()
+    if (!applied) revealXmlDraft()
+    return applied
+  }, [revealXmlDraft, xmlDraft.handleApply])
   const canPersistDocument =
     flowInit.status === 'ready' && Boolean(currentProcess) && !persistenceBlocked
   const saveDocument = useCallback(
-    async () => canPersistDocument && xmlDraft.save(actions.onSave),
-    [canPersistDocument, xmlDraft.save, actions.onSave]
+    async () => canPersistDocument && xmlDraft.save(actions.onSave, revealXmlDraft),
+    [canPersistDocument, revealXmlDraft, xmlDraft.save, actions.onSave]
   )
   const duplicateDocument = useCallback(async () => {
-    if (xmlDraft.handleApply()) await actions.onDuplicate()
-  }, [actions.onDuplicate, xmlDraft.handleApply])
+    if (applyXmlDraft()) await actions.onDuplicate()
+  }, [actions.onDuplicate, applyXmlDraft])
   const hasUnsavedChanges = isModified || xmlDraft.isDirty
 
   const shortcuts = createDesignerShortcuts({
@@ -413,17 +415,6 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
     void navigate(flowInit.exitRoute ?? ROUTES.BUILD)
   }, [flowInit.exitRoute, navigate])
 
-  const handleDismissWarnings = useCallback(() => {
-    dispatch(clearWarnings())
-  }, [dispatch])
-
-  const handleSwitchView = useCallback(
-    (nextViewMode: DesignerViewMode) => {
-      dispatch(switchView(nextViewMode))
-    },
-    [dispatch]
-  )
-
   if (flowInit.status !== 'ready' || !currentProcess) {
     return (
       <>
@@ -449,12 +440,15 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
       />
       <ProcessConflictAlert
         xml={xmlDraft.isDirty || !xmlGenerationError ? xmlDraft.draft : null}
-        applyXml={xmlDraft.handleApply}
+        applyXml={applyXmlDraft}
       />
-      <DesignerWarnings warnings={warnings} onDismiss={handleDismissWarnings} />
+      <DesignerWarnings warnings={warnings} onDismiss={() => dispatch(clearWarnings())} />
       <XmlGenerationErrorAlert error={xmlGenerationError} />
-      <DesignerViewTabs viewMode={viewMode} onChange={handleSwitchView} />
-      <DesignerBody xmlDraft={xmlDraft} isModified={isModified} viewMode={viewMode}>
+      <DesignerViewTabs
+        viewMode={viewMode}
+        onChange={(nextViewMode) => dispatch(switchView(nextViewMode))}
+      />
+      <DesignerBody xmlDraft={xmlDraft} viewMode={viewMode}>
         <DesignerCanvas
           modelType={currentProcess.type}
           onGraphReady={setGraph}

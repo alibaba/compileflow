@@ -7,6 +7,8 @@ See [Versions and data integrity](../data-integrity.md) for component version re
 
 Browse by integration task: [platforms](#target-platform-baseline), [Common APIs](#common-extension-and-text-apis), [Java API](#java-api-and-spi-compileflow-api), [deployment API](#deployment-api-and-spi-compileflow-deploy-api), [Durable integration](#durable-api-spi-and-integration-entry-points), [Spring configuration](#spring-configuration), or [Workbench REST](#server-rest-and-workbench-operate).
 
+Resource queries on the Engine and Operator APIs use `get…` for an exact identity and `list…` for bounded collections. An `Optional` result expresses absence; it does not change the verb. Provider and source contracts use `find…` for record lookups, while runtime resolution and lease acquisition express distinct operations.
+
 ## Support Categories
 
 | Tier                    | Meaning                                                                                                               |
@@ -69,7 +71,7 @@ supply framework adapters.
 | `ProcessResult`, `ProcessError`, `ProcessExecution`, `ProcessExecutionOptions`                                  | Typed execution outcomes, execution details, and request options                                         |
 | `ProcessAliasTarget`, `AliasRoutingOptions`, `ProcessTrigger`, `ProcessDataMapper`, `ProcessExecutionException` | Supporting execution values, routing controls, typed mapping, and failure propagation                    |
 | `ProcessDefinitionDigest`, `ProcessIdentifiers` | Stable process-definition digests and identifier validation |
-| `ProcessRuntimeManager`, `ProcessTooling`                                                                | Local runtime management, definition checks, and generated-source inspection without execution                                                        |
+| `ProcessRuntimeOperations`, `ProcessTooling`                                                                | Local runtime management, definition checks, and generated-source inspection without execution                                                        |
 | `CompileFlowException`, `ErrorCode`, `ProcessModelType`                                                         | Error classification and process model types                                                                  |
 | `config.*`                                                                                                      | Immutable `ProcessEngineConfig` tree and validators                                                      |
 | `preflight.*`                                                                                                   | `ProcessPreflightOptions`, `ProcessPreflightReport`                                                      |
@@ -215,8 +217,9 @@ lock ordering, database clock, and atomic operations.
 
 Every new Run started through a Version or Alias reads the exact version definition from
 `DurableVersionDefinitionSource`, even if a copy is already stored. Recovery uses the saved definition and never calls
-this source. A named `ProcessAliasTargetingPolicy` can choose only the route's stable or candidate target.
-It cannot replace CompileFlow's protocol-defined percentage selector.
+this source. When a route has a candidate, its named `ProcessAliasTargetingPolicy` can explicitly select only the stable or
+candidate target. Returning `Optional.empty()` delegates to CompileFlow's fixed deterministic percentage selector;
+a route without a candidate selects stable without invoking the policy.
 
 The published definition source returns `VersionDefinition`, containing an inline definition with its model type and
 `callBindings` that specify exact child-process versions. At start, these bindings verify that the source agrees with the specified child versions; they do not
@@ -249,9 +252,9 @@ Other Provider implementation types and methods remain internal unless separatel
 
 To create a Run and write application data in the same PostgreSQL transaction, use `PostgresDurableAdmission` and
 its nested type `PostgresDurableAdmission.Prepared` from `compileflow-durable-postgresql`.
-The companion types `PgAdmissionWork`, `PgAdmissionResult`, `PgAdmissionFailure`, `PgAdmissionPhase`,
-`PgConnectionCleanup`, and `PgConnectionDisposition` are top-level types in the same package.
-`PgAdmissionResult` contains the nested result types `Committed`, `RolledBack`, and `OutcomeUnknown`.
+The companion types `PostgresAdmissionWork`, `PostgresAdmissionResult`, `PostgresAdmissionFailure`, `PostgresAdmissionPhase`,
+`PostgresConnectionCleanup`, and `PostgresConnectionDisposition` are top-level types in the same package.
+`PostgresAdmissionResult` contains the nested result types `Committed`, `RolledBack`, and `OutcomeUnknown`.
 These documented integration types must match the engine and Store version; they do not expose the rest of the PostgreSQL
 implementation as an extension surface. See [Durable Process](../durable-process.md) for transaction ownership and outcome handling.
 
@@ -278,7 +281,7 @@ not make other worker internals or scope-writing methods an integration surface,
 ### Workbench JSON integration
 
 Workbench JSON commands use one integration type:
-`com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands`.
+`com.alibaba.compileflow.durable.runtime.DurableJsonCommands`.
 This bridge ships in `compileflow-durable-runtime` and must match its version. It is for framework integration, not an
 application API, codec SPI, or access to other runtime internals.
 

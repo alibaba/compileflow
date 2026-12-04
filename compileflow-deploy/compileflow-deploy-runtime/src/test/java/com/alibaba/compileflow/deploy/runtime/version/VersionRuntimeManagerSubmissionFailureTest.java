@@ -28,7 +28,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
@@ -86,6 +86,36 @@ class VersionRuntimeManagerSubmissionFailureTest {
         verifyRetrySchedulingAfterFailure(new AssertionError("retry thread creation failed"));
     }
 
+    @Test
+    void interruptedArtifactResolutionPreservesDirectExecutorCallerInterruption() {
+        ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
+        ProcessArtifactResolver resolver =
+                requested -> {
+            Thread.currentThread().interrupt();
+            new CountDownLatch(1).await();
+            throw new AssertionError("Interrupted artifact resolution returned normally");
+        };
+        VersionRuntimeManager manager = VersionRuntimeManager.withOwnedRetryScheduler(resolver, loader, Runnable::run,
+                new LocalRoutingState(), Duration.ofMinutes(1), 1);
+        try {
+            CompletableFuture<Void> attempt = manager.ensureInstalled(demand("interrupted", key("v1")));
+
+            assertThat(attempt).isCompletedExceptionally();
+            assertThat(attempt.handle((ignored, failure) -> failure).join())
+                .isInstanceOf(CompletionException.class)
+                .cause()
+                .isInstanceOf(InterruptedException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(manager.snapshot().getInflightCount()).isZero();
+            assertThat(manager.snapshot().getInflightAvailablePermits()).isEqualTo(1);
+            verify(loader, never()).load(any(ProcessArtifact.class));
+        } finally {
+            Thread.interrupted();
+            manager.close();
+        }
+    }
+
     private void verifyRetrySchedulingAfterFailure(Throwable schedulingFailure) throws Exception {
         AtomicInteger retryThreadStarts = new AtomicInteger();
         LinkedBlockingQueue<Throwable> workerFailures = new LinkedBlockingQueue<>();
@@ -104,7 +134,7 @@ class VersionRuntimeManagerSubmissionFailureTest {
         });
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         ProcessRef.Version failedKey = key("v1");
         IllegalStateException installationFailure = new IllegalStateException("artifact resolution failed");
         when(resolver.resolve(failedKey)).thenThrow(installationFailure);
@@ -159,7 +189,7 @@ class VersionRuntimeManagerSubmissionFailureTest {
         });
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         ProcessRef.Version failedKey = key("v1");
@@ -241,7 +271,7 @@ class VersionRuntimeManagerSubmissionFailureTest {
         ExecutorService caller = Executors.newSingleThreadExecutor();
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         ProcessRef.Version failedKey = key("v1");

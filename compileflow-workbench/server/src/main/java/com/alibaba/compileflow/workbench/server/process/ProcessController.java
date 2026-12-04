@@ -34,7 +34,7 @@ import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import com.alibaba.compileflow.workbench.server.execution.ExecutionRoutingRequest;
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionRequest;
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionResponse;
-import com.alibaba.compileflow.workbench.server.execution.PublishedProcessExecutionService;
+import com.alibaba.compileflow.workbench.server.execution.published.PublishedProcessExecutionService;
 import com.alibaba.compileflow.workbench.server.api.ApiProblemException;
 import com.alibaba.compileflow.workbench.server.api.RedactedFailure;
 import com.alibaba.compileflow.workbench.server.api.RequestValueParser;
@@ -430,7 +430,20 @@ public class ProcessController {
             throw ApiProblemException.of(HttpStatus.CONFLICT, "PROCESS_REVISION_CONFLICT", "Process revision conflict",
                     "Process revision mismatch: code=" + code + ", expected=" + expectedRevision + ", current=" + process.revision());
         }
-        ProcessPreflightReport preflight = preflightService.preflight(code, process.type(), process.xml());
+        ProcessPreflightReport preflight;
+        try {
+            preflight = preflightService.preflight(code, process.type(), process.xml());
+        } catch (ProcessDefinitionPreflightService.InvalidProcessDefinitionException invalidDefinition) {
+            // Draft storage permits unfinished source, including blank XML. Only a rejected
+            // inline definition is a preflight failure; unexpected tooling failures remain 500.
+            preflight = ProcessPreflightReport
+                .builder()
+                .code(code)
+                .totalDurationMs(0L)
+                .addItem(ProcessPreflightReport.ItemType.LINT, ProcessPreflightReport.ItemStatus.FAIL, 0L,
+                        "Process definition is invalid.")
+                .build();
+        }
         if (preflight.getOverallStatus() != ProcessPreflightReport.OverallStatus.PASS) {
             ApiProblemException failure = ApiProblemException.of(HttpStatus.UNPROCESSABLE_CONTENT,
                     "PROCESS_PREFLIGHT_FAILED", "Process preflight failed",

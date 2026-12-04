@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.engine.test.system;
 
+import com.alibaba.compileflow.engine.core.runtime.executable.ExecutableProcess;
+import com.alibaba.compileflow.engine.core.runtime.executable.TriggerableProcess;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessDefinition;
@@ -22,6 +24,7 @@ import com.alibaba.compileflow.engine.ProcessTrigger;
 import com.alibaba.compileflow.engine.test.support.config.ProcessEngineTestConfiguration;
 import com.alibaba.compileflow.engine.test.support.fixtures.om.context.BusinessContext;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
+import java.util.regex.Pattern;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -72,8 +75,8 @@ class OrderManagementFlowIntegrationTest {
 
         assertThat(engine.tooling().generateJavaCode(definition))
             .containsPattern(
-                    "implements\\s+com\\.alibaba\\.compileflow\\.engine\\.core\\.runtime\\.executable\\."
-                    + "(ExecutableProcess|TriggerableProcess)")
+                    "implements\\s+(?:" + Pattern.quote(ExecutableProcess.class.getName()) + "|"
+                    + Pattern.quote(TriggerableProcess.class.getName()) + ")\\b")
             .doesNotContain("com.alibaba.compileflow.engine.test.om");
     }
 

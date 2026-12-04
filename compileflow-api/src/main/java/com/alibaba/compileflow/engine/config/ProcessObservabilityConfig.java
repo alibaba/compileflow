@@ -16,6 +16,9 @@ package com.alibaba.compileflow.engine.config;
 /**
  * Immutable, reusable observability settings for process engine construction.
  *
+ * <p>Asynchronous lifecycle events are best-effort observations. Saturation, shutdown or context
+ * propagation failures can drop deliveries. Do not use them for reliable business integration or audit.</p>
+ *
  * @author yusu
  */
 public final class ProcessObservabilityConfig {
@@ -73,7 +76,7 @@ public final class ProcessObservabilityConfig {
      * Returns the maximum number of asynchronous event deliveries that may wait
      * when all delivery slots are occupied.
      *
-     * @return maximum pending event deliveries, or zero for fail-fast admission
+     * @return maximum pending event deliveries, or zero to drop delivery when all slots are occupied
      */
     public int getEventDeliveryMaxPending() {
         return eventDeliveryMaxPending;

@@ -22,6 +22,8 @@ const graph = vi.hoisted(() => ({
   stopBatch: vi.fn(),
   centerCell: vi.fn(),
   getCellById: vi.fn(),
+  findViewByCell: vi.fn(),
+  view: { highlight: vi.fn(), unhighlight: vi.fn() },
 }))
 vi.mock('../../context', () => {
   const graphRef = { current: graph }
@@ -48,6 +50,22 @@ vi.mock('../ValidationResultPanel', () => ({
   },
 }))
 
+function edgeWithStyle(attrs: Record<string, Record<string, unknown>>) {
+  return {
+    isEdge: () => true,
+    getAttrs: vi.fn(() => attrs),
+    setAttrs: vi.fn((next: Record<string, Record<string, unknown>>) => {
+      Object.assign((attrs.line ??= {}), next.line)
+    }),
+    setAttrByPath: vi.fn(([selector, property]: string[], value: unknown) => {
+      ;(attrs[selector] ??= {})[property] = value
+    }),
+    removeAttrByPath: vi.fn(([selector, property]: string[]) => {
+      delete attrs[selector]?.[property]
+    }),
+  }
+}
+
 function mount() {
   return render(
     <Provider store={store}>
@@ -72,6 +90,7 @@ describe('real designer layout ownership', () => {
     vi.clearAllMocks()
     viewport.mobile = false
     graph.getCellById.mockReturnValue(graph.node)
+    graph.findViewByCell.mockReturnValue(graph.view)
     store.dispatch(loadOperateProcess.pending('doc', 'flow'))
     store.dispatch(
       loadOperateProcess.fulfilled(
@@ -115,7 +134,7 @@ describe('real designer layout ownership', () => {
       last.simulationEngine
     )
   })
-  it('actually clears graph node styling for an empty validation selection', async () => {
+  it('clears only the matching validation overlay without changing node attributes', async () => {
     store.dispatch(setRightPanelTab('validation'))
     mount()
     await waitFor(() => expect(panels.validation).toHaveBeenCalled())
@@ -123,19 +142,145 @@ describe('real designer layout ownership', () => {
     act(() => {
       props.onHighlightNodes(['old-node'])
     })
-    await waitFor(() =>
-      expect(graph.node.setAttrs).toHaveBeenCalledWith({
-        body: { stroke: 'var(--color-error, #ff4d4f)', strokeWidth: 2 },
-      })
-    )
+    await waitFor(() => expect(graph.view.highlight).toHaveBeenCalled())
+    const [target, options] = graph.view.highlight.mock.calls[0]
+    expect(target).toBeNull()
+    expect(options).toMatchObject({
+      highlighter: { name: 'stroke', args: { attrs: { stroke: 'var(--color-error, #ff4d4f)' } } },
+    })
     act(() => {
       props.onHighlightNodes([])
     })
-    await waitFor(() =>
-      expect(graph.node.setAttrs).toHaveBeenLastCalledWith({
-        body: { stroke: 'var(--color-border-light, #d9d9d9)', strokeWidth: 1 },
-      })
+    await waitFor(() => expect(graph.view.unhighlight).toHaveBeenLastCalledWith(target, options))
+    expect(graph.node.setAttrs).not.toHaveBeenCalled()
+  })
+
+  it('removes the previous panel overlay before applying the next highlight', async () => {
+    store.dispatch(setRightPanelTab('validation'))
+    const result = mount()
+    await waitFor(() => expect(panels.validation).toHaveBeenCalled())
+    act(() => {
+      panels.validation.mock.calls[panels.validation.mock.calls.length - 1][0].onHighlightNodes([
+        'node',
+      ])
+    })
+    await waitFor(() => expect(graph.view.highlight).toHaveBeenCalledTimes(1))
+    const validationOptions = graph.view.highlight.mock.calls[0][1]
+
+    act(() => {
+      store.dispatch(setRightPanelTab('debug'))
+    })
+    await waitFor(() => expect(panels.debug).toHaveBeenCalled())
+    expect(graph.view.unhighlight).toHaveBeenCalledWith(null, validationOptions)
+    act(() => {
+      panels.debug.mock.calls[panels.debug.mock.calls.length - 1][0].onHighlightNode('node')
+    })
+    const debugOptions =
+      graph.view.highlight.mock.calls[graph.view.highlight.mock.calls.length - 1][1]
+    expect(debugOptions.highlighter.args.attrs.stroke).toBe('var(--color-primary, #6b57ff)')
+    expect(graph.view.unhighlight.mock.invocationCallOrder[0]).toBeLessThan(
+      graph.view.highlight.mock.invocationCallOrder[1]
     )
+
+    result.unmount()
+    expect(graph.view.unhighlight).toHaveBeenLastCalledWith(null, debugOptions)
+    expect(graph.node.setAttrs).not.toHaveBeenCalled()
+  })
+
+  it('restores each edge original stroke after repeated highlights and preserves unrelated attributes', async () => {
+    const attrs: Record<string, Record<string, unknown>> = {
+      line: { stroke: '#123456', strokeWidth: 5, targetMarker: { name: 'block' } },
+      wrap: { strokeWidth: 16 },
+    }
+    const edge = edgeWithStyle(attrs)
+    graph.getCellById.mockReturnValue(edge)
+    store.dispatch(setRightPanelTab('debug'))
+    mount()
+    await waitFor(() => expect(panels.debug).toHaveBeenCalled())
+    const highlight =
+      panels.debug.mock.calls[panels.debug.mock.calls.length - 1][0].onHighlightConnection
+    act(() => {
+      highlight('edge')
+      highlight('edge')
+    })
+    expect(edge.getAttrs).toHaveBeenCalledOnce()
+    attrs.line.targetMarker = { name: 'diamond' }
+    act(() => {
+      highlight(null)
+    })
+    expect(attrs).toEqual({
+      line: { stroke: '#123456', strokeWidth: 5, targetMarker: { name: 'diamond' } },
+      wrap: { strokeWidth: 16 },
+    })
+  })
+
+  it('removes temporary edge attributes when the original style inherited its values', async () => {
+    const attrs = { line: {} }
+    const edge = edgeWithStyle(attrs)
+    graph.getCellById.mockReturnValue(edge)
+    store.dispatch(setRightPanelTab('debug'))
+    mount()
+    await waitFor(() => expect(panels.debug).toHaveBeenCalled())
+    const highlight =
+      panels.debug.mock.calls[panels.debug.mock.calls.length - 1][0].onHighlightConnection
+    act(() => {
+      highlight('edge')
+    })
+    act(() => {
+      highlight(null)
+    })
+    expect(attrs).toEqual({ line: {} })
+    expect(edge.removeAttrByPath.mock.calls).toEqual([
+      [['line', 'stroke']],
+      [['line', 'strokeWidth']],
+    ])
+  })
+
+  it('does not apply a removed edge snapshot to a replacement cell with the same id', async () => {
+    const original = edgeWithStyle({ line: { stroke: '#123456', strokeWidth: 5 } })
+    graph.getCellById.mockReturnValue(original)
+    store.dispatch(setRightPanelTab('debug'))
+    mount()
+    await waitFor(() => expect(panels.debug).toHaveBeenCalled())
+    const highlight =
+      panels.debug.mock.calls[panels.debug.mock.calls.length - 1][0].onHighlightConnection
+    act(() => {
+      highlight('edge')
+    })
+    const attrs = { line: { stroke: '#654321', strokeWidth: 3 } }
+    const replacement = edgeWithStyle(attrs)
+    graph.getCellById.mockReturnValue(replacement)
+    act(() => {
+      highlight(null)
+    })
+    expect(attrs).toEqual({ line: { stroke: '#654321', strokeWidth: 3 } })
+    expect(replacement.setAttrByPath).not.toHaveBeenCalled()
+    expect(replacement.removeAttrByPath).not.toHaveBeenCalled()
+  })
+
+  it('restores edge styles between validation and debug panels and after unmount', async () => {
+    const attrs = { line: { stroke: '#123456', strokeWidth: 5 } }
+    graph.getCellById.mockReturnValue(edgeWithStyle(attrs))
+    store.dispatch(setRightPanelTab('validation'))
+    const result = mount()
+    await waitFor(() => expect(panels.validation).toHaveBeenCalled())
+    act(() => {
+      panels.validation.mock.calls[
+        panels.validation.mock.calls.length - 1
+      ][0].onHighlightConnections(['edge'])
+    })
+    await waitFor(() => expect(attrs.line.stroke).toBe('var(--color-error, #ff4d4f)'))
+    act(() => {
+      store.dispatch(setRightPanelTab('debug'))
+    })
+    await waitFor(() => expect(panels.debug).toHaveBeenCalled())
+    expect(attrs.line).toEqual({ stroke: '#123456', strokeWidth: 5 })
+    act(() => {
+      panels.debug.mock.calls[panels.debug.mock.calls.length - 1][0].onHighlightConnection('edge')
+    })
+    expect(attrs.line.stroke).toBe('var(--color-primary, #6b57ff)')
+    result.unmount()
+    expect(attrs.line).toEqual({ stroke: '#123456', strokeWidth: 5 })
   })
 
   it('keeps the properties panel collapsed when selecting on a narrow canvas', async () => {

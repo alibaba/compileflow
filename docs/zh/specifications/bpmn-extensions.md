@@ -20,6 +20,8 @@ xmlns:cf="http://www.compileflow.org"
 Schema 校验后，BPMN 解析器和模型校验器还会检查扩展的放置位置，以及模型是否满足所选引擎的执行规则。
 未知扩展命名空间、未知 `cf:` 元素和不受支持的属性都会被拒绝。重复声明只允许出现一次的扩展，
 或在不允许子元素的扩展中添加子元素，也会被拒绝。
+通过 Schema 校验不代表可以执行：例如，标准 Schema 允许 `userTask`，但 CompileFlow 不支持该节点；
+`loopMaximum` 的整数取值也可能超出引擎支持的范围。
 
 流程定义使用 UTF-8，XML 编码声明可以省略，声明时必须指向 UTF-8。不允许 DOCTYPE 声明。
 引擎仅从自身类路径加载 Schema，不访问外部资源。BPMN 文件运行时不需要 `xsi:schemaLocation` 提示。整数执行属性（`loopMaximum`、`maxAttempts`、`maxReconcileAttempts`）及 `backoffMultiplier` 遵循[共用数值语法](process-formats.md#2-执行模型)，即使关闭 Schema 校验也必须满足这些规则。
@@ -107,7 +109,7 @@ Action 和脚本映射都必须声明 `dataType`，且最多有一个输出；�
 
 ## 4. 动作
 
-下例通过 `serviceTask` 调用订单校验方法。假设该方法没有外部副作用，可以安全地重复执行。示例为 `ProcessEngine` 配置超时和重试；用于 Durable 时，应移除这里的 `cf:invocationPolicy`：
+下例的 `cf:action` 放在 `serviceTask` 的 `extensionElements` 中，用于调用订单校验方法。假设该方法没有外部副作用，可以安全地重复执行。示例为 `ProcessEngine` 配置超时和重试；用于 Durable 时，应移除这里的 `cf:invocationPolicy`：
 
 ```xml
 <cf:action type="bean" execution="replayable" bean="orderService"
@@ -304,6 +306,20 @@ Durable 保存精确目标和调用点标识，恢复时不重新读取当前定
 
 结果按输入索引排序。每次迭代前，来源变量都会重置为声明的默认值。
 顺序聚合只在循环退出时一次性写回完整结果。
+
+### 标准循环
+
+BPMN 的标准 `standardLoopCharacteristics` 支持条件循环和有次数上限的重复执行。
+例如，以下元素使其所属的活动执行三次：
+
+```xml
+<standardLoopCharacteristics loopMaximum="3"/>
+```
+
+`loopCondition` 与 `loopMaximum` 至少声明一项。`loopMaximum` 必须是 `1` 至 `2147483647` 的整数。
+省略条件时视为 `true`；显式条件遵循第 1 节的 Java 表达式规则。
+`testBefore="true"` 在每次迭代前判断条件，默认值 `false` 则在活动执行后判断。
+达到 `loopMaximum` 时正常结束，不再求值条件；这一行为不同于 TBBPM `while` 的次数上限。
 
 ## 10. XML 编辑与导出
 

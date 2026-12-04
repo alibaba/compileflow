@@ -330,7 +330,7 @@ function OperationDialog({
   return (
     <Modal
       open={!!operation}
-      title={t(typeof operation === 'string' ? `durable.${operation}` : 'durable.resolve')}
+      title={t(operation?.kind === 'control' ? `durable.${operation.action}` : 'durable.resolve')}
       onCancel={() => {
         if (!busy) setOperation(undefined)
       }}
@@ -346,7 +346,7 @@ function OperationDialog({
             label: t('durable.run'),
             children: <Typography.Text copyable>{runId}</Typography.Text>,
           },
-          ...(operation && typeof operation !== 'string'
+          ...(operation?.kind === 'effect'
             ? [
                 {
                   key: 'effect',
@@ -356,20 +356,28 @@ function OperationDialog({
                 {
                   key: 'review',
                   label: t('durable.reviewRevision'),
-                  children: operation.reviewRevision,
+                  children: operation.expectedReviewRevision,
                 },
               ]
-            : []),
+            : operation?.kind === 'control' && operation.action !== 'cancel'
+              ? [
+                  {
+                    key: 'controlRevision',
+                    label: t('durable.controlRevision'),
+                    children: operation.expectedControlRevision,
+                  },
+                ]
+              : []),
         ]}
       />
       <Alert
         type="warning"
         title={t(
-          typeof operation === 'string' ? 'durable.controlExplanation' : 'durable.effectExplanation'
+          operation?.kind === 'control' ? 'durable.controlExplanation' : 'durable.effectExplanation'
         )}
       />
       <Form form={form} layout="vertical">
-        {typeof operation !== 'string' && (
+        {operation?.kind === 'effect' && (
           <>
             <Form.Item name="decision" label={t('durable.decision')} rules={[{ required: true }]}>
               <Select
@@ -383,7 +391,7 @@ function OperationDialog({
             </Form.Item>
           </>
         )}
-        {operation !== 'cancel' && (
+        {(operation?.kind !== 'control' || operation.action !== 'cancel') && (
           <Form.Item
             name="reason"
             label={t('durable.reason')}

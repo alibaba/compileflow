@@ -20,7 +20,8 @@ package com.alibaba.compileflow.deploy.api.rollout;
  */
 public enum RolloutStrategy {
     /**
-     * Routes all new traffic to the target version in one mutation.
+     * Changes the authoritative route in one mutation, to a single target for deployment
+     * or to no active route for retirement. Local runtime convergence is separate.
      */
     ALL_AT_ONCE,
     /**

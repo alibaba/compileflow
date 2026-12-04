@@ -185,7 +185,7 @@ these collaborators, bind constructor arguments, or discover them from a contain
 
 Each engine owns an `ExtensionManager`. A fixed selection (`getExtension`) requires a unique highest-priority
 candidate. An ordered `invokeFirst` without a context selects the first candidate, including when priorities tie.
-Both initialize only the selected implementation. Contextual `invokeFirst` initializes candidates in order until
+Both initialize only the selected implementation. If no candidate exists, `getExtension` returns `null`, whereas `invokeFirst` raises `ExtensionException`. Contextual `invokeFirst` initializes candidates in order until
 `support(context)` finds a match. Named lookups, all-candidate lookups and broadcasts initialize matching candidates.
 Every lookup takes the operation code and the interface declaring it or a type inheriting that interface.
 The typed callback performs the Java invocation; the code does not dispatch methods reflectively.
@@ -370,11 +370,11 @@ The explicit `DiscountPolicy.class` selects only implementations of that interfa
 inherited from a parent interface. The compiler also checks that the context and callback match the interface.
 
 `invokeFirst` selects and calls the first typed implementation that supports the current context. No match raises
-`ExtensionException`. A failure in `support` or the callback propagates; it does not try another implementation.
+`ExtensionException`. A failure in `support` or the callback does not try another implementation. Runtime exceptions and errors propagate; checked callback exceptions are wrapped in `IllegalStateException`. A directly thrown `InterruptedException` also restores the interrupt flag.
 
 `invokeAll` notifies observers in order, checking `support` immediately before each callback. It logs ordinary exceptions
 from either `support` or the callback and continues with the remaining observers. Errors propagate, and the returned list
-contains only non-null results. Candidate construction and initialization happen before this callback loop; a failure there rejects the lookup rather than being isolated as an observer failure. Business operations, transactions, and reliable delivery follow the failure-handling
+contains only non-null results and is immutable. A directly thrown `InterruptedException` restores the interrupt flag before notification continues. Candidate construction and initialization happen before this callback loop; a failure there rejects the lookup rather than being isolated as an observer failure. Business operations, transactions, and reliable delivery follow the failure-handling
 contract of their respective extension points.
 
 ## Contracts for each extension
@@ -397,7 +397,7 @@ sandboxed. QLExpress 4 is supplied by the optional `compileflow-script-qlexpress
 makes `QlExpressScriptExecutor` available through the JAR's standard service declaration; no bean or registration call is needed.
 See [Quick Start](quick-start.md). This executor cannot call host-object methods.
 
-The optional `compileflow-script-mvel` module supplies the `mvel` executor for property and method access on mapped inputs. Runtime preparation (including `strict()` preflight's runtime check) checks its expression grammar and input names; MVEL's own compilation is deferred to evaluation, so a script that passes preflight can still fail compilation at execution time. It borrows input objects rather than applying QLExpress's snapshot isolation and has no built-in timeout. QLExpress's one-second evaluation timeout is cooperative, not a hard interruption, and starts after the input snapshot is made. See the [MVEL module guide](../../compileflow-scripts/compileflow-script-mvel/README.md).
+The optional `compileflow-script-mvel` module supplies the `mvel` executor for property and method access on mapped inputs. Runtime preparation (including `strict()` preflight's runtime check) checks its expression grammar and input names; MVEL's own compilation is deferred to evaluation, so a script that passes preflight can still fail compilation at execution time. It borrows input objects rather than applying QLExpress's snapshot isolation and has no built-in timeout. QLExpress's one-second evaluation timeout is cooperative, not a hard interruption, and starts after the input snapshot is made. For mapped method and getter calls, MVEL preserves a directly thrown cancellation or interruption as a cancelled evaluation, and propagates a directly thrown `Error`. An unrelated historical cause of a business exception does not by itself change its classification. See the [MVEL module guide](../../compileflow-scripts/compileflow-script-mvel/README.md).
 
 Declare language implementations with `@ExtensionRealization` and list them in the standard service file.
 For each `language()`, the unique highest-priority implementation wins; a tie fails assembly.

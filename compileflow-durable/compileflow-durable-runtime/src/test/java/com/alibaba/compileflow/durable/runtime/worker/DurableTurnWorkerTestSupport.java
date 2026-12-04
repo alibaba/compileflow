@@ -129,7 +129,7 @@ final class DurableTurnWorkerTestSupport {
     static InMemoryDurableProcessRuntimeCache cache(DurableProcessRuntime... programs) {
         InMemoryDurableProcessRuntimeCache cache = new InMemoryDurableProcessRuntimeCache();
         for (DurableProcessRuntime program : programs) {
-            cache.put(program);
+            cache.cacheExact(program);
         }
         return cache;
     }

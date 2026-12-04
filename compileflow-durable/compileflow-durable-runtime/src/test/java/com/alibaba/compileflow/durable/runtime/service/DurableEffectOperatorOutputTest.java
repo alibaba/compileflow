@@ -114,7 +114,7 @@ public class DurableEffectOperatorOutputTest {
     private void assertConfirmed(Fixture fixture, boolean json) {
         // The original schema and encoded output are valid with the original application types.
         DurableValueSerializer original =
-                fixture.manager(getClass().getClassLoader()).requireValueSerializer(fixture.definition.processId());
+                fixture.manager(getClass().getClassLoader()).loadValueSerializer(fixture.definition.processId());
         byte[] originalResult = original.encodeEffectOutput("charge", Map.of("approved", true));
         fixture.definitionReads = 0;
 
@@ -225,9 +225,7 @@ public class DurableEffectOperatorOutputTest {
     void theFullExecutionSchemaStillRequiresItsOriginalTypes() {
         Fixture fixture = new Fixture(Boolean.class.getName(), true, UnrelatedInput.class);
 
-        assertThatThrownBy(() -> fixture
-            .manager(fixture.loader)
-            .requireValueSerializer(fixture.definition.processId()))
+        assertThatThrownBy(() -> fixture.manager(fixture.loader).loadValueSerializer(fixture.definition.processId()))
             .isInstanceOf(RuntimeException.class)
             .hasStackTraceContaining(UnrelatedInput.class.getName());
         assertThat(fixture.loader.deniedLoads).isPositive();

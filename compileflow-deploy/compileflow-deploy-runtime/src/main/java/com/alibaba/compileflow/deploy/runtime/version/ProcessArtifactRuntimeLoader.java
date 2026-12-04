@@ -21,7 +21,7 @@ import com.alibaba.compileflow.engine.core.routing.InstalledVersionState;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector.DeclaredProcessCall;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
@@ -48,7 +48,7 @@ public final class ProcessArtifactRuntimeLoader {
     private static final AtomicLong OWNER_SEQUENCE = new AtomicLong();
     private final ProcessRuntimeOwnership ownership;
     private final ProcessCallInspector inspector;
-    private final ProcessExecutionGraphPreparer graphPreparer;
+    private final ProcessCallGraphPreparer graphPreparer;
     private final ConcurrentMap<ProcessRef.Version, RuntimeSlot> slotsByVersion = new ConcurrentHashMap<>();
     private final String ownerId;
     private final DeploymentRuntimeMetrics metrics;
@@ -59,11 +59,11 @@ public final class ProcessArtifactRuntimeLoader {
 
     public ProcessArtifactRuntimeLoader(ProcessEngine engine, DeploymentRuntimeMetrics metrics) {
         this(ProcessRuntimeOwnership.require(engine), ProcessCallInspector.require(engine),
-                ProcessExecutionGraphPreparer.require(engine), metrics);
+                ProcessCallGraphPreparer.require(engine), metrics);
     }
 
     public ProcessArtifactRuntimeLoader(ProcessRuntimeOwnership ownership, ProcessCallInspector inspector,
-            ProcessExecutionGraphPreparer graphPreparer, DeploymentRuntimeMetrics metrics) {
+            ProcessCallGraphPreparer graphPreparer, DeploymentRuntimeMetrics metrics) {
         this.ownership = Objects.requireNonNull(ownership, "ownership");
         this.inspector = Objects.requireNonNull(inspector, "inspector");
         this.graphPreparer = Objects.requireNonNull(graphPreparer, "graphPreparer");
@@ -83,7 +83,7 @@ public final class ProcessArtifactRuntimeLoader {
      *
      * @return engine graph limits
      */
-    public ProcessExecutionGraphPreparer.Limits graphLimits() {
+    public ProcessCallGraphPreparer.Limits graphLimits() {
         return Objects.requireNonNull(graphPreparer.graphLimits(), "engine graphLimits");
     }
 

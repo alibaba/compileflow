@@ -14,12 +14,23 @@
 package com.alibaba.compileflow.durable.api.command;
 
 /**
- * Audited operator decision for an uncertain Effect occurrence.
+ * Audited operator decision for an uncertain or known-not-executed Effect requiring review.
  *
  * @author yusu
  */
 public enum EffectResolutionDecision {
+    /**
+     * Records an operator-confirmed successful outcome and its typed result for an uncertain Effect.
+     */
     CONFIRM_SUCCEEDED,
+    /**
+     * Records non-execution and requests retry without overriding an existing Run termination.
+     * A terminal Run settles the occurrence without re-execution.
+     */
     CONFIRM_NOT_EXECUTED_RETRY,
+    /**
+     * Resolves this occurrence and requests Run failure, preserving any earlier termination intent.
+     * Terminal settlement may still wait for other unresolved work.
+     */
     FAIL_RUN
 }

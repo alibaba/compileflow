@@ -274,7 +274,7 @@ const enCommon = {
 
   'error.exampleNotFound': 'Example not found',
 
-  'error.networkError': 'Network error—try again.',
+  'error.networkError': 'Could not load examples. Try again.',
 
   'error.deleteFailed': 'Could not delete',
 
@@ -336,7 +336,8 @@ const enCommon = {
 
   'mockBanner.prefix': 'Demo mode displays local sample data rather than engine output. Set',
 
-  'mockBanner.suffix': 'and connect to a backend through the same-origin gateway.',
+  'mockBanner.suffix':
+    'before building or starting the web app, and connect to a backend through the same-origin gateway.',
 
   'mockBanner.dismiss': 'Dismiss',
 
@@ -441,7 +442,7 @@ const enCommon = {
 
   'search.close': 'Close',
 
-  'search.openShortcut': 'Search (⌘K)',
+  'search.openShortcut': 'Open global search (Ctrl+K or ⌘K)',
 
   'search.quickLink.examplesDesc': 'Browse process examples',
 

@@ -56,7 +56,7 @@ class AuthorityRoutingStateSubscriberTest {
         ambient.set("request-context");
         AtomicReference<String> captured = new AtomicReference<>("not-read");
         AtomicInteger attempts = new AtomicInteger();
-        when(source.resolveAll(anyList())).thenAnswer(ignored -> {
+        when(source.findAliases(anyList())).thenAnswer(ignored -> {
             captured.set(ambient.get());
             if (attempts.incrementAndGet() == 1) {
                 throw new IllegalStateException("unavailable");
@@ -106,7 +106,7 @@ class AuthorityRoutingStateSubscriberTest {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         AtomicBoolean failed = new AtomicBoolean(true);
         AtomicInteger maximumBatch = new AtomicInteger();
-        when(source.resolveAll(anyList())).thenAnswer(invocation -> {
+        when(source.findAliases(anyList())).thenAnswer(invocation -> {
             List<ProcessRef.Alias> requested = invocation.getArgument(0);
             maximumBatch.accumulateAndGet(requested.size(), Math::max);
             if (requested.contains(aliases.get(0)) && failed.get()) {
@@ -144,7 +144,7 @@ class AuthorityRoutingStateSubscriberTest {
         DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
         AtomicReference<List<ProcessAliasRecord>> rows =
                 new AtomicReference<>(List.of(record(first, 1), record(second, 1)));
-        when(source.resolveAll(anyList())).thenAnswer(ignored -> rows.get());
+        when(source.findAliases(anyList())).thenAnswer(ignored -> rows.get());
         Map<String, DesiredRoutingState> updates = new ConcurrentHashMap<>();
         try (var subscriber = new AuthorityRoutingStateSubscriber(source, List.of(first, second), INTERVAL, metrics)) {
             subscriber.start(update -> updates.put(update.getCode(), update));
@@ -174,7 +174,7 @@ class AuthorityRoutingStateSubscriberTest {
             ProcessAliasStore source = mock(ProcessAliasStore.class);
             DeploymentRuntimeMetrics metrics = new DeploymentRuntimeMetrics();
             AtomicReference<List<ProcessAliasRecord>> rows = new AtomicReference<>(invalid);
-            when(source.resolveAll(anyList())).thenAnswer(ignored -> rows.get());
+            when(source.findAliases(anyList())).thenAnswer(ignored -> rows.get());
             AtomicInteger delivered = new AtomicInteger();
             try (var subscriber =
                     new AuthorityRoutingStateSubscriber(source, List.of(expected, second), INTERVAL, metrics)) {
@@ -203,7 +203,7 @@ class AuthorityRoutingStateSubscriberTest {
         ProcessAliasStore source = mock(ProcessAliasStore.class);
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        when(source.resolveAll(anyList())).thenAnswer(ignored -> {
+        when(source.findAliases(anyList())).thenAnswer(ignored -> {
             entered.countDown();
             assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
             return List.of(record(ref, 1));

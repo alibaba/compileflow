@@ -50,15 +50,15 @@ class PostgresAdmissionTransactionGateTest {
             PostgresDurableAdmission admission =
                     PostgresDurableAdmission.bind(AdmissionCapabilityTestSupport.engineView(engine, forwarding));
 
-            PgAdmissionResult<?> result = admission.inTransaction(connection -> {
+            PostgresAdmissionResult<?> result = admission.inTransaction(connection -> {
                 assertThat(actual.borrowed.get()).isOne();
                 return "committed";
             });
 
             assertThat(admission.store()).isSameAs(store);
             assertThat(engine.getStore()).isSameAs(store);
-            assertThat(result).isInstanceOf(PgAdmissionResult.Committed.class);
-            assertThat(((PgAdmissionResult.Committed<?>) result).value()).isEqualTo("committed");
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.Committed.class);
+            assertThat(((PostgresAdmissionResult.Committed<?>) result).value()).isEqualTo("committed");
             assertThat(actual.borrowed.get()).isOne();
             assertThat(actual.commits.get()).isOne();
             assertThat(actual.closes.get()).isOne();
@@ -83,7 +83,7 @@ class PostgresAdmissionTransactionGateTest {
         });
         Future<?> closing = null;
         try {
-            Future<PgAdmissionResult<String>> transaction =
+            Future<PostgresAdmissionResult<String>> transaction =
                     callers.submit(() -> admission.inTransaction(connection -> {
                 workEntered.countDown();
                 await(releaseWork);
@@ -94,13 +94,13 @@ class PostgresAdmissionTransactionGateTest {
             awaitAdmissionCut(engine);
             assertStillDraining(closing);
 
-            PgAdmissionResult<?> rejected = admission.inTransaction(connection -> {
+            PostgresAdmissionResult<?> rejected = admission.inTransaction(connection -> {
                 throw new AssertionError("A new callback entered after the engine close cut");
             });
-            assertThat(rejected).isInstanceOf(PgAdmissionResult.RolledBack.class);
-            PgAdmissionResult.RolledBack<?> failure = (PgAdmissionResult.RolledBack<?>) rejected;
-            assertThat(failure.failure().phase()).isEqualTo(PgAdmissionPhase.ENGINE_GATE);
-            assertThat(failure.cleanup().disposition()).isEqualTo(PgConnectionDisposition.NOT_ACQUIRED);
+            assertThat(rejected).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+            PostgresAdmissionResult.RolledBack<?> failure = (PostgresAdmissionResult.RolledBack<?>) rejected;
+            assertThat(failure.failure().phase()).isEqualTo(PostgresAdmissionPhase.ENGINE_GATE);
+            assertThat(failure.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.NOT_ACQUIRED);
             assertThat(actual.borrowed.get()).isOne();
 
             releaseWork.countDown();
@@ -111,9 +111,9 @@ class PostgresAdmissionTransactionGateTest {
             assertStillDraining(closing);
             actual.releaseClose.countDown();
 
-            PgAdmissionResult<?> result = transaction.get(5, TimeUnit.SECONDS);
-            assertThat(result).isInstanceOf(PgAdmissionResult.Committed.class);
-            assertThat(((PgAdmissionResult.Committed<?>) result).value()).isEqualTo("committed");
+            PostgresAdmissionResult<?> result = transaction.get(5, TimeUnit.SECONDS);
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.Committed.class);
+            assertThat(((PostgresAdmissionResult.Committed<?>) result).value()).isEqualTo("committed");
             closing.get(5, TimeUnit.SECONDS);
             assertThat(actual.commits.get()).isOne();
             assertThat(actual.closes.get()).isOne();
@@ -138,20 +138,20 @@ class PostgresAdmissionTransactionGateTest {
             PostgresDurableAdmission admission =
                     PostgresDurableAdmission.bind(AdmissionCapabilityTestSupport.engineView(engine, forwarding));
 
-            PgAdmissionResult<?> result = admission.inTransaction(connection -> {
+            PostgresAdmissionResult<?> result = admission.inTransaction(connection -> {
                 engine.close();
                 throw new AssertionError("Closing an engine from its active callback must fail immediately");
             });
 
-            assertThat(result).isInstanceOf(PgAdmissionResult.RolledBack.class);
-            PgAdmissionResult.RolledBack<?> failure = (PgAdmissionResult.RolledBack<?>) result;
-            assertThat(failure.failure().phase()).isEqualTo(PgAdmissionPhase.BODY);
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+            PostgresAdmissionResult.RolledBack<?> failure = (PostgresAdmissionResult.RolledBack<?>) result;
+            assertThat(failure.failure().phase()).isEqualTo(PostgresAdmissionPhase.BODY);
             assertThat(failure.failure().cause()).isInstanceOf(IllegalStateException.class);
             assertThat(actual.rollbacks.get()).isOne();
             assertThat(actual.commits.get()).isZero();
 
             assertThat(admission.inTransaction(connection -> "still open")).isInstanceOf(
-                    PgAdmissionResult.Committed.class);
+                    PostgresAdmissionResult.Committed.class);
             assertThat(actual.borrowed.get()).isEqualTo(2);
             assertThat(actual.commits.get()).isOne();
         } finally {
@@ -168,14 +168,14 @@ class PostgresAdmissionTransactionGateTest {
                 PostgresDurableAdmission.bind(AdmissionCapabilityTestSupport.engineView(engine, forwarding));
         engine.close();
 
-        PgAdmissionResult<?> result = admission.inTransaction(connection -> {
+        PostgresAdmissionResult<?> result = admission.inTransaction(connection -> {
             throw new AssertionError("A closed engine must not run work");
         });
 
-        assertThat(result).isInstanceOf(PgAdmissionResult.RolledBack.class);
-        PgAdmissionResult.RolledBack<?> failure = (PgAdmissionResult.RolledBack<?>) result;
-        assertThat(failure.failure().phase()).isEqualTo(PgAdmissionPhase.ENGINE_GATE);
-        assertThat(failure.cleanup().disposition()).isEqualTo(PgConnectionDisposition.NOT_ACQUIRED);
+        assertThat(result).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+        PostgresAdmissionResult.RolledBack<?> failure = (PostgresAdmissionResult.RolledBack<?>) result;
+        assertThat(failure.failure().phase()).isEqualTo(PostgresAdmissionPhase.ENGINE_GATE);
+        assertThat(failure.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.NOT_ACQUIRED);
         assertThat(actual.borrowed.get()).isZero();
     }
 

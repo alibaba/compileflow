@@ -31,8 +31,8 @@ import java.util.Objects;
  * @param mode settlement rule for work already admitted when stopping begins
  * @param drainDuration positive whole-millisecond drain period, at most one day, for
  *        {@link Mode#BOUNDED_DRAIN}; {@code null} for {@link Mode#WAIT_CONFIRMED}
- * @param authorizationRef host-supplied audit reference retained with the policy; not a credential
- *        or an authorization check
+ * @param authorizationRef host-supplied audit reference retained with the policy, at most 256
+ *        Unicode code points; not a credential or an authorization check
  */
 public record ProcessStopPolicy(Mode mode, Duration drainDuration, String authorizationRef) {
     /**
@@ -54,7 +54,7 @@ public record ProcessStopPolicy(Mode mode, Duration drainDuration, String author
         mode = Objects.requireNonNull(mode, "mode");
         authorizationRef = DurableIdentifiers.requireIdentity(authorizationRef, "authorizationRef", 256);
         if (mode == Mode.BOUNDED_DRAIN) {
-            drainDuration = DurableNumbers.requirePositiveDurationMillis(drainDuration, Duration.ofDays(1),
+            drainDuration = DurableNumbers.requirePositiveWholeMilliseconds(drainDuration, Duration.ofDays(1),
                     "drainDuration");
         } else if (drainDuration != null) {
             throw new IllegalArgumentException("WAIT_CONFIRMED has no drain deadline");

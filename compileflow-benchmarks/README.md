@@ -180,8 +180,8 @@ window; record any remaining shared-host load as a limitation.
 
 Keep first-execution and steady-state results separate. The first-execution benchmarks require zero warmup and one
 measurement per independent fork; increasing iterations in the same fork changes what is being measured. Validate raw
-results with `scripts/verify_jmh_results.py`, including expected methods, forks, iterations, thread counts, and parameters,
-before using them as a comparison baseline. A baseline records observations, not a release performance threshold.
+results with `scripts/verify_jmh_results.py`, including expected methods, measurement mode, forks, iterations, thread
+counts, and parameters, before using them as a comparison baseline. A baseline records observations, not a release performance threshold.
 
 Do not publish a single-number speedup claim without the above context and the corresponding raw results.
 

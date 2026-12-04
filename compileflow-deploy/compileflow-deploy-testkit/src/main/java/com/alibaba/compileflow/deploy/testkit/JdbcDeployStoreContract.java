@@ -169,7 +169,7 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
         assertThat(promoted.getPhase()).isEqualTo(RolloutPhase.COMPLETED);
         assertThat(promoted.getRolloutRevision()).isEqualTo(canary.getRolloutRevision() + 1);
         assertThat(promoted.getAliasRevision()).isEqualTo(canary.getAliasRevision() + 1);
-        var alias = store().resolve("failure", "atomic", "prod").orElseThrow();
+        var alias = store().findAlias("failure", "atomic", "prod").orElseThrow();
         assertThat(alias.getStableVersion()).isEqualTo("v2");
         assertThat(alias.getCandidateVersion()).isNull();
         assertThat(alias.getRevision()).isEqualTo(promoted.getAliasRevision());
@@ -528,16 +528,16 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
             .build()));
         ProcessRollout aborted = authority.abort(
                 new AbortRolloutCommand(abortable.getId(), abortable.getRolloutRevision(), "contract", "review"));
-        assertThat(authority.resolve("failure", "atomic", "prod").orElseThrow().getStableVersion()).isEqualTo("v1");
+        assertThat(authority.findAlias("failure", "atomic", "prod").orElseThrow().getStableVersion()).isEqualTo("v1");
         RolloutCreateRequest retirement = RolloutCreateRequest.retire(
                 new RetireAliasCommand(alias, aborted.getAliasRevision(), "retire", "contract", null));
         ProcessRollout retired = authority.create(retirement);
-        assertThat(authority.resolve("failure", "atomic", "prod").orElseThrow().isRetired()).isTrue();
+        assertThat(authority.findAlias("failure", "atomic", "prod").orElseThrow().isRetired()).isTrue();
         assertThat(authority.findReplay(retirement)).get().extracting(ProcessRollout::getId).isEqualTo(retired.getId());
         ProcessRollout restored = authority.create(RolloutCreateRequest.rollback("restore", alias,
                 retired.getBaselineVersion(), retired.getAliasRevision(), "contract", null));
         assertThat(restored.getAliasRevision()).isEqualTo(retired.getAliasRevision() + 1);
-        assertThat(authority.resolve("failure", "atomic", "prod").orElseThrow().getStableVersion()).isEqualTo("v1");
+        assertThat(authority.findAlias("failure", "atomic", "prod").orElseThrow().getStableVersion()).isEqualTo("v1");
         assertThat(count("cf_rollout")).isEqualTo(6);
         assertThat(count("cf_rollout_event")).isEqualTo(9);
         assertThat(count("cf_routing_outbox")).isZero();
@@ -572,7 +572,7 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
             assertThatThrownBy(() -> faulting.create(retirement))
                 .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getCommitOutcome())
                     .isEqualTo(DeploymentException.CommitOutcome.NOT_COMMITTED));
-            var route = store().resolve(alias.namespace(), alias.code(), alias.alias()).orElseThrow();
+            var route = store().findAlias(alias.namespace(), alias.code(), alias.alias()).orElseThrow();
             assertThat(route.getStableVersion()).isEqualTo("v1");
             assertThat(route.getRevision()).isEqualTo(initial.getAliasRevision());
             assertThat(store().findReplay(retirement)).isEmpty();
@@ -608,7 +608,7 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
                     .build()));
             committed.countDown();
             assertThat(second.get(10, TimeUnit.SECONDS).getId()).isEqualTo(retired.getId());
-            var current = store().resolve(alias.namespace(), alias.code(), alias.alias()).orElseThrow();
+            var current = store().findAlias(alias.namespace(), alias.code(), alias.alias()).orElseThrow();
             assertThat(current.getStableVersion()).isEqualTo("v2");
             assertThat(current.getRevision()).isEqualTo(restored.getAliasRevision());
             assertThat(count("cf_rollout")).isEqualTo(3);

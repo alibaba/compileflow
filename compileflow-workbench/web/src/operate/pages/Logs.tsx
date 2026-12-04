@@ -7,7 +7,7 @@ import type { TFunction } from 'i18next'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { exportLogs, getLogById, getLogs, purgeLogs } from '@/operate/api/logs'
+import { exportLogs, getLogById, listLogs, purgeLogs } from '@/operate/api/logs'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
 import { DataPageShell, FilterBar, SemanticTag, statusToTagKind } from '@/shared/components/page'
@@ -114,11 +114,11 @@ function routingSourceLabel(source: string | undefined, t: TFunction): string {
   return source ?? '-'
 }
 
-function DurationValue({ duration }: { duration?: number }) {
-  return duration == null ? (
+function DurationValue({ durationMs }: { durationMs?: number }) {
+  return durationMs == null ? (
     <>-</>
   ) : (
-    <span title={`${duration} ms`}>{formatDuration(duration)}</span>
+    <span title={`${durationMs} ms`}>{formatDuration(durationMs)}</span>
   )
 }
 
@@ -246,7 +246,7 @@ export function useLogsPageState(t: TFunction): LogPageState {
     try {
       setLoading(true)
       setLoadError(false)
-      const response = await getLogs({
+      const response = await listLogs({
         page: filterState.page,
         pageSize: PAGE_SIZE,
         keyword: debouncedTextFilters.keyword || undefined,
@@ -450,10 +450,10 @@ function createLogColumns(
     },
     {
       title: t('logs.duration'),
-      dataIndex: 'duration',
-      key: 'duration',
+      dataIndex: 'durationMs',
+      key: 'durationMs',
       width: 120,
-      render: (duration?: number) => <DurationValue duration={duration} />,
+      render: (durationMs?: number) => <DurationValue durationMs={durationMs} />,
     },
     {
       title: t('logs.startTime'),
@@ -513,7 +513,7 @@ function LogDetailModal({ state, t }: { state: LogPageState; t: TFunction }) {
               </SemanticTag>
             </Descriptions.Item>
             <Descriptions.Item label={t('logs.duration')}>
-              <DurationValue duration={selectedLog.duration} />
+              <DurationValue durationMs={selectedLog.durationMs} />
             </Descriptions.Item>
             <Descriptions.Item label={t('logs.startTime')}>
               {formatDateTime(selectedLog.startTime)}
@@ -649,6 +649,7 @@ function Logs() {
           pagination={{
             current: state.page,
             pageSize: PAGE_SIZE,
+            showSizeChanger: false,
             total: state.total,
             itemRender: paginationItemRender,
             onChange: state.setPage,

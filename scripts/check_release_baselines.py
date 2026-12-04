@@ -268,9 +268,9 @@ def validate_yaml_service_image(relative: str, service: str, image: str, label: 
     for value, services in yaml_mapping_entries(lines, indent, "services"):
         if value.strip() and not value.lstrip().startswith("#"):
             raise BaselineError(message)
-        for value, definition in yaml_mapping_entries(services, indent + 2, service):
+        for service_value, definition in yaml_mapping_entries(services, indent + 2, service):
             found += 1
-            if value.strip() and not value.lstrip().startswith("#"):
+            if service_value.strip() and not service_value.lstrip().startswith("#"):
                 raise BaselineError(message)
             images = yaml_mapping_entries(definition, indent + 4, "image")
             if len(images) != 1 or yaml_image_scalar(*images[0], indent + 4) != image:

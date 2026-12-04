@@ -125,6 +125,7 @@ export function registerTbbpmNodes() {
 
   Object.entries(TBBPM_NODE_CONFIGS).forEach(([nodeType, config]) => {
     const size = TBBPM_NODE_SIZES[nodeType as TbbpmNodeType]
+    const portInset = nodeType === 'start' || nodeType === 'end' ? 0 : 6
     register({
       shape: config.shape,
       width: size.width,
@@ -134,7 +135,7 @@ export function registerTbbpmNodes() {
       ports: {
         groups: {
           top: {
-            position: { name: 'top', args: { dy: 6 } },
+            position: { name: 'top', args: { dy: portInset } },
             attrs: {
               circle: {
                 r: 6,
@@ -146,7 +147,7 @@ export function registerTbbpmNodes() {
             },
           },
           bottom: {
-            position: { name: 'bottom', args: { dy: -6 } },
+            position: { name: 'bottom', args: { dy: -portInset } },
             attrs: {
               circle: {
                 r: 6,
@@ -158,7 +159,7 @@ export function registerTbbpmNodes() {
             },
           },
           left: {
-            position: { name: 'left', args: { dx: 6 } },
+            position: { name: 'left', args: { dx: portInset } },
             attrs: {
               circle: {
                 r: 6,
@@ -170,7 +171,7 @@ export function registerTbbpmNodes() {
             },
           },
           right: {
-            position: { name: 'right', args: { dx: -6 } },
+            position: { name: 'right', args: { dx: -portInset } },
             attrs: {
               circle: {
                 r: 6,

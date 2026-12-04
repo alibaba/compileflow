@@ -59,12 +59,12 @@ describe('mock deployment idempotency scopes', () => {
       idempotencyKey: 'third',
     })
     const beforeRoute = await api.getDeploymentRoute(route.processCode, route.alias)
-    const beforeHistory = await api.getDeploymentEvents(next.id)
+    const beforeHistory = await api.listDeploymentEvents(next.id)
     await expect(api.rollbackDeployment(next.id, '4', 'rollback-key')).rejects.toThrow(
       /idempotency/i
     )
     expect(await api.getDeploymentRoute(route.processCode, route.alias)).toEqual(beforeRoute)
-    expect(await api.getDeploymentEvents(next.id)).toEqual(beforeHistory)
+    expect(await api.listDeploymentEvents(next.id)).toEqual(beforeHistory)
     expect(await api.rollbackDeployment(source.id, '2', 'rollback-key')).toEqual(rollback)
     await expect(api.rollbackDeployment(source.id, '4', 'rollback-key')).rejects.toThrow(
       /idempotency/i

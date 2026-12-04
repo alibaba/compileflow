@@ -38,7 +38,9 @@ import java.util.concurrent.CompletionStage;
  * retention. Ordinary Start retries with the same source selector, effective routing options and
  * typed input return that Run while its original creation evidence remains available. The first
  * exact definition, dependency bindings and stop policy remain authoritative. A different intent,
- * or a Run created without ordinary-start retry evidence, is rejected with {@code RUN_ALREADY_EXISTS}.
+ * or a Run created without ordinary-start retry evidence, is rejected by throwing a
+ * {@link com.alibaba.compileflow.durable.api.error.DurableProcessException} with error code
+ * {@code RUN_ALREADY_EXISTS}.
  * Missing input codecs or corrupt evidence are verification failures, not intent conflicts.
  * Start never waits for completion. Cancellation is cooperative and may remain requested while an
  * external Effect outcome is uncertain.</p>
@@ -193,7 +195,7 @@ public interface DurableProcessEngine extends AutoCloseable {
     /**
      * Starts a caller-identified Run after resolving the published Alias exactly once.
      *
-     * <p>A retained retry is checked before consulting mutable Alias state, so deleting or changing
+     * <p>A retained retry is checked before consulting mutable Alias state, so retiring or changing
      * an Alias does not change an existing Run's binding. Null or empty routing keys use the Run ID;
      * attribute ordering is insignificant. Changed effective routing inputs are a different intent.
      * Retention may remove this evidence; callers must never assign the Run ID to a different occurrence.</p>
@@ -201,7 +203,7 @@ public interface DurableProcessEngine extends AutoCloseable {
      * @param runId caller-allocated Run identity
      * @param alias published process Alias
      * @param input closed process input
-     * @param options immutable routing inputs
+     * @param options non-null immutable routing inputs; use {@link AliasRoutingOptions#defaults()} for defaults
      * @return committed Run state
      */
     ProcessRun start(ProcessRunId runId, ProcessRef.Alias alias, Map<String, ?> input, AliasRoutingOptions options);
@@ -265,7 +267,7 @@ public interface DurableProcessEngine extends AutoCloseable {
      * Completes a Wait only when its token belongs to the exact Run authorized by the caller.
      *
      * <p>The Run/token binding is checked before result serialization and again by the atomic
-     * Store completion. A missing token or a token for another Run is rejected as
+     * Store completion. A token not found in the Store or belonging to another Run is rejected as
      * {@code INVALID_WAIT_TOKEN}. All completion and replay rules of the token-only overload apply.
      * This operation does not grant application or tenant permission to operate on the Run.</p>
      *

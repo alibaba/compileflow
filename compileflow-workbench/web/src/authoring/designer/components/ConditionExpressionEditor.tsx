@@ -1,5 +1,5 @@
 import { CodeOutlined, FunctionOutlined } from '@ant-design/icons'
-import { App, Input, Space, Tabs, Tag, Tooltip } from 'antd'
+import { App, Button, Input, Space, Tabs, Tooltip } from 'antd'
 import type { TextAreaRef } from 'antd/es/input/TextArea'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
@@ -187,9 +187,9 @@ function VariableTags({
             key={variable.name}
             title={`${variable.type}${variable.description ? ` - ${variable.description}` : ''}`}
           >
-            <Tag style={{ cursor: 'pointer' }} onClick={() => onInsertVariable(variable.name)}>
+            <Button size="small" onClick={() => onInsertVariable(variable.name)}>
               {variable.name}
-            </Tag>
+            </Button>
           </Tooltip>
         ))}
       </Space>
@@ -212,12 +212,13 @@ function OperatorTags({
       <Space wrap>
         {operators.map((operator) => (
           <Tooltip key={operator.symbol} title={operator.desc}>
-            <Tag
-              style={{ cursor: 'pointer', fontFamily: 'monospace' }}
+            <Button
+              size="small"
+              style={{ fontFamily: 'monospace' }}
               onClick={() => onInsertOperator(operator.symbol)}
             >
               {operator.symbol}
-            </Tag>
+            </Button>
           </Tooltip>
         ))}
       </Space>

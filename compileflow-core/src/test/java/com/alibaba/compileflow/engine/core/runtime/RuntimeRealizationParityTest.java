@@ -15,6 +15,9 @@ package com.alibaba.compileflow.engine.core.runtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraph;
+import com.alibaba.compileflow.engine.core.runtime.compiled.CompiledProcessRuntimeFactory;
+import com.alibaba.compileflow.engine.core.runtime.interpreted.InterpretedProcessRuntimeFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessExecutionException;
 import com.alibaba.compileflow.engine.ProcessRef;
@@ -22,7 +25,7 @@ import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
 import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
-import com.alibaba.compileflow.engine.core.assembly.EngineDependencies;
+import com.alibaba.compileflow.engine.core.EngineDependencies;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowAnalyzer;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;

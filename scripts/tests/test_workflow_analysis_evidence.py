@@ -27,6 +27,74 @@ def reactor_projects(directory: Path) -> dict[str, Path]:
 
 
 class WorkflowAnalysisEvidenceTest(unittest.TestCase):
+    def test_performance_failure_retains_reports_without_weakening_validation(self) -> None:
+        workflow = (ROOT / ".github/workflows/performance.yml").read_text(encoding="utf-8")
+        steps = dict(re.findall(r"(?ms)^      - name: ([^\n]+)\n(.*?)(?=^      - name: |\Z)", workflow))
+        run = steps["Run JMH benchmarks"]
+        validate = steps["Validate JMH results"]
+        environment = steps["Record benchmark environment"]
+        archive = steps["Archive JMH results"]
+        self.assertIn("id: run-jmh", run)
+        self.assertIn("id: validate-jmh", validate)
+        for step in (run, validate):
+            self.assertNotIn("continue-on-error:", step)
+            self.assertNotIn("\n        if:", "\n" + step)
+        for step in (environment, archive):
+            self.assertIn("if: ${{ !cancelled() }}", step)
+        self.assertIn("JMH_RUN_OUTCOME: ${{ steps.run-jmh.outcome }}", environment)
+        self.assertIn("JMH_VALIDATION_OUTCOME: ${{ steps.validate-jmh.outcome }}", environment)
+        self.assertIn("if-no-files-found: error", archive)
+        self.assertIn("compileflow-benchmarks/target/environment.txt", archive)
+        self.assertIn("compileflow-benchmarks/target/jmh-durable-contention-*-threads.json", archive)
+        self.assertLess(workflow.index("- name: Validate JMH results"),
+                        workflow.index("- name: Archive JMH results"))
+        body = textwrap.dedent(environment.split("        run: |\n", 1)[1])
+        for run_outcome, validation_outcome in (("failure", "skipped"), ("success", "failure"),
+                                                ("success", "success")):
+            with self.subTest(run=run_outcome, validation=validation_outcome), TemporaryDirectory() as directory:
+                root = Path(directory)
+                env = {**os.environ, "GITHUB_SHA": "test-commit", "JMH_RUN_OUTCOME": run_outcome,
+                       "JMH_VALIDATION_OUTCOME": validation_outcome}
+                # Isolate the evidence-writing shell from host-specific Linux utilities.
+                stubs = 'java() { echo "test-java"; }; lscpu() { echo "test-cpu"; }; free() { echo "test-memory"; };\n'
+                completed = subprocess.run(["bash", "-e", "-c", stubs + body], cwd=root, env=env,
+                                           capture_output=True, text=True, timeout=20)
+                self.assertEqual(0, completed.returncode, completed.stderr)
+                evidence = (root / "compileflow-benchmarks/target/environment.txt").read_text(encoding="utf-8")
+                self.assertIn("commit=test-commit\n", evidence)
+                self.assertIn(f"run_outcome={run_outcome}\n", evidence)
+                self.assertIn(f"validation_outcome={validation_outcome}\n", evidence)
+
+    def test_performance_verifier_binds_every_benchmark_to_its_declared_mode(self) -> None:
+        workflow = (ROOT / ".github/workflows/performance.yml").read_text(encoding="utf-8")
+        validate = workflow.split("- name: Validate JMH results", 1)[1].split(
+            "\n      - name:", 1
+        )[0]
+        commands = [
+            shlex.split(line.strip())
+            for line in validate.replace("\\\n", " ").splitlines()
+            if line.strip().startswith("python3 scripts/verify_jmh_results.py ")
+        ]
+        self.assertEqual(9, len(commands))
+        modes = {"Throughput": "thrpt", "AverageTime": "avgt", "SampleTime": "sample",
+                 "SingleShotTime": "ss"}
+        for command in commands:
+            self.assertEqual(1, command.count("--expected-mode"), command)
+            self.assertEqual(1, command.count("--expected-threads"), command)
+            expected_mode = command[command.index("--expected-mode") + 1]
+            benchmarks = [command[index + 1] for index, arg in enumerate(command)
+                          if arg == "--expected-benchmark"]
+            self.assertTrue(benchmarks, command)
+            for benchmark in benchmarks:
+                class_name = benchmark.rsplit(".", 1)[0]
+                source_path = ROOT / "compileflow-benchmarks/src/main/java" / (
+                    class_name.replace(".", "/") + ".java"
+                )
+                source = source_path.read_text(encoding="utf-8")
+                declarations = re.findall(r"@BenchmarkMode\(Mode\.(\w+)\)", source)
+                self.assertEqual(1, len(declarations), benchmark)
+                self.assertEqual(modes[declarations[0]], expected_mode, benchmark)
+
     def test_bom_consumers_have_their_own_checkout_and_required_release_result(self) -> None:
         workflow = (ROOT / ".github/workflows/durable-ci.yml").read_text(encoding="utf-8")
         events, jobs = workflow.split("\njobs:\n", 1)

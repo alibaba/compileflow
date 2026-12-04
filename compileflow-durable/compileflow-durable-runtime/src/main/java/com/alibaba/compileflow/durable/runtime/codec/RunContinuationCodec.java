@@ -17,6 +17,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
 import com.alibaba.compileflow.durable.runtime.kernel.InvalidDurableStateException;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierId;
+import com.alibaba.compileflow.durable.runtime.kernel.FrontierSnapshot;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation.ProcessInvocation;
 import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation.ProcessCallSite;
@@ -52,8 +53,14 @@ public final class RunContinuationCodec {
 
     public byte[] encode(RunContinuation continuation, Function<UUID, DurableValueSerializer> schemaResolver) {
         Function<UUID, DurableValueSerializer> schemas = Objects.requireNonNull(schemaResolver, "schemaResolver");
-        return encodeMembers(continuation, invocation -> requireSchema(schemas, invocation.processId())
-            .encode(invocation.continuation()));
+        Set<ReturnAddress> checkpoints = new HashSet<>();
+        byte[] encoded = encodeMembers(continuation, invocation -> {
+            DurableValueSerializer schema = requireSchema(schemas, invocation.processId());
+            collectCallCheckpoints(invocation, schema, checkpoints);
+            return schema.encode(invocation.continuation());
+        });
+        validateCallCheckpoints(continuation.invocations(), checkpoints);
+        return encoded;
     }
 
     /**
@@ -189,13 +196,19 @@ public final class RunContinuationCodec {
             // Parent frontier checkpoints are validated by the complete kernel continuation after decoding.
             validateEncodedReturnAddresses(encoded, byId, processCallTargets);
             List<ProcessInvocation> invocations = new ArrayList<>(invocationCount);
+            Set<ReturnAddress> checkpoints = new HashSet<>();
             for (EncodedInvocation member : encoded) {
-                ContinuationSnapshot decoded = requireSchema(schemas, member.processId()).decode(member.payload());
-                invocations.add(
-                        structural(() -> new ProcessInvocation(member.invocationId(), member.processId(), decoded,
-                                member.returnAddress())));
+                DurableValueSerializer schema = requireSchema(schemas, member.processId());
+                ContinuationSnapshot decoded = schema.decode(member.payload());
+                ProcessInvocation invocation = structural(() -> new ProcessInvocation(member.invocationId(),
+                        member.processId(), decoded, member.returnAddress()));
+                invocations.add(invocation);
+                collectCallCheckpoints(invocation, schema, checkpoints);
             }
-            return structural(() -> new RunContinuation(nextInvocationId, invocations, processCallTargets));
+            RunContinuation restored =
+                    structural(() -> new RunContinuation(nextInvocationId, invocations, processCallTargets));
+            validateCallCheckpoints(restored.invocations(), checkpoints);
+            return restored;
         } catch (EOFException truncated) {
             throw new InvalidDurableStateException("Run continuation is truncated", truncated);
         } catch (IllegalStateException unavailable) {
@@ -206,6 +219,32 @@ public final class RunContinuationCodec {
             throw new InvalidDurableStateException("Run continuation cannot be decoded", failure);
         } catch (RuntimeException failure) {
             throw new IllegalArgumentException("Run continuation cannot be decoded", failure);
+        }
+    }
+
+    private static void collectCallCheckpoints(ProcessInvocation invocation, DurableValueSerializer schema,
+            Set<ReturnAddress> checkpoints) {
+        for (FrontierSnapshot frontier : invocation.continuation().frontiers()) {
+            if (schema.isProcessCallCheckpoint(frontier.resumePoint())) {
+                checkpoints.add(
+                        new ReturnAddress(invocation.invocationId(), frontier.frontierId(),
+                                frontier.resumePoint().elementId()));
+            }
+        }
+    }
+
+    private static void validateCallCheckpoints(List<ProcessInvocation> invocations, Set<ReturnAddress> checkpoints) {
+        Set<ReturnAddress> children = new HashSet<>();
+        for (ProcessInvocation invocation : invocations) {
+            if (invocation.returnAddress() != null) {
+                children.add(invocation.returnAddress());
+            }
+        }
+        // A child return may temporarily remove its invocation inside one worker turn. Only the
+        // persistence boundary requires every retained call checkpoint to keep its active child.
+        if (!checkpoints.equals(children)) {
+            throw new InvalidDurableStateException(
+                    "Each persisted Process call checkpoint must have exactly one active child invocation");
         }
     }
 

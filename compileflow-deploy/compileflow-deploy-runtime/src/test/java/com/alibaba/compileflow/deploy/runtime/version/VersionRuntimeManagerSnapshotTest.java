@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.runtime.version;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -48,7 +48,7 @@ class VersionRuntimeManagerSnapshotTest {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         ProcessRef.Version key = ProcessRef.version("default", "payment.approve", "v1");
         ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, key.code(), "<flow/>");
         when(resolver.resolve(key))
@@ -74,7 +74,7 @@ class VersionRuntimeManagerSnapshotTest {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         ProcessRef.Version key = ProcessRef.version("default", "payment.shared", "v1");
         ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, key.code(), "<flow/>");
         when(resolver.resolve(key))
@@ -95,7 +95,7 @@ class VersionRuntimeManagerSnapshotTest {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         ProcessRef.Version key = ProcessRef.version("default", "payment.release", "v1");
         ProcessDefinition.Inline definition = ProcessDefinition.inline(ProcessModelType.TBBPM, key.code(), "<flow/>");
         when(resolver.resolve(key))
@@ -118,7 +118,7 @@ class VersionRuntimeManagerSnapshotTest {
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         ProcessRef.Version key = ProcessRef.version("default", "payment.fail", "v2");
         when(resolver.resolve(key)).thenThrow(new IllegalStateException("artifact missing"));
         try (VersionRuntimeManager manager = manager(resolver, loader, localRoutingState, Duration.ofMinutes(1))) {

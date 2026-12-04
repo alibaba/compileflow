@@ -8,6 +8,11 @@ Workbench Web 和 Workbench Server 必须使用同一个 CompileFlow 版本。
 认证和信任要求、幂等、乐观并发控制、路由及重试行为见
 [Operate API 契约](../../../compileflow-workbench/web/src/operate/API_SPEC.md)，这些规则无法全部用 OpenAPI 表达。
 
+OpenAPI 中的安全方案描述的是通过 `X-API-Key` 请求头进行的服务认证。生产环境由可信网关添加该请求头，
+浏览器不得接收或保存服务密钥。只有显式启用 `dev` 或 `test` Profile 时才能关闭认证，且不能与 `prod` 同时启用。
+统一的 `401` 响应包含 `WWW-Authenticate`；其他 HTTP 错误使用统一的 `application/problem+json` 响应，
+其中 `code` 为稳定的错误码。同步执行也可能返回 HTTP 200 且 `success=false`，这是流程执行结果，而不是 HTTP 错误。
+
 所有 `/api/**` 响应均设置 `Cache-Control: no-store`，包括流程源码、异步执行结果、管理响应以及认证或能力错误，
 覆盖两种执行目标。静态页面资源使用自己的缓存策略；禁止缓存不能代替授权检查。
 
@@ -50,14 +55,27 @@ Alias 路由遵循与引擎相同的[路由输入限制](../architecture/version
 
 ## 监控与执行日志
 
-监控指标的 `scope` 为 `workbench_server`，统计的是保留的执行日志，而不是部署环境中的全部引擎执行。
-`processesWithAliases` 统计默认命名空间下具有 Alias 的流程。监控时间范围支持 `1h`、`6h`、`24h`（默认）、`7d` 和 `30d`。
-趋势间隔支持 `1m`、`5m`、`1h` 和 `1d`；必要时 Server 会增大间隔，将时间桶数量限制在 720 个以内。
+监控指标的 `scope` 为 `workbench_server`，仅统计路由来源为 `alias` 或 `version` 的保留执行日志，而不是部署环境中的全部引擎执行。
+`processesWithAliases` 统计查询时默认命名空间下具有活跃 Alias 的流程数，与所选日志时间范围无关。
+监控时间范围支持 `1h`、`6h`、`24h`（默认）、`7d` 和 `30d`。趋势间隔支持 `1m`、`5m`、`1h` 和 `1d`；
+未指定间隔时，七天以内采用小时桶，更长时间范围采用日桶。必要时 Server 会增大间隔，将时间桶数量限制在 720 个以内，
+空桶返回零值。时间桶以查询窗口起点为基准，不按自然日或自然小时对齐。热门流程、错误分组及版本分布的 `limit`
+均为 1～500，默认分别为 10、20 和 20。成功率是 0～100 的百分数，而不是 0～1 的比例。
+每次请求读取当前保留数据，不同监控请求不共享同一个快照。
 
 执行日志列表和导出接口的 `status` 支持 `success`、`failed` 或 `all`。非空白 `startTime` 和 `endTime`
-必须是 ISO-8601 时间点，起始时间不能晚于结束时间。列表页码从 1 开始，每页最多 100 条。CSV 导出返回原始 UTF-8 字节，
-不使用 Base64 编码。如果匹配记录数超过 `compileflow.workbench.server.execution-log.max-query-rows` 的配置上限，
-导出会失败而不是返回截断文件；此时应缩小筛选范围再试。
+必须是可表示为 Epoch 毫秒的 ISO-8601 时间点，起始时间不能晚于结束时间。两者均按日志完成时间（响应中的 `endTime`）
+进行包含边界的筛选，而不是按执行开始时间筛选。列表页码从 1 开始，默认第 1 页、每页 20 条，每页最多 100 条，
+`(page - 1) * pageSize` 不能超过 2,147,483,647。列表和导出均按完成时间降序、日志 ID 升序排列。
+Offset 分页不保证跨页数据快照一致。关键字按不区分大小写的子串匹配，而不是 SQL 通配符表达式。
+
+CSV 导出允许省略请求体以导出未筛选记录，返回原始 UTF-8 字节，不使用 Base64 编码。Server 会在可能被电子表格解释为公式的单元格前添加单引号。
+如果匹配记录数超过 `compileflow.workbench.server.execution-log.max-query-rows`（默认 10,000），
+导出返回 HTTP 422，错误码为 `EXECUTION_LOG_QUERY_LIMIT_EXCEEDED`，并携带 `maxRows`，而不是返回截断文件；此时应缩小筛选范围再试。
+
+`POST /api/execution-logs/purge` 必须提供 ISO-8601 格式的 `before` 截止时间。每次按最早记录优先，
+仅删除完成时间严格早于截止时间的日志，最多删除 `compileflow.workbench.server.execution-log.purge-batch-size` 条（默认 1,000）。
+若 `hasMore` 为 true，使用相同截止时间重复请求。清理日志会移除历史监控数据，但不会取消流程执行。
 
 ## 数值精度
 
@@ -70,14 +88,35 @@ Workbench 的 Learn 和 Designer 预览，以及 Durable 启动、预览和 Effe
 预览结果和 Durable 结果也按响应原文展示。页面会检查输入的 JSON 格式和对象结构，但不会用 JavaScript `Number`
 转换后的数值重新生成请求或结果文本。
 
-## 部署死信重投
+## 部署控制与运行时诊断
 
-部署死信重投会处理全局记录。请求体必须为空，连 `{}` 或空白也会在重投开始前被拒绝。
-该接口不接受过滤条件。
+`GET /api/deployment-control/health` 反映路由 Outbox 和本地分发器的健康状况，而不是所有运行时的健康状况。
+Outbox 状态不可用或本地分发器未运行时为 `DOWN`；否则存在失败记录或过期领取时为 `DEGRADED`，两者均不存在时为 `UP`。
+Outbox 状态不可用时，四项计数均返回占位值零，不代表队列为空。过期领取已计入处理中记录的数量。
+各项计数分别读取，不构成事务一致的快照。
+
+`POST /api/deployment-control/dead-letters/requeue` 将当前所有处于 `FAILED` 状态的路由 Outbox 记录重新置为待处理，
+不按命名空间、流程或失败代次筛选。请求体必须为空，连 `{}` 或空白也会在重投开始前被拒绝。
+JDBC Store 会重置尝试次数、重试计划、错误和租约字段。响应返回重新入队数量及后续健康查询结果，不代表投递成功或路由收敛。
+再次发送请求可能选中后来失败的记录，并非重放原来的选择结果。
+
+`GET /api/deployment-routes` 读取默认命名空间下 Alias 的权威状态，而非本地运行时就绪状态。必须提供 `processCode` 和 `alias`。
+标识非法时返回 HTTP 400，Alias 不存在时返回 HTTP 404。已退役的 Alias 仍然可查，保留正十进制字符串形式的 `revision`
+及审计字段，但不包含路由目标。后续比较并更新时应使用该版本号，不能将退役视为 Alias 从未存在。
+
+`GET /api/monitoring/deploy-runtime` 返回响应请求的 Server 的本地运行时诊断信息。该接口和部署控制接口均要求 `PROCESS` 执行目标。
+诊断不可用时仍返回 HTTP 200，包含 `available=false`、`started=false`、时间戳和说明，省略拓扑及计数。
+诊断可用时，拓扑为 `embedded` 或 `distributed`，Alias 收敛状态为 `local_ready`、`pending` 或 `failed`。
+期望状态与本地就绪状态的版本号和退役标记分别返回。已安装版本、安装中的工作、剩余容量和退避信息只反映本地运行时，
+不能据此认定整个集群已就绪。
 
 ## 契约文件获取
 
 仓库中的文档由测试专用的 Spring 应用上下文生成，汇总 `PROCESS` 和 `DURABLE` 两种执行目标的契约。每个生产 Server 仍只选择一种执行目标。发布的生产版 Server 不提供 Swagger UI 或 OpenAPI 端点。
+
+Java Controller、请求与响应类型及测试专用的 OpenAPI 定制器是契约生成源。仓库中的 JSON 和 Web TypeScript
+契约均为生成物，不应分别手动修改。参照 [Workbench 贡献指南](../../../compileflow-workbench/CONTRIBUTING.md#documentation-updates)
+重新生成两者并检查一致性。
 
 ## 异步调用读取
 
@@ -85,6 +124,18 @@ Workbench 的 Learn 和 Designer 预览，以及 Durable 启动、预览和 Effe
 列表项使用 `AsyncInvocationSummaryResponse`，不包含 `response`；按调用 ID 读取详情才能取得最新执行结果。
 列表的 `payloadErrors` 只诊断路由元数据，详情读取还会诊断结果 JSON。
 
+这些接口适用于 `PROCESS` 执行目标。列表过滤条件同时生效；`status` 会裁剪首尾空白，空值表示不过滤，
+而 `processCode` 必须是合法的精确流程编码。页码从 1 开始，每页默认 20 条，最多 100 条；计算得到的偏移量
+必须处于有符号 32 位整数范围内。列表按创建时间降序、调用 ID 升序排列，不提供固定的跨页快照。
+
+`GET /api/async-invocations/{invocationId}/attempts` 按序号升序返回实际执行尝试记录。
+当 `hasMore` 为 true 时，将返回的 `nextAfterSequence` 作为下一页的 `afterSequence`。游标是有符号 64 位整数范围内
+的规范非负十进制字符串（默认 `0`），每次默认读取 20 条，允许 1 至 100 条。当 `hasMore` 为 false 时不返回
+`nextAfterSequence`。这是实时查询，之后仍可能产生新的尝试记录。调用不存在时，详情及尝试记录接口均返回 HTTP 404。
+路径中的调用 ID 遵循普通执行调用 ID 的格式要求，校验时不裁剪原值。
+
 ## 异步调用死信重试
 
-单项重试必须提交已观察到的 `expectedRedriveCount`；批量重试必须提交长度受限的 `invocations` 列表，每项包含 ID 和查询时取得的重投次数。数据库根据状态和重投次数进行原子更新，防止旧请求重新投递后来才出现的失败记录。批量返回成功和冲突的 ID，不会在重试时按筛选条件选择新成员。详见 [Operate API 契约](../../../compileflow-workbench/web/src/operate/API_SPEC.md#redrive-only-the-observed-generation)。
+单项重试必须提交已观察到的 `expectedRedriveCount`（0 至 2,147,483,646）。调用不存在时返回 HTTP 404；
+调用不处于死信状态或重投次数已变化时返回 HTTP 409。批量重试必须提交包含 1 至 500 个不同 ID 的 `invocations` 列表，
+每项包含 ID 和查询时取得的重投次数，次数限制与单项一致。各项分别处理，不存在或状态、次数不再匹配的项记为冲突。数据库根据状态和重投次数进行原子更新，防止旧请求重新投递后来才出现的失败记录。批量返回成功和冲突的 ID，不会在重试时按筛选条件选择新成员。详见 [Operate API 契约](../../../compileflow-workbench/web/src/operate/API_SPEC.md#redrive-only-the-observed-generation)。

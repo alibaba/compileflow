@@ -25,7 +25,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
@@ -75,7 +75,7 @@ class VersionRuntimeManagerRetrySchedulingTest {
         ProcessRef.Version key = ProcessRef.version("default", "retry.timer.race", "v1");
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         when(resolver.resolve(any(ProcessRef.Version.class))).thenAnswer(invocation -> {
@@ -134,7 +134,7 @@ class VersionRuntimeManagerRetrySchedulingTest {
         IllegalStateException secondFailure = new IllegalStateException("second resolution failed");
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         when(resolver.resolve(any(ProcessRef.Version.class))).thenAnswer(invocation -> {

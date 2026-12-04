@@ -13,7 +13,7 @@ The public framework is in `com.alibaba.compileflow.common.extension`:
 - `@ExtensionRealization(priority)` declares an implementation's ordering.
 - `ExtensionManager` discovers declared types and owns their instances.
 - `ExtensionInvoker` and `ExtensionCallback` support typed first-match calls and observer broadcasts.
-- `ExtensionException` reports invalid declarations, discovery, construction or initialization failures, and a missing match.
+- `ExtensionException` reports invalid declarations, discovery and extension setup failures. `invokeFirst` also throws it when no candidate matches; `getExtension` returns `null` when absent.
 
 Implement an extension interface, annotate its public concrete implementation with `@ExtensionRealization`, and provide
 a public no-argument constructor. List its binary name in:
@@ -39,12 +39,13 @@ Named lookups, all-candidate lookups and broadcasts initialize their candidate s
 One successfully initialized instance per implementation class is reused across operations.
 Candidates are ordered by descending priority, then by ascending implementation binary name. Fixed single and named
 selection require a unique highest-priority winner; explicit first-match traversal and broadcasts retain the candidate order.
-A failed initialization closes its own closeable instance without closing other initialized instances or falling back.
-The component that creates the manager owns it. Closing the manager closes its initialized `AutoCloseable` instances
+A failed initialization closes its own closeable instance without closing other initialized instances or falling back. A later lookup may retry construction and initialization.
+The component that creates the manager owns it and must stop using its extensions before closing it. Closing the manager closes its initialized `AutoCloseable` instances
 once, in reverse initialization order. Bound resources remain application-owned and must stay usable until the manager has
 finished closing its extensions; neither the manager nor its extensions close borrowed resources.
 The operation code selects candidates; the typed callback performs the invocation.
-Context-aware invocation binds the context to the interface's context type and evaluates `support(context)` for each call.
+Context-aware invocation evaluates `support(context)` on candidates for each call; a null context skips the predicate.
+`invokeFirst` propagates predicate and callback failures rather than falling back. `invokeAll` is for best-effort observers: predicate and callback exceptions are logged, but initialization failures and errors propagate. Use the manager's candidates directly for operations that require their own failure policy.
 See the [English Extension Guide](../docs/en/extension-guide.md) or
 [中文扩展指南](../docs/zh/extension-guide.md) for complete examples and invocation behavior.
 

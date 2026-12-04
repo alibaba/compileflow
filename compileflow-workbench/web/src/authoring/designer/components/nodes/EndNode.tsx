@@ -14,8 +14,12 @@ export function EndNode({ node }: EndNodeProps) {
 
   return (
     <div className="tbbpm-node tbbpm-node-end">
-      <div className="node-icon">■</div>
-      <div className="node-label">{label}</div>
+      <div className="node-icon" aria-hidden="true">
+        ■
+      </div>
+      <div className="node-label" title={label}>
+        {label}
+      </div>
     </div>
   )
 }

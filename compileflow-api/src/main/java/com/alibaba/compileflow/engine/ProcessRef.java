@@ -17,7 +17,7 @@ package com.alibaba.compileflow.engine;
  * Identifies an exact process coordinate or a published Alias without carrying definition content.
  *
  * <p>{@link Version} selects one exact immutable revision. The coordinate may be bound locally by
- * {@link ProcessRuntimeManager} or supplied by a deployment control plane. {@link Alias} selects
+ * {@link ProcessRuntimeOperations} or supplied by a deployment control plane. {@link Alias} selects
  * through a published Alias route. Definition sources are represented by {@link ProcessDefinition}.
  *
  * <p>A Version coordinate must always identify the same model type and exact definition content.

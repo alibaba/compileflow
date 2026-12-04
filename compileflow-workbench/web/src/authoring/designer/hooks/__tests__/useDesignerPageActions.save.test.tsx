@@ -266,7 +266,7 @@ describe('designer save navigation result', () => {
       input = this
     })
     let fail!: (error: Error) => void
-    const reading = new Promise<string>((_resolve, reject) => {
+    const reading = new Promise<ArrayBuffer>((_resolve, reject) => {
       fail = reject
     })
     const { result } = renderActions(() =>
@@ -283,7 +283,7 @@ describe('designer save navigation result', () => {
     )
     try {
       act(() => result.current.actions.onImportXml())
-      Object.defineProperty(input, 'files', { value: [{ text: () => reading }] })
+      Object.defineProperty(input, 'files', { value: [{ arrayBuffer: () => reading }] })
       act(() => {
         input.dispatchEvent(new Event('change'))
       })
@@ -305,8 +305,8 @@ describe('designer save navigation result', () => {
     ) {
       input = this
     })
-    let finish!: (xml: string) => void
-    const reading = new Promise<string>((resolve) => {
+    let finish!: (bytes: ArrayBuffer) => void
+    const reading = new Promise<ArrayBuffer>((resolve) => {
       finish = resolve
     })
     const { result } = renderActions(() =>
@@ -324,13 +324,13 @@ describe('designer save navigation result', () => {
     )
     try {
       act(() => result.current.actions.onImportXml())
-      Object.defineProperty(input, 'files', { value: [{ text: () => reading }] })
+      Object.defineProperty(input, 'files', { value: [{ arrayBuffer: () => reading }] })
       act(() => {
         input.dispatchEvent(new Event('change'))
       })
       act(() => load('new-document'))
       await act(async () => {
-        finish('<bpm code="obsolete" name="Obsolete"/>')
+        finish(new TextEncoder().encode('<bpm code="obsolete" name="Obsolete"/>').buffer)
         await reading
       })
       expect(store.getState().editor.present.currentProcess?.name).toBe('Draft')
@@ -349,14 +349,14 @@ describe('designer save navigation result', () => {
       ) {
         input = this
       })
-      let finish!: (xml: string) => void
-      const reading = new Promise<string>((resolve) => {
+      let finish!: (bytes: ArrayBuffer) => void
+      const reading = new Promise<ArrayBuffer>((resolve) => {
         finish = resolve
       })
       const { result } = renderDeleteActions()
       try {
         act(() => result.current.actions.onImportXml())
-        Object.defineProperty(input, 'files', { value: [{ text: () => reading }] })
+        Object.defineProperty(input, 'files', { value: [{ arrayBuffer: () => reading }] })
         act(() => {
           input.dispatchEvent(new Event('change'))
         })
@@ -366,7 +366,7 @@ describe('designer save navigation result', () => {
           })
         }
         await act(async () => {
-          finish('<bpm code="imported" name="Imported"/>')
+          finish(new TextEncoder().encode('<bpm code="imported" name="Imported"/>').buffer)
           await reading
         })
         expect(store.getState().editor.present.currentProcess?.name).toBe(

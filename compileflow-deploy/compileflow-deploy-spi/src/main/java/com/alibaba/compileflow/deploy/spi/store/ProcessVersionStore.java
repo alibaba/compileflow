@@ -30,7 +30,9 @@ public interface ProcessVersionStore extends ProcessArtifactSource {
     long currentTimeMillis();
 
     /**
-     * Returns the exact committed version, including the matching immutable definition and artifact digest.
+     * Persists an immutable version and returns the committed record. Repeating publication of
+     * the same artifact at the same coordinate returns the original record, including its original
+     * audit fields. A different artifact at that coordinate is a version conflict.
      */
     ProcessVersionRecord save(ProcessVersionRecord record);
 

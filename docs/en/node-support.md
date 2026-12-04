@@ -68,7 +68,8 @@ the same Run, not a second Run.
 
 Exclusive-gateway conditions, While conditions, Timer expressions, guards, and transition conditions use generated Java.
 Actions can use a registered `ScriptExecutor`; CompileFlow does not require a single script language.
-Every TBBPM `while` must declare `maxIterations`. This loop limit is separate from the Durable Turn budget, which
+Every TBBPM `while` must declare `maxIterations`. If the condition is still true when the limit is reached,
+execution fails rather than silently stopping the loop. This limit is separate from the Durable Turn budget, which
 limits the work in one execution slice. BPMN's loop limits are described under Activity Wrappers below.
 
 See the [TBBPM specification](specifications/tbbpm.md#34-durable-timer-and-effect-actions)
@@ -145,6 +146,8 @@ preflight diagnostics. Configure the host using [Durable Workbench](../../compil
 
 - `standardLoopCharacteristics` - Executes a conditional or bounded standard loop. `loopMaximum`, when present, is
   an integer from `1` through `2147483647`; at least `loopCondition` or `loopMaximum` is required.
+  Unlike TBBPM `while`, reaching `loopMaximum` ends the loop normally. If no condition is declared, it is treated as `true`.
+  `testBefore="true"` checks the condition before each iteration; otherwise it is checked after the activity executes.
 - `multiInstanceLoopCharacteristics` - Iterates over `cf:collection` sequentially or in parallel.
   Parallel mode is Durable-only and requires a List-compatible input. In either mode, set both `cf:target` and `cf:source`
   to collect ordered results; the two attributes must appear together. Sequential results are written back when the loop exits.
@@ -252,7 +255,7 @@ durable.completeWait(runId, waitToken, Map.of("approved", true));
 A `waitToken` allows its holder to complete one specific Wait and must be protected like a credential. CompileFlow provides human-in-the-loop
 orchestration, not an engine-native `humanTask` node or Human Task Management service.
 
-### ProcessEngine Runtime Scheduled Task Implementation
+### Scheduled ProcessEngine invocations
 
 To start a ProcessEngine invocation on a schedule, call it from the application's scheduler:
 

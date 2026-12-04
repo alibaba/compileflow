@@ -1,7 +1,8 @@
 const zhLearn = {
   'examples.title': '示例库',
 
-  'examples.subtitle': '通过可运行的示例学习 CompileFlow，从基础用法逐步进阶。',
+  'examples.subtitle':
+    '通过示例学习 CompileFlow，从基础用法逐步进阶。启用服务端预览执行后可运行示例。',
 
   'examples.difficulty': '难度',
 
@@ -101,7 +102,7 @@ const zhLearn = {
 
   'learning.markComplete': '标记为已完成',
 
-  'learning.congrats': '已完成该示例，可以继续学习下一个。',
+  'learning.congrats': '已完成该示例，可以随时继续学习。',
 
   // 目录
 
@@ -155,7 +156,7 @@ const zhLearn = {
   'exampleContent.learn.tbbpm.greeting.description': '使用独立的 QLExpress 脚本动作生成问候语。',
 
   'exampleContent.learn.tbbpm.greeting.overview':
-    '这个最小 TBBPM 流程由开始节点、脚本任务和结束节点组成。脚本不依赖应用中的类。Workbench Server 已包含可选的 QLExpress 扩展，启用预览执行后即可校验和运行该示例。',
+    '这个最小 TBBPM 流程由开始节点、脚本任务和结束节点组成。脚本不依赖应用中的类。Workbench Server 已包含 QLExpress 扩展，可对示例进行预检。若要在服务端实际运行，还需启用预览执行。',
 
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.0': '声明流程输入变量和返回变量',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.1': '连接开始、任务与结束节点',
@@ -194,7 +195,7 @@ const zhLearn = {
   'exampleContent.learn.tbbpm.parallel.description': '并行执行两个独立计算，并返回两个结果。',
 
   'exampleContent.learn.tbbpm.parallel.overview':
-    '两个分支独立运行，并将结果写入不同的返回变量。汇聚节点等待两个分支完成后再结束流程。',
+    '只有工作和输出相互独立时才适合并行执行。本示例的两个分支分别写入不同的返回变量，汇聚节点等待两个分支完成后再结束流程。',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.0': '创建并行分支并进行汇聚',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.1': '将各分支输出保存到不同的流程变量',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.2': '使用不依赖应用类的脚本动作',

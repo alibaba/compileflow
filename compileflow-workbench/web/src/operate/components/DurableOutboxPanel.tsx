@@ -3,7 +3,11 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 
-import { getDurableOutbox, resolveDurableOutbox, type DurableOutbox } from '@/shared/api/durable'
+import {
+  listDurableOutboxEvents,
+  resolveDurableOutbox,
+  type DurableOutbox,
+} from '@/shared/api/durable'
 import { toError } from '@/shared/errors'
 import { ROUTES } from '@/shared/navigation/routes'
 
@@ -37,7 +41,7 @@ export function DurableOutboxPanel({ operatorEnabled }: { operatorEnabled: boole
     setPending(true)
     setListError(null)
     try {
-      const page = await getDurableOutbox(undefined, next)
+      const page = await listDurableOutboxEvents(undefined, next)
       if (current === generation.current) {
         setItems(page.items)
         setCursor(page.nextCursor)

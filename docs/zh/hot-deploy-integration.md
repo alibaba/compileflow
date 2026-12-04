@@ -85,7 +85,7 @@ compileflow:
 客户端先读后写不是原子操作，不能满足这个要求。
 投影存储必须保证线程安全，按原始内容精确比较，遵守操作超时并保留中断状态。订阅建立后，后续成功更新最终必须反映在回调中；中间更新可以合并，回调可以延迟或重复。回调失败不得影响监听线程和其他订阅。调用方负责关闭订阅，应用负责管理存储的生命周期。
 
-投影键使用以下默认前缀，摘要标识一个 Alias 或精确 Version，与请求中用于选择灰度流量的 `routingKey` 分开：
+投影键使用以下默认前缀。如果自定义前缀，控制面和执行节点应使用一致的 `compileflow.deploy.routing.key-prefix` 和 `compileflow.deploy.artifact.key-prefix` 配置值。摘要标识一个 Alias 或精确 Version，与请求中用于选择灰度流量的 `routingKey` 分开：
 
 ```text
 compileflow.deployment.alias.{identityDigest}

@@ -26,6 +26,10 @@ import java.util.Objects;
  * lease, and fencing data are deliberately absent from this application-facing model.
  * Diagnostic timestamps are database wall-clock observations and may move backwards.</p>
  *
+ * <p>A terminal Run has no retry state and has ACTIVE control state, which does not
+ * authorize further execution. A bounded-drain termination may still expose unresolved
+ * active work after the Run becomes terminal.</p>
+ *
  * @param runId            stable Run identity
  * @param namespace        root Process namespace
  * @param processCode      root Process code

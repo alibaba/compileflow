@@ -19,6 +19,7 @@ import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.io.Serializable;
+import java.lang.reflect.InvocationTargetException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
@@ -79,6 +80,27 @@ public final class MvelScriptExecutor implements ScriptExecutor {
         }
     }
 
+    private static void preserveInvocationFailure(Throwable failure) {
+        // MVEL wraps the synchronous mapped call in reflection and vendor exceptions.
+        // Stop at that invocation boundary; a business failure may have an unrelated older cause.
+        for (int depth = 0; failure != null && depth < 32; depth++) {
+            if (failure instanceof InvocationTargetException invocation) {
+                Throwable target = invocation.getTargetException();
+                if (target instanceof Error fatal) {
+                    throw fatal;
+                }
+                if (target instanceof CancellationException) {
+                    throw new ScriptException(ScriptException.Kind.CANCELLED, "MVEL evaluation was cancelled");
+                }
+                if (target instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                return;
+            }
+            failure = failure.getCause();
+        }
+    }
+
     private static final class Program implements ScriptProgram {
         private final MvelScriptExecutor owner;
         private final MvelExpression.Prepared expression;
@@ -124,6 +146,7 @@ public final class MvelScriptExecutor implements ScriptExecutor {
             } catch (CancellationException cancelled) {
                 throw new ScriptException(ScriptException.Kind.CANCELLED, "MVEL evaluation was cancelled");
             } catch (RuntimeException failure) {
+                preserveInvocationFailure(failure);
                 checkInterrupted();
                 // MVEL diagnostics can contain the full source and the receiver's string representation.
                 throw new ScriptException(ScriptException.Kind.EVALUATION_FAILED, "MVEL expression evaluation failed");

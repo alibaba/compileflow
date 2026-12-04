@@ -54,11 +54,23 @@ public final class DeploymentRuntime implements AutoCloseable {
     }
 
     /**
+     * Checks whether the current thread may initiate a runtime lifecycle transition.
+     *
+     * <p>Lifecycle adapters must invoke this check before acquiring their own transition monitor.
+     * This thread-eligibility check neither acquires a lifecycle lock nor reserves a transition.
+     *
+     * @throws IllegalStateException if the current thread belongs to an operation that must drain
+     */
+    public void requireLifecycleTransitionAllowed() {
+        versionRuntimeManager.requireLifecycleTransitionAllowed();
+        stateSubscriber.requireLifecycleTransitionAllowed();
+    }
+
+    /**
      * Starts subscribing to routing state and installing demanded process versions.
      */
     public void start() {
-        versionRuntimeManager.requireLifecycleTransitionAllowed();
-        stateSubscriber.requireLifecycleTransitionAllowed();
+        requireLifecycleTransitionAllowed();
         synchronized (this) {
             if (closed) {
                 throw new IllegalStateException("DeploymentRuntime is closed");
@@ -76,8 +88,7 @@ public final class DeploymentRuntime implements AutoCloseable {
      * runtime ownership.
      */
     public void stop() {
-        versionRuntimeManager.requireLifecycleTransitionAllowed();
-        stateSubscriber.requireLifecycleTransitionAllowed();
+        requireLifecycleTransitionAllowed();
         synchronized (this) {
             if (!started) {
                 return;
@@ -102,8 +113,7 @@ public final class DeploymentRuntime implements AutoCloseable {
 
     @Override
     public void close() {
-        versionRuntimeManager.requireLifecycleTransitionAllowed();
-        stateSubscriber.requireLifecycleTransitionAllowed();
+        requireLifecycleTransitionAllowed();
         synchronized (this) {
             if (closed) {
                 return;

@@ -1,4 +1,4 @@
-import { Node } from '@antv/x6'
+import { Edge, Node } from '@antv/x6'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { App } from 'antd'
 import { Provider } from 'react-redux'
@@ -105,7 +105,7 @@ function pastedNoteCell(comment: unknown) {
   const original = structuredClone(current)
   const cellData = structuredClone(cell.getData())
   canvas.unmount()
-  return { cell, original, cellData, raw }
+  return { cell, original, cellData, raw, options, pasted }
 }
 
 test.each([
@@ -138,4 +138,30 @@ test.each(['', '  saved note  '])('preserves a pasted string comment %j', (comme
   expect(cell.getData()).toEqual(cellData)
   expect(store.getState().editor.present.currentProcess).toEqual(original)
   expect(sessionStorage.getItem(DESIGNER_CLIPBOARD_KEY)).toBe(raw)
+})
+
+test('removes stale comment and container metadata from an existing canvas node', () => {
+  const { cell, options, pasted } = pastedNoteCell('old comment')
+  options.syncNodeToCell(cell, { ...pasted, parentId: 'old-container' })
+  const next = { ...pasted, properties: {}, parentId: undefined }
+  expect(options.checkNodeChanged(cell, next)).toBe(true)
+  options.syncNodeToCell(cell, next)
+  expect(cell.getData().comment).toBeUndefined()
+  expect(cell.getData().__compileflowParentId).toBeUndefined()
+  expect(options.checkNodeChanged(cell, next)).toBe(false)
+  const { container } = renderWithAntd(<NoteNode node={cell} />)
+  expect(container.querySelector('.node-comment')).not.toBeInTheDocument()
+})
+
+test('clears a removed TBBPM edge condition from the canvas', () => {
+  const { options } = pastedNoteCell(undefined)
+  const connection: TbbpmConnection = {
+    id: 'edge',
+    sourceId: 'source',
+    targetId: 'target',
+    condition: 'old-condition',
+  }
+  const edge = new Edge(options.connectionToX6Edge(connection))
+  options.syncEdgeToCell(edge, { ...connection, condition: undefined })
+  expect(edge.getData().condition).toBeUndefined()
 })

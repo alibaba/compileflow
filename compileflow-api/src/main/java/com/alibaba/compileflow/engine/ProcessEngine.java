@@ -44,7 +44,7 @@ import java.util.Map;
  *
  * @author yusu
  * @see ProcessEngineFactory
- * @see ProcessRuntimeManager
+ * @see ProcessRuntimeOperations
  * @see ProcessTooling
  */
 public interface ProcessEngine extends AutoCloseable {
@@ -52,12 +52,11 @@ public interface ProcessEngine extends AutoCloseable {
      * Executes an existing process reference through the canonical variable-map pipeline.
      *
      * @param ref       exact version or Alias reference
-     * @param variables process input variables
+     * @param input process input variables
      * @param options   request-scoped execution options
      * @return process outcome with output variables and controlled attribution
      */
-    ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> variables,
-            ProcessExecutionOptions options);
+    ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> input, ProcessExecutionOptions options);
 
     /**
      * Executes an explicit process definition through the canonical variable-map pipeline.
@@ -68,22 +67,22 @@ public interface ProcessEngine extends AutoCloseable {
      * definition must be checked without execution.
      *
      * @param definition explicit definition source
-     * @param variables  process input variables
+     * @param input  process input variables
      * @param options    request-scoped execution options
      * @return process outcome with output variables and controlled attribution
      */
-    ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> variables,
+    ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> input,
             ProcessExecutionOptions options);
 
     /**
      * Executes an existing process reference with default options.
      *
      * @param ref       process reference
-     * @param variables process input variables
+     * @param input process input variables
      * @return process outcome
      */
-    default ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> variables) {
-        return execute(ref, variables, ProcessExecutionOptions.defaults());
+    default ProcessResult<Map<String, Object>> execute(ProcessRef ref, Map<String, ?> input) {
+        return execute(ref, input, ProcessExecutionOptions.defaults());
     }
 
     /**
@@ -93,11 +92,11 @@ public interface ProcessEngine extends AutoCloseable {
      * {@link #execute(ProcessDefinition, Map, ProcessExecutionOptions)}.
      *
      * @param definition explicit process definition
-     * @param variables  process input variables
+     * @param input  process input variables
      * @return process outcome
      */
-    default ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> variables) {
-        return execute(definition, variables, ProcessExecutionOptions.defaults());
+    default ProcessResult<Map<String, Object>> execute(ProcessDefinition definition, Map<String, ?> input) {
+        return execute(definition, input, ProcessExecutionOptions.defaults());
     }
 
     /**
@@ -166,7 +165,7 @@ public interface ProcessEngine extends AutoCloseable {
      * <p>This method does not resume a persisted process instance and does not provide durable
      * event delivery, external message correlation, or workflow state recovery. It uses the same
      * reference resolution, routing, runtime, and result pipeline as {@link #execute(ProcessRef,
-     * Map, ProcessExecutionOptions)}. Unlike {@code execute} input, {@code variables} is a
+     * Map, ProcessExecutionOptions)}. Unlike {@code execute} input, {@code stateSeed} is a
      * partial state seed for the new downstream invocation: it may contain any root variable
      * declared by the exact Process, including {@code return} and {@code inner}, but no undeclared
      * keys. Durable wait/event completion uses its own occurrence protocol and never reconstructs
@@ -174,11 +173,11 @@ public interface ProcessEngine extends AutoCloseable {
      *
      * @param ref       process reference
      * @param trigger   named trigger entry and optional event selector
-     * @param variables declared root-state values supplied to this downstream invocation
+     * @param stateSeed declared root-state values supplied to this downstream invocation
      * @param options   request-scoped execution options
      * @return trigger outcome with output variables and controlled attribution
      */
-    ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> variables,
+    ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> stateSeed,
             ProcessExecutionOptions options);
 
     /**
@@ -186,23 +185,23 @@ public interface ProcessEngine extends AutoCloseable {
      *
      * @param definition explicit process definition
      * @param trigger    named trigger entry and optional event selector
-     * @param variables  declared root-state values supplied to this downstream invocation
+     * @param stateSeed  declared root-state values supplied to this downstream invocation
      * @param options    request-scoped execution options
      * @return trigger outcome with output variables and controlled attribution
      */
     ProcessResult<Map<String, Object>> trigger(ProcessDefinition definition, ProcessTrigger trigger,
-            Map<String, ?> variables, ProcessExecutionOptions options);
+            Map<String, ?> stateSeed, ProcessExecutionOptions options);
 
     /**
      * Starts a new process execution from a trigger entry with default options.
      *
      * @param ref       process reference
      * @param trigger   named trigger entry and optional event selector
-     * @param variables declared root-state values supplied to this downstream invocation
+     * @param stateSeed declared root-state values supplied to this downstream invocation
      * @return trigger outcome
      */
-    default ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> variables) {
-        return trigger(ref, trigger, variables, ProcessExecutionOptions.defaults());
+    default ProcessResult<Map<String, Object>> trigger(ProcessRef ref, ProcessTrigger trigger, Map<String, ?> stateSeed) {
+        return trigger(ref, trigger, stateSeed, ProcessExecutionOptions.defaults());
     }
 
     /**
@@ -211,75 +210,75 @@ public interface ProcessEngine extends AutoCloseable {
      *
      * @param definition explicit process definition
      * @param trigger    named trigger entry and optional event selector
-     * @param variables  declared root-state values supplied to this downstream invocation
+     * @param stateSeed  declared root-state values supplied to this downstream invocation
      * @return trigger outcome with output variables and controlled attribution
      */
     default ProcessResult<Map<String, Object>> trigger(ProcessDefinition definition, ProcessTrigger trigger,
-            Map<String, ?> variables) {
-        return trigger(definition, trigger, variables, ProcessExecutionOptions.defaults());
+            Map<String, ?> stateSeed) {
+        return trigger(definition, trigger, stateSeed, ProcessExecutionOptions.defaults());
     }
 
     /**
-     * Maps typed input into variables, starts a new execution at a trigger entry, and maps output.
+     * Maps a typed state seed into variables, starts a new execution at a trigger entry, and maps output.
      *
      * @param ref        process reference
      * @param trigger    named trigger entry and optional event selector
-     * @param input      typed declared root-state seed for the downstream invocation
+     * @param stateSeed  typed declared root-state seed for the downstream invocation
      * @param outputType requested output type
      * @param options    request-scoped execution options
      * @param <I>        input object type
      * @param <O>        output object type
      * @return typed trigger outcome from the canonical map pipeline
      */
-    <I, O> ProcessResult<O> trigger(ProcessRef ref, ProcessTrigger trigger, I input, Class<O> outputType,
+    <I, O> ProcessResult<O> trigger(ProcessRef ref, ProcessTrigger trigger, I stateSeed, Class<O> outputType,
             ProcessExecutionOptions options);
 
     /**
-     * Maps typed input, starts an explicit definition at a trigger entry, and maps the output.
+     * Maps a typed state seed, starts an explicit definition at a trigger entry, and maps the output.
      *
      * @param definition explicit process definition
      * @param trigger    named trigger entry and optional event selector
-     * @param input      typed declared root-state seed for the downstream invocation
+     * @param stateSeed  typed declared root-state seed for the downstream invocation
      * @param outputType requested output type
      * @param options    request-scoped execution options
      * @param <I>        input object type
      * @param <O>        output object type
      * @return typed trigger outcome from the canonical map pipeline
      */
-    <I, O> ProcessResult<O> trigger(ProcessDefinition definition, ProcessTrigger trigger, I input, Class<O> outputType,
-            ProcessExecutionOptions options);
+    <I, O> ProcessResult<O> trigger(ProcessDefinition definition, ProcessTrigger trigger, I stateSeed,
+            Class<O> outputType, ProcessExecutionOptions options);
 
     /**
-     * Maps typed input into variables, starts a new execution at a trigger entry with default
+     * Maps a typed state seed into variables, starts a new execution at a trigger entry with default
      * options, and maps output.
      *
      * @param ref        process reference
      * @param trigger    named trigger entry and optional event selector
-     * @param input      typed declared root-state seed for the downstream invocation
+     * @param stateSeed  typed declared root-state seed for the downstream invocation
      * @param outputType requested output type
      * @param <I>        input object type
      * @param <O>        output object type
      * @return typed trigger outcome from the canonical map pipeline
      */
-    default <I, O> ProcessResult<O> trigger(ProcessRef ref, ProcessTrigger trigger, I input, Class<O> outputType) {
-        return trigger(ref, trigger, input, outputType, ProcessExecutionOptions.defaults());
+    default <I, O> ProcessResult<O> trigger(ProcessRef ref, ProcessTrigger trigger, I stateSeed, Class<O> outputType) {
+        return trigger(ref, trigger, stateSeed, outputType, ProcessExecutionOptions.defaults());
     }
 
     /**
-     * Maps typed input, starts an explicit definition at a trigger entry with default options, and
+     * Maps a typed state seed, starts an explicit definition at a trigger entry with default options, and
      * maps the output.
      *
      * @param definition explicit process definition
      * @param trigger    named trigger entry and optional event selector
-     * @param input      typed declared root-state seed for the downstream invocation
+     * @param stateSeed  typed declared root-state seed for the downstream invocation
      * @param outputType requested output type
      * @param <I>        input object type
      * @param <O>        output object type
      * @return typed trigger outcome from the canonical map pipeline
      */
-    default <I, O> ProcessResult<O> trigger(ProcessDefinition definition, ProcessTrigger trigger, I input,
+    default <I, O> ProcessResult<O> trigger(ProcessDefinition definition, ProcessTrigger trigger, I stateSeed,
             Class<O> outputType) {
-        return trigger(definition, trigger, input, outputType, ProcessExecutionOptions.defaults());
+        return trigger(definition, trigger, stateSeed, outputType, ProcessExecutionOptions.defaults());
     }
 
     /**
@@ -287,9 +286,9 @@ public interface ProcessEngine extends AutoCloseable {
      * The view shares this engine's configuration and admission gate, has no independent close
      * lifecycle, and rejects new operations once this engine starts closing.
      *
-     * @return engine-local runtime manager
+     * @return engine-local runtime operations
      */
-    ProcessRuntimeManager runtime();
+    ProcessRuntimeOperations runtime();
 
     /**
      * Returns this engine's stable, borrowed non-executing development tooling view.

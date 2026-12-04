@@ -43,7 +43,7 @@ public final class InMemoryDurableProcessRuntimeCache implements DurableProcessR
     }
 
     @Override
-    public synchronized DurableProcessRuntime put(DurableProcessRuntime runtime) {
+    public synchronized DurableProcessRuntime cacheExact(DurableProcessRuntime runtime) {
         DurableProcessRuntime value = Objects.requireNonNull(runtime, "runtime");
         DurableProcessRuntime existing = runtimes.get(value.processId());
         if (existing != null) {

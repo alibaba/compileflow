@@ -13,9 +13,9 @@
  */
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.optionalReadOnlyExpression;
-import static com.alibaba.compileflow.engine.core.semantic.SemanticText.requireIdentity;
-import com.alibaba.compileflow.engine.core.semantic.ProcessNames;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.optionalReadOnlyExpression;
+import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.requireIdentity;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.action.ActionExecution;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;

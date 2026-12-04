@@ -443,17 +443,18 @@ class AliasWeightedRoutingIntegrationTest {
 
             assertThat(executeAndGetMarker(code, "prod", userV2)).isEqualTo("v2");
 
-            String userV2_5050 = findRoutingKeyForVersion(code, "prod", "v2");
-            String userV1_5050 = findRoutingKeyForVersion(code, "prod", "v1");
+            String candidateKeyAtHalfWeight = findRoutingKeyForVersion(code, "prod", "v2");
+            String stableKeyAtHalfWeight = findRoutingKeyForVersion(code, "prod", "v1");
 
-            assertThat(routeVersion(code, "prod", userV2_5050))
+            assertThat(routeVersion(code, "prod", candidateKeyAtHalfWeight))
                 .as("candidate cohort should route to v2 under 50/50")
                 .isEqualTo("v2");
-            assertThat(routeVersion(code, "prod", userV1_5050)).as("stable cohort should route to v1 under 50/50").isEqualTo(
-                    "v1");
+            assertThat(routeVersion(code, "prod", stableKeyAtHalfWeight))
+                .as("stable cohort should route to v1 under 50/50")
+                .isEqualTo("v1");
 
-            assertThat(executeAndGetMarker(code, "prod", userV2_5050)).isEqualTo("v2");
-            assertThat(executeAndGetMarker(code, "prod", userV1_5050)).isEqualTo("v1");
+            assertThat(executeAndGetMarker(code, "prod", candidateKeyAtHalfWeight)).isEqualTo("v2");
+            assertThat(executeAndGetMarker(code, "prod", stableKeyAtHalfWeight)).isEqualTo("v1");
             // Phase 3: 100% rollout.
             publishAliasState(code, "prod", "v2", null, null, 3L);
             String description = "phase3 alias state becomes effective for code=" + code + ", alias=prod";

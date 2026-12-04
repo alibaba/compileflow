@@ -1,5 +1,8 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
 
+import { exportDesignerXml } from './journey-helpers'
+import { expectTaskScriptSource, replaceMonacoText } from './monaco-test-helpers'
+
 const DESIGNER_URL = '/build/designer?modelType=bpmn'
 const TIMEOUT = 20_000
 
@@ -61,9 +64,7 @@ async function fillScriptSource(page: Page, source: string) {
   const editor = page
     .locator('.monaco-editor')
     .filter({ has: page.getByRole('textbox', { name: '源码' }) })
-  await editor.locator('.view-lines').click()
-  await page.keyboard.press('ControlOrMeta+A')
-  await page.keyboard.insertText(source)
+  await replaceMonacoText(editor, source)
   await expect(page.locator('.monaco-editor .view-lines')).toContainText(source)
 }
 
@@ -77,6 +78,7 @@ async function exerciseSpecificProperties(page: Page, label: string) {
       break
     case '脚本任务':
       await page.getByRole('combobox', { name: '语言' }).fill('qlexpress')
+      await fillScriptSource(page, 'result = amount;')
       await fillScriptSource(page, 'result = amount + 1;')
       break
     case '接收任务':
@@ -161,6 +163,22 @@ async function exerciseBpmnNode(page: Page, label: string) {
   const editedName = `${label}已编辑`
   await page.getByRole('textbox', { name: '节点名称' }).fill(editedName)
   await expect(createdNode).toContainText(editedName)
+  return createdNode.getAttribute('data-cell-id')
+}
+
+async function assertScriptPersistence(page: Page, nodeId: string | null) {
+  if (!nodeId) throw new Error('The created script task has no node ID')
+  const xml = await exportDesignerXml(page)
+  await expectTaskScriptSource(page, xml, 'result = amount + 1;', nodeId)
+  const save = page.getByRole('button', { name: /^(?:保存(?:\s*\*)?|已保存)$/ })
+  if (await save.isEnabled()) await save.click()
+  await expect(page.getByRole('button', { name: '已保存', exact: true })).toBeVisible({
+    timeout: TIMEOUT,
+  })
+  await page.reload()
+  await expect(page.locator('.x6-graph')).toBeVisible({ timeout: TIMEOUT })
+  const savedXml = await exportDesignerXml(page)
+  await expectTaskScriptSource(page, savedXml, 'result = amount + 1;', nodeId)
 }
 
 test.describe('BPMN palette node creation', () => {
@@ -210,7 +228,17 @@ test.describe('BPMN palette node creation', () => {
 
   for (const label of nodeLabels) {
     test(`${label}节点渲染、选中并支持属性编辑`, async ({ page }) => {
-      await exerciseBpmnNode(page, label)
+      if (label === '脚本任务') {
+        test.setTimeout(90_000)
+        const nodeId = await test.step(
+          'create, select and edit the script node within the original budget',
+          () => exerciseBpmnNode(page, label),
+          { timeout: 30_000 }
+        )
+        await assertScriptPersistence(page, nodeId)
+      } else {
+        await exerciseBpmnNode(page, label)
+      }
     })
 
     test(`${label}节点鼠标点击与拖拽均只创建一次`, async ({ page }) => {

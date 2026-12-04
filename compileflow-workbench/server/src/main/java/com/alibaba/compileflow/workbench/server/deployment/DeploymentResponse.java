@@ -41,7 +41,7 @@ import java.util.Objects;
  * @param deployedAt        route commit timestamp, when complete
  * @param createdBy         authenticated actor
  * @param notes             optional operator note
- * @param duration          nonnegative interval between rollout timestamps in milliseconds, when available
+ * @param durationMs          nonnegative interval between rollout timestamps in milliseconds, when available
  * @author yusu
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -57,7 +57,7 @@ public record DeploymentResponse(@JsonProperty(required = true) String id,
         @JsonProperty(required = true) @Schema(
                 pattern = RequestValueParser.POSITIVE_DECIMAL_LONG_PATTERN, maxLength = 19) String routeRevision,
         @JsonProperty(required = true) String createdAt, String deployedAt,
-        @JsonProperty(required = true) String createdBy, String notes, Long duration) {
+        @JsonProperty(required = true) String createdBy, String notes, Long durationMs) {
     public DeploymentResponse {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(processCode, "processCode");

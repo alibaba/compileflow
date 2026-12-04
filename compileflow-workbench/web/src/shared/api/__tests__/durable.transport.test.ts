@@ -6,7 +6,7 @@ import {
   getDurableDefinition,
   getDurableResult,
   getDurableRun,
-  getDurableTimeline,
+  listDurableTimelineEvents,
   resolveDurableEffect,
   resolveDurableOutbox,
   startDurablePreview,
@@ -206,7 +206,7 @@ it('rejects a mismatched definition, timeline, or raw result even if all fields 
   })
   await expect(getDurableDefinition(run.runId)).rejects.toThrow('Run response identity')
   respondWith({ runId: otherRunId, snapshotSequence: '1', items: [], nextCursor: null })
-  await expect(getDurableTimeline(run.runId)).rejects.toThrow('Run response identity')
+  await expect(listDurableTimelineEvents(run.runId)).rejects.toThrow('Run response identity')
   respondWith({ runId: otherRunId, outcome: 'SUCCEEDED', output: { value: 1 } })
   await expect(getDurableResult(run.runId)).rejects.toThrow('Run response identity')
 })
@@ -215,9 +215,9 @@ it('rejects a mismatched Outbox event or owning Run', async () => {
   const event = {
     runId: run.runId,
     processCode: 'order',
-    eventId: 'event-1',
+    eventId: '00000000-0000-4000-8000-000000000101',
     eventType: 'RUN_COMPLETED',
-    status: 'DELIVERED',
+    status: 'ABANDONED',
     revision: '1',
     attemptCount: 1,
     createdAt: run.createdAt,
@@ -225,12 +225,12 @@ it('rejects a mismatched Outbox event or owning Run', async () => {
   const resolve = () =>
     resolveDurableOutbox(run.runId, event.eventId, {
       expectedRevision: '0',
-      decision: 'CONFIRM_DELIVERED',
+      decision: 'ABANDON',
       reason: 'verified',
     })
   respondWith({ ...event, runId: otherRunId })
   await expect(resolve()).rejects.toThrow('Run response identity')
-  respondWith({ ...event, eventId: 'event-2' })
+  respondWith({ ...event, eventId: '00000000-0000-4000-8000-000000000102' })
   await expect(resolve()).rejects.toThrow('Outbox response identity')
   respondWith(event)
   await expect(resolve()).resolves.toEqual(event)

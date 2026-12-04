@@ -16,7 +16,7 @@ package com.alibaba.compileflow.durable.runtime.program;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryKind;
-import com.alibaba.compileflow.durable.runtime.machine.DurableModelEligibility;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibility;
 import com.alibaba.compileflow.durable.runtime.kernel.BoundaryCompletion;
 import com.alibaba.compileflow.durable.runtime.kernel.BranchActivation;
 import com.alibaba.compileflow.durable.runtime.kernel.ConcurrentFrontierOperations;
@@ -253,10 +253,9 @@ public class TbbpmDurableConcurrentGatewayTest {
         FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("outerFork"),
                 Map.of("outer", "", "innerLeft", "", "innerRight", "", "payload",
                         new BinaryPayload(new byte[] {1, 2, 3})), List.of());
-        FrontierSnapshot parent = ConcurrentFrontierOperations
-            .fork(root, "outerFork", "outerJoin",
-                    List.of(new BranchActivation(0, "innerFork"), new BranchActivation(1, "outerRightWait")))
-            .get(0);
+        List<FrontierSnapshot> outer = ConcurrentFrontierOperations.fork(root, "outerFork", "outerJoin",
+                List.of(new BranchActivation(0, "innerFork"), new BranchActivation(1, "outerRightWait")));
+        FrontierSnapshot parent = outer.get(0);
         List<FrontierSnapshot> siblings = ConcurrentFrontierOperations
             .fork(parent, "innerFork", "innerJoin",
                     List.of(new BranchActivation(0, "innerLeftWait"), new BranchActivation(1, "innerRightWait")))
@@ -264,9 +263,12 @@ public class TbbpmDurableConcurrentGatewayTest {
             .map(frontier -> ConcurrentFrontierOperations.parkAtJoin(frontier, "innerJoin", frontier.variables(),
                     frontier.scopeFrames(), Set.of()))
             .toList();
-        byte[] encoded = serializer.encode(new ContinuationSnapshot(siblings));
+        byte[] encoded =
+                serializer.encode(new ContinuationSnapshot(List.of(siblings.get(0), siblings.get(1), outer.get(1))));
         ContinuationSnapshot recovered = serializer.decode(encoded);
-        assertThat(ConcurrentFrontierOperations.join(recovered.frontiers(), "innerJoin", "outerJoin").frontierId())
+        assertThat(ConcurrentFrontierOperations
+            .join(recovered.frontiers().subList(0, 2), "innerJoin", "outerJoin")
+            .frontierId())
             .isEqualTo(parent.frontierId());
         assertThat(serializer.decode(encoded).frontiers().get(0).branchFrames().get(0))
             .isNotSameAs(recovered.frontiers().get(0).branchFrames().get(0));
@@ -279,7 +281,8 @@ public class TbbpmDurableConcurrentGatewayTest {
                 ContinuationSnapshot changed = serializer.decode(mapper.writeValueAsBytes(tree));
                 assertThat(changed.frontiers().get(0).branchFrames().get(0))
                     .isNotSameAs(changed.frontiers().get(1).branchFrames().get(0));
-                assertThatThrownBy(() -> ConcurrentFrontierOperations.join(changed.frontiers(), "innerJoin", "outerJoin"))
+                assertThatThrownBy(() -> ConcurrentFrontierOperations.join(changed.frontiers().subList(0, 2),
+                        "innerJoin", "outerJoin"))
                     .as(difference)
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("identical parent ancestry");
@@ -398,16 +401,16 @@ public class TbbpmDurableConcurrentGatewayTest {
                 </bpm>
                 """;
         assertThat(DurableCompilerTestSupport.check(parse(source)).problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_CONCURRENT_CHILD_FAILURE_UNSUPPORTED");
     }
 
     @Test
     void staticFrontierOverflowIsRejectedDuringCompilation() {
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(wideParallelFlow(257)));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(wideParallelFlow(257)));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_STATIC_FRONTIER_LIMIT_EXCEEDED");
     }
 
@@ -431,14 +434,14 @@ public class TbbpmDurableConcurrentGatewayTest {
             </foreach>
             """;
         for (String gateway : List.of("parallel", "inclusive")) {
-            DurableModelEligibility childEligibility =
+            DurableProcessEligibility childEligibility =
                     DurableCompilerTestSupport.check(parse(concurrentChoiceFlow(gateway, child)));
             assertThat(childEligibility.problems()).isEmpty();
 
-            DurableModelEligibility loopEligibility =
+            DurableProcessEligibility loopEligibility =
                     DurableCompilerTestSupport.check(parse(concurrentChoiceFlow(gateway, parallelLoop)));
             assertThat(loopEligibility.problems())
-                .extracting(DurableModelEligibility.Problem::code)
+                .extracting(DurableProcessEligibility.Problem::code)
                 .contains("DURABLE_NESTED_PARALLELISM_UNSUPPORTED");
         }
     }
@@ -588,10 +591,10 @@ public class TbbpmDurableConcurrentGatewayTest {
 
     @Test
     void concurrentScopeCapacityIncludesItsWaitingSibling() {
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(nestedScopeParallelFlow(256)));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(nestedScopeParallelFlow(256)));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_STATIC_FRONTIER_LIMIT_EXCEEDED");
     }
 
@@ -615,36 +618,36 @@ public class TbbpmDurableConcurrentGatewayTest {
 
     @Test
     void mutuallyExclusiveScopesUseTheirPeakCapacityWithoutAddingThem() {
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(exclusiveScopeFlow(256)));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(exclusiveScopeFlow(256)));
 
         assertThat(eligibility.problems()).isEmpty();
     }
 
     @Test
     void sequentialConcurrentRegionsDoNotAccumulateAncestry() {
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(serialInclusiveFlow(65)));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(serialInclusiveFlow(65)));
 
         assertThat(eligibility.problems()).isEmpty();
     }
 
     @Test
     void sequentialScopePreservesItsConcurrentParentAncestry() {
-        DurableModelEligibility accepted = DurableCompilerTestSupport.check(parse(scopedNestedInclusiveFlow(63)));
-        DurableModelEligibility overflow = DurableCompilerTestSupport.check(parse(scopedNestedInclusiveFlow(64)));
+        DurableProcessEligibility accepted = DurableCompilerTestSupport.check(parse(scopedNestedInclusiveFlow(63)));
+        DurableProcessEligibility overflow = DurableCompilerTestSupport.check(parse(scopedNestedInclusiveFlow(64)));
 
         assertThat(accepted.problems()).isEmpty();
         assertThat(overflow.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_STATIC_BRANCH_DEPTH_EXCEEDED");
     }
 
     @Test
     void singleActivationInclusiveAncestryIsBoundedBeforePreparation() {
-        DurableModelEligibility eligibility =
+        DurableProcessEligibility eligibility =
                 DurableCompilerTestSupport.check(parse(nestedGatewayFlow("inclusive", 65)));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_STATIC_BRANCH_DEPTH_EXCEEDED");
     }
 
@@ -693,10 +696,10 @@ public class TbbpmDurableConcurrentGatewayTest {
         for (String xml :
                 List.of(waitBeforeNestedParallelFlow(256, false, false), waitBeforeNestedParallelFlow(256, true, false),
                         waitBeforeNestedParallelFlow(256, false, true))) {
-            DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(xml));
+            DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(xml));
 
             assertThat(eligibility.problems())
-                .extracting(DurableModelEligibility.Problem::code)
+                .extracting(DurableProcessEligibility.Problem::code)
                 .contains("DURABLE_STATIC_FRONTIER_LIMIT_EXCEEDED");
             assertThatThrownBy(() -> DurableCompilerTestSupport.lower(parse(xml))).hasMessageContaining("257");
         }
@@ -762,10 +765,10 @@ public class TbbpmDurableConcurrentGatewayTest {
     @Test
     void waitsCannotHideConcurrentBranchAncestry() {
         String xml = nestedGatewayFlow("inclusive", 65, true);
-        DurableModelEligibility eligibility = DurableCompilerTestSupport.check(parse(xml));
+        DurableProcessEligibility eligibility = DurableCompilerTestSupport.check(parse(xml));
 
         assertThat(eligibility.problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_STATIC_BRANCH_DEPTH_EXCEEDED");
         assertThatThrownBy(() -> DurableCompilerTestSupport.lower(parse(xml))).hasMessageContaining("65");
     }

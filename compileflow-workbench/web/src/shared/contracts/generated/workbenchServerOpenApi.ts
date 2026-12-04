@@ -1074,7 +1074,7 @@ export type components = {
             readonly updatedAt: string;
         };
         readonly AsyncInvocationSubmitRequest: {
-            readonly invocationId?: string;
+            readonly invocationId?: string | null;
             /** Format: int32 */
             readonly maxAttempts?: number;
             readonly params?: {
@@ -1232,7 +1232,7 @@ export type components = {
             readonly createdBy: string;
             readonly deployedAt?: string;
             /** Format: int64 */
-            readonly duration?: number;
+            readonly durationMs?: number;
             readonly id: string;
             readonly notes?: string;
             readonly operation: string;
@@ -1558,7 +1558,7 @@ export type components = {
         };
         readonly ExecutionLogResponse: {
             /** Format: int64 */
-            readonly duration: number;
+            readonly durationMs: number;
             readonly effectiveVersion?: string;
             readonly endTime: string;
             readonly errorCode?: string;
@@ -1613,7 +1613,7 @@ export type components = {
         };
         readonly MonitoringMetricsResponse: {
             /** Format: int64 */
-            readonly avgExecutionTime: number;
+            readonly averageDurationMs: number;
             /** Format: int64 */
             readonly failedExecutions: number;
             /** Format: int64 */
@@ -1664,7 +1664,7 @@ export type components = {
         };
         readonly PreviewExecutionRequest: {
             readonly code: string;
-            readonly invocationId?: string;
+            readonly invocationId?: string | null;
             /** @enum {string} */
             readonly modelType: "TBBPM" | "BPMN";
             readonly params?: {
@@ -1687,7 +1687,7 @@ export type components = {
             readonly xml: string;
         };
         readonly ProcessExecutionRequest: {
-            readonly invocationId?: string;
+            readonly invocationId?: string | null;
             readonly params?: {
                 readonly [key: string]: unknown;
             } | null;
@@ -1832,7 +1832,7 @@ export type components = {
         };
         readonly TopProcessStatsResponse: {
             /** Format: int64 */
-            readonly avgDuration: number;
+            readonly averageDurationMs: number;
             /** Format: int64 */
             readonly executionCount: number;
             readonly processCode: string;
@@ -1859,7 +1859,7 @@ export type components = {
         };
         readonly VersionDistributionResponse: {
             /** Format: int64 */
-            readonly avgDuration: number;
+            readonly averageDurationMs: number;
             readonly effectiveVersion: string;
             /** Format: int64 */
             readonly executions: number;

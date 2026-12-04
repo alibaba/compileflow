@@ -31,7 +31,7 @@ public interface DurableAliasStateSource {
      * Finds the current committed state for one exact Alias.
      *
      * @param alias exact Alias identity
-     * @return non-null optional containing authoritative state when present
+     * @return non-null optional containing authoritative active state, or empty when absent or retired
      */
     Optional<DurableAliasState> find(ProcessRef.Alias alias);
 }

@@ -34,29 +34,29 @@ final class PostgresAdmissionTransaction<T> {
     private boolean commitAttempted;
     private boolean commitConfirmed;
     private boolean rollbackConfirmed;
-    private PgAdmissionPhase phase = PgAdmissionPhase.ACQUIRE;
-    private PgAdmissionPhase failurePhase;
+    private PostgresAdmissionPhase phase = PostgresAdmissionPhase.ACQUIRE;
+    private PostgresAdmissionPhase failurePhase;
     private Throwable operationFailure;
     private Throwable dominantFailure;
     private Throwable cleanupDiagnostic;
-    private PgConnectionDisposition disposition = PgConnectionDisposition.NOT_ACQUIRED;
+    private PostgresConnectionDisposition disposition = PostgresConnectionDisposition.NOT_ACQUIRED;
 
-    static <T> PgAdmissionResult<T> execute(DataSource database, PgAdmissionWork<T> work) {
+    static <T> PostgresAdmissionResult<T> execute(DataSource database, PostgresAdmissionWork<T> work) {
         Objects.requireNonNull(work, "work");
         return new PostgresAdmissionTransaction<T>().run(database, work);
     }
 
-    private PgAdmissionResult<T> run(DataSource database, PgAdmissionWork<T> work) {
+    private PostgresAdmissionResult<T> run(DataSource database, PostgresAdmissionWork<T> work) {
         T value = null;
         try {
             connection = Objects.requireNonNull(database.getConnection(), "DataSource returned no connection");
-            disposition = PgConnectionDisposition.DISPOSITION_UNCONFIRMED;
-            phase = PgAdmissionPhase.CONFIGURE;
+            disposition = PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED;
+            phase = PostgresAdmissionPhase.CONFIGURE;
             configure();
-            phase = PgAdmissionPhase.BODY;
+            phase = PostgresAdmissionPhase.BODY;
             bodyEntered = true;
             value = work.execute(connection);
-            phase = PgAdmissionPhase.COMMIT;
+            phase = PostgresAdmissionPhase.COMMIT;
             commitAttempted = true;
             connection.commit();
             commitConfirmed = true;
@@ -70,17 +70,17 @@ final class PostgresAdmissionTransaction<T> {
         if (dominantFailure instanceof Error fatal) {
             throw fatal;
         }
-        PgConnectionCleanup cleanup = new PgConnectionCleanup(disposition, cleanupDiagnostic);
+        PostgresConnectionCleanup cleanup = new PostgresConnectionCleanup(disposition, cleanupDiagnostic);
         if (commitConfirmed) {
-            return new PgAdmissionResult.Committed<>(value, cleanup);
+            return new PostgresAdmissionResult.Committed<>(value, cleanup);
         }
         String sqlState = operationFailure instanceof SQLException sql ? sql.getSQLState() : null;
-        PgAdmissionFailure failure = new PgAdmissionFailure(failurePhase, sqlState, operationFailure);
+        PostgresAdmissionFailure failure = new PostgresAdmissionFailure(failurePhase, sqlState, operationFailure);
         // Configuration cannot publish work. Once BODY begins, failed rollback is conservative UNKNOWN.
         if (!commitAttempted && (!bodyEntered || rollbackConfirmed)) {
-            return new PgAdmissionResult.RolledBack<>(failure, cleanup);
+            return new PostgresAdmissionResult.RolledBack<>(failure, cleanup);
         }
-        return new PgAdmissionResult.OutcomeUnknown<>(failure, cleanup);
+        return new PostgresAdmissionResult.OutcomeUnknown<>(failure, cleanup);
     }
 
     private void configure() throws SQLException {
@@ -173,7 +173,7 @@ final class PostgresAdmissionTransaction<T> {
             abortThenClose();
             return;
         }
-        closeOnce(PgConnectionDisposition.RETURNED);
+        closeOnce(PostgresConnectionDisposition.RETURNED);
     }
 
     private void abortThenClose() {
@@ -181,19 +181,19 @@ final class PostgresAdmissionTransaction<T> {
             connection.abort(Runnable::run);
         } catch (SQLException | RuntimeException | Error failure) {
             recordCleanup(failure);
-            disposition = PgConnectionDisposition.DISPOSITION_UNCONFIRMED;
+            disposition = PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED;
             return;
         }
-        closeOnce(PgConnectionDisposition.ABORTED_AND_CLOSED);
+        closeOnce(PostgresConnectionDisposition.ABORTED_AND_CLOSED);
     }
 
-    private void closeOnce(PgConnectionDisposition confirmed) {
+    private void closeOnce(PostgresConnectionDisposition confirmed) {
         try {
             connection.close();
             disposition = confirmed;
         } catch (SQLException | RuntimeException | Error failure) {
             recordCleanup(failure);
-            disposition = PgConnectionDisposition.DISPOSITION_UNCONFIRMED;
+            disposition = PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED;
             // The pool may already have returned this physical connection. Never touch this handle again.
         }
     }

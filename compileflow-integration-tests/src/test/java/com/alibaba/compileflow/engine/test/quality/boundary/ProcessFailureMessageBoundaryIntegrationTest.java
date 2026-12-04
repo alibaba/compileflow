@@ -64,7 +64,10 @@ public class ProcessFailureMessageBoundaryIntegrationTest {
                     .classLoader(getClass().getClassLoader())
                     .build(), ProcessEngineTestFactory.eventListener(event -> {
                     if (event instanceof ProcessEvent.ExecutionFailed || event instanceof ProcessEvent.TriggerFailed) {
-                        failedEvents.offer(event);
+                        // The assertion consumes the first terminal failure event only.
+                        if (!failedEvents.offer(event)) {
+                            return;
+                        }
                     }
                 }));
         ProcessDefinition definition = failingFlow(trigger, timedAction);

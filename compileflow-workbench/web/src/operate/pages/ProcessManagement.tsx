@@ -21,7 +21,7 @@ import {
   createProcess,
   deleteProcess,
   duplicateProcess,
-  getProcesses,
+  listProcesses,
   importProcessXml,
   publishProcess,
 } from '@/shared/api/processes'
@@ -202,7 +202,7 @@ function useProcessListData(filters: ReturnType<typeof useProcessFilters>) {
     setLoading(true)
     setLoadError(false)
     try {
-      const response = await getProcesses({
+      const response = await listProcesses({
         page: filters.page,
         pageSize: PAGE_SIZE,
         keyword: filters.keyword || undefined,

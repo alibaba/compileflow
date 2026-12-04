@@ -19,7 +19,7 @@ import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.core.assembly.EngineAssembly;
-import com.alibaba.compileflow.engine.core.assembly.EngineDependencies;
+import com.alibaba.compileflow.engine.core.EngineDependencies;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;

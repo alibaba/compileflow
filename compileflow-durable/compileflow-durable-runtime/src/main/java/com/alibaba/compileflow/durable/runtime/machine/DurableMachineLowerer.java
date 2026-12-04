@@ -240,10 +240,11 @@ final class DurableMachineLowerer {
         };
         List<String> problems = expressionValidator.validate(expression, visibleTypes, targetType);
         if (!problems.isEmpty()) {
-            throw new DurableModelEligibilityException(
-                    new DurableModelEligibility(problems
+            throw new DurableProcessEligibilityException(
+                    new DurableProcessEligibility(problems
                         .stream()
-                        .map(message -> new DurableModelEligibility.Problem("DURABLE_EXPRESSION_UNSAFE", nodeId, message))
+                        .map(message -> new DurableProcessEligibility.Problem("DURABLE_EXPRESSION_UNSAFE", nodeId,
+                                message))
                         .toList()));
         }
         Set<String> references = JavaExpressionInspector.referencedIdentifiers(expression, visible.keySet());

@@ -54,12 +54,12 @@ class LocalPostgresCommitDurabilityTest {
     @ValueSource(strings = {"off", "local", "remote_write", "on", "remote_apply"})
     void admissionTransactionsUseTheSameDurabilityFloorAndRestoreTheSession(String inherited) {
         TrackingDataSource database = new TrackingDataSource(inherited);
-        PgAdmissionResult<String> outcome =
+        PostgresAdmissionResult<String> outcome =
                 new PostgresTransactionExecutor(database)
             .inAdmissionTransaction(LocalPostgresCommitDurabilityTest::setting);
 
-        assertThat(outcome).isInstanceOf(PgAdmissionResult.Committed.class);
-        assertThat(((PgAdmissionResult.Committed<String>) outcome).value()).isEqualTo(required(inherited));
+        assertThat(outcome).isInstanceOf(PostgresAdmissionResult.Committed.class);
+        assertThat(((PostgresAdmissionResult.Committed<String>) outcome).value()).isEqualTo(required(inherited));
         assertThat(database.atCommit).isEqualTo(required(inherited));
         assertThat(database.atRelease).isEqualTo(inherited);
     }
@@ -83,14 +83,14 @@ class LocalPostgresCommitDurabilityTest {
         TrackingDataSource database = new TrackingDataSource("remote_apply");
         IllegalStateException failure = new IllegalStateException("rollback probe");
 
-        PgAdmissionResult<Object> outcome =
+        PostgresAdmissionResult<Object> outcome =
                 new PostgresTransactionExecutor(database).inAdmissionTransaction(connection -> {
             assertThat(setting(connection)).isEqualTo("remote_apply");
             throw failure;
         });
 
-        assertThat(outcome).isInstanceOf(PgAdmissionResult.RolledBack.class);
-        assertThat(((PgAdmissionResult.RolledBack<?>) outcome).failure().cause()).isSameAs(failure);
+        assertThat(outcome).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+        assertThat(((PostgresAdmissionResult.RolledBack<?>) outcome).failure().cause()).isSameAs(failure);
         assertThat(database.atCommit).isNull();
         assertThat(database.atRelease).isEqualTo("remote_apply");
     }

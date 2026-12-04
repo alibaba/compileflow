@@ -13,12 +13,12 @@
  */
 package com.alibaba.compileflow.durable.runtime.kernel;
 
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
+import java.util.Set;
 
 /**
  * One committed continuation: the Process-semantic resume position and every value needed to
@@ -36,49 +36,64 @@ public record ContinuationSnapshot(List<FrontierSnapshot> frontiers) {
     public static final int MAX_FRONTIERS = 256;
 
     public ContinuationSnapshot {
-        List<FrontierSnapshot> ordered = Objects
-            .requireNonNull(frontiers, "frontiers")
-            .stream()
-            .map(frontier -> Objects.requireNonNull(frontier, "frontier"))
-            .toList();
+        List<FrontierSnapshot> ordered = List.copyOf(Objects.requireNonNull(frontiers, "frontiers"));
         if (ordered.isEmpty() || ordered.size() > MAX_FRONTIERS) {
             throw new IllegalArgumentException("Continuation must contain 1.." + MAX_FRONTIERS + " logical frontiers");
         }
-        LinkedHashSet<FrontierId> identities = new LinkedHashSet<>();
-        for (FrontierSnapshot frontier : ordered) {
-            if (!identities.add(frontier.frontierId())) {
-                throw new IllegalArgumentException("Continuation frontier identities must be unique");
-            }
-        }
-        validateConcurrentForks(ordered);
-        validateMultiInstances(ordered);
+        validateFrontiers(ordered);
         frontiers = ordered;
     }
 
-    private static void validateConcurrentForks(List<FrontierSnapshot> frontiers) {
-        Map<ForkCoordinate, ConcurrentFork> owners = new LinkedHashMap<>();
+    private static void validateFrontiers(List<FrontierSnapshot> frontiers) {
+        // A lone root without a controller has no cross-frontier invariants to check.
+        if (frontiers.size() == 1 && frontiers.get(0).branchFrames().isEmpty()
+                && frontiers.get(0).multiInstanceController() == null) {
+            return;
+        }
+        Map<FrontierId, FrontierSnapshot> byId = new HashMap<>();
+        for (FrontierSnapshot frontier : frontiers) {
+            if (byId.putIfAbsent(frontier.frontierId(), frontier) != null) {
+                throw new IllegalArgumentException("Continuation frontier identities must be unique");
+            }
+        }
+        validateConcurrentForks(frontiers, byId);
+        validateMultiInstances(frontiers, byId);
+    }
+
+    private static void validateConcurrentForks(List<FrontierSnapshot> frontiers,
+            Map<FrontierId, FrontierSnapshot> byId) {
+        Map<FrontierId, ForkCoverage> coverageByParent = new HashMap<>();
         for (FrontierSnapshot frontier : frontiers) {
             for (BranchFrame frame : frontier.branchFrames()) {
                 if (frame instanceof ConcurrentBranchFrame branch) {
                     ConcurrentFork fork = branch.fork();
-                    ForkCoordinate coordinate = new ForkCoordinate(fork.parentFrontierId(), fork.splitId());
-                    ConcurrentFork previous = owners.putIfAbsent(coordinate, fork);
-                    if (previous != null && previous != fork) {
-                        throw new InvalidDurableStateException(
-                                "One concurrent split coordinate must have one shared fork owner");
+                    FrontierId parent = fork.parentFrontierId();
+                    ForkCoverage coverage = coverageByParent.get(parent);
+                    if (coverage == null) {
+                        if (byId.containsKey(parent)) {
+                            throw new InvalidDurableStateException("A concurrent fork must replace its parent frontier");
+                        }
+                        coverage = new ForkCoverage(fork, new HashSet<>());
+                        coverageByParent.put(parent, coverage);
+                    } else if (coverage.owner() != fork) {
+                        throw new InvalidDurableStateException("A parent frontier must have one shared fork owner");
                     }
+                    coverage.represented().add(branch.activation());
                 }
+            }
+        }
+        // Nested descendants retain their ancestor activation until that nested fork joins.
+        for (ForkCoverage coverage : coverageByParent.values()) {
+            if (!coverage.owner().selectedActivations().equals(coverage.represented())) {
+                throw new InvalidDurableStateException(
+                        "Continuation is missing a selected branch of a concurrent split");
             }
         }
     }
 
-    private record ForkCoordinate(FrontierId parentFrontierId, String splitId) {}
+    private record ForkCoverage(ConcurrentFork owner, Set<BranchActivation> represented) {}
 
-    private static void validateMultiInstances(List<FrontierSnapshot> frontiers) {
-        Map<FrontierId, FrontierSnapshot> byId =
-                frontiers
-            .stream()
-            .collect(Collectors.toUnmodifiableMap(FrontierSnapshot::frontierId, frontier -> frontier));
+    private static void validateMultiInstances(List<FrontierSnapshot> frontiers, Map<FrontierId, FrontierSnapshot> byId) {
         for (FrontierSnapshot candidate : frontiers) {
             if (candidate.branchFrames().isEmpty()) {
                 continue;
@@ -100,7 +115,7 @@ public record ContinuationSnapshot(List<FrontierSnapshot> frontiers) {
             if (controller == null) {
                 continue;
             }
-            LinkedHashSet<Integer> actual = new LinkedHashSet<>();
+            Set<Integer> actual = new HashSet<>();
             for (FrontierSnapshot candidate : frontiers) {
                 if (candidate.branchFrames().isEmpty()) {
                     continue;

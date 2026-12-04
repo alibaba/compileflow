@@ -103,16 +103,16 @@ public final class DurableEffectWorker {
 
     private void processEffectClaim(DurableStore.EffectClaim claim) {
         if (claim.unknownSince() != null && deadlineExceeded(claim, claim.recoveryPlan())) {
-            record(operation(claim), store.requireEffectReview(claim.lease(), "EFFECT_DEADLINE_EXCEEDED"),
+            record(operation(claim), store.requestEffectReview(claim.lease(), "EFFECT_DEADLINE_EXCEEDED"),
                     Outcome.REVIEW_REQUIRED);
             return;
         }
-        if (claim.operation() == DurableStore.EffectOperation.RECONCILE && resolveWithoutInvocation(claim)) {
+        if (claim.operation() == DurableStore.EffectOperation.RECONCILE && handleRecoveryWithoutInvocation(claim)) {
             return;
         }
         final DurableProcessRuntime loaded;
         try {
-            loaded = processes.requireRuntime(claim.processId());
+            loaded = processes.loadRuntime(claim.processId());
         } catch (RuntimeException | LinkageError unavailable) {
             releaseNotReady(claim, EffectReadinessCode.PROCESS_RUNTIME_NOT_READY);
             return;
@@ -130,7 +130,7 @@ public final class DurableEffectWorker {
         try {
             input = loaded.valueSerializer().decodeEffectInput(claim.elementId(), claim.input().payload());
         } catch (InvalidDurableStateException invalid) {
-            record(operation(claim), store.requireEffectReview(claim.lease(), "EFFECT_INPUT_INVALID"),
+            record(operation(claim), store.requestEffectReview(claim.lease(), "EFFECT_INPUT_INVALID"),
                     Outcome.REVIEW_REQUIRED);
             return;
         } catch (RuntimeException | LinkageError unavailable) {
@@ -147,6 +147,7 @@ public final class DurableEffectWorker {
     private void dispatch(DurableStore.EffectClaim claim, DurableProcessRuntime loaded, DurableActionInvoker actions,
             ActionPlan action, Map<String, Object> input) {
         InvocationAdmission admission = new InvocationAdmission(claim);
+        boolean interrupted = false;
         final Object raw;
         try {
             raw = actions
@@ -157,14 +158,15 @@ public final class DurableEffectWorker {
             metrics.record(Operation.EFFECT_DISPATCH, Outcome.LEASE_LOST);
             return;
         } catch (Exception | LinkageError uncertain) {
+            interrupted = uncertain instanceof InterruptedException;
             if (admission.returned) {
-                record(operation(claim), store.requireEffectReview(claim.lease(), "EFFECT_RESULT_ENCODING_FAILED"),
+                record(operation(claim), store.requestEffectReview(claim.lease(), "EFFECT_RESULT_ENCODING_FAILED"),
                         Outcome.REVIEW_REQUIRED);
                 return;
             }
             if (!admission.entered) {
                 if (uncertain instanceof InvalidInvocationInputException) {
-                    record(operation(claim), store.requireEffectReview(claim.lease(), "EFFECT_INPUT_INVALID"),
+                    record(operation(claim), store.requestEffectReview(claim.lease(), "EFFECT_INPUT_INVALID"),
                             Outcome.REVIEW_REQUIRED);
                 } else {
                     releaseNotReady(claim, EffectReadinessCode.ACTION_NOT_READY);
@@ -176,7 +178,13 @@ public final class DurableEffectWorker {
                             EffectFailureDiagnostic.from(uncertain)), Outcome.UNKNOWN);
             return;
         } finally {
-            admission.close();
+            try {
+                admission.close();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
         completeKnownResult(claim, loaded, actions, action, raw);
     }
@@ -193,8 +201,14 @@ public final class DurableEffectWorker {
         } catch (VirtualMachineError | ThreadDeath fatal) {
             throw fatal;
         } catch (Exception | Error invalidResult) {
-            record(operation(claim), store.requireEffectReview(claim.lease(), "EFFECT_RESULT_ENCODING_FAILED"),
-                    Outcome.REVIEW_REQUIRED);
+            try {
+                record(operation(claim), store.requestEffectReview(claim.lease(), "EFFECT_RESULT_ENCODING_FAILED"),
+                        Outcome.REVIEW_REQUIRED);
+            } finally {
+                if (invalidResult instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             return;
         }
         // Retry only the original attempt and fixed bytes. Evidence remains admissible after
@@ -213,7 +227,7 @@ public final class DurableEffectWorker {
                 return;
             } catch (RuntimeException commitFailure) {
                 if (attempt + 1 == COMPLETION_COMMIT_ATTEMPTS) {
-                    record(operation(claim), store.requireEffectReview(claim.lease(), "EFFECT_RESULT_COMMIT_FAILED"),
+                    record(operation(claim), store.requestEffectReview(claim.lease(), "EFFECT_RESULT_COMMIT_FAILED"),
                             Outcome.REVIEW_REQUIRED);
                 }
             }
@@ -221,19 +235,19 @@ public final class DurableEffectWorker {
     }
 
     /**
-     * Resolves frozen recovery policy without depending on application code availability.
+     * Handles recovery decisions that need no application callback; true means the claim was handled.
      */
-    private boolean resolveWithoutInvocation(DurableStore.EffectClaim claim) {
+    private boolean handleRecoveryWithoutInvocation(DurableStore.EffectClaim claim) {
         EffectRecoveryPlan policy = claim.recoveryPlan();
         if (policy.mode() == EffectRecoveryPlan.Mode.MANUAL) {
-            record(Operation.EFFECT_RECONCILE, store.requireEffectReview(claim.lease(), "MANUAL_EFFECT_OUTCOME_UNKNOWN"),
+            record(Operation.EFFECT_RECONCILE, store.requestEffectReview(claim.lease(), "MANUAL_EFFECT_OUTCOME_UNKNOWN"),
                     Outcome.REVIEW_REQUIRED);
             return true;
         }
         if (policy.mode() == EffectRecoveryPlan.Mode.RETRY) {
             if (claim.dispatchAttempts() >= policy.maxAttempts()) {
                 record(Operation.EFFECT_RECONCILE,
-                        store.requireEffectReview(claim.lease(), "EFFECT_DISPATCH_ATTEMPTS_EXHAUSTED"),
+                        store.requestEffectReview(claim.lease(), "EFFECT_DISPATCH_ATTEMPTS_EXHAUSTED"),
                         Outcome.REVIEW_REQUIRED);
             } else {
                 record(Operation.EFFECT_RECONCILE, store.scheduleEffectRedispatch(claim.lease(), recoveryDelay(policy)),
@@ -243,7 +257,7 @@ public final class DurableEffectWorker {
         }
         if (claim.reconcileAttempts() > policy.maxReconcileAttempts()) {
             record(Operation.EFFECT_RECONCILE,
-                    store.requireEffectReview(claim.lease(), "EFFECT_RECONCILE_ATTEMPTS_EXHAUSTED"),
+                    store.requestEffectReview(claim.lease(), "EFFECT_RECONCILE_ATTEMPTS_EXHAUSTED"),
                     Outcome.REVIEW_REQUIRED);
             return true;
         }
@@ -259,6 +273,7 @@ public final class DurableEffectWorker {
             return;
         }
         InvocationAdmission admission = new InvocationAdmission(claim);
+        boolean interrupted = false;
         final Object raw;
         try {
             raw = actions
@@ -268,9 +283,10 @@ public final class DurableEffectWorker {
             metrics.record(Operation.EFFECT_RECONCILE, Outcome.LEASE_LOST);
             return;
         } catch (Exception | LinkageError stillUnknown) {
+            interrupted = stillUnknown instanceof InterruptedException;
             if (!admission.entered) {
                 if (stillUnknown instanceof InvalidInvocationInputException) {
-                    record(operation(claim), store.requireEffectReview(claim.lease(), "EFFECT_RECONCILE_INPUT_INVALID"),
+                    record(operation(claim), store.requestEffectReview(claim.lease(), "EFFECT_RECONCILE_INPUT_INVALID"),
                             Outcome.REVIEW_REQUIRED);
                 } else {
                     releaseNotReady(claim, EffectReadinessCode.RECONCILE_ACTION_NOT_READY);
@@ -282,7 +298,13 @@ public final class DurableEffectWorker {
                             EffectFailureDiagnostic.from(stillUnknown)), Outcome.UNKNOWN);
             return;
         } finally {
-            admission.close();
+            try {
+                admission.close();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
         if (raw instanceof EffectReconcileOutcome.ConfirmedResult<?> confirmed) {
             completeKnownResult(claim, loaded, actions, action, confirmed.value());

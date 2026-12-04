@@ -4,6 +4,10 @@ CompileFlow 在应用自身的 JVM 中执行流程，编译模式会先生成 Ja
 
 本文说明上线前需要配置哪些安全措施，以及日常运维中应如何管理它们。各类威胁、已有防护和仍需部署环境处理的风险，见[威胁模型](threat-model.md)。
 
+## 代码扫描策略
+
+CodeQL 工作流使用 `security-and-quality` 查询套件，报告安全、可靠性和可维护性问题。`master` 分支启用的 CodeQL 规则集会阻断 High 及以上级别的安全告警（`high_or_higher`）；仅涉及代码质量的告警不会触发这条规则的合并阻断。维护者须结合源码审查告警，关闭告警时记录理由，真实缺陷须修复并补充回归测试。其他合并和发布检查仍然适用。
+
 ## 安全边界
 
 只执行来源可信、经过审查和授权的流程定义。流程定义中的 XML、脚本和业务组件调用最终都可能使用应用自身的权限。CompileFlow 不提供用于执行任意用户代码的安全沙箱。
@@ -42,13 +46,13 @@ if (report.getOverallStatus() == ProcessPreflightReport.OverallStatus.FAIL) {
 
 认证模式默认为 `API_KEY`。在此模式下，密钥缺失，或长度、字符不符合要求时，服务端启动失败。
 生产密钥应随机生成。启动检查要求 32–256 个字符，仅允许 `A-Z`、`a-z`、`0-9`、`.`、`_`、`~`、`-`，不检测密钥的随机性。
-两种模式均须配置服务账号：1～128 个可见 ASCII 字符，不含空白。`DISABLED` 要求显式启用 `dev` 或 `test`，且不配置 API 密钥。即使使用 `API_KEY` 模式，服务端也不允许同时启用 `prod` 和任一上述本地环境 profile。
+两种模式均须配置服务账号：1～128 个可见 ASCII 字符，不含空白。`DISABLED` 要求显式启用 `dev` 或 `test`，且不配置 API 密钥。即使使用 `API_KEY` 模式，服务端也不允许同时启用 `prod` 和任一上述本地环境 profile。本地开发关闭认证时，应让 Server 只监听回环地址（`--server.address=127.0.0.1`），不要将该实例暴露给其他机器。
 
 生产环境由可信网关认证和授权终端用户，再向受保护的上游连接注入 Workbench Server 的私有密钥。网关必须先删除客户端提供的 `X-API-Key`、内部身份、转发信息和客户端 IP 请求头。Vite 会将所有 `VITE_*` 值发送给浏览器，因此 Web 配置不接受凭据。
 
 例如，Alice 和 Bob 通过同一个网关访问 Server，网关使用同一把服务密钥时，Server 会将两人的操作都记在该密钥对应的服务账号下。Server 不读取浏览器提供的操作者请求头，也不会据此识别终端用户。需要按用户追责时，网关应保存已认证用户的身份、授权结果和操作审计；Server 仍记录配置的服务账号。
 
-服务端使用恒定时间摘要比较验证 API 密钥。有效的共享密钥可以通过所有已注册的非公开接口的身份认证，但不区分用户或操作权限；这些权限检查由可信网关或接入应用负责。使用默认 Actuator 路径时，只有 `/actuator/health`、`/actuator/health/liveness` 和 `/actuator/health/readiness` 可以匿名访问。路径放行规则应逐项列出，避免意外开放其他 Actuator、部署或控制接口。代理连接失败的详细信息只写入受保护日志；浏览器只收到不含敏感信息的 Problem Detail 或通用网关错误。
+服务端使用恒定时间摘要比较验证 API 密钥。有效的共享密钥可以通过所有已注册的非公开接口的身份认证，但不区分用户或操作权限；这些权限检查由可信网关或接入应用负责。在 `API_KEY` 模式下，只有配置的健康检查端点及其精确的 `liveness`、`readiness` 子路径可以匿名访问。使用默认 Actuator 配置时，这三个路径分别是 `/actuator/health`、`/actuator/health/liveness` 和 `/actuator/health/readiness`。路径放行规则应逐项列出，避免意外开放其他 Actuator、部署或控制接口。代理连接失败的详细信息只写入受保护日志；浏览器只收到不含敏感信息的 Problem Detail 或通用网关错误。
 
 ### 受信任的草稿执行
 
@@ -175,4 +179,6 @@ BPMN/TBBPM 共用的流式解析器会禁用 DTD、外部实体和外部 DTD 访
 
 - [OWASP XXE Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)
 - [OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+- [GitHub CodeQL 查询套件](https://docs.github.com/zh/code-security/code-scanning/managing-your-code-scanning-configuration/codeql-query-suites)
+- [GitHub 处理代码扫描告警](https://docs.github.com/zh/code-security/how-tos/manage-security-alerts/manage-code-scanning-alerts/resolve-alerts)
 - [CompileFlow 资源管理指南](resource-management.md)

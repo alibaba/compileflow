@@ -526,7 +526,7 @@ public class DurableEffectWorkerTest {
         store.storedProcess = new DurableStore.StoredProcess(processId, PROCESS.code(), ProcessModelType.TBBPM, bytes,
                 digest, CREATED_AT);
         store.interpreted = interpreted;
-        assertThatThrownBy(() -> processes(store, new InMemoryDurableProcessRuntimeCache()).requireRuntime(processId))
+        assertThatThrownBy(() -> processes(store, new InMemoryDurableProcessRuntimeCache()).loadRuntime(processId))
             .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS))
             .hasMessageContaining("runtime compilation failed");
@@ -601,6 +601,36 @@ public class DurableEffectWorkerTest {
         assertThat(run(store, cache(program))).isTrue();
         assertThat(store.transition).isEqualTo(Transition.UNKNOWN);
         assertThat(store.delay).isZero();
+        assertThat(store.reason).isEqualTo(IllegalStateException.class.getName());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void directInterruptionPreservesUnknownOutcomeAndThreadStatus(boolean reconcile) {
+        DurableProcessRuntime program = loadProgram("dispatchInterrupted", reconcilePolicy("reconcileInterrupted"));
+        var operation = reconcile ? DurableStore.EffectOperation.RECONCILE : DurableStore.EffectOperation.DISPATCH;
+        CapturingStore store = new CapturingStore(claim(program, operation, 1, reconcile ? 1 : 0));
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        try {
+            assertThat(run(store, cache(program))).isTrue();
+            assertThat(store.transition).isEqualTo(Transition.UNKNOWN);
+            assertThat(store.reason).isEqualTo(InterruptedException.class.getName());
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(store.completionEnvelopes).isEmpty();
+            assertThat(EffectInvocation.current()).isEmpty();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
+    @Test
+    void historicalInterruptionDoesNotInterruptCurrentEffectWorker() {
+        DurableProcessRuntime program = loadProgram("dispatchHistoricalInterruption", "");
+        CapturingStore store = new CapturingStore(claim(program, DurableStore.EffectOperation.DISPATCH, 1, 0));
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        assertThat(run(store, cache(program))).isTrue();
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        assertThat(store.transition).isEqualTo(Transition.UNKNOWN);
         assertThat(store.reason).isEqualTo(IllegalStateException.class.getName());
     }
 
@@ -846,7 +876,7 @@ public class DurableEffectWorkerTest {
             assertThat(store.invocationBegins).isEmpty();
         }
         assertThat(processes(store, cache)
-            .requireRuntime(id)
+            .loadRuntime(id)
             .valueSerializer()
             .decodeEffectInput("effect", store.claim.input().payload()))
             .containsEntry("effectId", savedValue);
@@ -1046,7 +1076,7 @@ public class DurableEffectWorkerTest {
 
     private InMemoryDurableProcessRuntimeCache cache(DurableProcessRuntime program) {
         InMemoryDurableProcessRuntimeCache cache = new InMemoryDurableProcessRuntimeCache();
-        cache.put(program);
+        cache.cacheExact(program);
         return cache;
     }
 
@@ -1241,7 +1271,7 @@ public class DurableEffectWorkerTest {
                         (EffectReadinessCode) arguments[2]);
                 case "confirmEffectNotExecuted" -> confirmNotExecuted((Duration) arguments[1]);
                 case "scheduleEffectRedispatch" -> transition(Transition.REDISPATCHED, arguments[1], null, null);
-                case "requireEffectReview" -> transition(Transition.REVIEW_REQUIRED, null, arguments[1], null);
+                case "requestEffectReview" -> transition(Transition.REVIEW_REQUIRED, null, arguments[1], null);
                 case "toString" -> "CapturingEffectStore";
                 default -> throw new AssertionError("Unexpected Store call: " + method.getName());
             };
@@ -1431,6 +1461,18 @@ public class DurableEffectWorkerTest {
 
         public void dispatchFailure() {
             throw new IllegalStateException("unknown outcome");
+        }
+
+        public void dispatchInterrupted(String effectId) throws InterruptedException {
+            throw new InterruptedException("dispatch interrupted");
+        }
+
+        public EffectReconcileOutcome<Void> reconcileInterrupted() throws InterruptedException {
+            throw new InterruptedException("reconcile interrupted");
+        }
+
+        public void dispatchHistoricalInterruption() {
+            throw new IllegalStateException("business failure", new InterruptedException("historical cause"));
         }
 
         public void dispatchCancelled() {

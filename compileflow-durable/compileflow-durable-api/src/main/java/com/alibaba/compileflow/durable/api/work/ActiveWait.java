@@ -24,7 +24,7 @@ import java.util.Objects;
  *
  * @param frontierId       stable logical continuation frontier
  * @param elementId        stable process element identity
- * @param event            event selector
+ * @param event            event selector, or {@code null} when no selector is declared
  * @param occurrenceSequence monotonic occurrence
  * @param createdAt        creation time
  * @param dueAt            deadline for accepting completion, or {@code null} when no deadline exists

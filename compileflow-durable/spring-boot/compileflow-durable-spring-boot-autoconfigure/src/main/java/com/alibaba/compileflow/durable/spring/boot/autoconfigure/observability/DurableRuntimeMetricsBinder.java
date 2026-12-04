@@ -15,7 +15,7 @@ package com.alibaba.compileflow.durable.spring.boot.autoconfigure.observability;
 
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Operation;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics.Outcome;
-import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeObservation;
+import com.alibaba.compileflow.durable.runtime.DurableRuntimeObservation;
 import io.micrometer.core.instrument.FunctionCounter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;

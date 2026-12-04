@@ -13,15 +13,15 @@ Standalone stores local drafts in the browser and uses the existing simulator fo
 In connected mode, draft preview executes the supplied XML without creating a published version. Operate execution selects an immutable
 version directly or through an alias.
 
-If you open a draft from Operate, Save updates that draft on the Server. The request includes the revision you opened, so it fails if another edit has replaced that revision. Saving does not create a local workspace copy or publish a Version.
+If you open a draft from Operate, Save updates that draft on the Server. Both saving and deleting a draft require the revision you opened, so a stale revision cannot overwrite or delete a newer draft. Saving does not create a local workspace copy or publish a Version. Deleting a draft does not delete its published Versions.
 
 ## Execution Targets
 
-Each Server is configured to use `PROCESS` (the default) or `DURABLE`. The frontend reads `/api/execution-capabilities` to discover which one is available. If that request fails, it does not guess a target or enable execution. The response also describes whether admission, preview, results, and operator actions are enabled; the target alone does not authorize these operations.
+Each Server is configured to use `PROCESS` (the default) or `DURABLE`. The frontend reads `/api/execution-capabilities` to discover which one is available. If that request fails, it does not guess a target or enable execution. The response also describes whether admission, preview, results, and operator actions are enabled. These capability flags describe server configuration, not the current user’s permissions. The response reports whether deployment changes are confirmed at the authority or locally on the embedded Server.
 
 Both targets use the same publication and Alias formats. A Durable Server saves each execution as a Run. Its Runs page shows saved source, events, active work, and results.
 
-Pause, resume, Effect resolution, and Outbox redrive require the current revision of the record being changed. Cancellation has no revision precondition and requests a cooperative stop. To assess a Durable canary, use Run measurements; ProcessEngine invocation logs do not describe Durable Runs.
+Pause and resume require the current Run control revision; Effect resolution requires the Effect review revision, and Outbox resolution requires the Outbox event revision. Cancellation has no revision precondition and requests a cooperative stop. To assess a Durable canary, use Run measurements; ProcessEngine invocation logs do not describe Durable Runs.
 
 Durable preview also creates a real Run with its own Run ID. It needs a separate PREVIEW Server, Store, worker group, and integrations. Expiry requests cancellation; it does not force external work to stop. See [Durable Workbench](../server/docs/DURABLE_WORKBENCH.md).
 

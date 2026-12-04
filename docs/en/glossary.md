@@ -9,14 +9,14 @@ Terms used in CompileFlow documentation. Java type names, enum values, property 
 | Process engine | The `ProcessEngine` an application uses to execute flows, usually reused across requests |
 | Process reference | Selects an exact Version or names a published Alias that selects the Version |
 | Process definition | Describes a flow's nodes, variables, and connections, supplied as inline content or a classpath resource |
-| Preflight | Parses and validates a root definition and can check whether the selected execution mode can prepare it; does not retain a newly prepared runtime or install a version |
+| Preflight | Checks a root definition's structure and semantics, runtime preparation, or both, depending on the options; does not retain a newly prepared runtime or install a version |
 | Warm-up | Prepares an executable process in advance and puts it in the engine cache, without creating a process-code or Version binding |
 | Compile-then-execute | Converts a flow to Java, compiles it, and then calls the generated code |
 | Generated runtime | The compiled process class and the wrapper the engine uses to execute it |
 | Runtime identity | An internal key used to match a cached process to its definition and execution environment; valid only within one engine |
-| Runtime cache | Holds prepared processes for reuse; its capacity is limited, so an evicted process may need to be prepared again |
+| Runtime cache | Holds prepared processes for reuse. Unretained runtimes may be evicted; retained runtimes count toward the resident capacity, and a load can fail when no space is available |
 | Invocation ID | A stable identifier for one accepted call, used to associate its result and records |
-| Process execution | Process and invocation identifiers, an optional exact Version, start and end times, and an optional reached trigger entry returned with a result |
+| Process execution | Invocation attribution (`ProcessExecution`): trace ID, invocation ID, namespace, process code, optional exact Version, start and end times, and optional reached trigger entry. The reached entry is not a persisted continuation |
 
 ## Routing and deployment
 
@@ -26,7 +26,7 @@ Terms used in CompileFlow documentation. Java type names, enum values, property 
 | Alias | A named route that selects a process version and may include both stable and candidate versions |
 | Stable version | The default version in an Alias route |
 | Candidate version | A version being evaluated alongside the stable version during a canary rollout |
-| Rollout | Changes an Alias's traffic allocation, checking the route revision when submitted |
+| Rollout | Changes an Alias's traffic allocation. Creating a rollout checks the Alias revision; updating, promoting, or aborting an active rollout checks the rollout revision |
 | Canary | Evaluates a candidate alongside the stable version, using a named targeting policy or the default weighted selection |
 | Promote | Makes the candidate the only stable version |
 | Retire Alias | Stops new admissions that observe the retired route, without deleting Versions or cancelling admitted executions; runtime nodes converge according to deployment topology |
@@ -45,7 +45,7 @@ Terms used in CompileFlow documentation. Java type names, enum values, property 
 | Local-ready state | An Alias route whose required versions are installed and executable on the current node |
 | Runtime installation | Reads and verifies an exact Version, prepares it for execution, and retains it for local calls |
 | Transactional outbox | Stores a state change and its delivery record in the same database transaction, then delivers the record later |
-| Reconciliation | In Deploy, checks route and artifact projections against committed records. Automatic repair can fill missing projections or update route projections whose namespace, process code, and alias match the committed record and whose revision is lower; other conflicts are reported without overwriting the projection |
+| Reconciliation | In Deploy, checks route and artifact projections against committed records. Automatic repair can fill missing artifact projections and enqueue corrections for missing route projections or matching route identities with a lower revision. Route corrections are delivered through the Outbox; other conflicts are reported without overwriting the projection |
 | Tombstone | A revisioned deletion record that prevents a delayed update from restoring a deleted route |
 | Dead letter | A delivery or execution record whose automatic retries have stopped, for example after retry exhaustion or an operator abandons delivery |
 | Fencing token | Identifies a lease. Once the lease expires or is replaced, its token cannot authorize new work or progress commits. It cannot stop an external operation already in progress |

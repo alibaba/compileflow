@@ -181,7 +181,7 @@ public final class DefaultProcessDeploymentService implements ProcessDeploymentS
     public Optional<ProcessAliasState> getAlias(ProcessRef.Alias ref) {
         ProcessRef.Alias aliasRef = Objects.requireNonNull(ref, "ref");
         return DeploymentStoreResults
-            .lookup(aliasStore.resolve(aliasRef.namespace(), aliasRef.code(), aliasRef.alias()),
+            .lookup(aliasStore.findAlias(aliasRef.namespace(), aliasRef.code(), aliasRef.alias()),
                     record -> aliasRef.namespace().equals(record.getNamespace())
                     && aliasRef.code().equals(record.getCode()) && aliasRef.alias().equals(record.getAlias()), "Alias")
             .map(DefaultProcessDeploymentService::toAliasState);

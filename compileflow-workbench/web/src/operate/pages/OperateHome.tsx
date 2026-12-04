@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next'
 import type { NavigateFunction } from 'react-router-dom'
 import { useNavigate } from 'react-router-dom'
 
-import { getDeployments } from '@/operate/api/deployments'
+import { listDeployments } from '@/operate/api/deployments'
 import { getMetrics } from '@/operate/api/monitoring'
 import { HeroBanner } from '@/shared/components/HeroBanner'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
@@ -120,7 +120,7 @@ export function useOperateDashboardData(): OperateDashboardState {
     let cancelled = false
     setRecentDeployments(null)
     setRecentDeploymentsFailed(false)
-    getDeployments({ limit: 4 })
+    listDeployments({ limit: 4 })
       .then((response) => {
         if (cancelled) return
         setRecentDeployments(response.deployments)

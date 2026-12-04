@@ -14,12 +14,12 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@/shared/api/durable', () => ({
   getDurableRun: vi.fn(),
   getDurableDefinition: vi.fn(),
-  getDurableTimeline: vi.fn(),
-  getDurableWork: vi.fn(),
+  listDurableTimelineEvents: vi.fn(),
+  listDurableActiveWork: vi.fn(),
   getDurableResult: vi.fn(),
   resolveDurableEffect: vi.fn(),
   controlDurableRun: vi.fn(),
-  getDurableOutbox: vi.fn(),
+  listDurableOutboxEvents: vi.fn(),
   resolveDurableOutbox: vi.fn(),
 }))
 
@@ -110,11 +110,92 @@ beforeEach(() => {
     definitionDigest: 'definition-digest',
     xml: '<bpm code="order"/>',
   })
-  vi.mocked(api.getDurableTimeline).mockResolvedValue({
+  vi.mocked(api.listDurableTimelineEvents).mockResolvedValue({
     runId,
     items: [],
     snapshotSequence: '1',
     nextCursor: null,
+  })
+})
+
+describe('Run control intent ownership', () => {
+  const capabilities = {
+    target: 'DURABLE',
+    environment: 'PRODUCTION',
+    admissionEnabled: true,
+    previewEnabled: false,
+    resultsEnabled: false,
+    operatorEnabled: true,
+    routeCompletion: 'AUTHORITY_VISIBLE',
+  } as const
+
+  function deferredRun() {
+    let resolve!: (value: api.DurableRun) => void
+    const promise = new Promise<api.DurableRun>((accept) => {
+      resolve = accept
+    })
+    return { promise, resolve }
+  }
+
+  it('does not rebind a pending pause confirmation to a newer control revision', async () => {
+    const refresh = deferredRun()
+    const updated = { ...run, control: { ...run.control, revision: '9007199254740993' } }
+    vi.mocked(api.getDurableRun)
+      .mockResolvedValueOnce(run)
+      .mockReturnValueOnce(refresh.promise)
+      .mockResolvedValue(updated)
+    vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
+    vi.mocked(api.controlDurableRun).mockResolvedValue(updated)
+    render(<DurableRunDetails runId={runId} capabilities={capabilities} />)
+    const pause = await screen.findByRole('button', { name: 'durable.pause' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'durable.refresh' }))
+    fireEvent.click(pause)
+    const dialog = await screen.findByRole('dialog')
+    await act(async () => {
+      refresh.resolve(updated)
+    })
+    await screen.findByText('ACTIVE · 9007199254740993')
+    fireEvent.change(within(dialog).getByLabelText('durable.reason'), {
+      target: { value: 'Original pause intent' },
+    })
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
+    })
+
+    expect(api.controlDurableRun).not.toHaveBeenCalled()
+    expect(await screen.findByText('durable.operationViewChanged')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('retains the receipt of an admitted control mutation across a read refresh', async () => {
+    const command = deferredRun()
+    const updated: api.DurableRun = { ...run, control: { state: 'PAUSED', revision: '3' } }
+    vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
+    vi.mocked(api.controlDurableRun).mockReturnValue(command.promise)
+    render(<DurableRunDetails runId={runId} capabilities={capabilities} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'durable.pause' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText('durable.reason'), {
+      target: { value: 'Operator pause' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
+    await waitFor(() =>
+      expect(api.controlDurableRun).toHaveBeenCalledWith(runId, 'pause', '2', 'Operator pause')
+    )
+
+    vi.mocked(api.getDurableRun).mockResolvedValue(updated)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'durable.refresh' }))
+    })
+    await screen.findByText('PAUSED · 3')
+    await act(async () => {
+      command.resolve(updated)
+    })
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(api.getDurableRun).toHaveBeenCalledTimes(3)
+    expect(api.controlDurableRun).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -125,7 +206,7 @@ describe('Effect review form ownership', () => {
   ])(
     'clears the previous review before opening $nextId at revision $nextRevision',
     async ({ nextId, nextRevision }) => {
-      vi.mocked(api.getDurableWork).mockResolvedValue({
+      vi.mocked(api.listDurableActiveWork).mockResolvedValue({
         items: [effect('effect-a', firstRevision)],
         nextCursor: null,
       })
@@ -156,7 +237,7 @@ describe('Effect review form ownership', () => {
       })
       await cancelReview(dialog)
 
-      vi.mocked(api.getDurableWork).mockResolvedValue({
+      vi.mocked(api.listDurableActiveWork).mockResolvedValue({
         items: [effect(nextId, nextRevision)],
         nextCursor: null,
       })
@@ -210,7 +291,7 @@ describe('Outbox review form ownership', () => {
   ])(
     'clears the previous review before opening $nextId at revision $nextRevision',
     async ({ nextId, nextRevision }) => {
-      vi.mocked(api.getDurableOutbox).mockResolvedValue({
+      vi.mocked(api.listDurableOutboxEvents).mockResolvedValue({
         items: [outbox('event-a', firstRevision)],
         nextCursor: null,
       })
@@ -229,7 +310,7 @@ describe('Outbox review form ownership', () => {
       })
       await cancelReview(dialog)
 
-      vi.mocked(api.getDurableOutbox).mockResolvedValue({
+      vi.mocked(api.listDurableOutboxEvents).mockResolvedValue({
         items: [outbox(nextId, nextRevision)],
         nextCursor: null,
       })

@@ -37,10 +37,10 @@ import java.util.UUID;
  */
 @FunctionalInterface
 public interface DurableTurnEmissionSource extends Extension<ExtensionContext> {
-    String EXT_CODE = "com.alibaba.compileflow.durable.spi.emission.DurableTurnEmissionSource.emissions";
+    String EXT_CODE = "com.alibaba.compileflow.durable.spi.emission.DurableTurnEmissionSource.deriveEmissions";
 
     /**
-     * Produces candidate facts for one Turn; only its accepted commit may publish them.
+     * Derives candidate facts for one Turn; only its accepted commit may publish them.
      * The runtime may repeat extraction after a rejected commit or a recoverable failure.
      *
      * @param runId original Run identity
@@ -51,14 +51,14 @@ public interface DurableTurnEmissionSource extends Extension<ExtensionContext> {
      * @return candidate facts to commit atomically with the Turn
      */
     @ExtensionPoint(code = EXT_CODE)
-    List<DurableStore.Emission> emissions(ProcessRunId runId, UUID processId,
+    List<DurableStore.Emission> deriveEmissions(ProcessRunId runId, UUID processId,
             List<Map<String, Object>> previousFrontiers, List<Map<String, Object>> nextFrontiers,
             Map<String, Object> terminalOutput);
 
     /**
-     * Requests an immutable publication boundary in the same lease-fenced transaction as the
+     * Decides whether to request an immutable publication boundary in the same lease-fenced transaction as the
      * extracted facts and next continuation. This does not complete or cancel outstanding work.
-     * Uses the exact same snapshots as {@link #emissions}; it must only read immutable material.
+     * Uses the exact same snapshots as {@link #deriveEmissions}; it must only read immutable material.
      * A source may repeat the request after sealing, provided it produces no further emissions.
      * Early sealing requires provider support; the first-party PostgreSQL Store supports it,
      * while MySQL rejects an explicit seal request under the current Run lease, after giving
@@ -71,7 +71,7 @@ public interface DurableTurnEmissionSource extends Extension<ExtensionContext> {
      * @param terminalOutput declared return values on successful completion, otherwise empty
      * @return whether this accepted turn closes further publication from the Run
      */
-    default boolean sealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previousFrontiers,
+    default boolean shouldSealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previousFrontiers,
             List<Map<String, Object>> nextFrontiers, Map<String, Object> terminalOutput) {
         return false;
     }

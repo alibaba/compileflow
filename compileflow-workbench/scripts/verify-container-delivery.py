@@ -94,26 +94,36 @@ def run(command: list[str], env: dict[str, str], cwd: Path, log: Path,
         hidden: tuple[str, ...], timeout: int = 60, capture: bool = False) -> str:
     process = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
+    stdout = stderr = ""
+    interrupted = False
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except BaseException:
+        interrupted = True
         try:
             os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
         try:
-            process.communicate(timeout=10)
+            stdout, stderr = process.communicate(timeout=10)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
+            stdout, stderr = process.communicate()
         raise
-    # Interpolated Compose configuration is captured in memory only. Build and
-    # service logs may contain generated test credentials, so redact them too.
-    output = stderr if capture else stdout + stderr
-    for value in hidden:
-        output = output.replace(value, "[REDACTED]")
-    with log.open("a") as target:
-        target.write(output)
+    finally:
+        # Interpolated Compose configuration is captured in memory only. Build and
+        # service logs may contain generated test credentials, so redact them too.
+        output = stderr if capture else stdout + stderr
+        for value in hidden:
+            output = output.replace(value, "[REDACTED]")
+        try:
+            with log.open("a") as target:
+                target.write(output)
+        except OSError as error:
+            if not interrupted:
+                raise
+            # A log write failure must not replace the original timeout or signal.
+            print(f"[containers] Could not retain {log.name} (errno {error.errno})", file=sys.stderr)
     if process.returncode:
         raise DeliveryError(f"{command[-1]} failed (exit {process.returncode}); see {log.name}")
     return stdout
@@ -159,6 +169,47 @@ def smoke(base_url: str, health_paths: tuple[str, ...], timeout: int) -> list[st
     return paths
 
 
+def verify_process_api(base_url: str) -> dict:
+    # Use the public UI origin without host credentials. In split mode this
+    # exercises nginx's API-key injection and a real database-backed repository.
+    path = "/api/processes?page=1&pageSize=1"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(base_url + path, timeout=5) as response:
+            if response.status != 200:
+                raise DeliveryError(f"Process list returned HTTP {response.status}, expected 200")
+            if response.headers.get_content_type() != "application/json":
+                raise DeliveryError("Process list did not return application/json")
+            payload = json.loads(response.read(2 * 1024 * 1024))
+    except urllib.error.HTTPError as error:
+        raise DeliveryError(f"Process list returned HTTP {error.code}, expected 200") from error
+    except ValueError as error:
+        raise DeliveryError("Process list did not return valid JSON") from error
+
+    if (not isinstance(payload, dict) or not isinstance(payload.get("data"), list)
+            or type(payload.get("page")) is not int or payload["page"] != 1
+            or type(payload.get("pageSize")) is not int or payload["pageSize"] != 1
+            or type(payload.get("total")) is not int
+            or not 0 <= payload["total"] <= 9223372036854775807
+            or len(payload["data"]) > 1 or payload["total"] < len(payload["data"])):
+        raise DeliveryError("Process list did not match the paginated response contract")
+    required_strings = ("code", "name", "createdAt", "updatedAt", "revision", "createdBy")
+    for row in payload["data"]:
+        if (not isinstance(row, dict)
+                or not all(isinstance(row.get(key), str) for key in required_strings)
+                or row.get("type") not in ("TBBPM", "BPMN")
+                or re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+                                row["revision"]) is None
+                or not isinstance(row.get("tags"), list)
+                or not all(isinstance(tag, str) for tag in row["tags"])
+                or ("description" in row and not isinstance(row["description"], str))):
+            raise DeliveryError("Process list contained an invalid process summary")
+    return {
+        "path": path, "status": 200, "page": 1, "pageSize": 1,
+        "total": payload["total"], "rowCount": len(payload["data"]),
+    }
+
+
 def verify_stack(stack: tuple, directory: Path, output: Path, env: dict[str, str],
                  hidden: tuple[str, ...], startup_timeout: int) -> dict:
     label, filename, frontend, applications, health_paths = stack
@@ -189,6 +240,7 @@ def verify_stack(stack: tuple, directory: Path, output: Path, env: dict[str, str
             raise DeliveryError(f"{label}: frontend port must bind to an ephemeral loopback address")
         result["javascript"] = smoke("http://" + address, health_paths, startup_timeout)
         result["health"] = list(health_paths)
+        result["processApi"] = verify_process_api("http://" + address)
         result["users"] = {}
         for service in applications:
             uid = invoke(compose + ["exec", "-T", service, "id", "-u"], capture=True).strip()
@@ -272,6 +324,12 @@ def main() -> int:
         report["error"] = message
         print("[containers] " + message, file=sys.stderr)
         return 1
+    except BaseException as error:
+        message = str(error) or type(error).__name__
+        for value in hidden:
+            message = message.replace(value, "[REDACTED]")
+        report["error"] = message
+        raise
     finally:
         (args.output / "result.json").write_text(json.dumps(report, indent=2) + "\n")
 

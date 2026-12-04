@@ -107,11 +107,11 @@ class LocalPostgresAdmissionTransactionTest {
                 return prepared.runId();
             });
 
-            assertThat(result).isInstanceOf(PgAdmissionResult.Committed.class);
-            if (result instanceof PgAdmissionResult.Committed<ProcessRunId> committed) {
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.Committed.class);
+            if (result instanceof PostgresAdmissionResult.Committed<ProcessRunId> committed) {
                 assertThat(committed.value()).isEqualTo(prepared.runId());
             }
-            assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.RETURNED);
+            assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.RETURNED);
             assertThat(result.cleanup().diagnostic()).isNull();
             assertVisible(requestId, prepared.runId());
             assertThat(callbackCalls).hasValue(1);
@@ -137,12 +137,12 @@ class LocalPostgresAdmissionTransactionTest {
                 throw failure;
             });
 
-            assertThat(result).isInstanceOf(PgAdmissionResult.RolledBack.class);
-            if (result instanceof PgAdmissionResult.RolledBack<ProcessRunId> rolledBack) {
-                assertThat(rolledBack.failure().phase()).isEqualTo(PgAdmissionPhase.BODY);
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+            if (result instanceof PostgresAdmissionResult.RolledBack<ProcessRunId> rolledBack) {
+                assertThat(rolledBack.failure().phase()).isEqualTo(PostgresAdmissionPhase.BODY);
                 assertThat(rolledBack.failure().cause()).isSameAs(failure);
             }
-            assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.RETURNED);
+            assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.RETURNED);
             assertThat(result.cleanup().diagnostic()).isNull();
             assertInvisible(requestId, prepared.runId());
             assertThat(callbackCalls).hasValue(1);
@@ -169,13 +169,13 @@ class LocalPostgresAdmissionTransactionTest {
                 return prepared.runId();
             });
 
-            assertThat(result).isInstanceOf(PgAdmissionResult.OutcomeUnknown.class);
-            if (result instanceof PgAdmissionResult.OutcomeUnknown<ProcessRunId> unknown) {
-                assertThat(unknown.failure().phase()).isEqualTo(PgAdmissionPhase.COMMIT);
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.OutcomeUnknown.class);
+            if (result instanceof PostgresAdmissionResult.OutcomeUnknown<ProcessRunId> unknown) {
+                assertThat(unknown.failure().phase()).isEqualTo(PostgresAdmissionPhase.COMMIT);
                 assertThat(unknown.failure().sqlState()).isEqualTo("08006");
                 assertThat(unknown.failure().cause()).isSameAs(probe.injected);
             }
-            assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.ABORTED_AND_CLOSED);
+            assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.ABORTED_AND_CLOSED);
             assertThat(result.cleanup().diagnostic()).isNull();
             // Independent fresh reads resolve the original identity; no second admission is attempted.
             assertVisible(requestId, prepared.runId());
@@ -203,11 +203,11 @@ class LocalPostgresAdmissionTransactionTest {
                 return prepared.runId();
             });
 
-            assertThat(result).isInstanceOf(PgAdmissionResult.Committed.class);
-            if (result instanceof PgAdmissionResult.Committed<ProcessRunId> committed) {
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.Committed.class);
+            if (result instanceof PostgresAdmissionResult.Committed<ProcessRunId> committed) {
                 assertThat(committed.value()).isEqualTo(prepared.runId());
             }
-            assertThat(result.cleanup().disposition()).isEqualTo(PgConnectionDisposition.DISPOSITION_UNCONFIRMED);
+            assertThat(result.cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.DISPOSITION_UNCONFIRMED);
             assertThat(result.cleanup().diagnostic()).isSameAs(probe.injected);
             assertVisible(requestId, prepared.runId());
             assertThat(callbackCalls).hasValue(1);

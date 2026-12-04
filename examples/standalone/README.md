@@ -4,15 +4,16 @@
 
 This example calls CompileFlow from a plain Java application. It calculates the price of three 500-cent items with a 10% discount: `3 × 500 × 0.9 = 1,350` cents. The Maven application uses the CompileFlow BOM and the TBBPM/BPMN modules, without a CompileFlow parent, Spring container, or database.
 
-Use a full JDK 17, 21, or 25 with `jdk.compiler`. The example targets Java 17. The source-checkout command below uses
-Python; the copied standalone application uses your own Maven installation.
+Use a full JDK 17, 21, or 25 with `jdk.compiler`. The example targets Java 17. Check that `java -version` and
+`./mvnw -version` use the same supported JDK (see [Quick Start](../../docs/en/quick-start.md#prerequisites)).
+The source-checkout command below uses Python 3.12; the copied standalone application uses your own Maven installation.
 
 ## Verify from a source checkout
 
-This command builds and runs the complete example. Run it from the repository root:
+This command builds the SDK and runs the packaged quote example and resource lifecycle probe. Run it from the repository root (use a separate checkout if another build is running, because the script runs Maven `clean`):
 
 ```bash
-python3 scripts/verify_bom_consumers.py --case standalone --output /tmp/cf-standalone-evidence
+python3.12 scripts/verify_bom_consumers.py --case standalone --output /tmp/cf-standalone-evidence
 ```
 
 The script installs the current BOM and Java SDK modules, copies the example outside the checkout, then packages and launches it. A successful run prints this summary in the terminal:
@@ -34,7 +35,7 @@ Each of the four format/runtime cases first verifies `totalCents=1350`, then che
 quotes whose final amounts exceed `Integer.MAX_VALUE`. The checks cover wide intermediate subtotals and percentage
 multiplication, a full discount, and truncation to whole cents. The cases pair TBBPM and BPMN with `COMPILED` and
 `INTERPRETED`, for 32 business calls in total. After the checks, the application closes its engines and exits.
-Preflight calls no business code, whether the definition is valid or invalid, and warmup calls none either.
+The example checks that neither preflight of valid or invalid definitions nor warmup of the valid definitions invokes the pricing action.
 Each execution must call the business component and notify the listener exactly once. Execution must be rejected
 after the engine closes.
 
@@ -73,8 +74,7 @@ Without a resolver, an engine created by `create(config)` returns a failed resul
 The program checks both `COMPILED` and `INTERPRETED` modes and prints `CF_BORROWED_COMPONENT_SUCCESS` after all checks pass.
 
 The program uses public APIs and requires no Spring container. Its business objects are not extensions and are absent
-from the Common extension service file. The quote verification command does not run this program; run it separately
-with the command above.
+from the Common extension service file. The quote verification command does not run this program or the member quote example below. Run them separately with the commands in this guide.
 
 ## Complete member quote protocol example
 

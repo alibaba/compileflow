@@ -119,6 +119,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
     /**
      * Verifies through provider-owned storage inspection that no Wait delivery secret remains.
      */
+    @Override
     protected abstract void assertWaitCommittedAuthoritySecretDisposed(ProcessRunId runId) throws Exception;
 
     @BeforeEach
@@ -415,13 +416,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
         assertThat(resumed.occurrenceResults())
             .extracting(DurableStore.OccurrenceResult::frontierId)
             .containsExactly("wait-a", "wait-b");
-        assertThat(store.commitTurn(resumed.lease(),
-                new DurableStore.TurnCommit(resumed
-                            .occurrenceResults()
-                            .stream()
-                            .map(DurableStore.OccurrenceResult::occurrence)
-                            .toList(), List.of(), new DurableStore.SucceededTurn(envelope("done")))))
-            .isTrue();
+        assertThat(store.commitTurn(resumed.lease(), consumeClaimedResults(resumed, succeededTurn(envelope("done"))))).isTrue();
         assertThat(store.findRun(run.runId()).orElseThrow().status()).isEqualTo(ProcessRunStatus.SUCCEEDED);
     }
 
@@ -1165,7 +1160,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
         assertThat(store.abandonOutbox(terminal.lease())).isTrue();
         OutboxEvent abandoned = store.findOutbox(large.runId(), terminal.lease().eventId()).orElseThrow();
         assertThat(abandoned.status()).isEqualTo(OutboxEventStatus.ABANDONED);
-        assertThat(store.emissions(large.runId(), 0, 256).items()).hasSize(4);
+        assertThat(store.listEmissions(large.runId(), 0, 256).items()).hasSize(4);
         assertThat(store.acknowledgeEmissions(large.runId(), 4)).isTrue();
         long initialRows = countRunRows(large.runId());
         assertThat(initialRows).isGreaterThan(30);
@@ -1487,7 +1482,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
         ProcessRun started = startRun();
         DurableStore.RunClaim first = claimRun();
 
-        assertThat(store.releaseRunFault(first.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
+        assertThat(store.releaseRunAfterFault(first.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT)).isTrue();
         ProcessRun backedOff = store.findRun(started.runId()).orElseThrow();
         assertThat(backedOff.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
         assertThat(backedOff.retry()).isNotNull();
@@ -1514,14 +1509,14 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
     void parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode code) {
         ProcessRun started = startRun();
         DurableStore.RunClaim first = claimRun();
-        assertThat(store.releaseRunFault(first.lease(), Duration.ZERO, code)).isTrue();
+        assertThat(store.releaseRunAfterFault(first.lease(), Duration.ZERO, code)).isTrue();
         ProcessRun parked = store.findRun(started.runId()).orElseThrow();
         assertThat(parked.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
         assertThat(parked.control().state()).isEqualTo(ProcessRunControlState.PAUSED);
         assertThat(parked.control().revision()).isOne();
         assertThat(parked.retry().code()).isEqualTo(code);
         assertThat(parked.retry().consecutiveTurnFaults()).isOne();
-        assertThat(store.releaseRunFault(first.lease(), Duration.ZERO, code)).isFalse();
+        assertThat(store.releaseRunAfterFault(first.lease(), Duration.ZERO, code)).isFalse();
 
         store = reopenStore();
         assertThat(store.findRun(started.runId()).orElseThrow().retry()).isEqualTo(parked.retry());
@@ -1532,7 +1527,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
         assertThat(resumed.retry()).isNull();
         DurableStore.RunClaim second = claimRun();
         assertThat(second.continuation().bytes()).containsExactly(first.continuation().bytes());
-        assertThat(store.releaseRunFault(second.lease(), Duration.ZERO, code)).isTrue();
+        assertThat(store.releaseRunAfterFault(second.lease(), Duration.ZERO, code)).isTrue();
         assertThatThrownBy(() -> store.control(resume)).isInstanceOf(DurableProcessException.class);
         assertThat(store.findRun(started.runId()).orElseThrow().control().state()).isEqualTo(
                 ProcessRunControlState.PAUSED);
@@ -1555,7 +1550,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
                         new DurableStore.RunnableTurn(envelope("state")))))
             .isTrue();
         DurableStore.EffectClaim dispatch = claimEffect();
-        assertThat(store.releaseRunFault(claimRun().lease(), Duration.ZERO, code)).isTrue();
+        assertThat(store.releaseRunAfterFault(claimRun().lease(), Duration.ZERO, code)).isTrue();
         assertThat(store.findRun(started.runId()).orElseThrow().control().state())
             .isEqualTo(ProcessRunControlState.PAUSE_REQUESTED);
         assertThat(store.beginEffectInvocation(dispatch.lease())).isTrue();
@@ -1580,7 +1575,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
         ProcessRun started = startRun();
         DurableStore.RunClaim claim = claimRun();
         store.requestCancel(new DurableStore.CancelCommand(started.runId()));
-        assertThat(store.releaseRunFault(claim.lease(), Duration.ZERO, code)).isTrue();
+        assertThat(store.releaseRunAfterFault(claim.lease(), Duration.ZERO, code)).isTrue();
         ProcessRun cancelled = store.findRun(started.runId()).orElseThrow();
         assertThat(cancelled.status()).isEqualTo(ProcessRunStatus.CANCELLED);
         assertThat(cancelled.retry()).isNull();
@@ -1662,7 +1657,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
             }
         }
         String reason = retry ? "EFFECT_DISPATCH_ATTEMPTS_EXHAUSTED" : "MANUAL_EFFECT_OUTCOME_UNKNOWN";
-        assertThat(store.requireEffectReview(recovery.lease(), reason)).isTrue();
+        assertThat(store.requestEffectReview(recovery.lease(), reason)).isTrue();
         assertThat(activeEffect(run.runId()).reviewReason()).isEqualTo(reason);
     }
 
@@ -1770,7 +1765,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
             .orElseThrow();
         assertThat(secondReconcile.reconcileAttempts()).isEqualTo(firstReconcile.reconcileAttempts());
         assertThat(secondReconcile.unknownSince()).isEqualTo(firstReconcile.unknownSince());
-        assertThat(store.requireEffectReview(secondReconcile.lease(), "EFFECT_DEADLINE_EXCEEDED")).isTrue();
+        assertThat(store.requestEffectReview(secondReconcile.lease(), "EFFECT_DEADLINE_EXCEEDED")).isTrue();
 
         ActiveEffect review = activeEffect(run.runId());
         assertThat(review.reviewRequiredAt()).isNotNull();
@@ -1893,7 +1888,8 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
             case 0 -> assertThat(store.commitTurn(turn.lease(),
                     consumeClaimedResults(turn, runnableTurn(envelope("after-first")))))
                 .isTrue();
-            case 1 -> assertThat(store.releaseRunFault(turn.lease(), Duration.ZERO, RunRetryCode.TURN_EXECUTION_FAULT))
+            case 1 -> assertThat(store.releaseRunAfterFault(turn.lease(), Duration.ZERO,
+                    RunRetryCode.TURN_EXECUTION_FAULT))
                 .isTrue();
             case 2 -> assertThat(store.releaseRunAfterCapabilityLoss(turn.lease(), Duration.ZERO)).isTrue();
             case 3 -> {
@@ -1987,6 +1983,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
      *
      * @return committed runnable fixture for provider-specific assertions
      */
+    @Override
     protected final ProcessRun startRun() {
         return store.start(newRun(ProcessRunId.random(), PROCESS, envelope("initial-state")));
     }

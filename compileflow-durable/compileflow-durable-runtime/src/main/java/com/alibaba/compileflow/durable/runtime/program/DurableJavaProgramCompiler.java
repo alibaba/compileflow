@@ -46,7 +46,7 @@ public final class DurableJavaProgramCompiler implements DurableProgramCompiler 
         DurableJavaProgramCodeGenerator generator = new DurableJavaProgramCodeGenerator(plan, loader);
         String source = generator.generateCode();
         Class<? extends DurableProgram> programClass = classCompiler
-            .compile(generator.getClassFullName(), source, loader,
+            .compile(generator.getQualifiedClassName(), source, loader,
                     Map.of("generator-version", GENERATOR_VERSION, "process-code", plan
                                 .semanticPlan()
                                 .getProcessCode(), "machine-digest", plan.digest()))

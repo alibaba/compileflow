@@ -185,9 +185,11 @@ addresses that node. See [BPMN called processes](bpmn-extensions.md#8-called-pro
 TBBPM `while` and BPMN `standardLoopCharacteristics` both express conditional iteration, but are not lossless direct
 mappings. TBBPM checks the condition before each iteration (`BEFORE`), requires `maxIterations`, and fails if the condition
 remains true after that many completed iterations (`FAIL`). BPMN uses `testBefore="true"` for `BEFORE`; omitted or false
-`testBefore` checks after the body (`AFTER`). BPMN `loopMaximum` is optional when a `loopCondition` is present, and reaching
-a supplied maximum completes the loop normally (`STOP`). A conversion must preserve these timing and termination rules
-explicitly.
+`testBefore` checks after the body (`AFTER`). BPMN requires `loopCondition`, `loopMaximum`, or both. With only `loopMaximum`, the condition is implicitly true
+and the loop runs for that many iterations unless execution fails. Reaching a supplied maximum completes the loop
+normally (`STOP`). TBBPM requires an explicit condition and treats a still-true condition at its limit as a failure,
+so a count-only BPMN loop also needs an explicit terminating condition when converted to TBBPM.
+A conversion must preserve these timing and termination rules explicitly.
 
 No supported BPMN equivalent exists for `break` or `continue`; those constructs must be expressed with supported elements
 when the BPMN subset is required.

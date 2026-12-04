@@ -21,9 +21,9 @@ import com.alibaba.compileflow.deploy.spi.store.DeployStore.RoutingDelivery;
 import com.alibaba.compileflow.durable.api.error.DurableProcessException;
 import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.mysql.MySqlDurableStore;
-import com.alibaba.compileflow.durable.postgres.PgAdmissionPhase;
-import com.alibaba.compileflow.durable.postgres.PgAdmissionResult;
-import com.alibaba.compileflow.durable.postgres.PgConnectionDisposition;
+import com.alibaba.compileflow.durable.postgres.PostgresAdmissionPhase;
+import com.alibaba.compileflow.durable.postgres.PostgresAdmissionResult;
+import com.alibaba.compileflow.durable.postgres.PostgresConnectionDisposition;
 import com.alibaba.compileflow.durable.postgres.PostgresDurableAdmission;
 import com.alibaba.compileflow.durable.postgres.PostgresDurableStore;
 import com.alibaba.compileflow.durable.runtime.DurableProcessEngineConfig;
@@ -165,15 +165,17 @@ class JdbcConnectionLeaseIntegrationTest {
                 try (var engine = DurableProcessEngineFactory.create(DurableProcessEngineConfig
                     .builder(new PostgresDurableStore(source))
                     .build())) {
-                    PgAdmissionResult<?> result = PostgresDurableAdmission
+                    PostgresAdmissionResult<?> result =
+                            PostgresDurableAdmission
                         .bind(engine)
                         .inTransaction(connection -> {
                             throw new AssertionError("Rejected connection reached admission work");
                         });
-                    assertThat(result).isInstanceOf(PgAdmissionResult.RolledBack.class);
-                    PgAdmissionResult.RolledBack<?> rejected = (PgAdmissionResult.RolledBack<?>) result;
-                    assertThat(rejected.failure().phase()).isEqualTo(PgAdmissionPhase.CONFIGURE);
-                    assertThat(rejected.cleanup().disposition()).isEqualTo(PgConnectionDisposition.ABORTED_AND_CLOSED);
+                    assertThat(result).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+                    PostgresAdmissionResult.RolledBack<?> rejected = (PostgresAdmissionResult.RolledBack<?>) result;
+                    assertThat(rejected.failure().phase()).isEqualTo(PostgresAdmissionPhase.CONFIGURE);
+                    assertThat(rejected.cleanup().disposition()).isEqualTo(
+                            PostgresConnectionDisposition.ABORTED_AND_CLOSED);
                     return rejected.failure().cause();
                 }
             }

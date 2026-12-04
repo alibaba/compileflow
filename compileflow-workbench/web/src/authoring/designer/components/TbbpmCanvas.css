@@ -2,7 +2,8 @@
   width: 100%;
   height: 100%;
   position: relative;
-  background: var(--color-bg-layout);
+  /* Scroller owns the paper and grid behind this graph container. */
+  background: transparent;
 }
 
 .tbbpm-canvas[data-readonly='true'] {

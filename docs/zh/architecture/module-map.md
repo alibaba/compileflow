@@ -73,13 +73,13 @@ Maven 的 `examples` Profile 构建四个 Spring Boot 示例。[独立 Java 示�
 二者是不同引擎，分别提供 API。每个 Durable 引擎管理自己的节点本地资源和可选 Worker。
 
 `ProcessRuntimeResolver` 为一次调用找到可执行的运行时；必要时加载定义、校验、编译并写入本地缓存。
-应用也可以通过 `ProcessRuntimeManager` 提前预热定义、绑定本地版本或卸载运行时。
+应用也可以通过 `ProcessRuntimeOperations` 提前预热定义、绑定本地版本或卸载运行时。
 
 发布版本、修改路由由 Deploy 负责。它还要记录哪个部署仍在使用运行时，并准备子流程，因此通过内部的
-`ProcessRuntimeOwnership`、`ProcessCallInspector` 和 `ProcessExecutionGraphPreparer` 完成这些工作。公共的 `ProcessRuntimeManager` 只提供应用需要的本地操作。
+`ProcessRuntimeOwnership`、`ProcessCallInspector` 和 `ProcessCallGraphPreparer` 完成这些工作。公共的 `ProcessRuntimeOperations` 只提供应用需要的本地操作。
 
-`LocalRoutingState` 保存本节点能够执行的路由，`AliasAdmission` 接收已发布路由。路由包含候选版本时，`AliasTargetSelector` 先尝试命名策略；
-未指定策略，或策略返回空结果（`Optional.empty()`）时，再调用 `DeterministicAliasSelector` 按权重选择稳定版本或候选版本。策略抛出运行时异常或链接错误时回退到稳定版本；找不到指定名称的策略则报错。
+`LocalRoutingState` 保存本节点能够执行的路由，`AliasAdmission` 接收已发布路由。只有稳定版本时直接选中稳定版本，不调用目标选择策略。路由包含候选版本时，`AliasTargetSelector` 先尝试已配置的命名策略；
+未指定策略，或策略返回空结果（`Optional.empty()`）时，再调用 `DeterministicAliasSelector` 按权重选择稳定版本或候选版本。策略抛出运行时异常、链接错误或返回 `null` 时回退到稳定版本；找不到指定名称的策略则报错。
 `DeploymentRuntime` 加载目标路由所需的运行时，使该路由在本地可用，核心引擎的执行规则保持不变。
 
 ## 模块如何协作

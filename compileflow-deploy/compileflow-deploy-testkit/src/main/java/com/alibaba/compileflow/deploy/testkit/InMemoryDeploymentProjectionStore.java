@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.testkit;
 
+import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.deploy.spi.projection.DeploymentProjectionStore;
 import java.time.Duration;
 import java.util.Map;
@@ -131,12 +132,12 @@ public final class InMemoryDeploymentProjectionStore implements DeploymentProjec
                         try {
                             subscriber.notify(key, content);
                         } catch (Exception failure) {
-                            LOGGER.warn("Async callback failed for key={}", key, failure);
+                            BestEffortLogging.run(() -> LOGGER.warn("Async callback failed for key={}", key, failure));
                         }
                     });
                 }
             } catch (Exception failure) {
-                LOGGER.warn("Callback failed for key={}", key, failure);
+                BestEffortLogging.run(() -> LOGGER.warn("Callback failed for key={}", key, failure));
             }
         }
     }

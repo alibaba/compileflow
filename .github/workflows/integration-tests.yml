@@ -13,6 +13,7 @@ on:
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'compileflow-deploy/**'
+      - 'compileflow-durable/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
@@ -39,6 +40,7 @@ on:
       - 'compileflow-tbbpm/**'
       - 'compileflow-bpmn/**'
       - 'compileflow-deploy/**'
+      - 'compileflow-durable/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
@@ -75,7 +77,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Java
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -116,7 +118,8 @@ jobs:
     name: Integration Tests (JDK ${{ matrix.java }})
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The baseline reactor also runs real database contracts and produces aggregate coverage.
+    timeout-minutes: 30
     needs: smoke-tests
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
@@ -133,7 +136,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Java
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: ${{ matrix.java }}
           distribution: 'temurin'
@@ -219,7 +222,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Java
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17'
           distribution: 'temurin'

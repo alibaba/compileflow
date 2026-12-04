@@ -24,7 +24,8 @@ import java.util.regex.Pattern;
  *
  * <p>The code is stable and machine-readable. The message is safe, human-readable context and
  * must not contain process variables, source content, routing keys, credentials, or raw
- * exception objects.
+ * exception objects. Construction validates text and length, not the sensitivity of its contents;
+ * callers constructing errors are responsible for supplying safe messages.
  *
  * @author yusu
  */

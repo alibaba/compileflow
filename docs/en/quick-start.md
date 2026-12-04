@@ -15,7 +15,7 @@ java -version
 ./mvnw -version
 ```
 
-The Maven `Java version` must be 17, 21, or 25. Maven may use a different JDK from `java -version`; select a supported JDK through your JDK manager or `JAVA_HOME` before continuing.
+Both commands must report a supported JDK (17, 21, or 25). Maven and the `java` launcher may use different installations. Before continuing, select the same full JDK for both: use your JDK manager, or set `JAVA_HOME` to the JDK directory and put `$JAVA_HOME/bin` first on `PATH`. Run both checks again.
 
 ## Run the existing plain Java example
 

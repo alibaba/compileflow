@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.model.action;
 
-import com.alibaba.compileflow.engine.core.semantic.ProtocolDuration;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProtocolDuration;
 import java.util.Objects;
 import java.util.regex.Pattern;
 

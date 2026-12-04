@@ -124,6 +124,8 @@ public interface ProcessDeploymentService {
      * neither deletes published Versions nor cancels already admitted executions. Promote or
      * abort an active canary first.
      * The retired Alias retains its revision; an all-at-once rollout can reactivate it.
+     * Replaying the same retirement request returns the original rollout even after reactivation;
+     * read {@link #getAlias(ProcessRef.Alias)} for current authoritative state.
      *
      * @param command retirement request with expected revision and idempotency key
      * @return completed retirement rollout

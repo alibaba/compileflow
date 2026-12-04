@@ -9,28 +9,24 @@ import './XmlCodeEditorPanel.css'
 
 export interface XmlCodeEditorPanelProps {
   editor: ReturnType<typeof useXmlDraft>
-  /** When true, remind the user that canvas edits may not be reflected in the XML buffer yet. */
-  showCanvasStaleHint?: boolean
 }
 
-export function XmlCodeEditorPanel({
-  editor,
-  showCanvasStaleHint = false,
-}: XmlCodeEditorPanelProps) {
+export function XmlCodeEditorPanel({ editor }: XmlCodeEditorPanelProps) {
   const { t } = useTranslation()
-  const { draft, isDirty, error, handleChange, handleApply, handleReset } = editor
+  const { draft, isDirty, isConflicted, error, handleChange, handleApply, handleReset } = editor
 
   return (
     <div className="xml-code-editor-panel">
-      {showCanvasStaleHint && !isDirty && (
+      {isConflicted && (
         <Alert
           type="warning"
           showIcon
           className="xml-code-editor-hint"
-          title={t('designer.split.canvasStaleHint')}
+          title={t('designer.xmlEditor.conflictTitle')}
+          description={t('designer.xmlEditor.conflictHint')}
         />
       )}
-      {isDirty && (
+      {isDirty && !isConflicted && (
         <Alert
           type="info"
           showIcon
@@ -67,24 +63,31 @@ export function XmlCodeEditorPanel({
         />
       </div>
       <div className="xml-code-editor-toolbar">
-        <Space>
+        <Space wrap>
           <Button
             size="small"
             onClick={handleReset}
             disabled={!isDirty}
-            aria-label={t('designer.xmlEditor.reset')}
+            aria-label={t(
+              isConflicted ? 'designer.xmlEditor.keepCanvas' : 'designer.xmlEditor.reset'
+            )}
           >
-            {t('designer.xmlEditor.reset')}
+            {t(isConflicted ? 'designer.xmlEditor.keepCanvas' : 'designer.xmlEditor.reset')}
           </Button>
           <Button
             type="primary"
             size="small"
             onClick={handleApply}
-            disabled={!isDirty}
+            disabled={!isDirty || isConflicted}
             aria-label={t('designer.xmlEditor.apply')}
           >
             {t('designer.xmlEditor.apply')}
           </Button>
+          {isConflicted && (
+            <Button size="small" danger onClick={editor.handleOverwrite}>
+              {t('designer.xmlEditor.overwrite')}
+            </Button>
+          )}
         </Space>
       </div>
     </div>

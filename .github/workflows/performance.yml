@@ -35,13 +35,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up JDK 17
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17'
           distribution: 'temurin'
           cache: maven
 
       - name: Run JMH benchmarks
+        id: run-jmh
         run: |
           ./mvnw verify -Pbenchmarks -pl compileflow-benchmarks -am -q
           java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar \
@@ -112,21 +113,25 @@ jobs:
           done
 
       - name: Validate JMH results
+        id: validate-jmh
         run: |
           python3 scripts/verify_jmh_results.py \
             compileflow-benchmarks/target/jmh-java-baseline.json \
+            --expected-mode thrpt --expected-threads 1 \
             --expected-forks 3 \
             --expected-iterations 3 \
             --expected-benchmark com.alibaba.compileflow.benchmarks.BaselineJavaBenchmark.baselineAddTwo
           for runtime_mode in COMPILED INTERPRETED; do
             python3 scripts/verify_jmh_results.py \
               "compileflow-benchmarks/target/jmh-steady-state-${runtime_mode}.json" \
+              --expected-mode thrpt --expected-threads 1 \
               --expected-forks 3 --expected-iterations 3 \
               --expected-param "runtimeMode=${runtime_mode}" \
               --expected-benchmark com.alibaba.compileflow.benchmarks.TbbpmExecuteBenchmark.execute \
               --expected-benchmark com.alibaba.compileflow.benchmarks.BpmnExecuteBenchmark.execute
             python3 scripts/verify_jmh_results.py \
               "compileflow-benchmarks/target/jmh-first-execution-${runtime_mode}.json" \
+              --expected-mode ss --expected-threads 1 \
               --expected-forks 10 --expected-iterations 1 \
               --expected-param "runtimeMode=${runtime_mode}" \
               --expected-benchmark com.alibaba.compileflow.benchmarks.CompileFlowFirstExecutionBenchmark.firstExecution
@@ -134,6 +139,7 @@ jobs:
           for call_depth in 0 1 4; do
             python3 scripts/verify_jmh_results.py \
               "compileflow-benchmarks/target/jmh-process-call-${call_depth}.json" \
+              --expected-mode thrpt \
               --expected-forks 1 \
               --expected-iterations 3 \
               --expected-threads 1 \
@@ -143,6 +149,7 @@ jobs:
           for scenario in SEQUENCE_64 LOOP_64 PARALLEL_8 INCLUSIVE_8; do
             python3 scripts/verify_jmh_results.py \
               "compileflow-benchmarks/target/jmh-durable-machine-${scenario}.json" \
+              --expected-mode avgt \
               --expected-forks 3 \
               --expected-iterations 3 \
               --expected-threads 1 \
@@ -152,6 +159,7 @@ jobs:
           for threads in 1 4 16 32 64; do
             python3 scripts/verify_jmh_results.py \
               "compileflow-benchmarks/target/jmh-contention-${threads}-threads.json" \
+              --expected-mode thrpt \
               --expected-forks 1 \
               --expected-iterations 3 \
               --expected-threads "$threads" \
@@ -161,6 +169,7 @@ jobs:
           done
           python3 scripts/verify_jmh_results.py \
             compileflow-benchmarks/target/jmh-durable-postgres.json \
+            --expected-mode sample \
             --expected-forks 1 \
             --expected-iterations 3 \
             --expected-threads 1 \
@@ -179,6 +188,7 @@ jobs:
           for snapshot_bytes in 16384 65536 262144 1048576; do
             python3 scripts/verify_jmh_results.py \
               "compileflow-benchmarks/target/jmh-durable-payload-${snapshot_bytes}.json" \
+              --expected-mode sample \
               --expected-forks 1 \
               --expected-iterations 3 \
               --expected-threads 1 \
@@ -191,6 +201,7 @@ jobs:
           for threads in 1 4 16 32; do
             python3 scripts/verify_jmh_results.py \
               "compileflow-benchmarks/target/jmh-durable-contention-${threads}-threads.json" \
+              --expected-mode sample \
               --expected-forks 1 \
               --expected-iterations 3 \
               --expected-threads "$threads" \
@@ -201,9 +212,16 @@ jobs:
           done
 
       - name: Record benchmark environment
+        if: ${{ !cancelled() }}
+        env:
+          JMH_RUN_OUTCOME: ${{ steps.run-jmh.outcome }}
+          JMH_VALIDATION_OUTCOME: ${{ steps.validate-jmh.outcome }}
         run: |
+          mkdir -p compileflow-benchmarks/target
           {
             echo "commit=${GITHUB_SHA}"
+            echo "run_outcome=${JMH_RUN_OUTCOME}"
+            echo "validation_outcome=${JMH_VALIDATION_OUTCOME}"
             echo "runner_image=${ImageOS:-unknown}-${ImageVersion:-unknown}"
             echo "java_baseline_command=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-java-baseline.json -wi 3 -i 3 -f 3 BaselineJavaBenchmark"
             echo "runtime_modes=COMPILED,INTERPRETED"
@@ -232,6 +250,7 @@ jobs:
           } > compileflow-benchmarks/target/environment.txt
 
       - name: Archive JMH results
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jmh-results-${{ github.sha }}
@@ -246,4 +265,5 @@ jobs:
             compileflow-benchmarks/target/jmh-durable-payload-*.json
             compileflow-benchmarks/target/jmh-durable-contention-*-threads.json
             compileflow-benchmarks/target/environment.txt
+          if-no-files-found: error
           retention-days: 90

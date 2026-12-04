@@ -22,7 +22,7 @@ import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
-import com.alibaba.compileflow.engine.ProcessRuntimeManager;
+import com.alibaba.compileflow.engine.ProcessRuntimeOperations;
 import com.alibaba.compileflow.engine.ProcessTooling;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
@@ -322,7 +322,7 @@ public class ProcessEventListenerAutoConfigurationTest {
         @Bean
         ProcessEngine customEngine() {
             ProcessEngine engine = mock(ProcessEngine.class);
-            when(engine.runtime()).thenReturn(mock(ProcessRuntimeManager.class));
+            when(engine.runtime()).thenReturn(mock(ProcessRuntimeOperations.class));
             when(engine.tooling()).thenReturn(mock(ProcessTooling.class));
             return engine;
         }

@@ -7,6 +7,7 @@ import io
 import json
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -367,13 +368,23 @@ class ResolvedDependencyGraphTest(unittest.TestCase):
             for group, suffixes in (
                 ("storage", ("jdbc", "mysql", "postgresql")),
                 ("spring-boot", ("spring-boot-starter", "spring-boot-autoconfigure",
-                                 "spring-boot-starter-mysql", "spring-boot-autoconfigure-postgresql")),
+                                 "spring-boot-starter-mysql", "spring-boot-autoconfigure-mysql",
+                                 "spring-boot-starter-postgresql", "spring-boot-autoconfigure-postgresql")),
             ):
                 for suffix in suffixes:
                     artifact = f"{product}-{suffix}"
                     with self.subTest(artifact=artifact):
-                        self.assertEqual(root / product / f"{product}-{group}" / artifact
+                        self.assertEqual(root / product / group / artifact
                                          / "target/compileflow-dependency-tree.json", paths[artifact])
+
+    def test_published_tree_paths_match_actual_module_poms(self):
+        root = Path(__file__).resolve().parents[2]
+        for artifact, tree in published_tree_paths(root).items():
+            with self.subTest(artifact=artifact):
+                pom = tree.parent.parent / "pom.xml"
+                self.assertTrue(pom.is_file(), f"Missing module POM: {pom}")
+                self.assertEqual(artifact, ET.parse(pom).getroot().findtext(
+                    "{http://maven.apache.org/POM/4.0.0}artifactId"))
 
     def test_accepts_script_api_and_vendor_dependency_evidence(self):
         for artifact in SCRIPT_VENDORS:

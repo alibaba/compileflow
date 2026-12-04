@@ -425,9 +425,9 @@ def check_provider_selection_and_workbench_store() -> list[str]:
 
     stores = (
         SERVER / "src" / "main" / "java" / "com" / "alibaba" / "compileflow" / "workbench"
-        / "server" / "execution" / "AsyncInvocationStore.java",
+        / "server" / "execution" / "async" / "AsyncInvocationStore.java",
         SERVER / "src" / "main" / "java" / "com" / "alibaba" / "compileflow" / "workbench"
-        / "server" / "execution" / "JpaAsyncInvocationStore.java",
+        / "server" / "execution" / "async" / "JpaAsyncInvocationStore.java",
     )
     for path in stores:
         if not path.is_file():
@@ -1566,6 +1566,78 @@ def check_library_split_packages() -> list[str]:
             )
     return errors
 
+def check_package_dependency_cycles(
+        sources: tuple[tuple[str, str], ...], collapsed_packages: tuple[str, ...] = ()) -> list[str]:
+    """Check syntactic dependencies between concrete source packages.
+
+    Parent/child AST types are one model component rather than separate architecture layers.
+    References in imports and qualified names are parsed by javac, not guessed from comments.
+    This check does not claim classpath type attribution.
+    """
+    try:
+        analyses = analyze_sources(sources)
+    except JavaSourceAnalysisError as error:
+        return [str(error)]
+    packages = {analysis.package_name for analysis in analyses if analysis.package_name is not None}
+    ordered_packages = sorted(packages, key=lambda name: (-len(name), name))
+
+    def component(package: str) -> str:
+        for parent in collapsed_packages:
+            if package == parent or package.startswith(parent + "."):
+                return parent
+        return package
+
+    edges: dict[str, set[str]] = {component(package): set() for package in packages}
+    for analysis in analyses:
+        if analysis.package_name is None:
+            continue
+        owner = component(analysis.package_name)
+        for _, reference in analysis.references:
+            target = next((package for package in ordered_packages
+                           if reference.startswith(package + ".")), None)
+            if target is not None and component(target) != owner:
+                edges[owner].add(component(target))
+
+    errors: list[str] = []
+    visited: set[str] = set()
+    active: list[str] = []
+
+    def visit(node: str) -> None:
+        if node in active:
+            cycle = active[active.index(node):] + [node]
+            errors.append("Java package dependency cycle: " + " -> ".join(cycle))
+            return
+        if node in visited:
+            return
+        active.append(node)
+        for target in sorted(edges[node]):
+            visit(target)
+        active.pop()
+        visited.add(node)
+
+    for node in sorted(edges):
+        visit(node)
+    return errors
+
+
+def check_execution_package_layers() -> list[str]:
+    """Protect independently usable execution, compilation, and composition components."""
+    scopes = (
+        (ROOT / "compileflow-core" / "src/main/java", ("com.alibaba.compileflow.engine.core.model",)),
+        (DURABLE_API / "src/main/java", ()),
+        (DURABLE_RUNTIME / "src/main/java", ()),
+        (SERVER / "src/main/java/com/alibaba/compileflow/workbench/server/execution", ()),
+    )
+    errors: list[str] = []
+    for source_root, collapsed in scopes:
+        if not source_root.is_dir():
+            errors.append(f"{relative(source_root)} is required")
+            continue
+        sources = tuple((relative(path), read_text(path)) for path in sorted(source_root.rglob("*.java")))
+        errors.extend(check_package_dependency_cycles(sources, collapsed))
+    return errors
+
+
 def check_workbench_server_package_graph() -> list[str]:
     """Keep Workbench Server slices explicit for imports and qualified references."""
     errors: list[str] = []
@@ -1789,14 +1861,14 @@ def check_project_storage_boundaries() -> list[str]:
                     f"{relative(SERVER / 'pom.xml')} must compose Durable through its API, fixed JSON integration, selected providers and their auto-configuration: {artifact_id}"
                 )
         server_source = SERVER / "src/main/java/com/alibaba/compileflow/workbench/server"
-        for path in (server_source / "execution").glob("AsyncInvocation*.java"):
+        for path in (server_source / "execution").rglob("AsyncInvocation*.java"):
             if "com.alibaba.compileflow.durable" in read_text(path):
                 errors.append(f"{relative(path)} must not use the Durable runtime for persisted ProcessEngine invocations")
         for path in (server_source / "durable").glob("*.java"):
             text = read_text(path)
             if "AsyncInvocation" in text:
                 errors.append(f"{relative(path)} must use native Durable API contracts, without a second Run lifecycle")
-        allowed_json_entry = "com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands"
+        allowed_json_entry = "com.alibaba.compileflow.durable.runtime.DurableJsonCommands"
         for path in server_source.rglob("*.java"):
             runtime_references = re.findall(
                 r"com\.alibaba\.compileflow\.durable\.runtime(?:\.[A-Za-z_$][\w$]*)*", read_text(path)
@@ -1999,6 +2071,7 @@ def check_routing_key_persistence_boundary() -> list[str]:
         / "workbench"
         / "server"
         / "execution"
+        / "async"
         / "AsyncInvocationService.java"
     )
     persisted_routing = service.with_name("PersistedInvocationRouting.java")
@@ -3135,7 +3208,8 @@ def check_runtime_realization_boundary() -> list[str]:
     """Keep source parsing out of both runtime realization backends."""
     source_root = ROOT / "compileflow-core/src/main/java/com/alibaba/compileflow/engine/core/runtime"
     errors = []
-    for name in ("ProcessRuntimeFactory", "CompiledProcessRuntimeFactory", "InterpretedProcessRuntimeFactory"):
+    for name in ("ProcessRuntimeFactory", "compiled/CompiledProcessRuntimeFactory",
+                 "interpreted/InterpretedProcessRuntimeFactory"):
         path = source_root / f"{name}.java"
         source = read_text(path)
         if "com.alibaba.compileflow.engine.core.source." in source or re.search(
@@ -3152,6 +3226,8 @@ def check_definition_source_boundary() -> list[str]:
         (
             "com.alibaba.compileflow.engine.core.runtime",
             "com.alibaba.compileflow.engine.core.assembly",
+            "com.alibaba.compileflow.engine.core.EngineDependencies",
+            "com.alibaba.compileflow.engine.core.DefaultProcessEngine",
         ),
         "definition loading must depend on definition contracts, not runtime orchestration",
     )
@@ -3237,6 +3313,7 @@ def main() -> int:
         check_java_source_layout,
         check_library_module_coverage,
         check_library_split_packages,
+        check_execution_package_layers,
         check_workbench_server_package_graph,
         check_migration_discovery_boundaries,
         check_deploy_migration_owner,

@@ -136,7 +136,7 @@ class DurableProcessEligibilityCheckerTest {
                 new ProcessSemanticPlan("durable.id.bound", Map.of(), Map.of(oversizedId, start, "end", end));
         ScriptExecutorRegistry scripts = ScriptExecutorRegistry.from(List.of(new JavaSourceScriptExecutor()));
         assertThat(new DurableProcessCompiler(scripts).check(semantics).problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_ELEMENT_ID_TOO_LONG");
 
         String maximumId = "😀".repeat(128);
@@ -147,7 +147,7 @@ class DurableProcessEligibilityCheckerTest {
                 new ProcessSemanticPlan("durable.unicode.id", Map.of(), Map.of(maximumId, unicodeStart, "end", end));
 
         assertThat(new DurableProcessCompiler(scripts).check(unicodeSemantics).problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .doesNotContain("DURABLE_ELEMENT_ID_TOO_LONG");
     }
 
@@ -161,10 +161,10 @@ class DurableProcessEligibilityCheckerTest {
         }
         ProcessSemanticPlan oversized = variableNameSemantics("v".repeat(257));
         assertThat(compiler.check(oversized).problems())
-            .extracting(DurableModelEligibility.Problem::code)
+            .extracting(DurableProcessEligibility.Problem::code)
             .contains("DURABLE_VARIABLE_NAME_TOO_LONG");
         assertThatThrownBy(() -> compiler.lower(oversized))
-            .isInstanceOf(DurableModelEligibilityException.class)
+            .isInstanceOf(DurableProcessEligibilityException.class)
             .hasMessageContaining("DURABLE_VARIABLE_NAME_TOO_LONG");
     }
 
@@ -186,10 +186,10 @@ class DurableProcessEligibilityCheckerTest {
             ProcessSemanticPlan semantics = waitOutputSemantics(List.of(source));
             for (DurableProcessCompiler target : List.of(compiler, DurableProcessCompiler.structural())) {
                 assertThat(target.check(semantics).problems())
-                    .extracting(DurableModelEligibility.Problem::code)
+                    .extracting(DurableProcessEligibility.Problem::code)
                     .contains("DURABLE_WAIT_OUTPUT_SOURCE_TOO_LONG");
                 assertThatThrownBy(() -> target.lower(semantics))
-                    .isInstanceOf(DurableModelEligibilityException.class)
+                    .isInstanceOf(DurableProcessEligibilityException.class)
                     .hasMessageContaining("DURABLE_WAIT_OUTPUT_SOURCE_TOO_LONG");
             }
             assertThatThrownBy(() -> DurablePayload.immutablePayload(Map.of(source, "rejected"), "result"))
@@ -219,10 +219,10 @@ class DurableProcessEligibilityCheckerTest {
         ProcessSemanticPlan oversized = waitOutputSemantics(oversizedSources);
         for (DurableProcessCompiler target : List.of(compiler, DurableProcessCompiler.structural())) {
             assertThat(target.check(oversized).problems())
-                .extracting(DurableModelEligibility.Problem::code)
+                .extracting(DurableProcessEligibility.Problem::code)
                 .contains("DURABLE_WAIT_OUTPUT_LIMIT_EXCEEDED");
             assertThatThrownBy(() -> target.lower(oversized))
-                .isInstanceOf(DurableModelEligibilityException.class)
+                .isInstanceOf(DurableProcessEligibilityException.class)
                 .hasMessageContaining("DURABLE_WAIT_OUTPUT_LIMIT_EXCEEDED");
         }
         payload.put("extraField", "rejected");
@@ -241,10 +241,10 @@ class DurableProcessEligibilityCheckerTest {
             for (DurableProcessCompiler compiler : List.of(new DurableProcessCompiler(),
                     DurableProcessCompiler.structural())) {
                 assertThat(compiler.check(semantics).problems())
-                    .extracting(DurableModelEligibility.Problem::code)
+                    .extracting(DurableProcessEligibility.Problem::code)
                     .containsExactly("DURABLE_WAIT_OUTPUT_LIMIT_EXCEEDED");
                 assertThatThrownBy(() -> compiler.lower(semantics))
-                    .isInstanceOf(DurableModelEligibilityException.class)
+                    .isInstanceOf(DurableProcessEligibilityException.class)
                     .hasMessageContaining("JSON bytes");
             }
         }
@@ -283,10 +283,10 @@ class DurableProcessEligibilityCheckerTest {
         ProcessSemanticPlan oversized = waitOutputSemantics(sources, "java.lang.Integer");
         for (DurableProcessCompiler target : List.of(compiler, DurableProcessCompiler.structural())) {
             assertThat(target.check(oversized).problems())
-                .extracting(DurableModelEligibility.Problem::code)
+                .extracting(DurableProcessEligibility.Problem::code)
                 .containsExactly("DURABLE_WAIT_OUTPUT_LIMIT_EXCEEDED");
             assertThatThrownBy(() -> target.lower(oversized))
-                .isInstanceOf(DurableModelEligibilityException.class)
+                .isInstanceOf(DurableProcessEligibilityException.class)
                 .hasMessageContaining("262145 JSON bytes");
         }
     }

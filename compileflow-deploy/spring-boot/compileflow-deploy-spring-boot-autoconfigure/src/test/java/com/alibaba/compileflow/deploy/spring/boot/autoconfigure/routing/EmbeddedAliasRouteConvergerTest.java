@@ -14,7 +14,7 @@
 package com.alibaba.compileflow.deploy.spring.boot.autoconfigure.routing;
 
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -88,7 +88,7 @@ class EmbeddedAliasRouteConvergerTest {
             .updatedBy("test")
             .updatedAt(2L)
             .build();
-        when(repository.resolve(NAMESPACE, CODE, ALIAS)).thenReturn(Optional.of(record));
+        when(repository.findAlias(NAMESPACE, CODE, ALIAS)).thenReturn(Optional.of(record));
         LocalRoutingReconciler applier = mock(LocalRoutingReconciler.class);
         when(applier.apply(any())).thenReturn(CompletableFuture.completedFuture(null));
         Duration timeout = Duration.ofSeconds(2);
@@ -108,7 +108,7 @@ class EmbeddedAliasRouteConvergerTest {
     @Test
     void committedConvergenceRejectsStaleAndMissingAuthority() {
         ProcessAliasStore repository = mock(ProcessAliasStore.class);
-        when(repository.resolve(NAMESPACE, CODE, ALIAS)).thenReturn(Optional.of(aliasRecord())).thenReturn(Optional.empty());
+        when(repository.findAlias(NAMESPACE, CODE, ALIAS)).thenReturn(Optional.of(aliasRecord())).thenReturn(Optional.empty());
         LocalRoutingReconciler applier = mock(LocalRoutingReconciler.class);
         ProcessRef.Alias ref = ProcessRef.alias(NAMESPACE, CODE, ALIAS);
         try (LocalRoutingConvergence convergence = new LocalRoutingConvergence(applier, 1)) {
@@ -127,11 +127,11 @@ class EmbeddedAliasRouteConvergerTest {
     @Test
     void aliasCacheMissWaitsForLocalReadyConvergence() throws Exception {
         ProcessAliasStore repository = mock(ProcessAliasStore.class);
-        when(repository.resolve(NAMESPACE, CODE, ALIAS)).thenReturn(Optional.of(aliasRecord()));
+        when(repository.findAlias(NAMESPACE, CODE, ALIAS)).thenReturn(Optional.of(aliasRecord()));
 
         LocalRoutingState localRoutingState = new LocalRoutingState();
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         CountDownLatch loadStarted = new CountDownLatch(1);
         CountDownLatch releaseLoad = new CountDownLatch(1);
         doAnswer(invocation -> {

@@ -2,7 +2,7 @@ const enLearn = {
   'examples.title': 'Examples',
 
   'examples.subtitle':
-    'Learn CompileFlow with runnable examples, from basic workflows to advanced patterns.',
+    'Explore CompileFlow examples from basic workflows to advanced patterns. Run them when server preview is enabled.',
 
   'examples.difficulty': 'Difficulty',
 
@@ -160,7 +160,7 @@ const enLearn = {
   'exampleContent.learn.tbbpm.greeting.description':
     'Create a greeting with a self-contained QLExpress script action.',
   'exampleContent.learn.tbbpm.greeting.overview':
-    'This minimal TBBPM process contains a start node, a script task, and an end node. The script has no application class dependencies. Workbench Server includes the optional QLExpress extension, so you can validate and run the example when preview execution is enabled.',
+    'This minimal TBBPM process contains a start node, a script task, and an end node. The script has no application class dependencies. Workbench Server includes the QLExpress extension for preflight validation. Running the example on the server requires preview execution to be enabled.',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.0':
     'Declare process input and return variables',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.1': 'Connect start, task, and end nodes',
@@ -203,7 +203,7 @@ const enLearn = {
   'exampleContent.learn.tbbpm.parallel.description':
     'Run two independent calculations in parallel and return both results.',
   'exampleContent.learn.tbbpm.parallel.overview':
-    'The two branches run independently and write to separate return variables. A join waits for both branches before the process ends.',
+    'Use parallel branches only for independent work and outputs. Here each branch writes to a separate return variable, and the join waits for both branches before the process ends.',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.0':
     'Create parallel branches and join them',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.1':

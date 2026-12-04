@@ -49,7 +49,7 @@ the sample declares no executor bean. The script is in
 
 - Spring Boot auto-configuration of a `ProcessEngine`
 - Classpath process resolution with `ProcessDefinition.classpath(...)`
-- Strict preflight checks that the definition can be prepared before execution
-- Typed `ProcessResult` handling
+- Strict preflight: the runner throws with diagnostics unless the overall report is `PASS`, before calling `execute`
+- `ProcessResult<Map<String, Object>>` handling: `orElseThrow()` propagates a failed execution as an exception; the sample reads the successful `result` output as an `Integer`
 
 To add your own business component or configuration, continue with the [Quick Start](../../docs/en/quick-start.md).

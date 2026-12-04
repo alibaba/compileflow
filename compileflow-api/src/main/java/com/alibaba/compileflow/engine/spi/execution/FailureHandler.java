@@ -21,9 +21,10 @@ import com.alibaba.compileflow.common.extension.ExtensionPoint;
  * Selects the terminal outcome for an action failure when no further retry will be attempted.
  * <p>
  * Implementations must be thread-safe, deterministic, bounded, and non-blocking. A handler is an
- * execution decision, not a reliable external-integration callback: use a best-effort {@code
- * ProcessEventListener} or the Durable Outbox for external delivery. A thrown exception or {@code
- * null} resolution fails the Process invocation. Framework-created handlers belong to their
+ * execution decision, not an external-delivery callback. Use a {@code ProcessEventListener}
+ * for best-effort telemetry, or an application-owned outbox or the Durable Outbox for reliable
+ * external delivery. A thrown runtime exception or {@code null} resolution fails the Process
+ * invocation. Framework-created handlers belong to their
  * engine and are closed on shutdown when they implement AutoCloseable.
  *
  * @author yusu
@@ -42,11 +43,13 @@ public interface FailureHandler extends Extension<ExtensionContext> {
     String name();
 
     /**
-     * Validates a custom handler name without allowing built-in handler names.
+     * Validates a custom handler name without allowing the built-in names {@code propagate}
+     * and {@code continue}.
      *
-     * @param name exact lowercase kebab-case handler name
+     * @param name exact lowercase kebab-case handler name, at most 256 characters
      * @return validated name unchanged
      * @throws IllegalArgumentException if the name is invalid or reserved
+     * @throws NullPointerException if the name is null
      */
     static String requireCanonicalName(String name) {
         return ProcessExtensionNames.failureHandler(name);
@@ -55,7 +58,7 @@ public interface FailureHandler extends Extension<ExtensionContext> {
     /**
      * Handles one terminal action failure.
      *
-     * @param context immutable failure details
+     * @param context terminal failure details
      * @return non-null terminal resolution
      */
     @ExtensionPoint(code = EXT_CODE)

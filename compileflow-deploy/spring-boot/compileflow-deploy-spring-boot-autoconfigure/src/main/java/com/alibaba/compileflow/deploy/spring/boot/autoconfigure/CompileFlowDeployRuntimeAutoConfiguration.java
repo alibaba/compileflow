@@ -191,11 +191,12 @@ public class CompileFlowDeployRuntimeAutoConfiguration {
     @ConditionalOnMissingBean(name = "deploymentRuntimeLifecycle")
     public SmartLifecycle deploymentRuntimeLifecycle(DeploymentRuntime deploymentRuntime) {
         return new ActionBackedLifecycle(() -> {
-            deploymentRuntime.start();
-            BestEffortLogging.run(() -> LOGGER.info("CompileFlow deployment runtime started"));
-        }, () -> {
-            deploymentRuntime.stop();
-            BestEffortLogging.run(() -> LOGGER.info("CompileFlow deployment runtime stopped"));
-        }, CompileFlowLifecyclePhases.DEPLOY_RUNTIME);
+                    deploymentRuntime.start();
+                    BestEffortLogging.run(() -> LOGGER.info("CompileFlow deployment runtime started"));
+                },
+                () -> {
+                    deploymentRuntime.stop();
+                    BestEffortLogging.run(() -> LOGGER.info("CompileFlow deployment runtime stopped"));
+                }, deploymentRuntime::requireLifecycleTransitionAllowed, CompileFlowLifecyclePhases.DEPLOY_RUNTIME);
     }
 }

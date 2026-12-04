@@ -33,7 +33,7 @@ import com.alibaba.compileflow.durable.api.run.ProcessStopPolicy;
 import com.alibaba.compileflow.durable.api.run.RunRetryCode;
 import com.alibaba.compileflow.durable.api.timeline.ProcessTimelineCursor;
 import com.alibaba.compileflow.durable.api.timeline.ProcessTimelinePage;
-import com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands;
+import com.alibaba.compileflow.durable.runtime.DurableJsonCommands;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.workbench.server.config.CompileFlowWorkbenchServerProperties;
 import com.alibaba.compileflow.workbench.server.config.WorkbenchExecutionProperties;
@@ -50,7 +50,7 @@ import com.alibaba.compileflow.workbench.server.durable.DurableRequestLimits;
 import com.alibaba.compileflow.workbench.server.durable.DurableRequestMetadataReader;
 import com.alibaba.compileflow.workbench.server.durable.DurableRunController;
 import com.alibaba.compileflow.workbench.server.execution.ExecutionCapabilitiesController;
-import com.alibaba.compileflow.workbench.server.execution.AsyncInvocationDeadLetterRequeueRequest;
+import com.alibaba.compileflow.workbench.server.execution.async.AsyncInvocationDeadLetterRequeueRequest;
 import com.alibaba.compileflow.workbench.server.security.ServerIdentity;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
@@ -438,6 +438,11 @@ class OpenApiContractTest {
             assertThat(params.path("additionalProperties").isObject()).as(name).isTrue();
             assertThat(params.path("additionalProperties").isEmpty()).as(name).isTrue();
         }
+        for (String name : List.of("ProcessExecutionRequest", "PreviewExecutionRequest", "AsyncInvocationSubmitRequest")) {
+            var invocationId = schemas.path(name).path("properties").path("invocationId");
+            assertThat(stringValues(invocationId.path("type"))).as(name).containsExactlyInAnyOrder("string", "null");
+            assertThat(stringValues(schemas.path(name).path("required"))).as(name).doesNotContain("invocationId");
+        }
         assertThat(stringValues(schemas.path("ProcessExecutionRequest").path("required"))).contains("routing");
         assertThat(schemas.path("ExecutionRoutingRequest").path("oneOf").size()).isEqualTo(2);
         var invocations = schemas
@@ -651,7 +656,7 @@ class OpenApiContractTest {
         assertThat(schemas
             .path("DeploymentResponse")
             .path("properties")
-            .path("duration")
+            .path("durationMs")
             .path("type")
             .stringValue())
             .isEqualTo("integer");

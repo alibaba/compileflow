@@ -338,7 +338,7 @@ export class BpmnValidator {
     const { mappings, calledElement, classpath, version } = node.properties
     if (!calledElement) {
       this.addError(node.id, 'bpmn.callActivity.missingCalledElement', 'error', 'property')
-    } else if (!XML_NC_NAME.test(calledElement)) {
+    } else if (typeof calledElement !== 'string' || !XML_NC_NAME.test(calledElement)) {
       this.addError(node.id, 'bpmn.callActivity.invalidCalledElement', 'error', 'property')
     } else {
       const referenceIssue = processCallReferenceIssue({
@@ -360,7 +360,8 @@ export class BpmnValidator {
     } catch {
       this.addError(node.id, 'wait.deadline.invalid', 'error', 'property')
     }
-    const messageRef = node.properties.messageRef?.trim()
+    const messageRef =
+      typeof node.properties.messageRef === 'string' ? node.properties.messageRef.trim() : ''
     try {
       validateOutcomeVariable(node.properties.outcomeVariable, this.processVariables)
     } catch {

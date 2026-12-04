@@ -35,6 +35,10 @@ public interface RoutingOutboxStore {
 
     int deleteDeliveredOlderThan(long retentionMs, int limit);
 
+    /**
+     * Marks a claimed record delivered only while the supplied lease token is current and unexpired.
+     * Returns one for a successful transition or zero when the claim is no longer valid.
+     */
     int markDelivered(long id, String leaseToken);
 
     long appendPending(String namespace, String code, String alias, String routingKey, String payload);

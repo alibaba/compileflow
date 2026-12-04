@@ -72,19 +72,19 @@ class ProcessPreflightServiceTest {
         ProcessSemanticCompilation prepared = compilation();
         NoOpProcessRuntimeLoader loader = new NoOpProcessRuntimeLoader() {
             @Override
-            public ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader classLoader) {
+            public ProcessDefinitionSnapshot resolveDefinition(ProcessRuntimeRequest request, ClassLoader classLoader) {
                 assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(requested);
                 assertThat(classLoader).isSameAs(requested);
-                return super.resolve(request, classLoader);
+                return super.resolveDefinition(request, classLoader);
             }
 
             @Override
-            public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+            public ProcessRuntimeEntry prepareForPreflight(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
                     ProcessSemanticCompilation preparedCompilation) {
                 assertThat(Thread.currentThread().getContextClassLoader()).isSameAs(requested);
                 assertThat(classLoader).isSameAs(requested);
                 assertThat(preparedCompilation).isSameAs(lintFails ? null : prepared);
-                return super.runtimeCheckSync(definition, classLoader, preparedCompilation);
+                return super.prepareForPreflight(definition, classLoader, preparedCompilation);
             }
         };
         ProcessPreflightService service = new ProcessPreflightService(loader, source -> {
@@ -208,7 +208,7 @@ class ProcessPreflightServiceTest {
         CountDownLatch runtimeInterrupted = new CountDownLatch(1);
         NoOpProcessRuntimeLoader loader = new NoOpProcessRuntimeLoader() {
             @Override
-            public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+            public ProcessRuntimeEntry prepareForPreflight(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
                     ProcessSemanticCompilation preparedCompilation) {
                 try {
                     new CountDownLatch(1).await();
@@ -269,13 +269,13 @@ class ProcessPreflightServiceTest {
         }
 
         @Override
-        public ProcessDefinitionSnapshot resolve(ProcessRuntimeRequest request, ClassLoader classLoader) {
+        public ProcessDefinitionSnapshot resolveDefinition(ProcessRuntimeRequest request, ClassLoader classLoader) {
             return ProcessDefinitionSnapshot.of(ProcessModelType.TBBPM, request.getNamespace(), request.getCode(),
                     request.getVersion(), "<flow/>".getBytes(StandardCharsets.UTF_8), "test");
         }
 
         @Override
-        public ProcessRuntimeEntry runtimeCheckSync(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
+        public ProcessRuntimeEntry prepareForPreflight(ProcessDefinitionSnapshot definition, ClassLoader classLoader,
                 ProcessSemanticCompilation preparedCompilation) {
             runtimeCheckCalled.set(true);
             return null;

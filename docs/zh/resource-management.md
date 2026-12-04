@@ -90,7 +90,8 @@ public final class Application {
 运行时数量上限统计引擎缓存持有的条目，包括 `load` 或 Deploy 保留的运行时。
 正在执行的调用可能继续持有已经被缓存淘汰的运行时，直到调用结束，因此该配置不限制所有存活运行时或 JVM 内存总量。
 
-`close()` 开始后，引擎立即拒绝新的公共 API 调用，即使调用方使用的是先前通过 `runtime()` 或 `tooling()` 取得的对象。
+`close()` 停止接收新操作后，引擎拒绝新的操作，包括通过 `runtime()` 或 `tooling()` 返回的对象发起的操作。
+这两个方法仍可返回相应对象，但获取对象本身不代表引擎受理了操作。
 已经受理的操作及其在引擎内发起的后续调用可以继续完成。`close()` 会等待这些操作结束、执行器退出和资源释放。
 这三个阶段共用 `compileflow.engine.shutdown.timeout` 设置的时限，默认 15 秒；
 Java 配置使用 `ProcessEngineConfig.Builder.shutdownTimeout(...)`。

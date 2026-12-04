@@ -1,6 +1,6 @@
 # CompileFlow Durable PostgreSQL Example
 
-This example shows a process waiting for human approval and resuming with a new engine after the original engine has stopped. It uses Spring Boot, PostgreSQL, and two TBBPM definitions:
+This example shows a process waiting for human approval and resuming with a new engine after the original engine's workers have stopped. It uses Spring Boot, PostgreSQL, and two TBBPM definitions:
 
 | Process | Behavior |
 |---|---|
@@ -21,7 +21,7 @@ repository root:
 ./mvnw test \
   -pl examples/spring-boot-durable-postgresql \
   -Pexamples -am \
-  -Dtest=DurableOutboxExtensionTest,DurableSampleApplicationTest \
+  -Dtest=DurableOutboxExtensionTest,DurableSampleApplicationTest,DurableSampleDatabaseSelectionTest \
   -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
@@ -34,9 +34,9 @@ export COMPILEFLOW_DURABLE_EXAMPLE_TEST_POSTGRES_USERNAME=compileflow
 export COMPILEFLOW_DURABLE_EXAMPLE_TEST_POSTGRES_PASSWORD=change-me
 ```
 
-`DurableSampleApplicationTest` uses the dedicated database above. It applies migrations and writes Durable state and publication results. The suite skips these five tests when neither Docker nor the external database is available. The three tests in `DurableOutboxExtensionTest` can run without a database.
+`DurableSampleApplicationTest` uses the dedicated database above. It applies migrations and writes Durable state and publication results. If no external database configuration is supplied and Docker is unavailable, these five tests are skipped. When using an external database, supply all three settings; an explicitly empty password is allowed. Incomplete configuration or a non-PostgreSQL JDBC URL fails rather than falling back to Docker. The three tests in `DurableOutboxExtensionTest` and the eleven tests in `DurableSampleDatabaseSelectionTest` can run without a database.
 
-Check both test-class summaries. `DurableOutboxExtensionTest` should report three passing tests;
+Check all three test-class summaries. The two database-independent classes should report three and eleven passing tests respectively;
 `DurableSampleApplicationTest` should report the following. The overall Maven exit status alone does not prove that
 the database tests ran:
 
@@ -56,8 +56,8 @@ remain there. No application process needs to be left running after this command
 4. The publication service reuses an existing result after it is recreated and rejects the same Effect ID with a different request.
 5. The application validates the existing Durable schema with automatic migrations and workers disabled.
 
-The recovery test uses a new engine and application context in the same JVM. The lost-reply behavior is configured
-by the test.
+The recovery test stops the original engine's workers and uses a new engine and application context in the same JVM.
+It does not terminate or restart the JVM; the lost-reply behavior is configured by the test.
 
 ## Publication approval example
 
@@ -109,4 +109,6 @@ Recovery uses the saved definition and committed execution state. The applicatio
 
 A production sink must return only after an authenticated destination has durably accepted the event. Its review channel must protect Wait tokens, authorize reviewers, and deduplicate repeated delivery by `eventId`. Replace the in-memory fixture with that channel before using the example for production delivery, and keep credentials out of source control.
 
-The order process's payment Effect uses the default manual recovery policy. If the payment result is unknown, the application must investigate it with the payment system.
+The sample uses short worker polling, lease, maintenance, and retry intervals for demonstration, not as production tuning recommendations.
+
+`DemoChargeAction` records order IDs in memory and returns a synthetic receipt; it does not contact a payment gateway. The order process's payment Effect uses the default manual recovery policy. In a real integration, an unknown payment result must be investigated with the payment system.

@@ -7,11 +7,11 @@
 | ----------------------------------------------------------------------------------------------------- | -------------- |
 | [`sampleBranchMerge.mermaid`](../../examples/flow-diagrams/sampleBranchMerge.mermaid)                 | 简单分支与汇合 |
 | [`complexBranchMerge.mermaid`](../../examples/flow-diagrams/complexBranchMerge.mermaid)               | 多分支与汇合   |
-| [`simple4LevelGateway.mermaid`](../../examples/flow-diagrams/simple4LevelGateway.mermaid)             | 按顺序连接的四级网关   |
+| [`simple4LevelGateway.mermaid`](../../examples/flow-diagrams/simple4LevelGateway.mermaid)             | 四级决策结构   |
 | [`nested4LevelGateway.mermaid`](../../examples/flow-diagrams/nested4LevelGateway.mermaid)             | 四层嵌套网关   |
 | [`ultraComplexStructureFlow.mermaid`](../../examples/flow-diagrams/ultraComplexStructureFlow.mermaid) | 分支、汇合与嵌套的组合 |
 
-这些文件可在支持 Mermaid 的 Markdown 查看器中打开。也可以从仓库根目录生成 SVG：
+可用 Mermaid 编辑器打开这些文件，也可将内容复制到 Markdown 的 Mermaid 代码块中查看。也可以从仓库根目录生成 SVG：
 
 ```bash
 pnpm dlx @mermaid-js/mermaid-cli@11.17.0 \

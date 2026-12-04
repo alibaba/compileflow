@@ -50,6 +50,7 @@ when evaluation resolves member access or calls, so a script that validates can 
 - Map keys and Set members must be a supported immutable scalar or `null`.
 - Map, List, and Set copies use standard containers. Custom comparators and identity-based lookups are not preserved.
   Entries that would become equal keys or members are rejected.
+- Array copies retain their component type. If a copied element no longer fits that type, evaluation fails.
 
 See [QLExpress input and execution limits](../../docs/en/security.md#qlexpress-input-and-execution-limits) for the complete value contract.
 
@@ -63,7 +64,8 @@ total evaluation cost.
 The executor checks interruption at evaluation boundaries and preserves the thread's interrupt status. Interrupting
 an in-progress evaluation does not force the interpreter to stop immediately; it still relies on the cooperative timeout.
 
-The executor provides a fixed set of safe functions. The process runtime keeps the scripts it prepares; this module
+The executor registers `size(value)` for collections, maps, strings, and arrays.
+The process runtime keeps the scripts it prepares; this module
 has no global expression cache. To supply a different implementation for the same language, implement
 `ScriptExecutor` with a public no-argument constructor, declare a higher `@ExtensionRealization.priority`, and list the
 implementation in the same standard service file.

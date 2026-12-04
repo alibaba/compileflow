@@ -9,7 +9,7 @@ New to CompileFlow? Follow the [quick start](quick-start.md) to run a process, t
 - **Run a process:** [Quick start](quick-start.md), followed by the [examples](../../examples/README.md) and
   [API reference](api-reference.md).
 - **Publish versions and update routes:** [Hot deployment](hot-deploy.md).
-- **Persist waits and recover after a restart:** run the [Wait and recovery example tests](../../examples/spring-boot-durable-postgresql/README.md#verification), then integrate with [Durable process](durable-process.md). Use the [Durable operations runbook](durable-operations-runbook.md) for troubleshooting.
+- **Persist waits and recover after a restart:** run the [Wait and recovery example tests](../../examples/spring-boot-durable-postgresql/README.md#verification) to see recovery across engine instances, then integrate with [Durable process](durable-process.md). Use the [Durable operations runbook](durable-operations-runbook.md) for troubleshooting.
 - **Model processes visually:** [CompileFlow Workbench](../../compileflow-workbench/README.md).
 - **Extend the engine:** [Extension guide](extension-guide.md).
 

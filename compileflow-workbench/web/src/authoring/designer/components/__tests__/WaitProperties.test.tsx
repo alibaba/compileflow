@@ -11,8 +11,10 @@ import { WaitDeadlineFields } from '../properties/WaitDeadlineFields'
 import { WaitTargetField } from '../properties/WaitTargetField'
 import { WaitTaskPropertiesTab } from '../properties/WaitTaskPropertiesTab'
 
+const dispatch = vi.hoisted(() => vi.fn())
+
 vi.mock('@/app/hooks', () => ({
-  useAppDispatch: () => vi.fn(),
+  useAppDispatch: () => dispatch,
   useAppSelector: () => ({
     variables: [
       {
@@ -149,6 +151,46 @@ describe('Wait outcome property panels', () => {
   })
 })
 describe('trigger entry properties', () => {
+  test('commits a typed message ID when focus leaves the autocomplete', () => {
+    dispatch.mockClear()
+    const onUpdate = vi.fn()
+    const node: BpmnNode = {
+      id: 'wait',
+      type: 'bpmn:ReceiveTask',
+      position: { x: 0, y: 0 },
+      properties: {},
+    }
+    const view = render(<ReceiveTaskPropertiesTab node={node} onUpdate={onUpdate} />)
+    const input = screen.getByRole('combobox', {
+      name: 'designer.props.node.receiveTask.messageId',
+    })
+    fireEvent.focus(input)
+    fireEvent.change(input, { target: { value: ' new-message ' } })
+    expect(onUpdate).toHaveBeenLastCalledWith('wait', { messageRef: ' new-message ' })
+    view.rerender(
+      <ReceiveTaskPropertiesTab
+        node={{ ...node, properties: { messageRef: ' new-message ' } }}
+        onUpdate={onUpdate}
+      />
+    )
+
+    fireEvent.blur(
+      screen.getByRole('combobox', { name: 'designer.props.node.receiveTask.messageId' })
+    )
+
+    expect(onUpdate).toHaveBeenLastCalledWith('wait', { messageRef: 'new-message' })
+    expect(dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        payload: {
+          messages: [
+            { id: 'decision', name: 'decided' },
+            { id: 'new-message', name: 'new-message' },
+          ],
+        },
+      })
+    )
+  })
+
   test.each([undefined, 'decided'])('explains and preserves the event selector %s', (event) => {
     const node: TbbpmNode = {
       id: 'wait',

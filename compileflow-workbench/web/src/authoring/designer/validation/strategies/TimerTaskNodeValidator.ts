@@ -13,7 +13,7 @@ export class TimerTaskNodeValidator extends BaseNodeValidator {
       node.properties.wakeAt,
       node.properties.wakeAtExpression,
     ].filter((value) => value !== undefined)
-    if (schedules.length !== 1 || !schedules[0]?.trim()) {
+    if (schedules.length !== 1 || typeof schedules[0] !== 'string' || !schedules[0].trim()) {
       return [this.issue(node.id, 'timerTask.schedule', 'error', 'property')]
     }
     if (node.properties.duration !== undefined) {

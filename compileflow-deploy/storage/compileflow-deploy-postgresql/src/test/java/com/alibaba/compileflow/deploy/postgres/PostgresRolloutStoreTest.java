@@ -182,7 +182,7 @@ class PostgresRolloutStoreTest {
         ProcessRollout created = repository.create(RolloutCreateRequest.deploy(command));
 
         assertThat(created.getTargeting()).isEqualTo(targeting);
-        assertThat(aliasRepository.resolve(NAMESPACE, CODE, ROUTE).orElseThrow().getTargeting()).isEqualTo(targeting);
+        assertThat(aliasRepository.findAlias(NAMESPACE, CODE, ROUTE).orElseThrow().getTargeting()).isEqualTo(targeting);
 
         LinkedHashMap<String, String> reordered = new LinkedHashMap<>();
         reordered.put("tier", "gold");
@@ -209,7 +209,7 @@ class PostgresRolloutStoreTest {
         ProcessRollout promoted =
                 repository.promote(new PromoteRolloutCommand(created.getId(), created.getRolloutRevision(), "operator"));
         assertThat(promoted.getTargeting()).isEqualTo(targeting);
-        assertThat(aliasRepository.resolve(NAMESPACE, CODE, ROUTE).orElseThrow().getTargeting()).isNull();
+        assertThat(aliasRepository.findAlias(NAMESPACE, CODE, ROUTE).orElseThrow().getTargeting()).isNull();
     }
 
     @Test
@@ -257,8 +257,8 @@ class PostgresRolloutStoreTest {
                         RolloutStrategy.ALL_AT_ONCE, null, "alice"));
 
         assertThat(staging.getId()).isNotEqualTo(production.getId());
-        assertThat(aliasRepository.resolve(NAMESPACE, CODE, ROUTE)).isPresent();
-        assertThat(aliasRepository.resolve(NAMESPACE, CODE, "staging")).isPresent();
+        assertThat(aliasRepository.findAlias(NAMESPACE, CODE, ROUTE)).isPresent();
+        assertThat(aliasRepository.findAlias(NAMESPACE, CODE, "staging")).isPresent();
     }
 
     @Test
@@ -319,7 +319,7 @@ class PostgresRolloutStoreTest {
                         RolloutStrategy.ALL_AT_ONCE, null, " ")))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("actor must not be blank");
-        assertThat(aliasRepository.resolve(NAMESPACE, CODE, ROUTE)).isEmpty();
+        assertThat(aliasRepository.findAlias(NAMESPACE, CODE, ROUTE)).isEmpty();
     }
 
     @Test
@@ -511,7 +511,7 @@ class PostgresRolloutStoreTest {
 
     private RolloutCreateRequest create(String key, String target, RolloutStrategy strategy, Integer weightBps) {
         long expectedRouteRevision =
-                aliasRepository.resolve(NAMESPACE, CODE, ROUTE).map(ProcessAliasRecord::getRevision).orElse(0L);
+                aliasRepository.findAlias(NAMESPACE, CODE, ROUTE).map(ProcessAliasRecord::getRevision).orElse(0L);
         return createAtRevision(key, target, expectedRouteRevision, strategy, weightBps);
     }
 
@@ -581,7 +581,7 @@ class PostgresRolloutStoreTest {
     }
 
     private void assertRoute(String stableVersion, String candidateVersion, Integer candidateWeightBps) {
-        ProcessAliasRecord route = aliasRepository.resolve(NAMESPACE, CODE, ROUTE).orElseThrow();
+        ProcessAliasRecord route = aliasRepository.findAlias(NAMESPACE, CODE, ROUTE).orElseThrow();
         assertThat(route.getStableVersion()).isEqualTo(stableVersion);
         assertThat(route.getCandidateVersion()).isEqualTo(candidateVersion);
         assertThat(route.getCandidateWeightBps()).isEqualTo(candidateWeightBps);

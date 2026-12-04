@@ -1,4 +1,4 @@
-import { Node } from '@antv/x6'
+import { Edge, Node } from '@antv/x6'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
 import { App } from 'antd'
 import { Provider } from 'react-redux'
@@ -103,7 +103,7 @@ function pastedCell(type: BpmnNode['type'], properties: Record<string, unknown>)
   const original = structuredClone(current)
   const cellData = structuredClone(cell.getData())
   canvas.unmount()
-  return { cell, original, cellData, raw }
+  return { cell, original, cellData, raw, options, pasted }
 }
 
 const entries = [
@@ -173,3 +173,39 @@ test.each(['name', 'label'])(
     expect(sessionStorage.getItem(DESIGNER_CLIPBOARD_KEY)).toBe(raw)
   }
 )
+
+// The Redux definition is authoritative: importing XML or undoing an edit can remove fields.
+test.each(entries)(
+  '$field is removed from an existing canvas node',
+  ({ type, component: Component, properties }) => {
+    const { cell, options, pasted } = pastedCell(type, properties('old-value'))
+    const next = { ...pasted, properties: {} }
+    expect(options.checkNodeChanged(cell, next)).toBe(true)
+    options.syncNodeToCell(cell, next)
+    const { container } = renderWithAntd(<Component node={cell} />)
+    expect(container.querySelector('.bpmn-node-hint')).not.toBeInTheDocument()
+    expect(options.checkNodeChanged(cell, next)).toBe(false)
+  }
+)
+
+test('clears the previous container when the node is moved to the root scope', () => {
+  const { cell, options, pasted } = pastedCell('bpmn:ReceiveTask', {})
+  options.syncNodeToCell(cell, { ...pasted, parentId: 'old-container' })
+  expect(cell.getData().__parentId).toBe('old-container')
+  options.syncNodeToCell(cell, { ...pasted, parentId: undefined })
+  expect(cell.getData().__parentId).toBeUndefined()
+})
+
+test('clears a removed edge condition from the canvas', () => {
+  const { options } = pastedCell('bpmn:ReceiveTask', {})
+  const connection: BpmnConnection = {
+    id: 'edge',
+    sourceId: 'source',
+    targetId: 'target',
+    condition: 'old-condition',
+  }
+  const edge = new Edge(options.connectionToX6Edge(connection))
+  const next = { ...connection, condition: undefined }
+  options.syncEdgeToCell(edge, next)
+  expect(edge.getData().condition).toBeUndefined()
+})

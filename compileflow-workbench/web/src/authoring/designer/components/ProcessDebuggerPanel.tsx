@@ -188,6 +188,7 @@ function useSimulationDebugger({
   const [events, setEvents] = useState<ExecutionEvent[]>([])
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null)
   const requestGeneration = useRef(0)
+  const engineOwner = useRef({ engine: simulationEngine, documentId: flowDefinition.id })
 
   const updateVariables = useCallback(() => {
     setVariables(variablesFromEngine(simulationEngine))
@@ -195,17 +196,25 @@ function useSimulationDebugger({
 
   useLayoutEffect(() => {
     requestGeneration.current += 1
-    setEvents([])
-    setCurrentNodeId(null)
-    setVariables({})
-    setExecutionState(ExecutionState.READY)
-    setBreakpoints(simulationEngine.getBreakpoints())
+    if (engineOwner.current.engine !== simulationEngine) {
+      engineOwner.current = { engine: simulationEngine, documentId: flowDefinition.id }
+    }
+    // The engine survives debugger remounts. Restore its run, while keeping a
+    // previous document's engine isolated until its replacement is supplied.
+    const ownsDocument = engineOwner.current.documentId === flowDefinition.id
+    const context = ownsDocument ? simulationEngine.getContext() : undefined
+    setEvents(ownsDocument ? simulationEngine.getEvents() : [])
+    setCurrentNodeId(context?.currentNodeId ?? null)
+    setVariables(context ? Object.fromEntries(context.variables) : {})
+    setExecutionState(ownsDocument ? simulationEngine.getState() : ExecutionState.READY)
+    setBreakpoints(ownsDocument ? simulationEngine.getBreakpoints() : [])
     return () => {
       requestGeneration.current += 1
     }
   }, [simulationEngine, flowDefinition.id])
 
   useLayoutEffect(() => {
+    if (engineOwner.current.documentId !== flowDefinition.id) return
     return subscribeToSimulationEvents(simulationEngine, (event) => {
       if (event.type === 'breakpoints-change' || event.type === 'breakpoint-hit') {
         setBreakpoints(simulationEngine.getBreakpoints())
@@ -307,9 +316,7 @@ function useSimulationDebugger({
   )
 
   const toggleBreakpoint = useCallback(
-    (id: string) => {
-      simulationEngine.toggleBreakpoint(id)
-    },
+    (id: string) => simulationEngine.toggleBreakpoint(id),
     [simulationEngine]
   )
 
@@ -633,7 +640,11 @@ function DebuggerCollapse({
                 columns={eventColumns}
                 rowKey={(_record, index) => `event_${index}`}
                 size="small"
-                pagination={{ pageSize: 10, itemRender: paginationItemRender }}
+                pagination={{
+                  pageSize: 10,
+                  showSizeChanger: false,
+                  itemRender: paginationItemRender,
+                }}
                 scroll={{ y: 300 }}
               />
             ),

@@ -25,7 +25,10 @@ import java.util.Set;
  *
  * <p>The specification belongs to runtime compilation, not to persisted process state. Providers
  * must treat every field as part of program identity: the same source with a different input
- * signature describes a different program.
+ * signature describes a different program. Source must be non-blank, well-formed Unicode and is
+ * preserved exactly. The input list is copied, must not contain null elements, and its names
+ * must be unique. Input names and declared types are exact non-blank identities; the optional
+ * output type follows the same identity rules when supplied.
  *
  * @param language canonical script language identifier
  * @param source definition-owned script source

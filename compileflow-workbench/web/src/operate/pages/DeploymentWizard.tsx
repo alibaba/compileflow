@@ -20,7 +20,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { createDeployment, getDeploymentRoute } from '@/operate/api/deployments'
 import { parseProblemDetail } from '@/shared/api/errorHandler'
-import { getPublishedProcesses, getProcessVersions } from '@/shared/api/processes'
+import { listPublishedProcesses, listProcessVersions } from '@/shared/api/processes'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
 import { PageHeader } from '@/shared/components/page'
 import { DEPLOYMENT_ALIAS_PRESETS, getDeploymentAliasPreset } from '@/shared/constants'
@@ -184,7 +184,7 @@ function useProcessOptions(
     try {
       setProcessesLoading(true)
       setProcessesError(false)
-      const response = await getPublishedProcesses({
+      const response = await listPublishedProcesses({
         limit: 100,
         codePrefix: processKeyword || undefined,
       })
@@ -193,7 +193,7 @@ function useProcessOptions(
         if (generation === requestGeneration.current) setProcessOptions([...response.codes])
         return
       }
-      const selected = await getPublishedProcesses({ codePrefix: pinnedCode, limit: 1 })
+      const selected = await listPublishedProcesses({ codePrefix: pinnedCode, limit: 1 })
       if (generation === requestGeneration.current) {
         if (selected.codes.includes(pinnedCode)) setProcessOptions([pinnedCode, ...response.codes])
         else {
@@ -245,7 +245,7 @@ function useProcessVersions(form: DeploymentForm, selectedProcessCode: string | 
     let active = true
     setVersionsLoading(true)
     setVersionsError(false)
-    void getProcessVersions(selectedProcessCode, {
+    void listProcessVersions(selectedProcessCode, {
       limit: 100,
       versionPrefix: versionPrefix || undefined,
     })

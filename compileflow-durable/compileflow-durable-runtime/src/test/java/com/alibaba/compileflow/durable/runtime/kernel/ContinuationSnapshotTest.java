@@ -15,6 +15,7 @@ package com.alibaba.compileflow.durable.runtime.kernel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,58 @@ import org.junit.jupiter.api.Test;
 class ContinuationSnapshotTest {
     private static final WhileFrame PARENT_SCOPE = new WhileFrame("parent", 1);
     private static final ParallelForEachFrame ITERATION_SCOPE = new ParallelForEachFrame("loop", 0, "A");
+
+    @Test
+    void singleRootPreservesImmutableFrontierOrder() {
+        FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("task"), Map.of(), List.of());
+        List<FrontierSnapshot> source = new ArrayList<>(List.of(root));
+        ContinuationSnapshot snapshot = new ContinuationSnapshot(source);
+        source.clear();
+
+        assertThat(snapshot.frontiers()).containsExactly(root);
+        assertThatThrownBy(() -> snapshot.frontiers().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void singleConcurrentFrontierStillRequiresCompleteForkCoverage() {
+        FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of(), List.of());
+        List<FrontierSnapshot> single =
+                ConcurrentFrontierOperations.fork(root, "fork", "join", List.of(new BranchActivation(0, "left")));
+        assertThat(new ContinuationSnapshot(single).frontiers()).containsExactlyElementsOf(single);
+
+        List<FrontierSnapshot> multiple = ConcurrentFrontierOperations.fork(root, "fork", "join",
+                List.of(new BranchActivation(0, "left"), new BranchActivation(1, "right")));
+        assertThatThrownBy(() -> new ContinuationSnapshot(List.of(multiple.get(0))))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("missing a selected branch");
+    }
+
+    @Test
+    void concurrentForkReplacesItsParentFrontier() {
+        FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of(), List.of());
+        FrontierSnapshot child =
+                ConcurrentFrontierOperations
+            .fork(root, "fork", "join", List.of(new BranchActivation(0, "left")))
+            .get(0);
+        assertThatThrownBy(() -> new ContinuationSnapshot(List.of(root, child)))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("replace its parent frontier");
+    }
+
+    @Test
+    void parentFrontierCannotOwnDifferentConcurrentSplitsAtOnce() {
+        FrontierSnapshot root = FrontierSnapshot.root(ResumePoint.beforeElement("fork"), Map.of(), List.of());
+        FrontierSnapshot first =
+                ConcurrentFrontierOperations
+            .fork(root, "fork", "join", List.of(new BranchActivation(0, "left")))
+            .get(0);
+        FrontierSnapshot second = ConcurrentFrontierOperations
+            .fork(root, "otherFork", "otherJoin", List.of(new BranchActivation(0, "right")))
+            .get(0);
+        assertThatThrownBy(() -> new ContinuationSnapshot(List.of(first, second)))
+            .isInstanceOf(InvalidDurableStateException.class)
+            .hasMessageContaining("one shared fork owner");
+    }
 
     @Test
     void parallelIterationMayCheckpointInsideSequentialScopes() {

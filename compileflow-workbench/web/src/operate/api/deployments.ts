@@ -18,11 +18,11 @@ import type {
 import { decimalLongSchema } from '@/shared/contracts/decimalLong'
 import { createUniqueId } from '@/shared/identifiers'
 
-import { getMockDeployments, mockDeployments } from './mockDeploymentData'
+import { listMockDeployments, mockDeployments } from './mockDeploymentData'
 import {
   appendMockDeploymentCreation,
   appendMockDeploymentEvent,
-  getMockDeploymentEvents,
+  listMockDeploymentEvents,
 } from './mockDeploymentHistory'
 
 const positiveRevisionSchema = decimalLongSchema(1n)
@@ -97,10 +97,10 @@ function requireMockCanary(id: string, expectedRevision: string): Deployment {
   return found
 }
 
-export async function getDeployments(
+export async function listDeployments(
   params?: DeploymentListParams
 ): Promise<DeploymentListResponse> {
-  if (isOperateMockMode()) return Promise.resolve(getMockDeployments(params))
+  if (isOperateMockMode()) return Promise.resolve(listMockDeployments(params))
   return apiClient.get<DeploymentListResponse>('/api/deployments', { params })
 }
 
@@ -389,7 +389,7 @@ export async function evaluateCanaryHealth(
       maxCanaryP95Ms: request.maxCanaryP95Ms ?? 0,
     }
     return Promise.resolve({
-      deployment: found,
+      deployment: { ...found },
       metricsScope: 'workbench_server',
       metricsSource: 'execution_logs',
       decision: 'healthy',
@@ -437,12 +437,12 @@ export async function requeueDeploymentDeadLetters(): Promise<RequeueDeploymentD
   )
 }
 
-export async function getDeploymentEvents(
+export async function listDeploymentEvents(
   id: string,
   params: DeploymentEventListParams = {}
 ): Promise<DeploymentEventListResponse> {
   if (isOperateMockMode()) {
-    return Promise.resolve(getMockDeploymentEvents(id, params))
+    return Promise.resolve(listMockDeploymentEvents(id, params))
   }
   return apiClient.get<DeploymentEventListResponse>(`/api/deployments/${id}/events`, { params })
 }

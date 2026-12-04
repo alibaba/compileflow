@@ -15,7 +15,7 @@ package com.alibaba.compileflow.engine.core.runtime.action;
 
 import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.engine.CompileFlowException;
-import com.alibaba.compileflow.engine.core.java.NamedActionMethod;
+import com.alibaba.compileflow.engine.core.java.binding.NamedActionMethod;
 import com.alibaba.compileflow.engine.core.java.compiler.GeneratedClassCompiler;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionInvocation;
 import com.alibaba.compileflow.engine.core.type.DataTypes;

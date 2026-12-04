@@ -170,7 +170,7 @@ public class DurableTurnWorkerTest {
                         new DurableStore.RunClaim(lease(), runProcess(program), waiting.continuation(), 2L, List.of(),
                                 false, NOW.plus(LEASE_DURATION))), true, NOW);
         assertThat(run(invalidClaim, cache(program), new DurableRuntimeMetrics())).isTrue();
-        assertThat(invalidClaim.mutation).isEqualTo("releaseRunFault");
+        assertThat(invalidClaim.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(invalidClaim.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
     }
 
@@ -260,7 +260,7 @@ public class DurableTurnWorkerTest {
                     List.of(result), false, NOW.plus(LEASE_DURATION));
             CapturingTurnStore store = new CapturingTurnStore(Optional.of(claim), true, NOW);
             assertThat(run(store, cache(program), new DurableRuntimeMetrics())).isTrue();
-            assertThat(store.mutation).isEqualTo("releaseRunFault");
+            assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
             assertThat(store.reason).isEqualTo(RunRetryCode.OCCURRENCE_RESULT_INVALID);
             assertThat(store.reason.requiresOperatorResume()).isTrue();
             assertThat(store.acceptedTurn).isNull();
@@ -331,7 +331,7 @@ public class DurableTurnWorkerTest {
                     false, NOW.plus(LEASE_DURATION));
             CapturingTurnStore store = new CapturingTurnStore(Optional.of(claim), true, NOW);
             assertThat(run(store, cache(guarded), new DurableRuntimeMetrics())).isTrue();
-            assertThat(store.mutation).isEqualTo("releaseRunFault");
+            assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
             assertThat(store.reason).isEqualTo(RunRetryCode.OCCURRENCE_RESULT_INVALID);
             assertThat(store.acceptedTurn).isNull();
         }
@@ -342,6 +342,30 @@ public class DurableTurnWorkerTest {
         assertThat(run(beforeWait, cache(guarded), new DurableRuntimeMetrics())).isTrue();
         assertThat(beforeWait.reason).isEqualTo(RunRetryCode.OCCURRENCE_RESULT_INVALID);
         assertThat(beforeWait.acceptedTurn).isNull();
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void interruptedWaitDescriptionPreservesCancellationAndRetainedProgress(ProcessRuntimeMode mode) {
+        DurableProcessRuntime program = loadProgram("turn.wait", waitFlow(), mode);
+        DurableStore.RunClaim claim = startClaim(program, false);
+        CapturingTurnStore store = new CapturingTurnStore(Optional.of(claim), true, NOW);
+        DurableWaitDescriptionProvider descriptions = new DurableWaitDescriptionProvider() {
+            @Override
+            public Map<String, Object> describeWait(DurableWaitDescriptionContext context) throws Exception {
+                throw new InterruptedException("Wait description cancelled");
+            }
+        };
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+        try {
+            assertThat(run(store, cache(program), new DurableRuntimeMetrics(), 10_000, descriptions)).isTrue();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
+            assertThat(store.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
+            assertThat(store.acceptedTurn).isNull();
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test
@@ -402,7 +426,7 @@ public class DurableTurnWorkerTest {
             DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
 
             assertThat(run(rejected, cache(program), metrics, 10_000, waitAttributes(items))).isTrue();
-            assertThat(rejected.mutation).isEqualTo("releaseRunFault");
+            assertThat(rejected.mutation).isEqualTo("releaseRunAfterFault");
             assertThat(rejected.value).isNull();
             assertThat(rejected.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
             assertThat(rejected.delay).isEqualTo(FAULT_BACKOFF);
@@ -466,7 +490,7 @@ public class DurableTurnWorkerTest {
             DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
             assertThat(run(store, cache(program), metrics, 10_000, description)).isTrue();
             if (callbackFailure) {
-                assertThat(store.mutation).isEqualTo("releaseRunFault");
+                assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
                 assertThat(store.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
                 assertThat(store.value).isNull();
                 assertThat(metrics.count(Operation.TURN, Outcome.FAULT)).isOne();
@@ -926,7 +950,7 @@ public class DurableTurnWorkerTest {
         DurableProcessRuntime parent = loadProgram("turn.child", childFlow());
         DurableProcessRuntime child = loadProgram("child.flow", childWaitFlow());
         InMemoryDurableProcessRuntimeCache programs = new InMemoryDurableProcessRuntimeCache(1);
-        programs.put(parent);
+        programs.cacheExact(parent);
         CapturingTurnStore store = new CapturingTurnStore(Optional.of(
                         startClaim(parent, false,
                                 Map.of(new RunContinuation.ProcessCallSite(parent.processId(), "call"),
@@ -1156,7 +1180,7 @@ public class DurableTurnWorkerTest {
         }
 
         assertThat(mockingDetails(logger).getInvocations()).hasSize(1);
-        assertThat(store.mutation).isEqualTo(unavailable ? "releaseRunAfterCapabilityLoss" : "releaseRunFault");
+        assertThat(store.mutation).isEqualTo(unavailable ? "releaseRunAfterCapabilityLoss" : "releaseRunAfterFault");
         assertThat(store.reason).isEqualTo(unavailable ? null : RunRetryCode.CONTINUATION_INVALID);
         assertThat(store.delay).isEqualTo(FAULT_BACKOFF);
         assertThat(metrics.count(Operation.TURN, unavailable ? Outcome.READINESS_BACKOFF : Outcome.FAULT)).isOne();
@@ -1178,22 +1202,6 @@ public class DurableTurnWorkerTest {
         assertThat(store.confirmations).isEqualTo(2);
         assertThat(store.mutation).isNull();
         assertThat(metrics.count(Operation.TURN, Outcome.LEASE_LOST)).isOne();
-    }
-
-    @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void rejectsAContinuationBelongingToAnotherRootProcess(boolean boundedStop) {
-        DurableProcessRuntime claimed = loadProgram("turn.claimed", completedFlow("turn.claimed"));
-        DurableProcessRuntime other = loadProgram("turn.other", completedFlow("turn.other"));
-        DurableStore.RunClaim swapped = new DurableStore.RunClaim(lease(), runProcess(claimed),
-                startClaim(other, false).continuation(), 0L, List.of(), boundedStop, NOW.plus(LEASE_DURATION),
-                boundedStop);
-        CapturingTurnStore store = new CapturingTurnStore(Optional.of(swapped), true, NOW);
-
-        assertThat(run(store, cache(claimed), new DurableRuntimeMetrics())).isTrue();
-
-        assertThat(store.mutation).isEqualTo("releaseRunFault");
-        assertThat(store.reason).isEqualTo(RunRetryCode.CONTINUATION_INVALID);
     }
 
     @Test
@@ -1243,7 +1251,7 @@ public class DurableTurnWorkerTest {
             public void clear() {}
 
             @Override
-            public DurableProcessRuntime put(DurableProcessRuntime program) {
+            public DurableProcessRuntime cacheExact(DurableProcessRuntime program) {
                 throw new UnsupportedOperationException();
             }
 
@@ -1267,54 +1275,10 @@ public class DurableTurnWorkerTest {
         CapturingTurnStore faulted = new CapturingTurnStore(Optional.of(corrupt), true, NOW);
         DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
         assertThat(run(faulted, cache(program), metrics)).isTrue();
-        assertThat(faulted.mutation).isEqualTo("releaseRunFault");
+        assertThat(faulted.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(faulted.reason).isEqualTo(RunRetryCode.CONTINUATION_INVALID);
         assertThat(faulted.delay).isEqualTo(FAULT_BACKOFF);
         assertThat(metrics.count(Operation.TURN, Outcome.FAULT)).isOne();
-    }
-
-    @Test
-    void persistedCoordinateAndJsonCorruptionParkAtTheRealWorkerDecodeBoundary() {
-        DurableProcessRuntime program = loadProgram("turn.complete", completedFlow("turn.complete"));
-        DurableStore.RunClaim original = startClaim(program, false);
-        byte[] member = program.valueSerializer().encode(ContinuationSnapshot.start(Map.of()));
-        String valid = new String(member, StandardCharsets.UTF_8);
-        String resumeField = "\"resumeKind\":\"START\"";
-        String duplicate = valid.replace(resumeField, resumeField + "," + resumeField);
-        assertThat(duplicate.indexOf(resumeField)).isNotEqualTo(duplicate.lastIndexOf(resumeField));
-        assertThat(JsonMapper
-            .builder()
-            .build()
-            .readTree(duplicate)
-            .get("frontiers")
-            .get(0)
-            .get("resumeKind")
-            .stringValue())
-            .isEqualTo("START");
-        for (String corrupt :
-                List.of(valid.replace("\"resumeKind\":\"START\"", "\"resumeKind\":\"BOGUS\""),
-                        valid.replace("\"id\":\"root\"", "\"id\":\"" + "x".repeat(129) + "\""),
-                        valid.replace("\"resumeElement\":null", "\"resumeElement\":\"start\""),
-                        valid.substring(0, valid.length() - 1), duplicate)) {
-            byte[] retained = original.continuation().payload();
-            int lengthOffset = retained.length - member.length - Integer.BYTES;
-            assertThat(Arrays.copyOfRange(retained, lengthOffset + Integer.BYTES, retained.length)).containsExactly(
-                    member);
-            byte[] changedMember = corrupt.getBytes(StandardCharsets.UTF_8);
-            byte[] changedRun = ByteBuffer
-                .allocate(lengthOffset + Integer.BYTES + changedMember.length)
-                .put(retained, 0, lengthOffset)
-                .putInt(changedMember.length)
-                .put(changedMember)
-                .array();
-            DurableStore.RunClaim changed = new DurableStore.RunClaim(original.lease(), original.rootProcess(),
-                    new DurableStore.Envelope(changedRun), 0L, List.of(), false, NOW.plus(LEASE_DURATION));
-            CapturingTurnStore store = new CapturingTurnStore(Optional.of(changed), true, NOW);
-            assertThat(run(store, cache(program), new DurableRuntimeMetrics())).isTrue();
-            assertThat(store.mutation).isEqualTo("releaseRunFault");
-            assertThat(store.reason).as(corrupt).isEqualTo(RunRetryCode.CONTINUATION_INVALID);
-            assertThat(store.value).isNull();
-        }
     }
 
     @ParameterizedTest
@@ -1335,7 +1299,7 @@ public class DurableTurnWorkerTest {
         CapturingTurnStore store = new CapturingTurnStore(Optional.of(claim), true, NOW);
 
         assertThat(run(store, cache(program), new DurableRuntimeMetrics())).isTrue();
-        assertThat(store.mutation).isEqualTo("releaseRunFault");
+        assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(store.reason).isEqualTo(RunRetryCode.CONTINUATION_INVALID);
         assertThat(store.value).isNull();
     }
@@ -1357,7 +1321,7 @@ public class DurableTurnWorkerTest {
         try {
             CapturingTurnStore fault = new CapturingTurnStore(Optional.of(claim), true, NOW);
             assertThat(run(fault, cache(program), new DurableRuntimeMetrics())).isTrue();
-            assertThat(fault.mutation).isEqualTo("releaseRunFault");
+            assertThat(fault.mutation).isEqualTo("releaseRunAfterFault");
             assertThat(fault.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
             assertThat(fault.value).isNull();
         } finally {
@@ -1399,7 +1363,7 @@ public class DurableTurnWorkerTest {
         try {
             CapturingTurnStore fault = new CapturingTurnStore(Optional.of(claim), true, NOW);
             assertThat(run(fault, cache(program), new DurableRuntimeMetrics())).isTrue();
-            assertThat(fault.mutation).isEqualTo("releaseRunFault");
+            assertThat(fault.mutation).isEqualTo("releaseRunAfterFault");
             assertThat(fault.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
         } finally {
             rejectContainerMaterialization = false;
@@ -1501,7 +1465,7 @@ public class DurableTurnWorkerTest {
                 new DurableStore.Envelope(new byte[] {1, 2, 3, 4, 5}), 0L, List.of(), true, ordinary.leaseUntil(), true);
         CapturingTurnStore invalid = new CapturingTurnStore(Optional.of(corrupt), true, NOW);
         assertThat(run(invalid, cache(program), new DurableRuntimeMetrics())).isTrue();
-        assertThat(invalid.mutation).isEqualTo("releaseRunFault");
+        assertThat(invalid.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(invalid.reason).isEqualTo(RunRetryCode.CONTINUATION_INVALID);
     }
 
@@ -1571,7 +1535,7 @@ public class DurableTurnWorkerTest {
         unavailableStore.findFailure = DurableProcessException.of(DurableErrorCode.STORE_UNAVAILABLE,
                 "temporary storage");
         assertThat(run(unavailableStore, cache(parent), new DurableRuntimeMetrics())).isTrue();
-        assertThat(unavailableStore.mutation).isEqualTo("releaseRunFault");
+        assertThat(unavailableStore.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(unavailableStore.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
 
         byte[] childPayload = child.valueSerializer().encode(ContinuationSnapshot.start(Map.of()));
@@ -1584,7 +1548,7 @@ public class DurableTurnWorkerTest {
                 new DurableStore.Envelope(encoded), 0L, List.of(), true, NOW.plus(LEASE_DURATION), true);
         CapturingTurnStore corruptChild = new CapturingTurnStore(Optional.of(corrupt), true, NOW);
         assertThat(run(corruptChild, cache(parent, child), new DurableRuntimeMetrics())).isTrue();
-        assertThat(corruptChild.mutation).isEqualTo("releaseRunFault");
+        assertThat(corruptChild.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(corruptChild.reason).isEqualTo(RunRetryCode.CONTINUATION_INVALID);
     }
 
@@ -1655,7 +1619,7 @@ public class DurableTurnWorkerTest {
 
         assertThat(snapshots).hasSize(4);
         assertThat(store.acceptedTurn).isNull();
-        assertThat(store.mutation).isEqualTo("releaseRunFault");
+        assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(store.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
         assertThat(store.value).isNull();
         assertThat(metrics.count(Operation.TURN, Outcome.FAULT)).isOne();
@@ -1677,7 +1641,7 @@ public class DurableTurnWorkerTest {
             .isTrue();
 
         assertThat(store.acceptedTurn).isNull();
-        assertThat(store.mutation).isEqualTo("releaseRunFault");
+        assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(store.reason).isEqualTo(code);
         assertThat(store.value).isNull();
         assertThat(metrics.count(Operation.TURN, Outcome.FAULT)).isOne();
@@ -1698,7 +1662,7 @@ public class DurableTurnWorkerTest {
         assertThat(run(store, cache(program), metrics, 10_000, DurableWaitDescriptionProvider.defaults(), source)).isTrue();
         assertThat(store.committedLease).isNull();
         assertThat(store.acceptedTurn).isNull();
-        assertThat(store.mutation).isEqualTo("releaseRunFault");
+        assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(store.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
         assertThat(metrics.count(Operation.TURN, Outcome.FAULT)).isOne();
         assertThat(metrics.count(Operation.TURN, Outcome.SUCCESS)).isZero();
@@ -1803,7 +1767,7 @@ public class DurableTurnWorkerTest {
     private static DurableTurnEmissionSource terminalPublicationSource(int expectedCounter, List<Object> snapshots) {
         return new DurableTurnEmissionSource() {
             @Override
-            public List<DurableStore.Emission> emissions(ProcessRunId runId, UUID processId,
+            public List<DurableStore.Emission> deriveEmissions(ProcessRunId runId, UUID processId,
                     List<Map<String, Object>> previous, List<Map<String, Object>> next, Map<String, Object> terminal) {
                 assertThat(previous).containsExactly(Map.of("counter", 0));
                 assertThat(next).containsExactly(Map.of("counter", expectedCounter));
@@ -1821,7 +1785,7 @@ public class DurableTurnWorkerTest {
             }
 
             @Override
-            public boolean sealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
+            public boolean shouldSealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
                     List<Map<String, Object>> next, Map<String, Object> terminal) {
                 assertThat(previous).isSameAs(snapshots.get(0));
                 assertThat(next).isSameAs(snapshots.get(1));
@@ -1842,7 +1806,7 @@ public class DurableTurnWorkerTest {
                 new DurableStore.Emission("example.accepted/1", new DurableStore.Envelope(new byte[] {1}));
         var source = new DurableTurnEmissionSource() {
             @Override
-            public List<DurableStore.Emission> emissions(ProcessRunId runId, UUID processId,
+            public List<DurableStore.Emission> deriveEmissions(ProcessRunId runId, UUID processId,
                     List<Map<String, Object>> previous, List<Map<String, Object>> next, Map<String, Object> terminal) {
                 assertThat(runId).isEqualTo(RUN_ID);
                 assertThat(processId).isEqualTo(program.processId());
@@ -1853,7 +1817,7 @@ public class DurableTurnWorkerTest {
             }
 
             @Override
-            public boolean sealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
+            public boolean shouldSealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
                     List<Map<String, Object>> next, Map<String, Object> terminal) {
                 assertThat(previous).isSameAs(snapshots.get(0));
                 assertThat(next).isSameAs(snapshots.get(1));
@@ -1903,7 +1867,7 @@ public class DurableTurnWorkerTest {
                 run(store, cache(program), new DurableRuntimeMetrics(), 10_000,
                         DurableWaitDescriptionProvider.defaults(), sealingSource(true)))
             .isTrue();
-        assertThat(store.mutation).isEqualTo("releaseRunFault");
+        assertThat(store.mutation).isEqualTo("releaseRunAfterFault");
         assertThat(store.committedLease).isNull();
         assertThat(store.acceptedTurn).isNull();
         assertThat(store.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
@@ -1912,13 +1876,13 @@ public class DurableTurnWorkerTest {
     private static DurableTurnEmissionSource sealingSource(boolean fail) {
         return new DurableTurnEmissionSource() {
             @Override
-            public List<DurableStore.Emission> emissions(ProcessRunId runId, UUID processId,
+            public List<DurableStore.Emission> deriveEmissions(ProcessRunId runId, UUID processId,
                     List<Map<String, Object>> previous, List<Map<String, Object>> next, Map<String, Object> terminal) {
                 return List.of();
             }
 
             @Override
-            public boolean sealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
+            public boolean shouldSealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
                     List<Map<String, Object>> next, Map<String, Object> terminal) {
                 if (fail) {
                     throw new IllegalStateException("seal candidate unavailable");

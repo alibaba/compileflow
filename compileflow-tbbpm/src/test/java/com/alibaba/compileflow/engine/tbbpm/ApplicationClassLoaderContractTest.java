@@ -16,13 +16,13 @@ package com.alibaba.compileflow.engine.tbbpm;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.ProcessDefinition;
-import com.alibaba.compileflow.engine.core.java.NamedActionMethod;
+import com.alibaba.compileflow.engine.core.java.binding.NamedActionMethod;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
-import com.alibaba.compileflow.engine.core.java.compiler.GeneratedCodeFileManager;
+import com.alibaba.compileflow.engine.core.java.compiler.ClassLoaderJavaFileManager;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -212,7 +212,7 @@ class ApplicationClassLoaderContractTest {
                 StandardJavaFileManager standard =
                 ToolProvider.getSystemJavaCompiler().getStandardFileManager(null, Locale.ROOT, StandardCharsets.UTF_8)) {
             standard.setLocationFromPaths(StandardLocation.CLASS_PATH, List.of(host, sourceRoot));
-            GeneratedCodeFileManager files = new GeneratedCodeFileManager(standard, loader);
+            ClassLoaderJavaFileManager files = new ClassLoaderJavaFileManager(standard, loader);
             assertThat(files.getJavaFileForInput(StandardLocation.CLASS_PATH, "outside.Hidden",
                     JavaFileObject.Kind.CLASS))
                 .isNull();
@@ -413,7 +413,7 @@ class ApplicationClassLoaderContractTest {
         }
     }
 
-    private static boolean compiles(GeneratedCodeFileManager files, String expression) {
+    private static boolean compiles(ClassLoaderJavaFileManager files, String expression) {
         JavaFileObject source =
                 new SimpleJavaFileObject(URI.create("mem:///generated/OwnerProbe.java"), JavaFileObject.Kind.SOURCE) {
             @Override

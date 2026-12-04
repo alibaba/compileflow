@@ -155,14 +155,14 @@ public abstract class DeployStoreContract {
         }
         assertThat(scanned).containsExactlyElementsOf(providerOrder);
         assertThat(scanned).containsExactlyInAnyOrderElementsOf(identities);
-        assertThat(store.resolveAll(List.of(identities.get(0), identities.get(3),
+        assertThat(store.findAliases(List.of(identities.get(0), identities.get(3),
                 ProcessRef.alias("a", "missing", "prod"))))
             .extracting(ProcessAliasRecord::getNamespace, ProcessAliasRecord::getCode, ProcessAliasRecord::getAlias)
             .containsExactlyInAnyOrder(Tuple.tuple("a", "flow", "A"), Tuple.tuple("b", "flow", "prod"));
-        assertThatThrownBy(() -> store.resolveAll(List.of())).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> store.resolveAll(List.of(identities.get(0), identities.get(0))))
+        assertThatThrownBy(() -> store.findAliases(List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> store.findAliases(List.of(identities.get(0), identities.get(0))))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> store.resolveAll(java.util.Collections.nCopies(201, identities.get(0))))
+        assertThatThrownBy(() -> store.findAliases(java.util.Collections.nCopies(201, identities.get(0))))
             .isInstanceOf(IllegalArgumentException.class);
         assertThat(store.scanAfter(ProcessRef.alias("a", "missing", "missing"), 2))
             .extracting(ProcessAliasRecord::getNamespace, ProcessAliasRecord::getCode)
@@ -207,7 +207,7 @@ public abstract class DeployStoreContract {
         ProcessRollout rollout = store.create(allAtOnce("deploy-v1", "v1", 0L));
 
         assertThat(rollout.getPhase()).isEqualTo(RolloutPhase.COMPLETED);
-        assertThat(store.resolve(NAMESPACE, CODE, ALIAS))
+        assertThat(store.findAlias(NAMESPACE, CODE, ALIAS))
             .get()
             .satisfies(alias -> {
                 assertThat(alias.getStableVersion()).isEqualTo("v1");
@@ -269,7 +269,7 @@ public abstract class DeployStoreContract {
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DeploymentErrorCode.VERSION_NOT_FOUND));
 
-        assertThat(store.resolve(NAMESPACE, CODE, ALIAS)).isEmpty();
+        assertThat(store.findAlias(NAMESPACE, CODE, ALIAS)).isEmpty();
         assertThat(store.list(new RolloutStoreQuery(NAMESPACE, CODE, null, ALIAS, null, null, 10))).isEmpty();
         assertThat(store.countByStatus(RoutingOutboxRecord.Status.PENDING)).isZero();
     }
@@ -294,7 +294,7 @@ public abstract class DeployStoreContract {
         assertThatThrownBy(() -> store.create(allAtOnce("stale-revision", "v2", 0L)))
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DeploymentErrorCode.CONCURRENT_MODIFICATION));
-        assertThat(store.resolve(NAMESPACE, CODE, ALIAS))
+        assertThat(store.findAlias(NAMESPACE, CODE, ALIAS))
             .get()
             .extracting(ProcessAliasRecord::getStableVersion)
             .isEqualTo("v1");
@@ -316,8 +316,8 @@ public abstract class DeployStoreContract {
         assertThat(retired.getBaselineVersion()).isEqualTo(ProcessRef.version(NAMESPACE, CODE, "v1"));
         assertThat(retired.getTargetWeightBps()).isZero();
         assertThat(retired.getAliasRevision()).isEqualTo(2L);
-        assertThat(store.resolve(NAMESPACE, CODE, ALIAS).orElseThrow().isRetired()).isTrue();
-        assertThat(store.resolveAll(List.of(ref)))
+        assertThat(store.findAlias(NAMESPACE, CODE, ALIAS).orElseThrow().isRetired()).isTrue();
+        assertThat(store.findAliases(List.of(ref)))
             .singleElement()
             .satisfies(row -> {
                 assertThat(row.isRetired()).isTrue();
@@ -345,10 +345,10 @@ public abstract class DeployStoreContract {
         var restored = store.create(allAtOnce("reactivate-v2", "v2", 2L));
         assertThat(restored.getAliasRevision()).isEqualTo(3L);
         assertThat(restored.getBaselineVersion()).isNull();
-        assertThat(store.resolve(NAMESPACE, CODE, ALIAS).orElseThrow().getStableVersion()).isEqualTo("v2");
+        assertThat(store.findAlias(NAMESPACE, CODE, ALIAS).orElseThrow().getStableVersion()).isEqualTo("v2");
         assertThat(store.countProcessesWithLiveAliases(NAMESPACE)).isOne();
         assertThat(store.create(request).getId()).isEqualTo(retired.getId());
-        assertThat(store.resolve(NAMESPACE, CODE, ALIAS).orElseThrow().getRevision()).isEqualTo(3L);
+        assertThat(store.findAlias(NAMESPACE, CODE, ALIAS).orElseThrow().getRevision()).isEqualTo(3L);
         if (store.routingDelivery() == DeployStore.RoutingDelivery.OUTBOX) {
             assertThat(store.claimPending(10, "retire-worker", 30_000L)).anySatisfy(row -> {
                 var payload = RoutingStateCodec.parse(row.getPayload());
@@ -371,7 +371,7 @@ public abstract class DeployStoreContract {
                 new RetireAliasCommand(ref, canary.getAliasRevision(), "retire-during-canary", "contract-test", null))))
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DeploymentErrorCode.ROLLOUT_CONFLICT));
-        assertThat(store.resolve(NAMESPACE, CODE, ALIAS).orElseThrow().getCandidateVersion()).isEqualTo("v2");
+        assertThat(store.findAlias(NAMESPACE, CODE, ALIAS).orElseThrow().getCandidateVersion()).isEqualTo("v2");
     }
 
     @Test

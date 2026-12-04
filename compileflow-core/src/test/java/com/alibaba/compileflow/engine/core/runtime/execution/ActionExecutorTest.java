@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -114,6 +115,37 @@ class ActionExecutorTest {
             assertThat(actionRan).isFalse();
             assertThat(ActionExecutor.call("untimed", Thread::currentThread, EffectiveInvocationPolicy.defaults()))
                 .isSameAs(Thread.currentThread());
+        } finally {
+            releaseWorker.countDown();
+        }
+    }
+
+    @Test
+    void completedFutureDoesNotGuaranteeDirectHandoffWorkerIsAvailable() throws Exception {
+        installContext(Map.of(), Map.of(), true, ProcessExecutorConfig
+            .builder()
+            .actionTimeoutMaxConcurrency(1)
+            .build());
+        CountDownLatch resultPublished = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        FutureTask<Void> warmup = new FutureTask<>(() -> null) {
+            @Override
+            protected void done() {
+                await(resultPublished, releaseWorker);
+            }
+        };
+        executors.action().execute(warmup);
+        try {
+            assertThat(resultPublished.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(warmup.get(5, TimeUnit.SECONDS)).isNull();
+            AtomicInteger attempts = new AtomicInteger();
+            Throwable failure =
+                    catchThrowable(() -> ActionExecutor.call("handoff", attempts::incrementAndGet,
+                    attemptTimeoutPolicy(1000)));
+            assertThat(failure).isInstanceOf(CompileFlowException.class).hasRootCauseInstanceOf(
+                    RejectedExecutionException.class);
+            assertThat(((CompileFlowException) failure).getErrorCode()).isEqualTo(ErrorCode.CF_EXEC_005);
+            assertThat(attempts).hasValue(0);
         } finally {
             releaseWorker.countDown();
         }
@@ -700,9 +732,12 @@ class ActionExecutorTest {
 
     @Test
     void invocationDeadlineIncludesContextOpenBeforeApplicationEntry() throws Exception {
+        // A completed warmup Future need not have returned its worker to the direct-handoff queue.
+        // This test isolates deadline enforcement rather than fail-fast admission.
         ProcessExecutorConfig config = ProcessExecutorConfig
             .builder()
             .actionTimeoutMaxConcurrency(1)
+            .actionTimeoutMaxPending(1)
             .actionTimeoutCancellationGracePeriod(Duration.ofSeconds(2))
             .build();
         AtomicInteger opened = new AtomicInteger();
@@ -739,6 +774,7 @@ class ActionExecutorTest {
         ProcessExecutorConfig config = ProcessExecutorConfig
             .builder()
             .actionTimeoutMaxConcurrency(1)
+            .actionTimeoutMaxPending(1)
             .actionTimeoutCancellationGracePeriod(Duration.ofSeconds(2))
             .build();
         AtomicInteger retries = new AtomicInteger();
@@ -774,7 +810,8 @@ class ActionExecutorTest {
 
     @Test
     void attemptOnlyTimeoutRetainsItsBudgetAfterContextCapture() throws Exception {
-        ProcessExecutorConfig config = ProcessExecutorConfig.builder().actionTimeoutMaxConcurrency(1).build();
+        ProcessExecutorConfig config =
+                ProcessExecutorConfig.builder().actionTimeoutMaxConcurrency(1).actionTimeoutMaxPending(1).build();
         installContext(Map.of(), Map.of(), true, config, () -> {
             performBoundedComputation(250);
             return () -> () -> {};

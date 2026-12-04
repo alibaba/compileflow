@@ -27,7 +27,8 @@ import java.util.Objects;
  * Exact persisted root definition and frozen admission attribution of one Run.
  *
  * <p>Source access must be authorized by the host separately from payload-blind status queries.
- * The original source is preserved without parsing or normalization.</p>
+ * The original source is preserved without parsing or normalization. Construction validates
+ * the source and digest format, not the correspondence between the digest and source.</p>
  *
  * @param runId owning Run identifier
  * @param namespace owning namespace

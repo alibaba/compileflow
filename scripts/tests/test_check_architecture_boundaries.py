@@ -333,7 +333,7 @@ class ArchitectureDeclarationSemanticsTest(unittest.TestCase):
         from scripts import check_architecture_boundaries as guard
 
         source = guard.SERVER / (
-            "src/main/java/com/alibaba/compileflow/workbench/server/execution/AsyncInvocationStore.java"
+            "src/main/java/com/alibaba/compileflow/workbench/server/execution/async/AsyncInvocationStore.java"
         )
         original = guard.read_text
         text = original(source)
@@ -522,7 +522,7 @@ class DurableWorkbenchBoundaryTest(unittest.TestCase):
         self.assertFalse(any("must compose Durable through its API" in error for error in errors), errors)
 
         original_source = guard.read_text
-        allowed = "com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands"
+        allowed = "com.alibaba.compileflow.durable.runtime.DurableJsonCommands"
         for reference, rejected in (
             (allowed, False),
             (allowed + "Helper", True),
@@ -550,7 +550,7 @@ class DurableWorkbenchBoundaryTest(unittest.TestCase):
         )
         self.assertTrue(target.is_file())
         original = guard.read_text
-        facade = "com.alibaba.compileflow.durable.runtime.json.DurableJsonCommands"
+        facade = "com.alibaba.compileflow.durable.runtime.DurableJsonCommands"
         for expression in (f"{facade}.class", f"{facade}.class.getName()"):
             source = original(target) + (
                 "\nfinal class DurableJsonClassLiteralBoundaryProbe {\n"
@@ -1152,6 +1152,8 @@ class DefinitionSourceBoundaryTest(unittest.TestCase):
         for target in (
             "com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeRequest",
             "com.alibaba.compileflow.engine.core.assembly.EngineAssembly",
+            "com.alibaba.compileflow.engine.core.EngineDependencies",
+            "com.alibaba.compileflow.engine.core.DefaultProcessEngine",
         ):
             with self.subTest(target=target):
                 self.assertTrue(self.check(f"class Loader {{ {target} value; }}"))
@@ -1409,6 +1411,41 @@ class JavaSourceLayoutTest(unittest.TestCase):
         self.assertTrue(any("must declare its Java package" in error for error in self.check("class Example {}")))
         self.assertTrue(any("Cannot analyze Java sources" in error
                             for error in self.check("package example; class Example {")))
+
+
+class ExecutionPackageLayersTest(unittest.TestCase):
+    def check(self, sources, collapsed=()):
+        from scripts.check_architecture_boundaries import check_package_dependency_cycles
+
+        return check_package_dependency_cycles(tuple(sources.items()), collapsed)
+
+    def test_detects_import_and_qualified_reference_cycle(self):
+        errors = self.check({
+            "Binding.java": "package probe.binding; import probe.compiler.Compiler; class Binding { Compiler value; }",
+            "Compiler.java": "package probe.compiler; class Compiler { probe.binding.Binding value; }",
+        })
+        self.assertTrue(any("Java package dependency cycle:" in error for error in errors), errors)
+
+    def test_accepts_leaf_and_backend_layering(self):
+        self.assertEqual([], self.check({
+            "Compiler.java": "package probe.compiler; class Compiler {}",
+            "Binding.java": "package probe.binding; import probe.compiler.Compiler; class Binding { Compiler value; }",
+            "Runtime.java": "package probe.runtime; class Runtime { probe.binding.Binding binding; }",
+        }))
+
+    def test_treats_ast_parent_and_child_as_one_component(self):
+        sources = {
+            "Parent.java": "package probe.model; class Parent { probe.model.child.Child child; }",
+            "Child.java": "package probe.model.child; class Child extends probe.model.Parent {}",
+        }
+        self.assertTrue(self.check(sources))
+        self.assertEqual([], self.check(sources, ("probe.model",)))
+
+    def test_ignores_comments_and_literals(self):
+        self.assertEqual([], self.check({
+            "A.java": 'package probe.a; class A { String value = "probe.b.B"; }',
+            "B.java": "package probe.b; class B { probe.a.A value; }",
+        }))
 
 
 class WorkbenchServerPackageGraphTest(unittest.TestCase):

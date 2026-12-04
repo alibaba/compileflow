@@ -22,7 +22,8 @@ import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
  * are not a closed state-machine input. The named constants mirror facts the
  * current first-party Kernel actually emits.</p>
  *
- * @param value immutable uppercase event code
+ * @param value event code of at most 64 characters, starting with an uppercase ASCII letter
+ *        and containing only uppercase ASCII letters, digits and underscores
  * @author yusu
  */
 public record ProcessTimelineEventCode(String value) {

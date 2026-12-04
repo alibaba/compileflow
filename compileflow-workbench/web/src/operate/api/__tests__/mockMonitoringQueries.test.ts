@@ -17,7 +17,11 @@ describe('mock monitoring query contract', () => {
   })
 
   it('filters distribution by the requested current process', async () => {
-    const distribution = await getVersionDistribution({ processCode: 'payment-process-tbbpm' })
-    expect(distribution.every((item) => item.processCode === 'payment-process-tbbpm')).toBe(true)
+    const distribution = await getVersionDistribution({ processCode: 'order-approval' })
+    expect(distribution.length).toBeGreaterThan(0)
+    expect(distribution.every((item) => item.processCode === 'order-approval')).toBe(true)
+    await expect(getVersionDistribution({ processCode: 'payment-process-tbbpm' })).resolves.toEqual(
+      []
+    )
   })
 })

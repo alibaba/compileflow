@@ -127,6 +127,7 @@ public final class DurableTurnWorker {
         DurableStore.RunClaim claim = claimed.orElseThrow();
         DurableLeaseRenewer.Handle heartbeat = leases.trackRun(claim.lease());
         String phase = "commit-termination";
+        boolean interrupted = false;
         try {
             onClaimed.run();
             if (claim.terminationRequested()) {
@@ -157,14 +158,21 @@ public final class DurableTurnWorker {
             faultDiagnostics.recordUnavailable(claim.lease().runId(), unavailable.processId, phase,
                     unavailable.getCause());
         } catch (Exception | LinkageError fault) {
+            interrupted = fault instanceof InterruptedException;
             faultDiagnostics.record(claim.lease().runId(), claim.rootProcess().processId(), phase, fault);
             metrics.record(Operation.TURN, Outcome.FAULT);
             RunRetryCode code = classifyTurnFault(phase, fault);
-            if (!store.releaseRunFault(claim.lease(), options.turnFaultBackoff(), code)) {
+            if (!store.releaseRunAfterFault(claim.lease(), options.turnFaultBackoff(), code)) {
                 metrics.record(Operation.TURN, Outcome.LEASE_LOST);
             }
         } finally {
-            heartbeat.close();
+            try {
+                heartbeat.close();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
         return true;
     }
@@ -323,7 +331,7 @@ public final class DurableTurnWorker {
         if (emissionSource == null) {
             return commit;
         }
-        Function<UUID, DurableValueSerializer> resolver = processes::requireValueSerializer;
+        Function<UUID, DurableValueSerializer> resolver = processes::loadValueSerializer;
         UUID rootProcessId = claim.rootProcess().processId();
         RunContinuation previous = continuations.decode(claim.continuation().payload(), rootProcessId, resolver);
         DurableStore.Envelope next = commit.state() instanceof DurableStore.RunnableTurn runnable
@@ -352,11 +360,10 @@ public final class DurableTurnWorker {
         Map<String, Object> output = commit.state() instanceof DurableStore.SucceededTurn succeeded
                 ? resolver.apply(rootProcessId).decodeProcessResult(succeeded.result().payload())
                 : Map.of();
-        List<DurableStore.Emission> emissions =
-                emissionSource.emissions(claim.lease().runId(), claim.rootProcess().processId(), oldRoots, newRoots,
-                        output);
+        List<DurableStore.Emission> emissions = emissionSource.deriveEmissions(claim.lease().runId(),
+                claim.rootProcess().processId(), oldRoots, newRoots, output);
         boolean sealEmissions = commit.sealEmissions()
-                || emissionSource.sealEmissions(claim.lease().runId(), claim.rootProcess().processId(), oldRoots,
+                || emissionSource.shouldSealEmissions(claim.lease().runId(), claim.rootProcess().processId(), oldRoots,
                         newRoots, output);
         return new DurableStore.TurnCommit(commit.consumedOccurrences(), commit.issuedOccurrences(), commit.state(),
                 emissions, sealEmissions);
@@ -523,7 +530,7 @@ public final class DurableTurnWorker {
 
     private DurableValueSerializer loadValueSerializer(UUID processId) {
         try {
-            return processes.requireValueSerializer(processId);
+            return processes.loadValueSerializer(processId);
         } catch (RuntimeException | LinkageError unavailable) {
             if (unavailable instanceof DurableProcessException failure
                     && failure.getErrorCode() == DurableErrorCode.STORE_UNAVAILABLE) {
@@ -536,7 +543,7 @@ public final class DurableTurnWorker {
     private DurableProcessRuntime loadTurnProgram(Map<UUID, DurableProcessRuntime> turnPrograms, UUID processId) {
         return turnPrograms.computeIfAbsent(processId, requested -> {
             try {
-                return processes.requireRuntime(requested);
+                return processes.loadRuntime(requested);
             } catch (RuntimeException | LinkageError unavailable) {
                 if (unavailable instanceof DurableProcessException failure
                         && failure.getErrorCode() == DurableErrorCode.STORE_UNAVAILABLE) {

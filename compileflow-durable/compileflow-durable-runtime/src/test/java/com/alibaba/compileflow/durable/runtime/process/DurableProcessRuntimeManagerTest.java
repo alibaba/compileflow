@@ -168,7 +168,7 @@ class DurableProcessRuntimeManagerTest {
 
         DurableStore.RunProcess first = manager.register(PROCESS);
         DurableStore.RunProcess second = manager.register(PROCESS);
-        DurableProcessRuntime program = manager.requireRuntime(first.processId());
+        DurableProcessRuntime program = manager.loadRuntime(first.processId());
 
         assertThat(second).isEqualTo(first);
         assertThat(first.processVersion()).isEqualTo(PROCESS);
@@ -202,7 +202,7 @@ class DurableProcessRuntimeManagerTest {
                 manager(store, new InMemoryDurableProcessRuntimeCache(2), versionSource(PROCESS, DEFINITION));
         DurableStore.RunProcess process = manager.register(PROCESS);
 
-        assertThat(manager.requireRuntime(process.processId())).isSameAs(manager.requireRuntime(process.processId()));
+        assertThat(manager.loadRuntime(process.processId())).isSameAs(manager.loadRuntime(process.processId()));
         assertThat(store.processReads).hasValue(1);
     }
 
@@ -212,15 +212,15 @@ class DurableProcessRuntimeManagerTest {
         var validManager = manager(store, new InMemoryDurableProcessRuntimeCache(2));
         DurableStore.RunProcess process = validManager.register(DEFINITION);
         DurableStore.RunProcess other = validManager.register(definition("other.process"));
-        DurableProcessRuntime foreign = validManager.requireRuntime(other.processId());
+        DurableProcessRuntime foreign = validManager.loadRuntime(other.processId());
         DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
         Mockito.when(cache.get(process.processId())).thenReturn(Optional.of(foreign));
         var manager = manager(store, cache);
 
-        assertThatThrownBy(() -> manager.requireRuntime(process.processId()))
+        assertThatThrownBy(() -> manager.loadRuntime(process.processId()))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("Runtime cache returned a different Process identity");
-        assertThatThrownBy(() -> manager.requireValueSerializer(process.processId()))
+        assertThatThrownBy(() -> manager.loadValueSerializer(process.processId()))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("Runtime cache returned a different Process identity");
         assertThat(store.processReads).hasValue(1);
@@ -232,20 +232,20 @@ class DurableProcessRuntimeManagerTest {
         var validManager = manager(store, new InMemoryDurableProcessRuntimeCache(2));
         DurableStore.RunProcess process = validManager.register(DEFINITION);
         DurableStore.RunProcess other = validManager.register(definition("other.process"));
-        DurableProcessRuntime foreign = validManager.requireRuntime(other.processId());
+        DurableProcessRuntime foreign = validManager.loadRuntime(other.processId());
         DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
         Mockito.when(cache.get(process.processId())).thenReturn(Optional.empty());
-        Mockito.when(cache.put(Mockito.any())).thenReturn(foreign);
+        Mockito.when(cache.cacheExact(Mockito.any())).thenReturn(foreign);
         var manager = manager(store, cache);
 
-        assertThatThrownBy(() -> manager.requireRuntime(process.processId()))
+        assertThatThrownBy(() -> manager.loadRuntime(process.processId()))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("Runtime cache returned a different Process identity");
 
         Mockito
-            .when(cache.put(Mockito.any()))
+            .when(cache.cacheExact(Mockito.any()))
             .thenAnswer(invocation -> invocation.getArgument(0));
-        assertThat(manager.requireRuntime(process.processId()).processId()).isEqualTo(process.processId());
+        assertThat(manager.loadRuntime(process.processId()).processId()).isEqualTo(process.processId());
     }
 
     @ParameterizedTest
@@ -283,12 +283,12 @@ class DurableProcessRuntimeManagerTest {
     private static Object readStoredDefinition(String reader, DurableProcessRuntimeManager manager,
             DurableStore.StoredProcess snapshot) {
         return switch (reader) {
-            case "runtime" -> manager.requireRuntime(snapshot.processId());
-            case "values" -> manager.requireValueSerializer(snapshot.processId());
-            case "input" -> manager.requireProcessInputCodec(snapshot.processId());
-            case "input-snapshot" -> manager.requireProcessInputCodec(snapshot);
-            case "result" -> manager.requireProcessResultReader(snapshot.processId());
-            case "result-snapshot" -> manager.requireProcessResultReader(snapshot);
+            case "runtime" -> manager.loadRuntime(snapshot.processId());
+            case "values" -> manager.loadValueSerializer(snapshot.processId());
+            case "input" -> manager.loadProcessInputCodec(snapshot.processId());
+            case "input-snapshot" -> manager.loadProcessInputCodec(snapshot);
+            case "result" -> manager.loadProcessResultReader(snapshot.processId());
+            case "result-snapshot" -> manager.loadProcessResultReader(snapshot);
             default -> throw new IllegalArgumentException("Unknown reader: " + reader);
         };
     }
@@ -306,16 +306,16 @@ class DurableProcessRuntimeManagerTest {
         var first = manager.register(definition("values.first"));
         var second = manager.register(definition("values.second"));
 
-        var firstSerializer = manager.requireValueSerializer(first.processId());
-        assertThat(manager.requireValueSerializer(first.processId())).isSameAs(firstSerializer);
+        var firstSerializer = manager.loadValueSerializer(first.processId());
+        assertThat(manager.loadValueSerializer(first.processId())).isSameAs(firstSerializer);
         assertThat(store.processReads).hasValue(1);
-        manager.requireValueSerializer(second.processId());
-        assertThat(manager.requireValueSerializer(first.processId())).isNotSameAs(firstSerializer);
+        manager.loadValueSerializer(second.processId());
+        assertThat(manager.loadValueSerializer(first.processId())).isNotSameAs(firstSerializer);
         assertThat(store.processReads).hasValue(3);
         assertThat(cache.size()).isZero();
 
         manager.clearCaches();
-        manager.requireValueSerializer(first.processId());
+        manager.loadValueSerializer(first.processId());
         assertThat(store.processReads).hasValue(4);
     }
 
@@ -331,16 +331,16 @@ class DurableProcessRuntimeManagerTest {
                 DurableVersionDefinitionSource.empty(), new DurableRuntimeMetrics(), JavaDiagnosticsConfig.defaults(), 1);
         var first = manager.register(definition("results.first"));
         var second = manager.register(definition("results.second"));
-        var reader = manager.requireProcessResultReader(first.processId());
-        assertThat(manager.requireProcessResultReader(first.processId())).isSameAs(reader);
-        manager.requireProcessResultReader(second.processId());
-        assertThat(manager.requireProcessResultReader(first.processId())).isNotSameAs(reader);
+        var reader = manager.loadProcessResultReader(first.processId());
+        assertThat(manager.loadProcessResultReader(first.processId())).isSameAs(reader);
+        manager.loadProcessResultReader(second.processId());
+        assertThat(manager.loadProcessResultReader(first.processId())).isNotSameAs(reader);
         assertThat(store.processReads).hasValue(3);
-        manager.requireValueSerializer(first.processId());
+        manager.loadValueSerializer(first.processId());
         assertThat(store.processReads).hasValue(4);
         manager.clearCaches();
-        manager.requireProcessResultReader(first.processId());
-        manager.requireValueSerializer(first.processId());
+        manager.loadProcessResultReader(first.processId());
+        manager.loadValueSerializer(first.processId());
         assertThat(store.processReads).hasValue(6);
         assertThat(cache.size()).isZero();
     }
@@ -358,7 +358,7 @@ class DurableProcessRuntimeManagerTest {
         AtomicReference<Throwable> delayedFailure = new AtomicReference<>();
         Thread delayed = new Thread(() -> {
             try {
-                delayedResult.set(manager.requireRuntime(process.processId()));
+                delayedResult.set(manager.loadRuntime(process.processId()));
             } catch (Throwable failure) {
                 delayedFailure.set(failure);
             }
@@ -378,7 +378,7 @@ class DurableProcessRuntimeManagerTest {
         DurableProcessRuntime first;
         try {
             assertThat(observedMiss.await(5, TimeUnit.SECONDS)).isTrue();
-            first = manager.requireRuntime(process.processId());
+            first = manager.loadRuntime(process.processId());
         } finally {
             resume.countDown();
             delayed.join(5_000);
@@ -397,9 +397,9 @@ class DurableProcessRuntimeManagerTest {
         UUID processId = UUID.randomUUID();
         AtomicReference<Throwable> loaderFailure = new AtomicReference<>();
         AtomicReference<Throwable> waiterFailure = new AtomicReference<>();
-        Thread loader = new Thread(() -> loaderFailure.set(captureFailure(() -> manager.requireRuntime(processId))),
+        Thread loader = new Thread(() -> loaderFailure.set(captureFailure(() -> manager.loadRuntime(processId))),
                 "durable-runtime-loader");
-        Thread waiter = new Thread(() -> waiterFailure.set(captureFailure(() -> manager.requireRuntime(processId))),
+        Thread waiter = new Thread(() -> waiterFailure.set(captureFailure(() -> manager.loadRuntime(processId))),
                 "durable-runtime-waiter");
 
         loader.start();
@@ -422,7 +422,7 @@ class DurableProcessRuntimeManagerTest {
         assertThat(waiterFailure.get()).isSameAs(loaderFailure.get());
         assertThat(store.processReads).hasValue(1);
 
-        assertThatThrownBy(() -> manager.requireRuntime(processId))
+        assertThatThrownBy(() -> manager.loadRuntime(processId))
             .isInstanceOfSatisfying(DurableProcessException.class, failure -> {
                 assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.INTERNAL_ERROR);
                 assertThat(failure).hasMessage("Stored Durable Process was not found");
@@ -447,7 +447,7 @@ class DurableProcessRuntimeManagerTest {
         DurableStore.RunProcess current = manager.register(v2);
 
         DurableProcessRuntimeManager restarted = manager(store, new InMemoryDurableProcessRuntimeCache(1), source);
-        DurableProcessRuntime recovered = restarted.requireRuntime(exact.processId());
+        DurableProcessRuntime recovered = restarted.loadRuntime(exact.processId());
 
         assertThat(exact.processVersion()).isEqualTo(v1);
         assertThat(current.processId()).isNotEqualTo(exact.processId());
@@ -470,7 +470,7 @@ class DurableProcessRuntimeManagerTest {
 
         DurableProcessRuntimeManager recovering =
                 manager(store, new InMemoryDurableProcessRuntimeCache(1), DurableVersionDefinitionSource.empty());
-        DurableProcessRuntime recovered = recovering.requireRuntime(process.processId());
+        DurableProcessRuntime recovered = recovering.loadRuntime(process.processId());
 
         assertThat(sourceReads).hasValue(1);
         assertThat(recovered.processId()).isEqualTo(process.processId());
@@ -530,7 +530,7 @@ class DurableProcessRuntimeManagerTest {
 
         DurableStore.NewRun command = manager.createNewRun(ProcessRunId.random(), storedRoot, Map.of(), null);
         RunContinuation continuation = new RunContinuationCodec()
-            .decode(command.continuation().payload(), storedRoot.processId(), manager::requireValueSerializer);
+            .decode(command.continuation().payload(), storedRoot.processId(), manager::loadValueSerializer);
         LinkedHashSet<UUID> recoveryProcessIds = new LinkedHashSet<>(continuation.processCallTargets().values());
         recoveryProcessIds.add(storedRoot.processId());
 
@@ -624,7 +624,7 @@ class DurableProcessRuntimeManagerTest {
             throw new AssertionError("Recovery must not resolve a Version");
         });
         for (var processId : run.recoveryProcessIds()) {
-            assertThat(restarted.requireRuntime(processId)).isNotNull();
+            assertThat(restarted.loadRuntime(processId)).isNotNull();
         }
         assertThat(reads.values())
             .hasSize(depth + 1)
@@ -889,7 +889,7 @@ class DurableProcessRuntimeManagerTest {
             throw new AssertionError("Recovery must not consult an admission source");
         });
 
-        assertThat(recovering.requireRuntime(process.processId()).processId()).isEqualTo(process.processId());
+        assertThat(recovering.loadRuntime(process.processId()).processId()).isEqualTo(process.processId());
     }
 
     private DurableProcessRuntimeManager manager(DurableCatalogStore store, DurableProcessRuntimeCache cache) {

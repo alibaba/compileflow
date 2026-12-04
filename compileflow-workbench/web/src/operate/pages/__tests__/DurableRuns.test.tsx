@@ -53,6 +53,7 @@ describe('Durable Run JSON input', () => {
     vi.clearAllMocks()
     vi.mocked(listDurableRuns).mockResolvedValue({ items: [], nextCursor: null })
     vi.spyOn(crypto, 'randomUUID').mockReturnValue(runId)
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   })
 
   afterEach(() => {

@@ -55,6 +55,44 @@ function issueCodes(flow: BpmnProcessDefinition): string[] {
     .map((issue) => issue.code)
 }
 
+function expectSeparateSiblingBounds(nodes: BpmnNode[]): void {
+  nodes.forEach((node, index) => {
+    const siblings = nodes
+      .slice(index + 1)
+      .filter((candidate) => candidate.parentId === node.parentId)
+    for (const sibling of siblings) {
+      const horizontalGap =
+        node.position.x + node.size!.width <= sibling.position.x ||
+        sibling.position.x + sibling.size!.width <= node.position.x
+      const verticalGap =
+        node.position.y + node.size!.height <= sibling.position.y ||
+        sibling.position.y + sibling.size!.height <= node.position.y
+      expect(horizontalGap || verticalGap, `${node.id} overlaps sibling ${sibling.id}`).toBe(true)
+    }
+  })
+}
+
+function expectNestedFixtureGeometry(nodes: BpmnNode[]): void {
+  for (const child of nodes.filter((candidate) => candidate.parentId)) {
+    const parent = nodes.find((candidate) => candidate.id === child.parentId)!
+    expect(child.position.x).toBeGreaterThan(parent.position.x)
+    expect(child.position.y).toBeGreaterThan(parent.position.y)
+    expect(child.position.x + child.size!.width).toBeLessThan(
+      parent.position.x + parent.size!.width
+    )
+    expect(child.position.y + child.size!.height).toBeLessThan(
+      parent.position.y + parent.size!.height
+    )
+  }
+  for (const parentId of [undefined, 'outer', 'inner']) {
+    const siblings = nodes.filter((candidate) => candidate.parentId === parentId)
+    for (let index = 1; index < siblings.length; index += 1) {
+      const previous = siblings[index - 1]
+      expect(siblings[index].position.x).toBeGreaterThan(previous.position.x + previous.size!.width)
+    }
+  }
+}
+
 describe('bpmnXmlCodec', () => {
   test('rejects a renamed process code colliding with preserved definitions identity', () => {
     const parsed = parseBpmnXml(xml(''))
@@ -527,8 +565,19 @@ describe('bpmnXmlCodec', () => {
       },
     })
 
+    const nodes = parsed.data!.nodes
+    expectNestedFixtureGeometry(nodes)
+
     const generated = generateBpmnXml(parsed.data!)
     const reparsed = parseBpmnXml(generated)
+    expect(
+      reparsed.data?.nodes.map(({ id, parentId, position, size }) => ({
+        id,
+        parentId,
+        position,
+        size,
+      }))
+    ).toEqual(nodes.map(({ id, parentId, position, size }) => ({ id, parentId, position, size })))
 
     expect(reparsed.success, reparsed.error?.message).toBe(true)
     expect(generated).not.toContain('isInterrupting=')
@@ -539,6 +588,117 @@ describe('bpmnXmlCodec', () => {
       generated.indexOf('<bpmn:subProcess id="inner"')
     )
     expect(generated.match(/id="innerStart"/g)).toHaveLength(1)
+  })
+
+  test.each([false, true])(
+    'keeps explicit subprocess bounds authoritative with child DI present: %s',
+    (childDiagramPresent) => {
+      const diagram = `<bpmndi:BPMNDiagram id="diagram">
+        <bpmndi:BPMNPlane id="plane" bpmnElement="process">
+          <bpmndi:BPMNShape bpmnElement="sub">
+            <dc:Bounds x="1000" y="200" width="320" height="220"/>
+          </bpmndi:BPMNShape>
+          ${
+            childDiagramPresent
+              ? `<bpmndi:BPMNShape bpmnElement="child">
+            <dc:Bounds x="1140" y="300" width="36" height="36"/>
+          </bpmndi:BPMNShape>`
+              : ''
+          }
+        </bpmndi:BPMNPlane>
+      </bpmndi:BPMNDiagram>`
+      const parsed = requireParsed(
+        xml('<bpmn:subProcess id="sub"><bpmn:startEvent id="child"/></bpmn:subProcess>', diagram)
+      )
+      const parent = parsed.nodes.find((candidate) => candidate.id === 'sub')!
+      const child = parsed.nodes.find((candidate) => candidate.id === 'child')!
+      expect(parent.position).toEqual({ x: 1000, y: 200 })
+      expect(parent.size).toEqual({ width: 320, height: 220 })
+      if (childDiagramPresent) {
+        expect(child.position).toEqual({ x: 1140, y: 300 })
+        expect(child.size).toEqual({ width: 36, height: 36 })
+      }
+      expect(child.position.x).toBeGreaterThan(parent.position.x)
+      expect(child.position.y).toBeGreaterThan(parent.position.y)
+      expect(child.position.x + child.size!.width).toBeLessThan(
+        parent.position.x + parent.size!.width
+      )
+      expect(child.position.y + child.size!.height).toBeLessThan(
+        parent.position.y + parent.size!.height
+      )
+      expect(reopen(parsed).nodes).toEqual(parsed.nodes)
+    }
+  )
+
+  test.each([false, true])(
+    'reserves inferred containers before fallback siblings with nested child DI: %s',
+    (nested) => {
+      const anchoredChild = nested
+        ? '<bpmn:subProcess id="inner"><bpmn:startEvent id="fixed"/></bpmn:subProcess>'
+        : '<bpmn:startEvent id="fixed"/>'
+      const parsed = requireParsed(
+        xml(
+          `<bpmn:startEvent id="before"/>
+          <bpmn:subProcess id="sub">
+            <bpmn:startEvent id="childBefore"/>
+            ${anchoredChild}
+            <bpmn:endEvent id="childAfter"/>
+          </bpmn:subProcess>
+          <bpmn:endEvent id="after"/>`,
+          `<bpmndi:BPMNDiagram id="diagram">
+            <bpmndi:BPMNPlane id="plane" bpmnElement="process">
+              <bpmndi:BPMNShape bpmnElement="fixed">
+                <dc:Bounds x="20" y="10" width="36" height="36"/>
+              </bpmndi:BPMNShape>
+            </bpmndi:BPMNPlane>
+          </bpmndi:BPMNDiagram>`
+        )
+      )
+      expect(parsed.nodes.map((node) => node.id)).toEqual([
+        'before',
+        'sub',
+        'childBefore',
+        ...(nested ? ['inner'] : []),
+        'fixed',
+        'childAfter',
+        'after',
+      ])
+      const fixed = parsed.nodes.find((node) => node.id === 'fixed')!
+      expect(fixed.position).toEqual({ x: 20, y: 10 })
+      expect(fixed.size).toEqual({ width: 36, height: 36 })
+      expectSeparateSiblingBounds(parsed.nodes)
+      expect(reopen(parsed).nodes).toEqual(parsed.nodes)
+    }
+  )
+
+  test('encloses explicit child geometry above and left of an inferred subprocess', () => {
+    const parsed = requireParsed(
+      xml(
+        '<bpmn:subProcess id="sub"><bpmn:startEvent id="child"/><bpmn:endEvent id="end"/></bpmn:subProcess>',
+        `<bpmndi:BPMNDiagram id="diagram">
+          <bpmndi:BPMNPlane id="plane" bpmnElement="process">
+            <bpmndi:BPMNShape bpmnElement="child">
+              <dc:Bounds x="20" y="10" width="36" height="36"/>
+            </bpmndi:BPMNShape>
+          </bpmndi:BPMNPlane>
+        </bpmndi:BPMNDiagram>`
+      )
+    )
+    const parent = parsed.nodes.find((candidate) => candidate.id === 'sub')!
+    const explicitChild = parsed.nodes.find((candidate) => candidate.id === 'child')!
+    expect(explicitChild.position).toEqual({ x: 20, y: 10 })
+    expect(explicitChild.size).toEqual({ width: 36, height: 36 })
+    for (const child of parsed.nodes.filter((candidate) => candidate.parentId === parent.id)) {
+      expect(child.position.x).toBeGreaterThan(parent.position.x)
+      expect(child.position.y).toBeGreaterThan(parent.position.y)
+      expect(child.position.x + child.size!.width).toBeLessThan(
+        parent.position.x + parent.size!.width
+      )
+      expect(child.position.y + child.size!.height).toBeLessThan(
+        parent.position.y + parent.size!.height
+      )
+    }
+    expect(reopen(parsed).nodes).toEqual(parsed.nodes)
   })
 
   test('rejects cross-container flows while preserving unfinished subprocess boundaries', () => {

@@ -27,7 +27,7 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
@@ -68,7 +68,7 @@ class VersionRuntimeManagerPendingSubmissionFailureTest {
         ProcessRef.Version trailingKey = key("v3");
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         when(resolver.resolve(any(ProcessRef.Version.class))).thenAnswer(invocation -> {
@@ -136,7 +136,7 @@ class VersionRuntimeManagerPendingSubmissionFailureTest {
         ProcessRef.Version sharedKey = key("shared");
         ProcessArtifactResolver resolver = mock(ProcessArtifactResolver.class);
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         when(loader.release(anyString(), anyString(), anyString()))
             .thenReturn(ProcessArtifactRuntimeLoader.ReleaseResult.REMOVED);
         when(resolver.resolve(any(ProcessRef.Version.class))).thenAnswer(invocation -> {

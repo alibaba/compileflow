@@ -14,13 +14,18 @@
 package com.alibaba.compileflow.deploy.spi.store;
 
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.release.DeploymentAudit;
+import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.util.Objects;
 
 /**
  * Immutable persistence model for one authoritative published-alias state.
+ *
+ * <p>A null stable version denotes retirement, not absence of the Alias identity. A retired
+ * record has no candidate, candidate weight or targeting. The revision and update timestamp
+ * remain positive. Candidate and weight must be supplied together, with a different version
+ * from the stable version.
  *
  * @author yusu
  */
@@ -45,7 +50,7 @@ public final class ProcessAliasRecord {
         candidateWeightBps = builder.candidateWeightBps;
         targeting = builder.targeting;
         revision = builder.revision;
-        updatedBy = DeploymentAudit.requireActor(builder.updatedBy);
+        updatedBy = DeploymentAuditConstraints.requireActor(builder.updatedBy);
         updatedAt = builder.updatedAt;
         validate();
     }

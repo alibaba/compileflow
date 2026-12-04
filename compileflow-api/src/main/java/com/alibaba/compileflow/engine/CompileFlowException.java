@@ -36,6 +36,8 @@ import java.util.UUID;
  * execution infrastructure; it is not a common superclass of every CompileFlow exception.
  * Ordinary invocation failures are represented by {@link ProcessResult} and {@link ProcessError};
  * {@link ProcessResult#orElseThrow()} exposes them as {@link ProcessExecutionException}.
+ * Diagnostic messages and causes are not automatically sanitized. Context enrichment is mutable;
+ * finish adding context before sharing the exception across threads.
  *
  * @author yusu
  * @see ErrorCode
@@ -90,10 +92,10 @@ public class CompileFlowException extends RuntimeException {
      * bearer tokens, secrets, or other sensitive or potentially large application objects. Error
      * reporters and observability integrations may inspect this map. The exception retains at
      * most {@value #MAX_CONTEXT_ENTRIES} entries; keys are limited to {@value
-     * #MAX_CONTEXT_KEY_LENGTH} characters and textual values to {@value
-     * #MAX_CONTEXT_TEXT_LENGTH} characters. Unsafe or oversized diagnostic values are replaced
-     * with a fixed marker. Diagnostic enrichment is best-effort; fatal JVM errors and thread death
-     * are not suppressed.
+     * #MAX_CONTEXT_KEY_LENGTH} UTF-16 code units after trimming and textual values to {@value
+     * #MAX_CONTEXT_TEXT_LENGTH} UTF-16 code units. Unsupported or oversized diagnostic values are
+     * replaced with a fixed marker; accepted strings are not checked for sensitive content.
+     * Diagnostic enrichment is best-effort; fatal JVM errors and thread death are not suppressed.
      *
      * @param key   The context key.
      * @param value The context value.
@@ -111,6 +113,7 @@ public class CompileFlowException extends RuntimeException {
      * #withContext(String, Object)}. Entries are normalized into an immutable bounded snapshot;
      * unsafe entries are ignored. At most {@value #MAX_CONTEXT_ENTRIES} incoming entries are inspected,
      * including entries that are rejected. Existing keys can be updated within that inspection budget.
+     * If iteration fails, no changes from this call are retained (fatal errors propagate).
      * The supplied map is read-only input and is never mutated.
      *
      * @param contextMap A map containing context entries to add.

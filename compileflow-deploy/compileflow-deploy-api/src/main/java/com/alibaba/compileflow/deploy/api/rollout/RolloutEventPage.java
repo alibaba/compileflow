@@ -20,7 +20,9 @@ import java.util.Objects;
  * One bounded page of immutable audit events, ordered by increasing per-rollout sequence.
  *
  * <p>Pagination follows the append-only history and does not freeze a snapshot. Events committed
- * after a page is read remain eligible after its last sequence.</p>
+ * after a page is read remain eligible after its last sequence. A null continuation means no
+ * further event was found at read time; callers following the live history can retain the
+ * last observed sequence for a later query.</p>
  *
  * @author yusu
  */

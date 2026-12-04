@@ -29,6 +29,6 @@ For persistence changes, describe schema initialization, validation, and restart
 - [ ] Obsolete code, documentation, and generated artifacts are removed.
 - [ ] No credentials, private data, or unbounded metric labels are introduced.
 - [ ] Required local checks pass; remaining validation or risk is stated above.
-- [ ] Every contribution commit has an author-matching DCO `Signed-off-by` trailer (`git commit -s`).
+- [ ] Every non-merge contribution commit meets the DCO sign-off rules in CONTRIBUTING.md (use `git commit -s`).
 - [ ] For a Durable public or persisted contract change, the dedicated Durable Kernel Change issue and completed form
   are linked above; otherwise this item is not applicable.

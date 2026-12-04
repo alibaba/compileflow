@@ -403,6 +403,141 @@ class ProjectionStoreRoutingStateSubscriberTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reentrantNewerAdmissionCannotBeOverwrittenByTheReturningCallback(boolean initialSnapshot) {
+        InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
+        String initial = payload("v1", 100L, 1L);
+        String tombstone = payload(null, 300L, 3L);
+        if (initialSnapshot) {
+            assertThat(projectionStore.compareAndSet(key(), null, initial, "json", OPERATION_TIMEOUT)).isTrue();
+        }
+        CopyOnWriteArrayList<DesiredRoutingState> events = new CopyOnWriteArrayList<>();
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(projectionStore, List.of(key()), OPERATION_TIMEOUT)) {
+            subscriber.start(state -> {
+                events.add(state);
+                if (state.getRevision() == 1L) {
+                    assertThat(projectionStore.compareAndSet(key(), initial, tombstone, "json", OPERATION_TIMEOUT)).isTrue();
+                }
+            });
+            if (!initialSnapshot) {
+                assertThat(projectionStore.compareAndSet(key(), null, initial, "json", OPERATION_TIMEOUT)).isTrue();
+            }
+            String delayed = payload("v2", 200L, 2L);
+            String conflicting = payload("v3", 300L, 3L);
+            assertThat(projectionStore.compareAndSet(key(), tombstone, delayed, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), delayed, conflicting, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), conflicting, tombstone, "json", OPERATION_TIMEOUT)).isTrue();
+
+            assertThat(events)
+                .extracting(DesiredRoutingState::isDeleted, DesiredRoutingState::getRevision)
+                .containsExactly(tuple(false, 1L), tuple(true, 3L), tuple(true, 3L));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void rejectsConflictingReentryBeforeTheFirstAdmissionCompletes(boolean initialSnapshot) {
+        InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
+        String first = payload("v1", 100L, 1L);
+        String conflicting = payload("v2", 100L, 1L);
+        if (initialSnapshot) {
+            assertThat(projectionStore.compareAndSet(key(), null, first, "json", OPERATION_TIMEOUT)).isTrue();
+        }
+        AtomicBoolean publishConflict = new AtomicBoolean(true);
+        CopyOnWriteArrayList<DesiredRoutingState> events = new CopyOnWriteArrayList<>();
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(projectionStore, List.of(key()), OPERATION_TIMEOUT)) {
+            subscriber.start(state -> {
+                events.add(state);
+                if (publishConflict.compareAndSet(true, false)) {
+                    assertThat(projectionStore.compareAndSet(key(), first, conflicting, "json", OPERATION_TIMEOUT)).isTrue();
+                }
+            });
+            if (!initialSnapshot) {
+                assertThat(projectionStore.compareAndSet(key(), null, first, "json", OPERATION_TIMEOUT)).isTrue();
+            }
+            assertThat(projectionStore.compareAndSet(key(), conflicting, first, "json", OPERATION_TIMEOUT)).isTrue();
+
+            assertThat(events)
+                .extracting(DesiredRoutingState::getStableVersion, DesiredRoutingState::getRevision)
+                .containsExactly(tuple("v1", 1L), tuple("v1", 1L));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void coalescesOlderAndIdenticalReentryOnlyWhileAdmissionIsActive(boolean identical) {
+        InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
+        String first = payload("v3", 300L, 3L);
+        String nested = identical ? first : payload("v2", 200L, 2L);
+        AtomicBoolean publishNested = new AtomicBoolean(true);
+        CopyOnWriteArrayList<Long> revisions = new CopyOnWriteArrayList<>();
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(projectionStore, List.of(key()), OPERATION_TIMEOUT)) {
+            subscriber.start(state -> {
+                revisions.add(state.getRevision());
+                if (publishNested.compareAndSet(true, false)) {
+                    assertThat(projectionStore.compareAndSet(key(), first, nested, "json", OPERATION_TIMEOUT)).isTrue();
+                }
+            });
+            assertThat(projectionStore.compareAndSet(key(), null, first, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), nested, first, "json", OPERATION_TIMEOUT)).isTrue();
+
+            assertThat(revisions).containsExactly(3L, 3L);
+        }
+    }
+
+    @Test
+    void failedAdmissionDoesNotRetainItsInFlightRevisionOrPreventRetry() {
+        InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
+        String first = payload("v3", 300L, 3L);
+        String older = payload("v2", 200L, 2L);
+        AtomicBoolean rejectFirst = new AtomicBoolean(true);
+        CopyOnWriteArrayList<Long> accepted = new CopyOnWriteArrayList<>();
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(projectionStore, List.of(key()), OPERATION_TIMEOUT)) {
+            subscriber.start(state -> {
+                if (rejectFirst.compareAndSet(true, false)) {
+                    assertThat(projectionStore.compareAndSet(key(), first, older, "json", OPERATION_TIMEOUT)).isTrue();
+                    throw new IllegalStateException("temporary admission failure");
+                }
+                accepted.add(state.getRevision());
+            });
+            assertThat(projectionStore.compareAndSet(key(), null, first, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(accepted).isEmpty();
+
+            assertThat(projectionStore.compareAndSet(key(), older, older, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), older, first, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(accepted).containsExactly(2L, 3L);
+        }
+    }
+
+    @Test
+    void successfulNestedAdmissionSurvivesTheOuterCallbacksFailure() {
+        InMemoryDeploymentProjectionStore projectionStore = new InMemoryDeploymentProjectionStore();
+        String first = payload("v1", 100L, 1L);
+        String tombstone = payload(null, 300L, 3L);
+        String delayed = payload("v2", 200L, 2L);
+        CopyOnWriteArrayList<Long> accepted = new CopyOnWriteArrayList<>();
+        try (ProjectionStoreRoutingStateSubscriber subscriber =
+                new ProjectionStoreRoutingStateSubscriber(projectionStore, List.of(key()), OPERATION_TIMEOUT)) {
+            subscriber.start(state -> {
+                if (state.getRevision() == 1L) {
+                    assertThat(projectionStore.compareAndSet(key(), first, tombstone, "json", OPERATION_TIMEOUT)).isTrue();
+                    throw new IllegalStateException("outer admission failed");
+                }
+                accepted.add(state.getRevision());
+            });
+            assertThat(projectionStore.compareAndSet(key(), null, first, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), tombstone, delayed, "json", OPERATION_TIMEOUT)).isTrue();
+            assertThat(projectionStore.compareAndSet(key(), delayed, tombstone, "json", OPERATION_TIMEOUT)).isTrue();
+
+            assertThat(accepted).containsExactly(3L, 3L);
+        }
+    }
+
     @Test
     void replaysIdenticalRevisionAndIgnoresOlderOrConflictingState() {
         Fixture fixture = new Fixture();

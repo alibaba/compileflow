@@ -7,7 +7,7 @@ import {
   abortCanary,
   evaluateCanaryHealth,
   getDeployment,
-  getDeploymentEvents,
+  listDeploymentEvents,
   getDeploymentRoute,
   promoteCanary,
   rollbackDeployment,
@@ -41,9 +41,9 @@ function canRestoreBaseline(
   }
   if (deployment.baselineVersion) return true
 
-  const isCanary = deployment.status === 'in_progress'
+  const isCanaryInProgress = deployment.status === 'in_progress'
   message.error(
-    t(isCanary ? 'deployment.abortMissingBaseline' : 'deployment.rollbackMissingBaseline')
+    t(isCanaryInProgress ? 'deployment.abortMissingBaseline' : 'deployment.rollbackMissingBaseline')
   )
   return false
 }
@@ -73,6 +73,7 @@ function useDeploymentDetailState(id: string | undefined, message: MessageInstan
   const loadDetail = useCallback(
     async (showLoading = true) => {
       const generation = ++loadGeneration.current
+      setHealth(undefined)
       eventPageRequest.current = null
       setLoadingMoreEvents(false)
       if (!id) {
@@ -97,7 +98,7 @@ function useDeploymentDetailState(id: string | undefined, message: MessageInstan
       try {
         const current = await getDeployment(id)
         const [history, currentRoute] = await Promise.all([
-          getDeploymentEvents(id),
+          listDeploymentEvents(id),
           getDeploymentRoute(current.processCode, current.alias),
         ])
         if (generation !== loadGeneration.current) return
@@ -140,7 +141,7 @@ function useDeploymentDetailState(id: string | undefined, message: MessageInstan
     eventPageRequest.current = request
     setLoadingMoreEvents(true)
     try {
-      const next = await getDeploymentEvents(id, { afterSequence: cursor })
+      const next = await listDeploymentEvents(id, { afterSequence: cursor })
       if (generation !== loadGeneration.current) return
       setEventHistory((current) =>
         current === eventHistory
@@ -169,7 +170,7 @@ function useDeploymentDetailState(id: string | undefined, message: MessageInstan
       if (updated.canaryWeightBps != null) setCanaryValue(updated.canaryWeightBps)
       try {
         const [history, currentRoute] = await Promise.all([
-          getDeploymentEvents(updated.id),
+          listDeploymentEvents(updated.id),
           getDeploymentRoute(updated.processCode, updated.alias),
         ])
         if (generation !== loadGeneration.current) return
@@ -219,6 +220,7 @@ function useDeploymentActionLifetime(
   const currentSelection = useRef(selection)
   currentSelection.current = selection
   const actionGeneration = useRef(0)
+  const mutationInFlightFor = useRef(new Set<string>())
 
   useEffect(() => {
     selection.active = true
@@ -231,15 +233,27 @@ function useDeploymentActionLifetime(
   return useCallback(
     (action: DeploymentAction) => {
       // The callback captures a selection lifetime, so A -> B -> A cannot revive it.
-      if (!selection.active || currentSelection.current !== selection) return undefined
+      if (!id || !selection.active || currentSelection.current !== selection) return undefined
+      // A read-only evaluation may supersede another evaluation, but it must
+      // never invalidate the receipt of an already admitted state change.
+      if (mutationInFlightFor.current.has(id)) return undefined
+      const mutation = action !== 'evaluate-health'
+      if (mutation) mutationInFlightFor.current.add(id)
       const generation = ++actionGeneration.current
       setAction(action)
-      return () =>
+      const isCurrent = () =>
         selection.active &&
         currentSelection.current === selection &&
         generation === actionGeneration.current
+      return {
+        isCurrent,
+        finish: () => {
+          if (mutation) mutationInFlightFor.current.delete(id)
+          if (isCurrent()) setAction(undefined)
+        },
+      }
     },
-    [selection, setAction]
+    [id, selection, setAction]
   )
 }
 
@@ -252,12 +266,10 @@ type MutationNotice = {
 function useDeploymentMutationRunner(
   id: string | undefined,
   beginAction: ReturnType<typeof useDeploymentActionLifetime>,
-  setAction: (action: DeploymentAction | undefined) => void,
   state: ReturnType<typeof useDeploymentDetailState>,
   message: MessageInstance,
   t: TFunction
 ) {
-  const mutationInFlightFor = useRef(new Set<string>())
   const { applyMutation, loadDetail } = state
 
   return useCallback(
@@ -267,13 +279,9 @@ function useDeploymentMutationRunner(
       notice: MutationNotice,
       preflight?: () => boolean
     ): Promise<Deployment | undefined> => {
-      if (!id || mutationInFlightFor.current.has(id)) return undefined
-      mutationInFlightFor.current.add(id)
-      const isCurrent = beginAction(action)
-      if (!isCurrent) {
-        mutationInFlightFor.current.delete(id)
-        return undefined
-      }
+      const lifetime = beginAction(action)
+      if (!lifetime) return undefined
+      const { isCurrent, finish } = lifetime
       try {
         if (preflight && !preflight()) return undefined
         const updated = await request()
@@ -289,11 +297,10 @@ function useDeploymentMutationRunner(
         await loadDetail(false)
         return undefined
       } finally {
-        mutationInFlightFor.current.delete(id)
-        if (isCurrent()) setAction(undefined)
+        finish()
       }
     },
-    [applyMutation, beginAction, id, loadDetail, message, setAction, t]
+    [applyMutation, beginAction, id, loadDetail, message, t]
   )
 }
 
@@ -321,8 +328,19 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
   const rollbackIntents = useRef(new Map<string, string>())
   const retirementIntents = useRef(new Map<string, string>())
   const beginAction = useDeploymentActionLifetime(id, setAction)
-  const runMutation = useDeploymentMutationRunner(id, beginAction, setAction, state, message, t)
+  const runMutation = useDeploymentMutationRunner(id, beginAction, state, message, t)
   const retirementRoute = getRetirementRoute(deployment, route)
+  const evaluatedDeployment = state.health?.deployment
+  const health =
+    evaluatedDeployment?.id &&
+    evaluatedDeployment.revision &&
+    evaluatedDeployment.routeRevision &&
+    evaluatedDeployment.id === deployment?.id &&
+    evaluatedDeployment.revision === deployment.revision &&
+    evaluatedDeployment.routeRevision === deployment.routeRevision &&
+    evaluatedDeployment.routeRevision === route?.revision
+      ? state.health
+      : undefined
 
   const updateCanary = useCallback(async () => {
     if (!id || !deployment) return
@@ -339,8 +357,10 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
 
   const evaluateHealth = useCallback(async () => {
     if (!id) return
-    const isCurrent = beginAction('evaluate-health')
-    if (!isCurrent) return
+    const lifetime = beginAction('evaluate-health')
+    if (!lifetime) return
+    const { isCurrent, finish } = lifetime
+    setHealth(undefined)
     try {
       const evaluated = await evaluateCanaryHealth(id)
       if (!isCurrent()) return
@@ -350,7 +370,7 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
       logger.error('Failed to evaluate canary health', toError(error), { deploymentId: id })
       message.error(t('deployment.healthEvaluationError'))
     } finally {
-      if (isCurrent()) setAction(undefined)
+      finish()
     }
   }, [beginAction, id, message, setHealth, t])
 
@@ -365,11 +385,11 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
 
   const restoreBaseline = useCallback(async () => {
     if (!id || !deployment) return undefined
-    const isCanary = deployment.status === 'in_progress'
+    const isCanaryInProgress = deployment.status === 'in_progress'
     return runMutation(
       'restore-baseline',
       async () => {
-        if (isCanary) {
+        if (isCanaryInProgress) {
           return abortCanary(id, deployment.revision, 'Operator restored the stable version')
         }
         const intent = `${id}\u0000${deployment.routeRevision}`
@@ -380,8 +400,8 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
         return updated
       },
       {
-        success: isCanary ? 'deployment.abortSuccess' : 'deployment.rollbackSuccess',
-        failure: isCanary ? 'error.abortFailed' : 'error.rollbackFailed',
+        success: isCanaryInProgress ? 'deployment.abortSuccess' : 'deployment.rollbackSuccess',
+        failure: isCanaryInProgress ? 'error.abortFailed' : 'error.rollbackFailed',
         log: 'Failed to restore deployment baseline',
       },
       () => canRestoreBaseline(deployment, route, message, t)
@@ -421,7 +441,7 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
     evaluateHealth,
     events: state.events,
     hasMoreEvents: state.hasMoreEvents,
-    health: state.health,
+    health,
     loadMoreEvents: state.loadMoreEvents,
     loadingMoreEvents: state.loadingMoreEvents,
     loadError: loadState === 'error',

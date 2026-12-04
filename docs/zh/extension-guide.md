@@ -178,7 +178,7 @@ DurableProcessEngineConfig durable = DurableProcessEngineConfig.builder(store)
 框架不创建这些协作者，不绑定构造参数，也不从容器自动发现它们。
 
 每个引擎拥有独立的 `ExtensionManager`。`getExtension` 要求最高优先级的候选唯一；无上下文的
-`invokeFirst` 按候选顺序选择第一个，即使优先级相同。这两种方式都只初始化选中的实现。
+`invokeFirst` 按候选顺序选择第一个，即使优先级相同。这两种方式都只初始化选中的实现。没有候选时，`getExtension` 返回 `null`，而 `invokeFirst` 抛出 `ExtensionException`。
 带上下文的 `invokeFirst` 依次初始化候选并判断 `support(context)`，找到匹配项后不再创建后续候选。
 按业务键查询、获取全部候选和广播时，会初始化符合类型的候选。
 查询必须指定操作 code 和声明该操作的接口（或继承它的类型）。实际 Java 方法由调用方的强类型回调决定，
@@ -232,7 +232,7 @@ HTTP 先停止接收新请求，再等待工作节点排空；自动配置的工
 
 刷新失败时，关闭所有者遵循引擎 Bean 的依赖销毁顺序，先于引擎及其配置显式依赖的 Spring Bean 被销毁。刷新失败不提供正常分阶段排空对动态借用组件的保证。
 负责关闭引擎的组件会等到所有活动任务退出、资源清理完成后才返回。即使应用直接调用 `ProcessEngine.close()` 时发生超时，也不能提前销毁引擎仍在使用的资源。
-清理失败会记录日志，并允许后续生命周期所有者继续尝试关闭。
+清理失败会记录日志，并允许后续的其他生命周期所有者继续关闭各自资源。
 关闭 Context 前应先停止外部生产者。父 Context 和独立作用域对象的生命周期仍由宿主管理，也不能在更早的关闭监听器或生命周期阶段中销毁借用资源。
 须按[资源管理](resource-management.md)所述，保持借用资源可用直到引擎实际完成关闭。
 
@@ -351,11 +351,11 @@ public final class DiscountExample {
 编译器同时检查上下文和回调是否符合该接口的类型约束。
 
 `invokeFirst` 按顺序查找该类型中第一个支持当前上下文的实现并调用；没有匹配项时抛出 `ExtensionException`。
-`support` 或回调失败会向外抛出异常，不会继续尝试后面的实现。
+`support` 或回调失败时不会继续尝试后面的实现。运行时异常和 `Error` 向外传播；回调抛出的受检异常包装为 `IllegalStateException`，直接抛出的 `InterruptedException` 还会恢复线程中断标志。
 
 `invokeAll` 用于通知观察者，按顺序对每个实现判断 `support` 并调用匹配项。
 某个实现的 `support` 或回调抛出普通异常时，会记录错误并继续通知后面的实现；`Error` 向外传播。
-返回值只包含非 `null` 的调用结果。候选实例的创建和初始化发生在这个回调循环之前；如果此时失败，整个查询失败，不按观察者回调异常隔离。业务操作、事务或可靠投递应遵循各自扩展点的失败处理约定。
+返回不可变列表，只包含非 `null` 的调用结果。回调直接抛出 `InterruptedException` 时，先恢复线程中断标志，再继续通知。候选实例的创建和初始化发生在这个回调循环之前；如果此时失败，整个查询失败，不按观察者回调异常隔离。业务操作、事务或可靠投递应遵循各自扩展点的失败处理约定。
 
 ## 各扩展的行为约定
 
@@ -375,7 +375,7 @@ QLExpress 4 由可选模块 `compileflow-script-qlexpress` 提供；添加依赖
 `QlExpressScriptExecutor` 通过 JAR 中的标准服务声明自动接入，无需再声明 Bean 或调用注册方法。
 示例见[快速开始](quick-start.md)。该执行器不能调用宿主对象方法。
 
-可选的 `compileflow-script-mvel` 提供 `mvel` 执行器，支持访问已映射输入的属性及方法。运行时准备（包括 `strict()` 预检的运行时检查）会检查表达式语法和输入名称，MVEL 自身的编译推迟到求值阶段，因此预检通过仍可能在执行时报编译错误。它按引用接收输入对象，既不提供 QLExpress 的输入快照，也没有内置超时；QLExpress 的一秒求值超时是协作式的，并非强制中断，且在完成输入快照后才开始计时。完整规则见 [MVEL 模块说明](../../compileflow-scripts/compileflow-script-mvel/README.md)。
+可选的 `compileflow-script-mvel` 提供 `mvel` 执行器，支持访问已映射输入的属性及方法。运行时准备（包括 `strict()` 预检的运行时检查）会检查表达式语法和输入名称，MVEL 自身的编译推迟到求值阶段，因此预检通过仍可能在执行时报编译错误。它按引用接收输入对象，既不提供 QLExpress 的输入快照，也没有内置超时；QLExpress 的一秒求值超时是协作式的，并非强制中断，且在完成输入快照后才开始计时。对于映射对象的方法或 getter 调用，MVEL 将直接抛出的取消或中断识别为求值取消，并向外传播直接抛出的 `Error`。业务异常中无关的历史原因不会仅凭其类型改变异常分类。完整规则见 [MVEL 模块说明](../../compileflow-scripts/compileflow-script-mvel/README.md)。
 
 脚本实现通过 `@ExtensionRealization` 和标准服务文件发布。同一 `language()` 选择唯一的最高优先级实现，
 最高优先级并列时装配失败。Spring 容器中的执行器 Bean 不参与这个过程。

@@ -26,7 +26,7 @@ import java.util.Map;
  * @param routing      fixed process routing envelope
  * @author yusu
  */
-public record ProcessExecutionRequest(String invocationId,
+public record ProcessExecutionRequest(@Schema(types = {"string", "null"}) String invocationId,
         @Schema(types = {"object", "null"}) Map<String, Object> params,
         @Schema(requiredMode = Schema.RequiredMode.REQUIRED) ExecutionRoutingRequest routing) {
     public ProcessExecutionRequest {

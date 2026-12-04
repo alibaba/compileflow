@@ -28,7 +28,8 @@ package com.alibaba.compileflow.durable.api.run;
  */
 public enum ProcessRunControlState {
     /**
-     * Run execution may be admitted.
+     * The operator control axis does not block execution. Admission still depends on
+     * lifecycle, stop intent, external holds, and other execution prerequisites.
      */
     ACTIVE,
     /**

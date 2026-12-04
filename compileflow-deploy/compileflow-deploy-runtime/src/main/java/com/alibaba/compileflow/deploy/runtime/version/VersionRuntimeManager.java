@@ -17,7 +17,7 @@ import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.common.lifecycle.OperationGate;
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.engine.core.routing.InstalledVersionState;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifact;
@@ -671,6 +671,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
             future.completeExceptionally(new IllegalStateException("VersionRuntimeManager is closed"));
             return;
         }
+        boolean interrupted = false;
         try {
             Set<ProcessRef.Version> rootReservation = Set.of(key);
             reserveDependencies(rootReservation);
@@ -692,6 +693,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
                 releaseUnownedRuntime(key);
             }
         } catch (Exception failure) {
+            interrupted = failure instanceof InterruptedException;
             try {
                 recordFailure(key, failure);
             } finally {
@@ -704,7 +706,13 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
             future.completeExceptionally(failure);
             throw failure;
         } finally {
-            lifecycleGate.exit();
+            try {
+                lifecycleGate.exit();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 
@@ -846,11 +854,11 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
      * Bounds work in one installation attempt; the engine still validates the complete graph.
      */
     private static final class ExpansionBudget {
-        private final ProcessExecutionGraphPreparer.Limits limits;
+        private final ProcessCallGraphPreparer.Limits limits;
         private final Set<ProcessRef.Version> countedCallers = new LinkedHashSet<>();
         private int callSites;
 
-        private ExpansionBudget(ProcessExecutionGraphPreparer.Limits limits) {
+        private ExpansionBudget(ProcessCallGraphPreparer.Limits limits) {
             this.limits = Objects.requireNonNull(limits, "graphLimits");
         }
 

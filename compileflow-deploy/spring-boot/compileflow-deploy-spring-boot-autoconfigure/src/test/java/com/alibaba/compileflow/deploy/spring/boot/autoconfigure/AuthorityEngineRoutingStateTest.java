@@ -63,7 +63,7 @@ class AuthorityEngineRoutingStateTest {
         when(store.find(V2)).thenReturn(Optional.of(artifact(V2)));
         AtomicBoolean unavailable = new AtomicBoolean();
         AtomicReference<ProcessAliasRecord> committed = new AtomicReference<>(route(V1, 1));
-        when(store.resolveAll(anyList())).thenAnswer(invocation -> {
+        when(store.findAliases(anyList())).thenAnswer(invocation -> {
             assertThat(invocation.<List<ProcessRef.Alias>>getArgument(0)).containsExactly(ALIAS);
             if (unavailable.get()) {
                 throw new IllegalStateException("authority unavailable");
@@ -104,7 +104,7 @@ class AuthorityEngineRoutingStateTest {
                 unavailable.set(false);
                 awaitVersion(left, V2);
                 awaitVersion(right, V2);
-                verify(store, never()).resolve(anyString(), anyString(), anyString());
+                verify(store, never()).findAlias(anyString(), anyString(), anyString());
             });
         });
     }
@@ -116,7 +116,7 @@ class AuthorityEngineRoutingStateTest {
         when(store.find(V1)).thenReturn(Optional.of(artifact(V1)));
         when(store.find(V2)).thenReturn(Optional.of(artifact(V2)));
         AtomicReference<ProcessAliasRecord> committed = new AtomicReference<>(route(V1, 1));
-        when(store.resolveAll(anyList())).thenAnswer(ignored -> List.of(committed.get()));
+        when(store.findAliases(anyList())).thenAnswer(ignored -> List.of(committed.get()));
         workerRunner(store)
             .run(context -> {
                 assertThat(context).hasNotFailed();

@@ -16,7 +16,9 @@ package com.alibaba.compileflow.deploy.api.version;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 
 /**
- * Filters and keyset traversal for immutable published versions of one process.
+ * Filters and live keyset traversal for immutable published versions of one process.
+ * A continuation cursor is bound to the namespace, code and normalized version prefix,
+ * not the page size. Traversal does not freeze a snapshot.
  *
  * @author yusu
  */
@@ -32,7 +34,8 @@ public final class PublishedVersionQuery {
      *
      * @param namespace     process namespace
      * @param code          process code
-     * @param versionPrefix optional exact-prefix filter
+     * @param versionPrefix optional literal, case-sensitive prefix; trimmed, with an empty result
+     *                      treated as absent; at most 64 UTF-16 code units
      * @param cursor        optional opaque continuation cursor
      * @param limit         requested result limit in {@code 1..100}
      */

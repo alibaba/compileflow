@@ -20,7 +20,11 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Structured Durable Process failure with redacted bounded context.
+ * Structured Durable Process failure with bounded diagnostic context.
+ * Context contains at most 16 entries, with keys of at most 64 and values of at most 256
+ * Unicode code points. The exception snapshots the context and exposes an unmodifiable map.
+ * The diagnostic string omits context values but includes the message and context keys.
+ * Neither the message, cause nor context is automatically sanitized; callers must supply safe diagnostics.
  *
  * @author yusu
  */
@@ -83,7 +87,8 @@ public final class DurableProcessException extends RuntimeException {
     }
 
     /**
-     * Fluent builder for a bounded, redacted Durable failure.
+     * Fluent builder for a Durable failure with bounded diagnostic context.
+     * Context is validated and copied when {@link #build()} is called.
      */
     public static final class Builder {
         private final DurableErrorCode errorCode;

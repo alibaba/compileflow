@@ -21,8 +21,10 @@ Stop the process with `Ctrl+C`.
 | `POST` | `/api/executions/preview`     | Simulated explicit-definition preview |
 
 The process always binds to `127.0.0.1`. Configuration is documented in
-[`.env.example`](.env.example). Unknown `COMPILEFLOW_DEV_GATEWAY_*` variables fail startup, and `NODE_ENV=production` is
-rejected unconditionally.
+[`.env.example`](.env.example). Unknown `COMPILEFLOW_DEV_GATEWAY_*` variables fail startup. `NODE_ENV` defaults to
+`development` and accepts only `development` or `test`. Preview request bodies are limited to 10 MiB by default;
+`COMPILEFLOW_DEV_GATEWAY_MAX_REQUEST_BYTES` can lower this limit. Oversized bodies return HTTP 413 and malformed JSON
+returns HTTP 400.
 
 Production Workbench traffic uses the same-origin Workbench Server API through the deployment's authentication gateway.
 No Node.js process is part of that topology.

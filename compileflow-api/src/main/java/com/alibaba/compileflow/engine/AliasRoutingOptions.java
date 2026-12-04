@@ -23,8 +23,20 @@ import java.util.Set;
 /**
  * Immutable inputs used only while admitting an {@link ProcessRef.Alias}.
  *
+ * <p>A null or empty routing key is treated as absent; other keys are preserved verbatim.
+ * Attributes are copied into an immutable map; a null map is treated as empty. Null names and
+ * values are rejected. Do not mutate the source map during construction. The string representation
+ * includes attribute names, so use non-sensitive names and avoid logging the options object.
+ *
+ * <p>The routing key is limited to 512 Unicode code points, with at most 32 attributes.
+ * Attribute names and values are limited to 128 and 2,048 code points respectively. The combined
+ * UTF-8 byte length of the key, names and values must not exceed 32 KiB. Names must satisfy
+ * {@link ProcessIdentifiers#requireExactIdentity(String, String, int)} and cannot be
+ * {@code alias}, {@code version}, {@code namespace}, {@code processCode}, {@code routingKey},
+ * or start with {@code __cf_}.
+ *
  * @param routingKey opaque deterministic cohort key, or {@code null}
- * @param attributes immutable request-scoped targeting attributes
+ * @param attributes request-scoped targeting attributes
  *
  * @author yusu
  */

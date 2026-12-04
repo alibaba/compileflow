@@ -20,7 +20,8 @@ import com.alibaba.compileflow.common.extension.ExtensionPoint;
  * Observes best-effort process engine lifecycle telemetry.
  * <p>
  * These events are observational only. Asynchronous delivery can be dropped when
- * the bounded event executor is saturated or shutting down, and delivery may be
+ * the bounded event executor is saturated or shutting down, or application context capture
+ * or binding fails. Delivery may be
  * concurrent or out of order. A listener must never be the authority for business
  * correctness, audit, billing, or reliable integration. Use an application-owned
  * transaction/outbox, or the Durable Journal/Outbox where applicable, for those

@@ -23,7 +23,7 @@ import java.util.Objects;
  * @param totalExecutions   total retained executions
  * @param successExecutions successful executions
  * @param failedExecutions  failed executions
- * @param avgExecutionTime  average execution duration in milliseconds
+ * @param averageDurationMs  average execution duration in milliseconds
  * @param processesWithAliases       processes with an authoritative alias
  * @param timeRange         requested named time range
  * @param windowStart       inclusive window start timestamp
@@ -33,7 +33,7 @@ import java.util.Objects;
  */
 public record MonitoringMetricsResponse(@JsonProperty(required = true) String scope,
         @JsonProperty(required = true) long totalExecutions, @JsonProperty(required = true) long successExecutions,
-        @JsonProperty(required = true) long failedExecutions, @JsonProperty(required = true) long avgExecutionTime,
+        @JsonProperty(required = true) long failedExecutions, @JsonProperty(required = true) long averageDurationMs,
         @JsonProperty(required = true) long processesWithAliases, @JsonProperty(required = true) String timeRange,
         @JsonProperty(required = true) String windowStart, @JsonProperty(required = true) String windowEnd,
         @JsonProperty(required = true) String timestamp) {

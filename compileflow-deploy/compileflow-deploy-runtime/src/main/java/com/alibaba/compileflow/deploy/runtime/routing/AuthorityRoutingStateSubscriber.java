@@ -157,7 +157,7 @@ public final class AuthorityRoutingStateSubscriber implements DesiredRoutingStat
     }
 
     private BatchRead readBatch(List<ProcessRef.Alias> batch) {
-        List<ProcessAliasRecord> returned = Objects.requireNonNull(source.resolveAll(batch), "Alias batch");
+        List<ProcessAliasRecord> returned = Objects.requireNonNull(source.findAliases(batch), "Alias batch");
         if (returned.size() > batch.size()) {
             throw new IllegalStateException("Authority returned more Aliases than requested");
         }

@@ -36,7 +36,7 @@ public record DurableTurnWorkerOptions(String workerId, Duration turnFaultBackof
     public DurableTurnWorkerOptions {
         Objects.requireNonNull(claimSelector, "claimSelector");
         workerId = DurableIdentifiers.requireIdentity(workerId, "workerId", 128);
-        turnFaultBackoff = DurableNumbers.requirePositiveDurationMillis(turnFaultBackoff, Duration.ofHours(1),
+        turnFaultBackoff = DurableNumbers.requirePositiveWholeMilliseconds(turnFaultBackoff, Duration.ofHours(1),
                 "turnFaultBackoff");
         if (turnMaxSteps <= 0 || turnMaxSteps > TurnBudget.ABSOLUTE_MAX_STEPS) {
             throw new IllegalArgumentException("turnMaxSteps must be in [1, " + TurnBudget.ABSOLUTE_MAX_STEPS + ']');

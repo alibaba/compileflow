@@ -22,7 +22,9 @@ import java.util.Objects;
  * Immutable inputs exposed to one Alias targeting policy evaluation.
  *
  * <p>The context deliberately omits candidate weight so policies cannot redefine percentage
- * semantics. String representations expose only field names, never routing or parameter values.
+ * semantics. The string representation includes route identities, routing-key presence, and
+ * parameter and attribute names, but not routing-key, parameter, or attribute values. Use
+ * non-sensitive identities and names.
  *
  * @author yusu
  */
@@ -46,7 +48,7 @@ public final class ProcessAliasTargetingContext {
     /**
      * Creates the policy context for a route with targeting configuration.
      *
-     * @param route authoritative Alias route
+     * @param route authoritative Alias route with a candidate and targeting configuration
      * @param options request-scoped routing inputs
      * @return immutable targeting context
      */

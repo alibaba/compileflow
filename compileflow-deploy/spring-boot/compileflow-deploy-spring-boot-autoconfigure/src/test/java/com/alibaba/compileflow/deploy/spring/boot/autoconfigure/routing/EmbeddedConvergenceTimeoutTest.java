@@ -13,7 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.spring.boot.autoconfigure.routing;
 
-import com.alibaba.compileflow.engine.core.runtime.ProcessExecutionGraphPreparer;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
@@ -99,7 +99,7 @@ class EmbeddedConvergenceTimeoutTest {
             .updatedAt(1L)
             .build();
         DeployStore repository = mock(DeployStore.class);
-        when(repository.resolve(alias.namespace(), alias.code(), alias.alias())).thenAnswer(invocation -> {
+        when(repository.findAlias(alias.namespace(), alias.code(), alias.alias())).thenAnswer(invocation -> {
             block(stage, BlockingStage.ALIAS, started, release);
             return Optional.of(record);
         });
@@ -111,7 +111,7 @@ class EmbeddedConvergenceTimeoutTest {
             return new ProcessArtifact(key, definition, ProcessArtifactDigest.compute(definition, Map.of()));
         };
         ProcessArtifactRuntimeLoader loader = mock(ProcessArtifactRuntimeLoader.class);
-        when(loader.graphLimits()).thenReturn(new ProcessExecutionGraphPreparer.Limits(32, 128));
+        when(loader.graphLimits()).thenReturn(new ProcessCallGraphPreparer.Limits(32, 128));
         doAnswer(invocation -> {
             block(stage, BlockingStage.LOAD, started, release);
             return null;

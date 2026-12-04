@@ -1,11 +1,13 @@
 /* ==================== BPMN节点通用样式 ==================== */
 
 .bpmn-node {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  /* Static grid items avoid WebKit foreignObject HTML paint-layer offsets. */
+  position: static;
+  display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: 100% auto;
+  align-items: start;
+  justify-items: center;
   cursor: pointer;
   user-select: none;
   width: 100%;
@@ -13,16 +15,17 @@
 }
 
 .bpmn-node > svg {
+  grid-area: 1 / 1;
   display: block;
   width: 100%;
   height: 100%;
 }
 
 .bpmn-node-label {
-  position: absolute;
-  bottom: -24px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: static;
+  grid-area: 2 / 1;
+  width: max-content;
+  margin-top: 4px;
   white-space: nowrap;
   font-size: var(--font-size-sm, 12px);
   color: var(--text-color-secondary, #595959);
@@ -127,9 +130,11 @@
 }
 
 .bpmn-sub-process-label {
-  position: absolute;
-  top: 8px;
-  left: 12px;
+  position: static;
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: start;
+  margin: 8px 12px;
   max-width: calc(100% - 24px);
   overflow: hidden;
   color: var(--text-color, #262626);

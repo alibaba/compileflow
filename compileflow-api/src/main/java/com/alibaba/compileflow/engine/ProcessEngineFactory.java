@@ -27,6 +27,10 @@ import java.util.stream.Collectors;
  * Factory for creating {@link ProcessEngine} instances through the installed engine implementation.
  * Engine creation allocates resources; reuse an engine within its application resource scope.
  *
+ * <p>Exactly one {@link ProcessEngineProvider} must be discoverable through the configured
+ * class loader. Missing or multiple providers, invalid service metadata, or a provider returning
+ * {@code null} cause a {@link CompileFlowException.ConfigurationException}.
+ *
  * @author yusu
  * @see ProcessEngine
  * @see ProcessEngineConfig
@@ -37,7 +41,7 @@ public final class ProcessEngineFactory {
     }
 
     /**
-     * Create an engine from the given configuration.
+     * Creates an engine from the given configuration without a host business-object resolver.
      *
      * @param config engine resources and execution settings
      * @return process engine created by the installed implementation

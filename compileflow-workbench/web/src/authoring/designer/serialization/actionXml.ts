@@ -166,6 +166,7 @@ export function parseMappedVariableElement(
 export function orderedVariableMappings(
   mappings: readonly VariableMapping[] = []
 ): VariableMapping[] {
+  if (!Array.isArray(mappings)) throw new Error('Mappings must be an array')
   for (const mapping of mappings) {
     if (mapping.direction !== 'input' && mapping.direction !== 'output') {
       throw new Error('Mapping direction must be input or output')
@@ -191,10 +192,10 @@ export function generateActionElementXml(
   if (action.actionType === 'script' && action.source !== undefined) {
     children.push(generateActionCodeXml(action.source, childIndent, dialect))
   }
-  if (action.invocationPolicy) {
+  if (action.invocationPolicy !== undefined) {
     children.push(generateInvocationPolicyXml(action.invocationPolicy, childIndent, dialect))
   }
-  if (action.effectPolicy) {
+  if (action.effectPolicy !== undefined) {
     children.push(generateEffectPolicyXml(action.effectPolicy, childIndent, indentUnit, dialect))
   }
   const open = `${indent}<${dialect.prefix}action${actionElementAttributes(action)}`
@@ -210,7 +211,9 @@ function generateReconcileActionXml(
 ): string {
   requireRepresentableAction(action, true)
   const childIndent = indent + indentUnit
-  const children = (action.inputs ?? []).map((input) => {
+  const inputs = action.inputs === undefined ? [] : action.inputs
+  if (!Array.isArray(inputs)) throw new Error('Reconcile inputs must be an array')
+  const children = inputs.map((input) => {
     requireSupportedProperties(
       input,
       ['source', 'metadata', 'target', 'dataType'],
@@ -296,12 +299,12 @@ export function generateEffectPolicyXml(
   const attributes: string[] = []
   appendOptionalAttribute(attributes, 'recovery', policy.recovery)
   appendOptionalAttribute(attributes, 'recoveryPlanVariable', policy.recoveryPlanVariable)
-  appendOptionalAttribute(attributes, 'maxAttempts', policy.maxAttempts)
-  appendOptionalAttribute(attributes, 'maxReconcileAttempts', policy.maxReconcileAttempts)
+  appendOptionalAttribute(attributes, 'maxAttempts', policy.maxAttempts, 'number')
+  appendOptionalAttribute(attributes, 'maxReconcileAttempts', policy.maxReconcileAttempts, 'number')
   appendOptionalAttribute(attributes, 'recoveryDelay', policy.recoveryDelay)
   appendOptionalAttribute(attributes, 'maxRecoveryDuration', policy.maxRecoveryDuration)
   const open = `${indent}<${dialect.prefix}effectPolicy${attributes.length ? ` ${attributes.join(' ')}` : ''}`
-  if (!policy.reconcileAction) return `${open}/>`
+  if (policy.reconcileAction === undefined) return `${open}/>`
   return [
     open + '>',
     generateReconcileActionXml(policy.reconcileAction, indent + indentUnit, indentUnit, dialect),
@@ -363,9 +366,9 @@ export function generateInvocationPolicyXml(
   const attributes: string[] = []
   appendOptionalAttribute(attributes, 'timeout', policy.timeout)
   appendOptionalAttribute(attributes, 'attemptTimeout', policy.attemptTimeout)
-  appendOptionalAttribute(attributes, 'maxAttempts', policy.maxAttempts)
+  appendOptionalAttribute(attributes, 'maxAttempts', policy.maxAttempts, 'number')
   appendOptionalAttribute(attributes, 'initialBackoff', policy.initialBackoff)
-  appendOptionalAttribute(attributes, 'backoffMultiplier', policy.backoffMultiplier)
+  appendOptionalAttribute(attributes, 'backoffMultiplier', policy.backoffMultiplier, 'number')
   appendOptionalAttribute(attributes, 'maxBackoff', policy.maxBackoff)
   appendOptionalAttribute(attributes, 'jitter', policy.jitter)
   appendOptionalAttribute(attributes, 'retryOn', policy.retryOn)
@@ -406,6 +409,9 @@ function requireSupportedProperties(
   allowedProperties: readonly string[],
   location: string
 ): void {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error(`${location} must be an object`)
+  }
   const allowed = new Set(allowedProperties)
   const unsupported = Object.entries(value)
     .filter(([name, property]) => property !== undefined && !allowed.has(name))
@@ -665,7 +671,12 @@ function optionalNumberAttribute(element: Element, name: string): number | undef
 function appendOptionalAttribute(
   attributes: string[],
   name: string,
-  value: string | number | undefined
+  value: string | number | undefined,
+  expectedType: 'string' | 'number' = 'string'
 ): void {
-  if (value !== undefined) attributes.push(`${name}="${escapeXml(String(value))}"`)
+  if (value === undefined) return
+  if (typeof value !== expectedType) {
+    throw new Error(`Action policy ${name} must be a ${expectedType}`)
+  }
+  attributes.push(`${name}="${escapeXml(String(value))}"`)
 }

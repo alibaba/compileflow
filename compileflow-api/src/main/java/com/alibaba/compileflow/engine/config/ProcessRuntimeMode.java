@@ -24,11 +24,11 @@ package com.alibaba.compileflow.engine.config;
  */
 public enum ProcessRuntimeMode {
     /**
-     * Generate and compile specialized Java.
+     * Execute Process control flow through generated and compiled Java code.
      */
     COMPILED,
     /**
-     * Interpret shared Process semantics and compile only typed Java expressions.
+     * Interpret Process control flow from the shared semantic plan.
      */
     INTERPRETED
 }

@@ -84,6 +84,8 @@ Inspect `target/surefire-reports` in the selected Provider module. The intended 
 - correct operator-review revisions after new DISPATCH attempts, restored attempt counts when an implementation is unavailable, retries, reconciliation, and lease loss;
 - Effect and Outbox revision checks, terminal retention, and the Run-first lock order under races and deadlock tests.
 
+The inherited `DurableStopPolicyStoreContract` also checks strict and bounded termination: strict stop waits for the already admitted Turn; bounded stop preserves the first accepted deadline, fences a stale running Turn, drains issued Effects despite ordinary Pause, and seals unresolved Effects at the deadline. Authenticated late evidence can settle a sealed Effect without reopening the terminal Run. Corrupt retained state requires explicit repair and Resume rather than being bypassed at the deadline.
+
 Runtime renewal tests check that Run, Effect, and Outbox leases renew independently, processing continues across bounded batches, unexpected Store failures are retried, and blocked calls are detected. They also check how failures and recovery affect worker health.
 
 Spring tests check the shutdown sequence: stop claiming tasks, request interruption when the wait limit expires, and release resources or invoke completion callbacks only after the calls actually exit.
