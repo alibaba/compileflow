@@ -1,6 +1,85 @@
 import type { Example } from '@/shared/contracts'
 
-const mockExamples: readonly Example[] = [
+const builtInExamples: readonly Example[] = [
+  {
+    id: 'learn.bpmn.branch-selection',
+    name: 'BPMN Branch Selection',
+    modelType: 'BPMN',
+    level: 0,
+    duration: '5 minutes',
+    difficulty: 1,
+    description:
+      'Observe an exclusive gateway choose between two named paths without running Java actions.',
+    category: 'basics',
+    tags: ['BPMN', 'Exclusive Gateway', 'Browser Simulation'],
+    whatYouWillLearn: [
+      'Declare a numeric process input',
+      'Select a sequence flow using a Java condition',
+      'Inspect the selected path and pause at a breakpoint in the browser',
+    ],
+    keyConcepts: ['Input variables', 'Exclusive gateway', 'Sequence flows'],
+    code: `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:cf="http://www.compileflow.org"
+             xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             targetNamespace="http://www.compileflow.org/examples">
+  <process id="learn.bpmn.branch-selection" name="BPMN Branch Selection" isExecutable="true">
+    <extensionElements>
+      <cf:var name="amount" dataType="java.lang.Integer" inOutType="param" defaultValue="150"/>
+    </extensionElements>
+    <startEvent id="start" name="Start"/>
+    <exclusiveGateway id="decision" name="Amount decision"/>
+    <endEvent id="end" name="End"/>
+    <sequenceFlow id="toDecision" sourceRef="start" targetRef="decision"/>
+    <sequenceFlow id="highValue" name="High amount" sourceRef="decision" targetRef="end">
+      <conditionExpression xsi:type="tFormalExpression" language="java"><![CDATA[amount >= 100]]></conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="standardValue" name="Standard amount" sourceRef="decision" targetRef="end">
+      <conditionExpression xsi:type="tFormalExpression" language="java"><![CDATA[amount < 100]]></conditionExpression>
+    </sequenceFlow>
+  </process>
+  <bpmndi:BPMNDiagram id="Diagram">
+    <bpmndi:BPMNPlane id="Plane" bpmnElement="learn.bpmn.branch-selection">
+      <bpmndi:BPMNShape id="Shape_start" bpmnElement="start">
+        <dc:Bounds x="40" y="112" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_decision" bpmnElement="decision">
+        <dc:Bounds x="160" y="105" width="50" height="50"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="Shape_end" bpmnElement="end">
+        <dc:Bounds x="350" y="112" width="36" height="36"/>
+      </bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="Edge_toDecision" bpmnElement="toDecision">
+        <di:waypoint x="76" y="130"/>
+        <di:waypoint x="160" y="130"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_highValue" bpmnElement="highValue">
+        <di:waypoint x="185" y="105"/>
+        <di:waypoint x="185" y="65"/>
+        <di:waypoint x="368" y="65"/>
+        <di:waypoint x="368" y="112"/>
+      </bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="Edge_standardValue" bpmnElement="standardValue">
+        <di:waypoint x="185" y="155"/>
+        <di:waypoint x="185" y="195"/>
+        <di:waypoint x="368" y="195"/>
+        <di:waypoint x="368" y="148"/>
+      </bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</definitions>`,
+    overview:
+      'This process has no script, service action, or external dependency. Both conditions lead to the same end event through different sequence flows, so it isolates branch selection and is also runnable by the Java engine.',
+    explanation:
+      'The exclusive gateway selects High amount when amount is at least 100 and Standard amount otherwise. Open the designer, select Debug, enter {"amount":150} in the initial variables, and start browser simulation. The event log shows the selected sequence flow.',
+    nextSteps:
+      'Reset and simulate again with {"amount":50}. Add a breakpoint at the decision gateway, start the simulation, and then continue. The browser uses the explicit initial variables; the Java engine can use the declared default.',
+    documentation:
+      'See the [BPMN format guide](https://github.com/alibaba/compileflow/blob/master/docs/en/specifications/process-formats.md) and [node support matrix](https://github.com/alibaba/compileflow/blob/master/docs/en/node-support.md).',
+  },
   {
     id: 'learn.tbbpm.greeting',
     name: 'TBBPM Greeting',
@@ -214,10 +293,10 @@ const mockExamples: readonly Example[] = [
   },
 ]
 
-export function findMockExample(id: string): Example | undefined {
-  return mockExamples.find((example) => example.id === id)
+export function findBuiltInExample(id: string): Example | undefined {
+  return builtInExamples.find((example) => example.id === id)
 }
 
-export function listMockExamples(): Example[] {
-  return [...mockExamples]
+export function listBuiltInExamples(): Example[] {
+  return [...builtInExamples]
 }

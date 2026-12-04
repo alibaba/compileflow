@@ -113,3 +113,12 @@
     padding-top: calc(var(--spacing-6) + 36px);
   }
 }
+
+.standaloneNotice {
+  padding: 8px 16px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+  text-align: center;
+  font-size: 13px;
+  flex-shrink: 0;
+}

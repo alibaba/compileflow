@@ -6,17 +6,22 @@ Use CompileFlow Workbench to design and manage flows in a browser:
 - **Build** lets you draw a flow, edit its properties, check it, and preview a draft.
 - **Operate** saves Server drafts, publishes versions, changes routing, and shows execution and deployment records.
 
+The [online Workbench](https://compileflow.github.io/workbench/) runs in **standalone mode**. It offers Learn, Build, local drafts, XML export and browser simulation without a Server or database. Use connected mode when you need Java execution, Server drafts, version management or Operate.
+
 Workbench consists of the React application in [`web/`](web/) and the Spring Boot service in [`server/`](server/). Their shared build and deployment configuration is in this directory.
 
-You can use the embedded Java engine without Workbench. For production Workbench deployments, provide a trusted authentication gateway; the local development gateway only serves mock requests.
+You can use the embedded Java engine without Workbench. For connected production deployments, provide a trusted authentication gateway; the local development gateway only serves mock requests.
 
 To get started, choose your task:
 
+- [Try Workbench online](https://compileflow.github.io/workbench/) or [build the standalone site](DEPLOYMENT.md#standalone-static-deployment).
 - [Run Workbench locally](DEPLOYMENT.md#run-locally) with a real Server and database.
 - [Create and edit a BPMN flow](docs/user-guide/BPMN_DESIGNER_USER_GUIDE.md) in the browser.
 - [Develop Workbench](CONTRIBUTING.md) with mock responses or the Java backend.
 
 ## Architecture
+
+Standalone serves the web assets directly and saves local workspaces in IndexedDB. It does not issue Server requests; browser simulation supports a subset of workflow semantics. Connected deployments use the following topology:
 
 ```mermaid
 flowchart TD
@@ -26,7 +31,7 @@ flowchart TD
     server --> database[PostgreSQL or MySQL]
 ```
 
-During frontend development, Vite sends mock requests to the loopback development gateway. In production, browser
+During connected frontend development, Vite can send mock requests to the loopback development gateway. In connected production deployments, browser
 calls use same-origin `/api/**` routes to Workbench Server through the trusted gateway. See
 [Learn, Build, and Operate](docs/PRODUCT_SURFACES.md) and
 [`DEPLOYMENT.md`](DEPLOYMENT.md).
@@ -117,7 +122,9 @@ bundled JAR, prepare isolated test databases, and verify shutdown and recovery.
 
 ### Preview a draft
 
-The way a draft runs depends on the Server's configured execution target:
+Browser simulation is available locally in both modes. It does not prove Java executability and stops at unsupported operations, including mapped scripts, parallel branches, waits and subprocesses. Try the BPMN Branch Selection example for a complete browser walkthrough.
+
+In connected mode, the way a draft runs depends on the Server's configured execution target:
 
 - A `PROCESS` host executes Learn and Build XML through `POST /api/executions/preview`, without saving the definition,
   publishing a Version, or routing an Alias.

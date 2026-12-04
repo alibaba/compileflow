@@ -40,7 +40,9 @@ describe('buildConfig unified build config resolution', () => {
         '2.3.4'
       )
     ).toEqual({
+      workbenchMode: 'connected',
       operateMode: 'mock',
+      basePath: '/',
       enableDebug: true,
       buildMode: 'test',
       appVersion: '2.3.4',
@@ -56,6 +58,34 @@ describe('buildConfig unified build config resolution', () => {
     expect(buildConfig.buildMode).toBe('development')
     expect(buildConfig.appVersion).toBe('unknown')
     expect(buildConfig.useBuiltInExamples).toBe(true)
+  })
+})
+
+describe('standalone production configuration', () => {
+  it('has no Server mode and always uses the built-in catalog', () => {
+    expect(
+      resolveBuildConfig({
+        MODE: 'production',
+        VITE_COMPILEFLOW_WORKBENCH_MODE: 'standalone',
+        VITE_COMPILEFLOW_BASE_PATH: '/workbench/',
+      })
+    ).toMatchObject({
+      workbenchMode: 'standalone',
+      operateMode: null,
+      useBuiltInExamples: true,
+      basePath: '/workbench/',
+    })
+  })
+
+  it('rejects contradictory modes and an unsafe asset path', () => {
+    const env = { MODE: 'production', VITE_COMPILEFLOW_WORKBENCH_MODE: 'standalone' }
+    expect(() => resolveBuildConfig({ ...env, VITE_COMPILEFLOW_OPERATE_MODE: 'mock' })).toThrow()
+    expect(() =>
+      resolveBuildConfig({ ...env, VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES: 'false' })
+    ).toThrow()
+    expect(() =>
+      resolveBuildConfig({ ...env, VITE_COMPILEFLOW_BASE_PATH: '//other-host/' })
+    ).toThrow()
   })
 })
 

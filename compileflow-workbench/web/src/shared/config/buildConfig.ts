@@ -15,6 +15,10 @@ const appVersion =
 
 export const APP_BUILD_CONFIG: AppBuildConfig = resolveBuildConfig(viteBuildEnv, appVersion)
 
+export function isStandaloneMode(): boolean {
+  return APP_BUILD_CONFIG.workbenchMode === 'standalone'
+}
+
 export function isOperateMockMode(): boolean {
   return APP_BUILD_CONFIG.operateMode === 'mock'
 }

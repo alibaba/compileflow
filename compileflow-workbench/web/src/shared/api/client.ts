@@ -3,6 +3,7 @@
 // Unwrap typed responses here while preserving Axios's response contract.
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { TIMEOUTS } from '@/shared/constants'
 
 class ApiClient {
@@ -11,6 +12,11 @@ class ApiClient {
   constructor() {
     this.client = axios.create({
       timeout: TIMEOUTS.API_REQUEST,
+    })
+    this.client.interceptors.request.use((config) => {
+      if (isStandaloneMode())
+        throw new Error('Workbench Server is not available in standalone mode')
+      return config
     })
   }
 
