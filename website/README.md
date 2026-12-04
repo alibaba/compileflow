@@ -18,7 +18,7 @@ The complete static output is website/dist. Preview it with `pnpm --dir website 
 
 The existing docs/en and docs/zh trees are authoritative. The build maps document links and renders Mermaid diagrams. Do not edit generated content.
 
-SITE_CHANNEL defaults to preview. Stable requires a clean non-SNAPSHOT source revision and verified release identity. SOURCE_COMMIT, when supplied, must match the selected checkout. Browser workspace data stays local; export a backup before changing domains or clearing storage.
+SITE_CHANNEL defaults to preview. Stable requires a clean non-SNAPSHOT source revision and verified release identity. SOURCE_COMMIT, when supplied, must match a clean selected checkout. Browser workspace data stays local; export a backup before changing domains or clearing storage.
 
 ## Release boundary
 

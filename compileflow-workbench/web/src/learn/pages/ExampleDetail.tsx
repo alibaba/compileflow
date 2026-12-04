@@ -514,11 +514,31 @@ function ExecutionResult({ result }: { result: PreviewExecutionDocument }) {
   )
 }
 
+// The public documentation site renders the same canonical en/zh Markdown trees.
+function resolveExampleDocsLink(href: string): string {
+  const match =
+    /^https:\/\/github\.com\/alibaba\/compileflow\/blob\/master\/docs\/(en|zh)\/((?:[A-Za-z0-9-]+\/)*[A-Za-z0-9-]+)\.md$/.exec(
+      href
+    )
+  if (!match) return href
+  const [, locale, path] = match
+  const route = path.replace(/(^|\/)README$/, '$1')
+  return (
+    'https://compileflow.github.io/' +
+    (locale === 'zh' ? 'zh/' : '') +
+    'docs/' +
+    (route && !route.endsWith('/') ? route + '/' : route)
+  )
+}
+
 function DocsTab({ example }: { example: Example }) {
   const { t } = useTranslation()
 
   return example.documentation ? (
-    <MarkdownRenderer content={example.documentation} />
+    <MarkdownRenderer
+      content={example.documentation}
+      resolveLink={isStandaloneMode() ? resolveExampleDocsLink : undefined}
+    />
   ) : (
     <Empty description={t('detail.noDocs')} />
   )

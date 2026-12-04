@@ -74,3 +74,18 @@ test('every direct documentation entry identifies the published revision', async
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /.+/)
   }
 })
+
+
+test('Learn documentation links lead to the localized published documentation', async ({ page }) => {
+  await page.goto('/workbench/')
+  await page.evaluate(() => localStorage.setItem('compileflow:language', 'en'))
+  await page.goto('/workbench/#/learn/examples/learn.bpmn.branch-selection')
+  await page.reload()
+  await page.getByRole('tab', { name: 'Docs' }).click()
+  const link = page.getByRole('link', { name: 'BPMN format guide' })
+  await expect(link).toHaveAttribute('href', 'https://compileflow.github.io/docs/specifications/process-formats/')
+  await page.evaluate(() => localStorage.setItem('compileflow:language', 'zh'))
+  await page.reload()
+  await page.getByRole('tab', { name: '说明' }).click()
+  await expect(page.getByRole('link', { name: 'BPMN 流程格式' })).toHaveAttribute('href', 'https://compileflow.github.io/zh/docs/specifications/process-formats/')
+})

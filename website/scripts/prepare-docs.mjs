@@ -19,6 +19,7 @@ const generatedMetadata = join(website, 'src/generated')
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
 const commit = git('rev-parse', 'HEAD')
 if (process.env.SOURCE_COMMIT && process.env.SOURCE_COMMIT !== commit) throw new Error('Selected source commit does not match checkout')
+if (process.env.SOURCE_COMMIT && git('status', '--porcelain')) throw new Error('Publishing requires a clean source checkout')
 const channel = process.env.SITE_CHANNEL || 'preview'
 const version = readFileSync(join(root, 'pom.xml'), 'utf8').match(/<version>([^<]+)<\/version>/)?.[1]
 if (!version || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(version) || !['preview', 'stable'].includes(channel)) throw new Error('Invalid source version or channel')

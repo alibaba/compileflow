@@ -51,6 +51,10 @@ jobs:
         run: |
           pnpm --dir compileflow-workbench install --frozen-lockfile
           pnpm --dir website install --frozen-lockfile
+      - name: Audit website and Workbench dependencies
+        run: |
+          pnpm --dir website audit --registry=https://registry.npmjs.org --audit-level high
+          pnpm --dir compileflow-workbench audit --registry=https://registry.npmjs.org --audit-level high
       - name: Install browser
         run: pnpm --dir website exec playwright install --with-deps chromium
       - name: Verify and build

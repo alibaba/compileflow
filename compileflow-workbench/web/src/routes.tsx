@@ -1,5 +1,11 @@
 import { lazy } from 'react'
-import { createBrowserRouter, createHashRouter, Navigate, type RouteObject } from 'react-router-dom'
+import {
+  createBrowserRouter,
+  createHashRouter,
+  Navigate,
+  type RouteObject,
+  useSearchParams,
+} from 'react-router-dom'
 
 import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { ROUTES } from '@/shared/navigation/routes'
@@ -48,6 +54,14 @@ const operateRoutes: RouteObject[] = standalone
       { path: ROUTES.OPERATE_LOGS, element: <Logs /> },
     ]
 
+function StandaloneDesignerRoute() {
+  const [searchParams] = useSearchParams()
+  if (searchParams.get('source') === 'operateProcessCode') {
+    return <ServerRequiredPage />
+  }
+  return <UnifiedDesigner />
+}
+
 const routes: RouteObject[] = [
   {
     element: <App />,
@@ -57,7 +71,10 @@ const routes: RouteObject[] = [
       { path: ROUTES.LEARN_EXAMPLES, element: <ExampleList /> },
       { path: ROUTES.LEARN_EXAMPLE_DETAIL, element: <ExampleDetail /> },
       { path: ROUTES.BUILD, element: <BuildWorkspace /> },
-      { path: ROUTES.BUILD_DESIGNER, element: <UnifiedDesigner /> },
+      {
+        path: ROUTES.BUILD_DESIGNER,
+        element: standalone ? <StandaloneDesignerRoute /> : <UnifiedDesigner />,
+      },
       ...operateRoutes,
       { path: ROUTES.SETTINGS, element: <Settings /> },
       { path: ROUTES.SERVER_ERROR, element: <ServerErrorPage /> },

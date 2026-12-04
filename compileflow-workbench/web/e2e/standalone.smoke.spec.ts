@@ -37,8 +37,17 @@ test('all Learn examples can be inspected without requesting a Server', async ({
     await page.getByTestId('designer-tab-xml').click()
     await expect(page.locator('.monaco-editor').first()).toBeVisible()
   }
-  await page.goto('/workbench/#/operate/processes')
-  await expect(page.getByText('此功能需要 Workbench Server', { exact: true })).toBeVisible()
+  for (const path of [
+    '/workbench/#/operate/processes',
+    '/workbench/#/operate/durable-runs',
+    '/workbench/#/build/designer?modelType=bpmn&source=operateProcessCode&processCode=example',
+  ]) {
+    await page.goto(path)
+    await expect(page.getByText('此功能需要 Workbench Server', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '打开本地工作空间' })).toBeVisible()
+  }
+  await page.getByRole('button', { name: '打开本地工作空间' }).click()
+  await expect(page).toHaveURL(/#\/build$/)
   expect(apiRequests).toEqual([])
   expect(errors).toEqual([])
 })
