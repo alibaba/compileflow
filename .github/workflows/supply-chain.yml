@@ -6,6 +6,7 @@ on:
     tags:
       - 'v*'
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'pom.xml'
       - 'compileflow-*/pom.xml'
       - 'compileflow-spring-boot/**/pom.xml'
@@ -25,6 +26,7 @@ on:
   pull_request:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'pom.xml'
       - 'compileflow-*/pom.xml'
       - 'compileflow-spring-boot/**/pom.xml'
@@ -44,6 +46,10 @@ on:
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch: { }
+
+concurrency:
+  group: supply-chain-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -76,7 +82,15 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: supply-chain-maven-sbom-jdk17
+          workflow: .github/workflows/supply-chain.yml
 
       - name: Generate Maven aggregate SBOM
         run: |
@@ -115,3 +129,9 @@ jobs:
             target/compileflow-bom.json
             target/compileflow-bom.sha256
           retention-days: 14
+
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}

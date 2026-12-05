@@ -31,7 +31,15 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: java-security-java-dependency-scan-jdk17
+          workflow: .github/workflows/java-security.yml
 
       - name: Restore vulnerability database
         id: dependency-check-cache
@@ -111,3 +119,9 @@ jobs:
             **/target/application-security/dependency-check-report.*
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}

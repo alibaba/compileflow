@@ -5,7 +5,7 @@ without invoking a Spring bean. No database or web server is needed.
 
 ## Prerequisites
 
-- JDK 17, 21, or 25
+- A full JDK 17, 21, or 25 (the default compiled engine requires the Java compiler)
 - A local checkout of this repository
 
 From the repository root, install the TBBPM starter and the optional QLExpress module:

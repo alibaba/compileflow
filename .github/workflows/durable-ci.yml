@@ -5,6 +5,7 @@ on:
   push:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-bom/**'
@@ -75,6 +76,7 @@ on:
   pull_request:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-bom/**'
@@ -143,8 +145,13 @@ on:
       - 'config/**'
       - 'pom.xml'
   schedule:
-    - cron: '30 2 * * *'
+    # Full matrix also runs for relevant changes and release candidates.
+    - cron: '43 2 * * 0'
   workflow_dispatch: { }
+
+concurrency:
+  group: durable-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -159,6 +166,7 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         # Java 17 owns the full behavior suite. Java 21 and Java 25 provide
         # focused compatibility evidence; all three compile Java 17 bytecode.
@@ -175,7 +183,15 @@ jobs:
         with:
           java-version: ${{ matrix.java }}
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: durable-ci-durable-jvm-jdk${{ matrix.java }}
+          workflow: .github/workflows/durable-ci.yml
 
       - name: Install repository Markdown check dependencies
         if: matrix.java == '17'
@@ -318,12 +334,19 @@ jobs:
             compileflow-durable/jdk-environment.txt
           retention-days: 30
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   postgres-contract:
     name: PostgreSQL ${{ matrix.postgres }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - postgres: '16.16'
@@ -357,7 +380,15 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: durable-ci-postgres-contract-jdk17
+          workflow: .github/workflows/durable-ci.yml
 
       - name: Run non-skippable PostgreSQL contracts
         env:
@@ -422,6 +453,12 @@ jobs:
             compileflow-durable/postgres-test-evidence.json
           retention-days: 30
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   mysql-contract:
     name: MySQL 8.4.13
     runs-on: ubuntu-24.04
@@ -437,7 +474,15 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: durable-ci-mysql-contract-jdk17
+          workflow: .github/workflows/durable-ci.yml
 
       - name: Run non-skippable MySQL Store contract
         run: |
@@ -498,6 +543,12 @@ jobs:
             compileflow-durable/mysql-test-evidence.json
           retention-days: 30
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   durable-example:
     name: Durable PostgreSQL example
     runs-on: ubuntu-24.04
@@ -513,7 +564,15 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: durable-ci-durable-example-jdk17
+          workflow: .github/workflows/durable-ci.yml
 
       - name: Run executable Durable example
         run: |
@@ -559,6 +618,12 @@ jobs:
             examples/spring-boot-durable-postgresql/target/jdk-environment.txt
           retention-days: 30
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   durable-release-profile:
     name: Durable release profile (JDK 21)
     runs-on: ubuntu-24.04
@@ -574,7 +639,15 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: durable-ci-durable-release-profile-jdk21
+          workflow: .github/workflows/durable-ci.yml
 
       - name: Build and verify Durable release artifacts
         run: |
@@ -635,6 +708,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   bom-consumers:
     name: Independent BOM consumers (JDK 21)
     runs-on: ubuntu-24.04
@@ -650,7 +729,15 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: durable-ci-bom-consumers-jdk21
+          workflow: .github/workflows/durable-ci.yml
 
       - name: Verify independent BOM consumer dependency graphs
         run: python3 scripts/verify_bom_consumers.py --output "${RUNNER_TEMP}/bom-consumers"
@@ -663,6 +750,12 @@ jobs:
           path: ${{ runner.temp }}/bom-consumers/
           if-no-files-found: error
           retention-days: 30
+
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
 
   durable-release-evidence:
     name: Durable release evidence

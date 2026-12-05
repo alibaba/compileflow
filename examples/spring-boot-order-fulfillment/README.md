@@ -68,8 +68,8 @@ flowchart TB
     request[HTTP order] --> validate[Validate]
     validate --> pricing[Pricing subprocess]
     pricing --> risk{Risk score}
-    risk -->|high| rejected[Rejected]
-    risk -->|medium| review[Return REVIEW_REQUIRED]
+    risk -->|high| rejected[Rejected + audit]
+    risk -->|medium| review[Return REVIEW_REQUIRED + audit]
     risk -->|low| fork{Parallel}
     fork --> inventory[Reserve inventory]
     fork --> payment[Authorize payment + retry]
@@ -81,10 +81,14 @@ flowchart TB
     fanout --> loyalty[Loyalty]
     fanout --> customs[Customs]
     fanout --> gift[Gift packing]
-    notify --> fulfilled[Fulfilled + audit]
-    loyalty --> fulfilled
-    customs --> fulfilled
-    gift --> fulfilled
+    notify --> notificationJoin{Join selected branches}
+    loyalty --> notificationJoin
+    customs --> notificationJoin
+    gift --> notificationJoin
+    notificationJoin --> fulfilled[Fulfilled + audit]
+    fulfilled --> endNode[End]
+    rejected --> endNode
+    review --> endNode
 ```
 
 ## What it demonstrates

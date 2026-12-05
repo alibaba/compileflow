@@ -31,7 +31,15 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: release-build-build-jdk21
+          workflow: .github/workflows/release-build.yml
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

@@ -1714,7 +1714,10 @@ def check_workflow_actions_are_pinned() -> list[str]:
     workflow_dir = ROOT / ".github" / "workflows"
     if not workflow_dir.exists():
         return errors
-    for path in sorted(workflow_dir.glob("*.yml")):
+    action_dir = ROOT / ".github" / "actions"
+    paths = [*workflow_dir.glob("*.yml"), *workflow_dir.glob("*.yaml"),
+             *action_dir.rglob("action.yml"), *action_dir.rglob("action.yaml")]
+    for path in sorted(paths):
         text = path.read_text(encoding="utf-8", errors="replace")
         for match in UNPINNED_ACTION_RE.finditer(text):
             errors.append(

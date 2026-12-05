@@ -4,6 +4,7 @@ on:
   push:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-deploy/compileflow-deploy-api/**'
@@ -23,6 +24,7 @@ on:
   pull_request:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'compileflow-common/**'
       - 'compileflow-api/**'
       - 'compileflow-deploy/compileflow-deploy-api/**'
@@ -40,6 +42,10 @@ on:
       - 'scripts/verify_spotbugs_reports.py'
       - 'pom.xml'
 
+concurrency:
+  group: java-core-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -50,6 +56,7 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         # All supported LTS releases compile the Java 17 artifact. The complete
         # behavior suite runs once at the Java 17 baseline; newer LTS runtimes
@@ -65,7 +72,15 @@ jobs:
         with:
           java-version: ${{ matrix.java }}
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: java-core-ci-core-jdk${{ matrix.java }}
+          workflow: .github/workflows/java-core-ci.yml
 
       - name: Build core module artifacts
         run: |
@@ -165,6 +180,12 @@ jobs:
             compileflow-bpmn/target/surefire-reports/
           retention-days: 7
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   examples:
     name: Examples (JDK 17)
     runs-on: ubuntu-latest
@@ -183,7 +204,15 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: java-core-ci-examples-jdk17
+          workflow: .github/workflows/java-core-ci.yml
 
       - name: Run executable Spring Boot examples
         run: |
@@ -193,3 +222,9 @@ jobs:
             -Dtest=SampleApplicationTest,OrderFulfillmentApplicationTest \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
+
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}

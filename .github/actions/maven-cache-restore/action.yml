@@ -1,0 +1,69 @@
+name: Restore Maven dependencies
+description: Restore a workload-specific Maven dependency cache, with older caches as a download seed.
+inputs:
+  scope:
+    description: Stable build workload and JDK identity.
+    required: true
+  workflow:
+    description: Workflow file containing the build goals.
+    required: true
+outputs:
+  key:
+    description: Primary cache key to use when saving this workload.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  cache-hit:
+    description: Whether the primary key matched exactly.
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # Rotate the immutable cache monthly; seed each new key from prior caches.
+    - name: Determine cache identity
+      id: generation
+      shell: bash
+      run: |
+        echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+        echo "arch=$(node -p process.arch)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Maven dependencies and wrapper distributions
+      id: restore
+      uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.m2/wrapper/dists
+        key: cf-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-${{ hashFiles('**/pom.xml', '.mvn/**', 'mvnw', 'mvnw.cmd', inputs.workflow, '.github/actions/maven-cache-*/action.yml', 'scripts/verify_bom_consumers.py', 'scripts/run_server_targeted_tests.sh') }}-${{ steps.generation.outputs.month }}
+        restore-keys: |
+          cf-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-
+          cf-maven-v1-${{ runner.os }}-${{ runner.arch }}-
+
+    # A cold workload cache can reuse the existing setup-java caches. Their
+    # paths are separate, so restoring them requires separate cache operations.
+    - name: Seed Maven dependencies from existing setup-java cache
+      if: steps.restore.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      with:
+        path: ~/.m2/repository
+        key: setup-java-${{ runner.os }}-${{ steps.generation.outputs.arch }}-maven-${{ hashFiles('**/pom.xml', '**/.mvn/wrapper/maven-wrapper.properties', '**/.mvn/extensions.xml') }}
+        restore-keys: |
+          setup-java-${{ runner.os }}-${{ steps.generation.outputs.arch }}-maven-
+
+    - name: Seed Maven wrapper from existing setup-java cache
+      if: steps.restore.outputs.cache-matched-key == ''
+      uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      with:
+        path: ~/.m2/wrapper/dists
+        key: setup-java-${{ runner.os }}-${{ steps.generation.outputs.arch }}-maven-wrapper-${{ hashFiles('**/.mvn/wrapper/maven-wrapper.properties') }}
+
+    - name: Exclude restored reactor artifacts and stale resolution failures
+      shell: bash
+      run: |
+        if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+          echo "Refusing to clean a persistent runner's Maven repository" >&2
+          exit 1
+        fi
+        repository="${HOME}/.m2/repository"
+        rm -rf -- "$repository/com/alibaba/compileflow" "$repository/org/owasp/dependency-check-data"
+        if [[ -d "$repository" ]]; then
+          find "$repository" -type f -name '*.lastUpdated' -delete
+        fi

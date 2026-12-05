@@ -42,10 +42,11 @@ selection require a unique highest-priority winner; explicit first-match travers
 A failed initialization closes its own closeable instance without closing other initialized instances or falling back. A later lookup may retry construction and initialization.
 The component that creates the manager owns it and must stop using its extensions before closing it. Closing the manager closes its initialized `AutoCloseable` instances
 once, in reverse initialization order. Bound resources remain application-owned and must stay usable until the manager has
-finished closing its extensions; neither the manager nor its extensions close borrowed resources.
+finished closing its extensions. The manager does not close borrowed resources, and extension implementations must not close them.
 The operation code selects candidates; the typed callback performs the invocation.
 Context-aware invocation evaluates `support(context)` on candidates for each call; a null context skips the predicate.
-`invokeFirst` propagates predicate and callback failures rather than falling back. `invokeAll` is for best-effort observers: predicate and callback exceptions are logged, but initialization failures and errors propagate. Use the manager's candidates directly for operations that require their own failure policy.
+`invokeFirst` never falls back after a construction, initialization, predicate, or callback failure. Runtime exceptions and errors from the callback propagate; checked callback exceptions are wrapped in `IllegalStateException` (with interrupt status restored for `InterruptedException`).
+`invokeAll` is for best-effort observers: predicate and callback exceptions are logged, but construction or initialization failures and errors propagate. The result contains only non-null successful callback results, in candidate order. Use the manager's candidates directly for operations that require their own failure policy.
 See the [English Extension Guide](../docs/en/extension-guide.md) or
 [中文扩展指南](../docs/zh/extension-guide.md) for complete examples and invocation behavior.
 

@@ -46,7 +46,7 @@ Workbench Web 与网关镜像使用 Nginx 稳定通道的固定摘要，在线�
 
 | 包 / 类型 | 职责 |
 | --- | --- |
-| `com.alibaba.compileflow.common.extension.*` | `Extension<C>`、`ExtensionContext`、方法级 `ExtensionPoint`、`ExtensionRealization`、`ExtensionManager`、`ExtensionInvoker`、`ExtensionCallback` 和 `ExtensionException` |
+| `com.alibaba.compileflow.common.extension.*` | `Extension<C>`、`ExtensionContext`、`ExtensionResources`、方法级 `ExtensionPoint`、`ExtensionRealization`、`ExtensionManager`、`ExtensionInvoker`、`ExtensionCallback` 和 `ExtensionException` |
 | `com.alibaba.compileflow.common.text.UnicodeText` | Unicode 校验与严格 UTF-8 编解码 |
 
 扩展实现通过 `META-INF/services/com.alibaba.compileflow.common.extension.Extension` 发布，每行列出一个实现类。

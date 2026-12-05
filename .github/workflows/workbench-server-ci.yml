@@ -5,6 +5,7 @@ on:
   push:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'compileflow-workbench/server/**'
       - 'compileflow-deploy/**'
       - 'compileflow-durable/**'
@@ -42,6 +43,7 @@ on:
   pull_request:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'compileflow-workbench/server/**'
       - 'compileflow-deploy/**'
       - 'compileflow-durable/**'
@@ -77,6 +79,10 @@ on:
       - 'release-baselines.json'
       - 'pom.xml'
 
+concurrency:
+  group: workbench-server-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -108,7 +114,15 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: workbench-server-ci-test-jdk17
+          workflow: .github/workflows/workbench-server-ci.yml
 
       - name: Run architecture boundary checks
         run: python3 scripts/check_architecture_boundaries.py
@@ -202,12 +216,19 @@ jobs:
           path: compileflow-workbench/server/target/surefire-reports/
           retention-days: 7
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   postgres-contract:
     name: Workbench and Deploy PostgreSQL ${{ matrix.postgres }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         include:
           - postgres: '16.16'
@@ -239,7 +260,15 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: workbench-server-ci-postgres-contract-jdk17
+          workflow: .github/workflows/workbench-server-ci.yml
 
       - name: Validate Workbench, Deploy, and embedded execution contracts
         env:
@@ -347,6 +376,12 @@ jobs:
             compileflow-workbench/server/target/release-evidence/postgres-environment.txt
           retention-days: 30
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   mysql-contract:
     name: Workbench and Deploy MySQL 8.4.13
     runs-on: ubuntu-24.04
@@ -375,7 +410,15 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: maven
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: workbench-server-ci-mysql-contract-jdk17
+          workflow: .github/workflows/workbench-server-ci.yml
 
       - name: Initialize MySQL schemas with the DDL administrator
         env:
@@ -475,12 +518,19 @@ jobs:
             compileflow-workbench/server/target/surefire-reports/TEST-*ExecutionLogAggregationPersistenceTest.xml
           retention-days: 30
 
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
+
   runtime-compatibility:
     name: Server runtime compatibility (JDK ${{ matrix.java }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         java: [ '21', '25' ]
     services:
@@ -507,7 +557,15 @@ jobs:
         with:
           java-version: ${{ matrix.java }}
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
+
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: workbench-server-ci-runtime-compatibility-jdk${{ matrix.java }}
+          workflow: .github/workflows/workbench-server-ci.yml
 
       - name: Package the executable JAR
         run: |
@@ -528,3 +586,9 @@ jobs:
           name: compileflow-workbench-server-jdk-${{ matrix.java }}-surefire
           path: compileflow-workbench/server/target/surefire-reports/
           retention-days: 7
+
+      - name: Save Maven dependencies
+        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}
