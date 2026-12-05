@@ -108,7 +108,7 @@ jobs:
 
       - name: Save vulnerability database
         if: always()
-        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository/org/owasp/dependency-check-data
           key: ${{ steps.dependency-check-cache.outputs.cache-primary-key }}
