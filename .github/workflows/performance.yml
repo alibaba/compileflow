@@ -34,20 +34,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: performance-benchmark-jdk17
           workflow: .github/workflows/performance.yml
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Run JMH benchmarks
         id: run-jmh

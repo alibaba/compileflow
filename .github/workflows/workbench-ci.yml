@@ -15,7 +15,6 @@ on:
     paths:
       - '.github/actions/maven-cache-*/**'
       - "compileflow-workbench/**"
-      - "compileflow-workbench/server/**"
       - "compileflow-deploy/**"
       - "compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**"
       - "compileflow-common/**"
@@ -55,7 +54,6 @@ on:
     paths:
       - '.github/actions/maven-cache-*/**'
       - "compileflow-workbench/**"
-      - "compileflow-workbench/server/**"
       - "compileflow-deploy/**"
       - "compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**"
       - "compileflow-common/**"
@@ -284,19 +282,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: "17"
-          distribution: "temurin"
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: workbench-ci-delivery-jdk17
           workflow: .github/workflows/workbench-ci.yml
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: "17"
+          distribution: "temurin"
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:

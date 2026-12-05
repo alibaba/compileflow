@@ -18,8 +18,9 @@ def is_excluded_source_file(path: PurePath) -> bool:
 
 
 def is_local_artifact(path: PurePath) -> bool:
-    """Exclude root-level diagnostic logs and build output."""
-    return bool(path.parts) and path.parts[0] in {"logs", "out"}
+    """Exclude repository-local diagnostics, build output, and review artifacts."""
+    parts = path.parts
+    return parts[:1] in {("logs",), ("out",)} or parts[:2] == ("artifacts", "quality-review")
 
 
 def is_private_source_path(path: PurePath, *, directory: bool = False) -> bool:

@@ -492,7 +492,6 @@ WORKBENCH_CI_REQUIRED_GATES = [
 ]
 WORKBENCH_CI_CONTRACT_PATH_FILTERS = [
     "compileflow-workbench/**",
-    "compileflow-workbench/server/**",
     "compileflow-deploy/**",
     "compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**",
     "compileflow-common/**",

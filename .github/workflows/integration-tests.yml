@@ -82,20 +82,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: integration-tests-smoke-tests-jdk17
           workflow: .github/workflows/integration-tests.yml
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Run Smoke Tests
         run: |
@@ -156,20 +160,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: ${{ matrix.java }}
-          distribution: 'temurin'
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: integration-tests-integration-tests-jdk${{ matrix.java }}
           workflow: .github/workflows/integration-tests.yml
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ matrix.java }}
+          distribution: 'temurin'
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Verify integration tests
         if: matrix.java == '17'
@@ -256,20 +264,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: integration-tests-nightly-tests-jdk17
           workflow: .github/workflows/integration-tests.yml
+
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Run All Tests
         run: |

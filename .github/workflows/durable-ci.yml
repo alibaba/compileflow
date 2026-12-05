@@ -19,7 +19,6 @@ on:
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
       - 'compileflow-durable/**'
-      - 'compileflow-workbench/server/**'
       - 'compileflow-workbench/**'
       - 'examples/spring-boot-durable-postgresql/**'
       - 'examples/standalone/**'
@@ -90,7 +89,6 @@ on:
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-tbbpm/**'
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
       - 'compileflow-durable/**'
-      - 'compileflow-workbench/server/**'
       - 'compileflow-workbench/**'
       - 'examples/spring-boot-durable-postgresql/**'
       - 'examples/standalone/**'
@@ -178,20 +176,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: ${{ matrix.java }}
-          distribution: temurin
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: durable-ci-durable-jvm-jdk${{ matrix.java }}
           workflow: .github/workflows/durable-ci.yml
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: ${{ matrix.java }}
+          distribution: temurin
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Install repository Markdown check dependencies
         if: matrix.java == '17'
@@ -375,20 +377,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java 17
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '17'
-          distribution: temurin
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: durable-ci-postgres-contract-jdk17
           workflow: .github/workflows/durable-ci.yml
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Run non-skippable PostgreSQL contracts
         env:
@@ -469,20 +475,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java 17
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '17'
-          distribution: temurin
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: durable-ci-mysql-contract-jdk17
           workflow: .github/workflows/durable-ci.yml
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Run non-skippable MySQL Store contract
         run: |
@@ -559,20 +569,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java 17
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '17'
-          distribution: temurin
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: durable-ci-durable-example-jdk17
           workflow: .github/workflows/durable-ci.yml
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Run executable Durable example
         run: |
@@ -634,20 +648,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '21'
-          distribution: temurin
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: durable-ci-durable-release-profile-jdk21
           workflow: .github/workflows/durable-ci.yml
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Build and verify Durable release artifacts
         run: |
@@ -724,20 +742,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Java 21
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          java-version: '21'
-          distribution: temurin
-          cache-jdk: true
-          cache-read-only: ${{ github.ref != 'refs/heads/master' }}
-
       - name: Restore Maven dependencies
         id: maven-cache
         uses: ./.github/actions/maven-cache-restore
         with:
           scope: durable-ci-bom-consumers-jdk21
           workflow: .github/workflows/durable-ci.yml
+
+      - name: Set up Java 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Verify independent BOM consumer dependency graphs
         run: python3 scripts/verify_bom_consumers.py --output "${RUNNER_TEMP}/bom-consumers"

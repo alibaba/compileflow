@@ -7,20 +7,8 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Remove local build artifacts and dependency resolution failure markers
-      shell: bash
-      run: |
-        if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
-          echo "Refusing to clean a persistent runner's Maven repository" >&2
-          exit 1
-        fi
-        repository="${HOME}/.m2/repository"
-        # Reactor artifacts must be rebuilt from the current checkout. The
-        # vulnerability database has its own cache and freshness policy.
-        rm -rf -- "$repository/com/alibaba/compileflow" "$repository/org/owasp/dependency-check-data"
-        if [[ -d "$repository" ]]; then
-          find "$repository" -type f -name '*.lastUpdated' -delete
-        fi
+    - name: Clean cache inputs
+      uses: ./.github/actions/maven-cache-clean
     - name: Save Maven dependencies and wrapper distributions
       uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
       with:

@@ -11,6 +11,9 @@ outputs:
   key:
     description: Primary cache key to use when saving this workload.
     value: ${{ steps.restore.outputs.cache-primary-key }}
+  restored-key:
+    description: Key of the restored workload cache (empty on a miss).
+    value: ${{ steps.restore.outputs.cache-matched-key }}
   cache-hit:
     description: Whether the primary key matched exactly.
     value: ${{ steps.restore.outputs.cache-hit }}
@@ -21,9 +24,7 @@ runs:
     - name: Determine cache identity
       id: generation
       shell: bash
-      run: |
-        echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-        echo "arch=$(node -p process.arch)" >> "$GITHUB_OUTPUT"
+      run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
 
     - name: Restore Maven dependencies and wrapper distributions
       id: restore
@@ -36,34 +37,3 @@ runs:
         restore-keys: |
           cf-maven-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.scope }}-
           cf-maven-v1-${{ runner.os }}-${{ runner.arch }}-
-
-    # A cold workload cache can reuse the existing setup-java caches. Their
-    # paths are separate, so restoring them requires separate cache operations.
-    - name: Seed Maven dependencies from existing setup-java cache
-      if: steps.restore.outputs.cache-matched-key == ''
-      uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
-      with:
-        path: ~/.m2/repository
-        key: setup-java-${{ runner.os }}-${{ steps.generation.outputs.arch }}-maven-${{ hashFiles('**/pom.xml', '**/.mvn/wrapper/maven-wrapper.properties', '**/.mvn/extensions.xml') }}
-        restore-keys: |
-          setup-java-${{ runner.os }}-${{ steps.generation.outputs.arch }}-maven-
-
-    - name: Seed Maven wrapper from existing setup-java cache
-      if: steps.restore.outputs.cache-matched-key == ''
-      uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
-      with:
-        path: ~/.m2/wrapper/dists
-        key: setup-java-${{ runner.os }}-${{ steps.generation.outputs.arch }}-maven-wrapper-${{ hashFiles('**/.mvn/wrapper/maven-wrapper.properties') }}
-
-    - name: Exclude restored reactor artifacts and stale resolution failures
-      shell: bash
-      run: |
-        if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
-          echo "Refusing to clean a persistent runner's Maven repository" >&2
-          exit 1
-        fi
-        repository="${HOME}/.m2/repository"
-        rm -rf -- "$repository/com/alibaba/compileflow" "$repository/org/owasp/dependency-check-data"
-        if [[ -d "$repository" ]]; then
-          find "$repository" -type f -name '*.lastUpdated' -delete
-        fi
