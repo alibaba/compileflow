@@ -15,15 +15,7 @@
     <name>CompileFlow Benchmarks</name>
     <description>JMH benchmarks for the CompileFlow engine.</description>
 
-    <!--
-        Benchmarks are not part of the default reactor build. They are activated
-        via the `-Pbenchmarks` profile in the root pom (mirrors the `-Pexamples`
-        convention) so that the default build and CI stay lean.
-
-        Build and verify the benchmark module, then run JMH explicitly:
-            ./mvnw verify -Pbenchmarks -pl compileflow-benchmarks -am
-            java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar
-    -->
+    <!-- Enable this module with -Pbenchmarks. See README.md for the JMH commands and database setup. -->
 
     <dependencies>
         <dependency>
