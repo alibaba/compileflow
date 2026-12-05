@@ -27,11 +27,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: java-security-java-dependency-scan-jdk17
+          workflow: .github/workflows/java-security.yml
+
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Restore vulnerability database
         id: dependency-check-cache
@@ -111,3 +123,9 @@ jobs:
             **/target/application-security/dependency-check-report.*
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Save Maven dependencies
+        if: (github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}

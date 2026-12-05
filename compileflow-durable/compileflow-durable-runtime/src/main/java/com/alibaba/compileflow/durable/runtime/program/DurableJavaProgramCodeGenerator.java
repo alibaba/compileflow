@@ -190,14 +190,6 @@ final class DurableJavaProgramCodeGenerator {
         return role + readable + "_" + digest;
     }
 
-    private static String stringSet(Set<String> values) {
-        if (values.isEmpty()) {
-            return "Set.of()";
-        }
-        return "Set.of("
-                + values.stream().map(DurableJavaProgramCodeGenerator::literal).collect(Collectors.joining(", ")) + ")";
-    }
-
     private static String branchActivations(List<BranchActivation> values) {
         return "List.of("
                 + values

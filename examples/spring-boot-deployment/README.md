@@ -10,7 +10,7 @@ and audit controls.
 
 ## Prerequisites
 
-- JDK 17, 21, or 25
+- A full JDK 17, 21, or 25; the example compiles Java-language scripts
 - A PostgreSQL database created specifically for this example
 - `curl` to call the example endpoint
 
@@ -81,7 +81,8 @@ SPRING_DATASOURCE_PASSWORD='your-test-password' \
 The test is skipped only when none of `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, or
 `SPRING_DATASOURCE_PASSWORD` is supplied. Any explicit database configuration requires a nonblank PostgreSQL
 `SPRING_DATASOURCE_URL`; missing or invalid URLs fail the test instead of skipping it. Credentials omitted alongside a
-valid URL use the application defaults. The test executes the lifecycle and verifies publication, deterministic routing,
-promotion, abort, rollback, exact-version execution, release of the temporary v2 runtime binding, and audit events.
+valid URL use the application defaults. The test starts a Spring context without an HTTP server and calls the lifecycle
+service directly. It verifies publication, deterministic routing, promotion, abort, rollback, exact-version execution,
+release of the temporary v2 runtime binding, and audit events.
 
 For application setup and the publication API, continue with [Hot Deployment](../../docs/en/hot-deploy.md). The example keeps the final Alias live; see [Retire and reactivate an Alias](../../docs/en/hot-deploy.md#retire-and-reactivate-an-alias) to stop new admissions without deleting published versions.

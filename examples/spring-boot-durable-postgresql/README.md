@@ -12,7 +12,7 @@ application code must still create a Run and submit its approval result.
 
 ## Verification
 
-Prerequisites: JDK 17, 21, or 25, and either Docker or a dedicated disposable PostgreSQL database.
+Prerequisites: a full JDK 17, 21, or 25, and either Docker or a dedicated disposable PostgreSQL database.
 
 The test suite starts the application, creates Runs, submits approval results, and checks recovery. Run it from the
 repository root:

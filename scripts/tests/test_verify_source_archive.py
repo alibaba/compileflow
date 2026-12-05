@@ -41,7 +41,7 @@ class VerifySourceArchiveTest(unittest.TestCase):
                     verifier.validate_archive(archive, self.VERSION)
 
     def test_rejects_local_artifacts(self) -> None:
-        for name in ("out/build/report.xml", "logs/diagnostics.json"):
+        for name in ("out/build/report.xml", "logs/diagnostics.json", "artifacts/quality-review/report.json"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "local output"):
                 verifier.validate_archive(self.build_archive(name), self.VERSION)
 

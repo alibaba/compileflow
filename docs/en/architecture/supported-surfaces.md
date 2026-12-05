@@ -48,7 +48,7 @@ Dynamic preparation requires the JDK's `jdk.compiler` module. CompileFlow publis
 
 | Package / type | Role |
 | --- | --- |
-| `com.alibaba.compileflow.common.extension.*` | `Extension<C>`, `ExtensionContext`, method-level `ExtensionPoint`, `ExtensionRealization`, `ExtensionManager`, `ExtensionInvoker`, `ExtensionCallback`, and `ExtensionException` |
+| `com.alibaba.compileflow.common.extension.*` | `Extension<C>`, `ExtensionContext`, `ExtensionResources`, method-level `ExtensionPoint`, `ExtensionRealization`, `ExtensionManager`, `ExtensionInvoker`, `ExtensionCallback`, and `ExtensionException` |
 | `com.alibaba.compileflow.common.text.UnicodeText` | Unicode validation and strict UTF-8 encoding and decoding |
 
 Publish extension implementations in `META-INF/services/com.alibaba.compileflow.common.extension.Extension`, one class per line.

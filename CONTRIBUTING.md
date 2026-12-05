@@ -182,6 +182,13 @@ pnpm verify:delivery
 Use the CI workflows and [testing guide](docs/en/testing.md) to identify the checks required for a change or release.
 Confirm which suites ran and whether any required tests were skipped. Record the tested commit or source snapshot, commands, and results. A local or partial test run is evidence only for its actual scope; release qualification requires the checks for the tagged release. Claims about coverage, performance, security, or reliability must be supported by the relevant results.
 
+Ordinary Maven, Workbench, and GitHub Actions dependency upgrades are reviewed in monthly batches; major upgrades
+remain separate from minor and patch upgrades. Security updates are handled independently. Update container versions
+and digests together with `release-baselines.json` and every affected manifest or workflow, then run
+`python3 scripts/check_release_baselines.py --online`. The scheduled release-baseline freshness check also monitors
+the supported upstream channels. Review container security advisories promptly; Docker and Compose version PRs
+are disabled because image baselines must be changed together. Dependabot security updates do not cover container images.
+
 ## Pull Requests
 
 Use a clear, imperative title. Conventional Commit prefixes such as `fix(core):`, `feat(api):`, and `docs:` are

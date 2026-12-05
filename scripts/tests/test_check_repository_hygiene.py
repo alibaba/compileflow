@@ -269,6 +269,22 @@ class WorkflowActionPolicyTest(unittest.TestCase):
                                             check_workflow_actions_are_pinned),
                     )
 
+    def test_requires_pins_inside_local_composite_actions(self) -> None:
+        for filename in ("action.yml", "action.yaml"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / ".github/workflows").mkdir(parents=True)
+                action = root / ".github/actions/cache" / filename
+                action.parent.mkdir(parents=True)
+                source = "runs:\n  using: composite\n  steps:\n    - uses: actions/cache/restore@v5\n"
+                action.write_text(source, encoding="utf-8")
+                with patch("scripts.check_repository_hygiene.ROOT", root):
+                    errors = check_workflow_actions_are_pinned()
+                    self.assertEqual(1, len(errors))
+                    self.assertIn(f".github/actions/cache/{filename}", errors[0])
+                    action.write_text(source.replace("@v5", "@" + "c" * 40), encoding="utf-8")
+                    self.assertEqual([], check_workflow_actions_are_pinned())
+
     def test_requires_pins_for_job_level_reusable_workflows(self) -> None:
         source = "jobs:\n  shared:\n    uses: owner/repo/.github/workflows/build.yml@main\n"
         self.assertEqual(1, len(self.check_workflow(source, check_workflow_actions_are_pinned)))

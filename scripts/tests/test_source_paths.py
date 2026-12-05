@@ -9,18 +9,19 @@ from scripts.source_paths import inventory
 
 
 class SourceInventoryTest(unittest.TestCase):
-    def test_root_diagnostics_are_excluded_but_source_packages_named_logs_are_kept(self) -> None:
+    def test_local_outputs_are_excluded_only_at_repository_root(self) -> None:
         for git in (False, True):
             with self.subTest(git=git), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 if git:
                     subprocess.run(["git", "init", "-q", str(root)], check=True)
-                source = "module/src/main/java/example/logs/Entry.java"
-                for name in ("logs/diagnostics.json", source):
+                sources = ["artifacts/published/index.json", "module/artifacts/quality-review/fixture.json",
+                           "module/src/main/java/example/logs/Entry.java"]
+                for name in ("logs/diagnostics.json", "out/build.xml", "artifacts/quality-review/report.json", *sources):
                     path = root / name
                     path.parent.mkdir(parents=True)
                     path.touch()
-                self.assertEqual([source], inventory(root))
+                self.assertEqual(sources, inventory(root))
 
     def test_rejects_file_links_in_git_and_extracted_sources(self) -> None:
         for git in (False, True):

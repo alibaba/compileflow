@@ -7,7 +7,7 @@ nodeVersion: 26.13.1
 autoInstallPeers: false
 strictPeerDependencies: true
 overrides:
-  dompurify: 3.4.17
+  dompurify: 3.5.0
   # These lint tools use the named minimatch or Minimatch API. Scope the patched
   # matcher to their current releases until their upstream constraints allow v11.
   '@eslint/config-array@0.23.5>minimatch': 11.0.10
