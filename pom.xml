@@ -138,17 +138,17 @@
         <test.jvm.args/>
 
         <!-- Dependency versions -->
-        <spring-boot.version>4.1.3</spring-boot.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
         <tomcat.version>11.0.29</tomcat.version>
         <mysql.version>26.10.0</mysql.version>
-        <jackson-bom.version>3.1.8</jackson-bom.version>
-        <springdoc-openapi.version>3.2.0</springdoc-openapi.version>
-        <swagger-annotations.version>2.2.55</swagger-annotations.version>
+        <jackson-bom.version>3.3.0</jackson-bom.version>
+        <springdoc-openapi.version>3.2.1</springdoc-openapi.version>
+        <swagger-annotations.version>2.2.56</swagger-annotations.version>
         <commons-collections4.version>4.6.0</commons-collections4.version>
         <commons-text.version>1.15.0</commons-text.version>
-        <qlexpress.version>4.1.3</qlexpress.version>
+        <qlexpress.version>4.1.4</qlexpress.version>
         <mvel.version>2.6.0.Final</mvel.version>
-        <guava.version>33.7.2-jre</guava.version>
+        <guava.version>33.8.0-jre</guava.version>
         <h2-test.version>2.5.252</h2-test.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <jmh.version>1.37</jmh.version>
@@ -164,7 +164,7 @@
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
         <maven-install-plugin.version>3.2.0</maven-install-plugin.version>
         <maven-deploy-plugin.version>3.2.0</maven-deploy-plugin.version>
-        <maven-enforcer-plugin.version>3.6.3</maven-enforcer-plugin.version>
+        <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
         <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
         <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
@@ -172,7 +172,7 @@
         <checkstyle.version>14.4.0</checkstyle.version>
         <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
         <spotbugs-maven-plugin.version>4.10.5.0</spotbugs-maven-plugin.version>
-        <spotless-maven-plugin.version>3.10.4</spotless-maven-plugin.version>
+        <spotless-maven-plugin.version>3.12.0</spotless-maven-plugin.version>
         <prince-of-space.version>2.3.1</prince-of-space.version>
         <dependency-check-maven-plugin.version>13.0.0</dependency-check-maven-plugin.version>
         <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
