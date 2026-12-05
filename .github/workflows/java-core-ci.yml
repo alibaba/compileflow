@@ -185,7 +185,7 @@ jobs:
           retention-days: 7
 
       - name: Save Maven dependencies
-        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/maven-cache-save
         with:
           key: ${{ steps.maven-cache.outputs.key }}
@@ -232,7 +232,7 @@ jobs:
             -B -V --no-transfer-progress
 
       - name: Save Maven dependencies
-        if: github.ref == 'refs/heads/master' && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        if: (github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/maven-cache-save
         with:
           key: ${{ steps.maven-cache.outputs.key }}
