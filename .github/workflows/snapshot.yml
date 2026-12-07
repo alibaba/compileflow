@@ -104,6 +104,7 @@ jobs:
         run: |
           ./mvnw -B -V --no-transfer-progress deploy \
             -pl "$MODULES" -am -Prelease-artifacts,publish-central -DskipTests -DskipUpload=true
+          python3 scripts/snapshot_publication.py verify-staged
 
       - name: Publish the tested SNAPSHOT from current master
         id: publish

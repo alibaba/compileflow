@@ -43,10 +43,10 @@ workspace commands.
 Maintainers can run **Publish Maven Snapshot** from the Actions tab on `master`. The
 workflow accepts only aligned SNAPSHOT versions, builds and tests the BOM-managed SDK
 modules and their parents, publishes using the Central Portal Maven plugin, verifies the
-public POMs and JARs (including sources and Javadoc) against the just-published local
+public POMs and JARs (including sources, Javadoc and the Durable testkit fixtures) against the just-published local
 artifacts, and runs independent consumers with an empty Maven repository. The Workbench
 distribution, examples, benchmarks and integration-test artifacts are not published. Select
-`dry_run` when dispatching the workflow to exercise the Central plugin without uploading or
+`dry_run` when dispatching the workflow to exercise the Central plugin and verify its exact staged inventory without uploading or
 requiring publishing credentials.
 
 Enable snapshot publishing for the project's Central Portal namespace. Configure

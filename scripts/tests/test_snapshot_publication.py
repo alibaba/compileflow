@@ -7,17 +7,17 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from scripts.snapshot_publication import (
-    GROUP, publication_plan, reactor_modules, snapshot_entries, verify_project,
+    GROUP, expected_artifacts, publication_plan, reactor_modules, snapshot_entries, verify_project, verify_staged,
 )
 
 
-def metadata(entries):
+def metadata(entries, artifact="compileflow-test"):
     versions = "".join(
         f"<snapshotVersion><extension>{extension}</extension><classifier>{classifier}</classifier>"
         f"<value>{version}</value></snapshotVersion>"
         for extension, classifier, version in entries
     )
-    return (f"<metadata><groupId>{GROUP}</groupId><artifactId>compileflow-test</artifactId>"
+    return (f"<metadata><groupId>{GROUP}</groupId><artifactId>{artifact}</artifactId>"
             f"<version>2.0.0-SNAPSHOT</version><versioning><snapshotVersions>{versions}"
             "</snapshotVersions></versioning></metadata>").encode()
 
@@ -81,6 +81,43 @@ class SnapshotPublicationTest(unittest.TestCase):
                 contents[f"{artifact}-{timestamped}.jar"] = b"old jar"
                 with self.assertRaisesRegex(ValueError, "remote artifact differs"):
                     verify_project(artifact, "jar", version, local)
+
+
+    def test_testkit_classifier_is_required(self):
+        artifact = "compileflow-durable-testkit"
+        timestamped = "2.0.0-20261207.120000-1"
+        entries = [(extension, classifier, timestamped)
+                   for extension, classifier in sorted(expected_artifacts(artifact, "jar"))]
+        self.assertIn(("jar", "tests"), expected_artifacts(artifact, "jar"))
+        self.assertNotIn(("jar", "tests"), expected_artifacts("compileflow-core", "jar"))
+        self.assertEqual(len(snapshot_entries(metadata(entries, artifact), artifact,
+                                              "2.0.0-SNAPSHOT", "jar")), 5)
+        incomplete = [entry for entry in entries if entry[1] != "tests"]
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            snapshot_entries(metadata(incomplete, artifact), artifact, "2.0.0-SNAPSHOT", "jar")
+
+    def test_staged_inventory_must_match_exactly(self):
+        version = "2.0.0-SNAPSHOT"
+        artifact = "compileflow-durable-testkit"
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = Path(temporary) / "staged"
+            local = Path(temporary) / "local"
+            for extension, classifier in expected_artifacts(artifact, "jar"):
+                suffix = ("-" + classifier if classifier else "") + "." + extension
+                relative = Path(GROUP.replace(".", "/")) / artifact / version / (artifact + "-" + version + suffix)
+                for root in (staged, local):
+                    path = root / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"candidate")
+            verify_staged(version, {artifact: "jar"}, staged, local)
+            unexpected = staged / "unexpected.jar"
+            unexpected.write_bytes(b"unexpected")
+            with self.assertRaisesRegex(ValueError, "staging scope mismatch"):
+                verify_staged(version, {artifact: "jar"}, staged, local)
+            unexpected.unlink()
+            next(staged.rglob("*-tests.jar")).write_bytes(b"different")
+            with self.assertRaisesRegex(ValueError, "differs"):
+                verify_staged(version, {artifact: "jar"}, staged, local)
 
 
 if __name__ == "__main__":

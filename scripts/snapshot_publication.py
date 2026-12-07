@@ -72,9 +72,34 @@ def reactor_modules(projects: dict[str, str]) -> str:
                                          if projects[artifact] == "jar")])
 
 
-def expected_artifacts(packaging: str) -> set[tuple[str, str]]:
-    return {("pom", "")} | ({("jar", ""), ("jar", "sources"), ("jar", "javadoc")}
-                             if packaging == "jar" else set())
+def expected_artifacts(artifact: str, packaging: str) -> set[tuple[str, str]]:
+    files = {("pom", "")}
+    if packaging == "jar":
+        files.update({("jar", ""), ("jar", "sources"), ("jar", "javadoc")})
+    # The database providers use the testkit's attached runtime fault fixtures.
+    if artifact == "compileflow-durable-testkit":
+        files.add(("jar", "tests"))
+    return files
+
+
+def verify_staged(version: str, projects: dict[str, str], staged: Path, local: Path) -> None:
+    """Check the plugin's exact staging scope and bytes against installed artifacts."""
+    expected = set()
+    for artifact, packaging in projects.items():
+        for extension, classifier in expected_artifacts(artifact, packaging):
+            suffix = ("-" + classifier if classifier else "") + "." + extension
+            expected.add(Path(GROUP.replace(".", "/")) / artifact / version /
+                         (artifact + "-" + version + suffix))
+    actual = {path.relative_to(staged) for path in staged.rglob("*")
+              if path.is_file() and path.suffix in (".jar", ".pom")}
+    if actual != expected:
+        raise ValueError(f"staging scope mismatch: missing={sorted(expected - actual)}, "
+                         f"unexpected={sorted(actual - expected)}")
+    for path in sorted(expected):
+        data = (staged / path).read_bytes()
+        if not data or hashlib.sha256(data).digest() != hashlib.sha256((local / path).read_bytes()).digest():
+            raise ValueError(f"staged artifact differs from installed artifact: {path}")
+    print(f"Verified {len(expected)} staged POM/JAR files for {len(projects)} projects", flush=True)
 
 
 def snapshot_entries(metadata: bytes, artifact: str, version: str,
@@ -87,14 +112,14 @@ def snapshot_entries(metadata: bytes, artifact: str, version: str,
     entries = {}
     for item in root.findall("versioning/snapshotVersions/snapshotVersion"):
         identity = (item.findtext("extension"), item.findtext("classifier", default=""))
-        if identity not in expected_artifacts(packaging):
+        if identity not in expected_artifacts(artifact, packaging):
             continue
         value = item.findtext("value", default="")
         timestamp_pattern = re.escape(version.removesuffix("SNAPSHOT")) + r"[0-9]{8}\.[0-9]{6}-[1-9][0-9]*"
         if identity in entries or not re.fullmatch(timestamp_pattern, value):
             raise ValueError(f"invalid snapshot entry for {artifact}: {identity}")
         entries[identity] = value
-    if set(entries) != expected_artifacts(packaging) or len(set(entries.values())) != 1:
+    if set(entries) != expected_artifacts(artifact, packaging) or len(set(entries.values())) != 1:
         raise ValueError(f"incomplete or mixed snapshot publication for {artifact}")
     return entries
 
@@ -130,7 +155,7 @@ def verify_remote(version: str, projects: dict[str, str], local: Path) -> None:
             if attempt == 2:
                 raise
             time.sleep(15)
-    print(f"Verified exact public POM/JAR/source/Javadoc bytes for {len(projects)} projects", flush=True)
+    print(f"Verified exact public POM/JAR/classifier bytes for {len(projects)} projects", flush=True)
     with tempfile.TemporaryDirectory(prefix="compileflow-public-snapshot-") as temporary:
         directory = Path(temporary)
         settings = directory / "settings.xml"
@@ -153,13 +178,16 @@ def verify_remote(version: str, projects: dict[str, str], local: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("modules", "verify"))
+    parser.add_argument("command", choices=("modules", "verify-staged", "verify"))
     parser.add_argument("--local-repository", type=Path, default=Path.home() / ".m2/repository")
+    parser.add_argument("--staged", type=Path, default=ROOT / "compileflow-bom/target/central-deferred")
     args = parser.parse_args()
     try:
         version, projects = publication_plan()
         if args.command == "modules":
             print(reactor_modules(projects))
+        elif args.command == "verify-staged":
+            verify_staged(version, projects, args.staged.resolve(), args.local_repository.resolve())
         else:
             verify_remote(version, projects, args.local_repository.resolve())
     except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError) as error:
