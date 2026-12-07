@@ -566,7 +566,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--settings", type=Path, help="Maven settings for the verification environment.")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--skip-install", action="store_true",
-                        help="Use only immediately after installing this checkout's reactor artifacts.")
+                        help="Resolve already installed or remotely published artifacts without a reactor install.")
     args = parser.parse_args(argv)
     selected = list(dict.fromkeys(args.case or CASES))
     output = args.output.resolve()

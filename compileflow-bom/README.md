@@ -4,6 +4,7 @@ The CompileFlow Bill of Materials (BOM) selects compatible versions of CompileFl
 
 ## Add the BOM
 
+When using a published development snapshot, configure the [snapshot repository](../docs/en/quick-start.md#development-snapshots) in the consuming application.
 When using the SDK built from this source checkout, install the BOM from the repository root before importing it into another application:
 
 ```bash

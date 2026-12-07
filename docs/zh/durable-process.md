@@ -38,6 +38,7 @@
 
 上面列出的 PostgreSQL Starter 会引入对应的存储实现，流程格式仍需单独选择。示例使用 `compileflow-tbbpm`；仅使用 BPMN 时换成 `compileflow-bpmn`，同时使用两种格式时添加两个模块。
 
+使用已发布的开发快照时，在应用中配置[快照仓库](quick-start.md#开发快照)。
 从源码构建时，先在本仓库根目录安装所选格式模块、Starter 及其依赖：
 
 ```bash
