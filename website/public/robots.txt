@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://compileflow.github.io/sitemap-index.xml

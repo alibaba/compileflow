@@ -4,8 +4,8 @@ import { getAllExamples, getExample } from '../examples'
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
-  findMockExample: vi.fn(),
-  listMockExamples: vi.fn(),
+  findBuiltInExample: vi.fn(),
+  listBuiltInExamples: vi.fn(),
 }))
 
 vi.mock('@/shared/api/client', () => ({
@@ -20,9 +20,9 @@ vi.mock('@/shared/config/buildConfig', () => ({
   },
 }))
 
-vi.mock('../exampleMockData', () => ({
-  findMockExample: mocks.findMockExample,
-  listMockExamples: mocks.listMockExamples,
+vi.mock('../builtInExamples', () => ({
+  findBuiltInExample: mocks.findBuiltInExample,
+  listBuiltInExamples: mocks.listBuiltInExamples,
 }))
 
 describe('real example catalog', () => {
@@ -37,7 +37,7 @@ describe('real example catalog', () => {
     await expect(getAllExamples()).resolves.toBe(examples)
 
     expect(mocks.apiGet).toHaveBeenCalledWith('/api/examples')
-    expect(mocks.listMockExamples).not.toHaveBeenCalled()
+    expect(mocks.listBuiltInExamples).not.toHaveBeenCalled()
   })
 
   it('propagates server failures without falling back to mock data', async () => {
@@ -47,6 +47,6 @@ describe('real example catalog', () => {
     await expect(getExample('server-example')).rejects.toBe(failure)
 
     expect(mocks.apiGet).toHaveBeenCalledWith('/api/examples/server-example')
-    expect(mocks.findMockExample).not.toHaveBeenCalled()
+    expect(mocks.findBuiltInExample).not.toHaveBeenCalled()
   })
 })

@@ -4,6 +4,7 @@ import { Button, Dropdown } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { useLanguage } from '@/shared/contexts/LanguageContext'
 import { ROUTES } from '@/shared/navigation/routes'
 
@@ -12,6 +13,10 @@ const DOCUMENTATION_URL = 'https://github.com/alibaba/compileflow/tree/master/do
 export function AppMenu() {
   const { t } = useTranslation()
   const { language, setLanguage } = useLanguage()
+
+  const docsUrl = isStandaloneMode()
+    ? 'https://compileflow.github.io/' + (language === 'zh' ? 'zh/docs/' : 'docs/')
+    : DOCUMENTATION_URL
 
   const items: MenuProps['items'] = [
     {
@@ -23,7 +28,7 @@ export function AppMenu() {
       key: 'documentation',
       icon: <QuestionCircleOutlined />,
       label: (
-        <a href={DOCUMENTATION_URL} target="_blank" rel="noopener noreferrer">
+        <a href={docsUrl} target="_blank" rel="noopener noreferrer">
           {t('appMenu.documentation')}
         </a>
       ),

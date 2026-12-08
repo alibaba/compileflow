@@ -1,7 +1,10 @@
 type BuildMode = 'development' | 'production' | 'test'
 export type OperateMode = 'mock' | 'real'
+export type WorkbenchMode = 'standalone' | 'connected'
 
 const KNOWN_VITE_VARIABLES = new Set([
+  'VITE_COMPILEFLOW_WORKBENCH_MODE',
+  'VITE_COMPILEFLOW_BASE_PATH',
   'VITE_COMPILEFLOW_OPERATE_MODE',
   'VITE_COMPILEFLOW_DEBUG',
   'VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES',
@@ -9,13 +12,17 @@ const KNOWN_VITE_VARIABLES = new Set([
 
 export interface ViteBuildEnv {
   MODE?: string
+  VITE_COMPILEFLOW_WORKBENCH_MODE?: string
+  VITE_COMPILEFLOW_BASE_PATH?: string
   VITE_COMPILEFLOW_OPERATE_MODE?: string
   VITE_COMPILEFLOW_DEBUG?: string
   VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES?: string
 }
 
 export interface AppBuildConfig {
-  readonly operateMode: OperateMode
+  readonly workbenchMode: WorkbenchMode
+  readonly operateMode: OperateMode | null
+  readonly basePath: string
   readonly enableDebug: boolean
   readonly buildMode: BuildMode
   readonly appVersion: string
@@ -38,15 +45,21 @@ export function resolveOperateMode(env: ViteBuildEnv): OperateMode {
 export function resolveBuildConfig(env: ViteBuildEnv, appVersion = 'unknown'): AppBuildConfig {
   rejectUnknownViteVariables(env)
   const buildMode = resolveBuildMode(env.MODE)
-  const operateMode = resolveOperateMode(env)
-  if (buildMode === 'production' && operateMode !== 'real') {
+  const workbenchMode = resolveWorkbenchMode(env)
+  const standalone = workbenchMode === 'standalone'
+  const operateMode = resolveServerMode(env, workbenchMode)
+  const basePath = resolveBasePath(env, workbenchMode)
+  if (!standalone && buildMode === 'production' && operateMode !== 'real') {
     throw new Error('VITE_COMPILEFLOW_OPERATE_MODE must be real in production builds')
   }
   const useBuiltInExamples = parseBoolean(
     env.VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES,
     'VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES',
-    operateMode === 'mock'
+    standalone || operateMode === 'mock'
   )
+  if (standalone && !useBuiltInExamples) {
+    throw new Error('Standalone Workbench requires the built-in examples catalog')
+  }
   if (operateMode === 'mock' && !useBuiltInExamples) {
     throw new Error(
       'VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES must be true when ' +
@@ -55,12 +68,39 @@ export function resolveBuildConfig(env: ViteBuildEnv, appVersion = 'unknown'): A
   }
 
   return Object.freeze({
+    workbenchMode,
     operateMode,
+    basePath,
     enableDebug: parseBoolean(env.VITE_COMPILEFLOW_DEBUG, 'VITE_COMPILEFLOW_DEBUG', false),
     buildMode,
     appVersion: parseNonBlank(appVersion, 'appVersion', 'unknown'),
     useBuiltInExamples,
   })
+}
+
+function resolveWorkbenchMode(env: ViteBuildEnv): WorkbenchMode {
+  const mode = env.VITE_COMPILEFLOW_WORKBENCH_MODE?.trim().toLowerCase() ?? 'connected'
+  if (mode === 'standalone' || mode === 'connected') return mode
+  throw new Error('VITE_COMPILEFLOW_WORKBENCH_MODE must be standalone or connected')
+}
+
+function resolveServerMode(env: ViteBuildEnv, mode: WorkbenchMode): OperateMode | null {
+  if (mode === 'connected') return resolveOperateMode(env)
+  if (env.VITE_COMPILEFLOW_OPERATE_MODE !== undefined) {
+    throw new Error('Standalone Workbench cannot configure a Server operate mode')
+  }
+  return null
+}
+
+function resolveBasePath(env: ViteBuildEnv, mode: WorkbenchMode): string {
+  const basePath = env.VITE_COMPILEFLOW_BASE_PATH ?? '/'
+  if (!/^\/(?:[A-Za-z0-9_-]+\/)*$/.test(basePath)) {
+    throw new Error('VITE_COMPILEFLOW_BASE_PATH must be an absolute directory path')
+  }
+  if (mode === 'connected' && basePath !== '/') {
+    throw new Error('Connected Workbench requires the root base path')
+  }
+  return basePath
 }
 
 function rejectUnknownViteVariables(env: ViteBuildEnv): void {

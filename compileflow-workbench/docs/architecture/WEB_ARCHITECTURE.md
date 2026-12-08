@@ -10,12 +10,14 @@ On a `PROCESS` Server, Learn and Build preview the current XML through `POST /ap
 
 ## Runtime Topology
 
-In production, a trusted gateway serves Web assets and forwards same-origin `/api/**` requests to Workbench Server.
+Standalone is a static production build with the bundled Learn catalog, IndexedDB workspace and Hash Router. It does not connect to a Server. Unsupported Operate URLs show a deployment guide, and the API client rejects accidental Server requests. The asset base is configured at build time.
+
+In connected production deployments, a trusted gateway serves Web assets and forwards same-origin `/api/**` requests to Workbench Server.
 The Server uses PostgreSQL or MySQL. The [product architecture](../../README.md#architecture) shows these connections;
 [Deployment](../../DEPLOYMENT.md) describes authentication and network configuration.
 
 During frontend development, Vite can send mock requests to the loopback `dev-gateway`. That gateway is not a
-production proxy. The same Web bundle can be served from the bundled Java image or a separate static Web image.
+production proxy. The connected Web bundle can be served from the bundled Java image or a separate static Web image.
 
 ## Where state is stored
 

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
-import { listMockExamples } from '@/shared/api/exampleMockData'
+import { listBuiltInExamples } from '@/shared/api/builtInExamples'
 import type { Example } from '@/shared/contracts'
 import { renderWithAntd as render } from '@/test/renderWithAntd'
 
@@ -27,7 +27,7 @@ function renderSearch(loadExamples: () => Promise<Example[]>, loadProcesses: () 
 
 describe('GlobalSearch catalog lifecycle', () => {
   it('defers search code and catalog reads until the first user intent', async () => {
-    const loadExamples = vi.fn<() => Promise<Example[]>>().mockResolvedValue(listMockExamples())
+    const loadExamples = vi.fn<() => Promise<Example[]>>().mockResolvedValue(listBuiltInExamples())
     const loadProcesses = vi.fn<() => Promise<[]>>().mockResolvedValue([])
     render(
       <MemoryRouter>
@@ -66,7 +66,7 @@ describe('GlobalSearch catalog lifecycle', () => {
     expect(screen.queryByText('无匹配结果，可尝试快速导航')).not.toBeInTheDocument()
 
     await act(async () => {
-      examples.resolve(listMockExamples())
+      examples.resolve(listBuiltInExamples())
       processes.resolve([])
       await Promise.all([examples.promise, processes.promise])
     })
@@ -78,7 +78,7 @@ describe('GlobalSearch catalog lifecycle', () => {
     const loadExamples = vi
       .fn<() => Promise<Example[]>>()
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(listMockExamples())
+      .mockResolvedValueOnce(listBuiltInExamples())
     const loadProcesses = vi.fn<() => Promise<[]>>().mockResolvedValue([])
     renderSearch(loadExamples, loadProcesses)
 
@@ -94,7 +94,7 @@ describe('GlobalSearch catalog lifecycle', () => {
   })
 
   it('refreshes the catalog whenever the dialog is reopened', async () => {
-    const loadExamples = vi.fn<() => Promise<Example[]>>().mockResolvedValue(listMockExamples())
+    const loadExamples = vi.fn<() => Promise<Example[]>>().mockResolvedValue(listBuiltInExamples())
     const loadProcesses = vi.fn<() => Promise<[]>>().mockResolvedValue([])
     renderSearch(loadExamples, loadProcesses)
 

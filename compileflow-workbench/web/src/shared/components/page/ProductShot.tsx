@@ -1,9 +1,11 @@
+import { APP_BUILD_CONFIG } from '@/shared/config/buildConfig'
+
 import styles from './ProductShot.module.css'
 
 /** Decorative product screenshot used in page headers. */
 export function ProductShot({
   className,
-  src = '/images/product-designer-hero.svg',
+  src = APP_BUILD_CONFIG.basePath + 'images/product-designer-hero.svg',
   alt = '',
 }: {
   className?: string

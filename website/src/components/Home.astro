@@ -1,0 +1,53 @@
+---
+import SiteLayout from '../layouts/SiteLayout.astro'
+import release from '../generated/release.json'
+interface Props { lang: 'en' | 'zh' }
+const { lang } = Astro.props
+const zh = lang === 'zh'
+const prefix = zh ? '/zh' : ''
+const features = zh ? [
+  ['Process Engine', '在 Java 应用内直接编排与执行 TBBPM、BPMN 流程。', '/docs/quick-start/'],
+  ['Deploy', '不可变版本、别名与灰度路由。', '/docs/hot-deploy/'],
+  ['Durable', '持久化执行进度，支持等待、恢复与长时间运行。', '/docs/durable-process/'],
+  ['Workbench', '学习、可视化设计、校验与浏览器模拟。', '/workbench/'],
+] : [
+  ['Process Engine', 'Model and execute TBBPM and BPMN workflows inside your Java application.', '/docs/quick-start/'],
+  ['Deploy', 'Immutable versions, aliases, and canary routing.', '/docs/hot-deploy/'],
+  ['Durable', 'Persist progress, wait, resume, and recover long-running work.', '/docs/durable-process/'],
+  ['Workbench', 'Learn, design, validate, and simulate workflows in your browser.', '/workbench/'],
+]
+const title = zh ? '轻量、高性能、可嵌入的 Java 流程引擎' : 'Process execution, built for Java.'
+const description = zh ? '在应用中编排并执行流程，按需接入版本发布与持久化执行。' : 'A high-performance, embeddable process engine with versioned deployment and durable execution.'
+---
+<SiteLayout title={title} description={description} lang={lang} alternate={zh ? '/' : '/zh/'}>
+  <section class="wrap hero">
+    <div>
+      <p class="eyebrow">OPEN SOURCE / JAVA / APACHE 2.0</p>
+      <h1>{title}</h1><p class="lead">{description}</p>
+      <div class="actions"><a class="button primary" href={prefix + '/docs/quick-start/'}>{zh ? '快速开始' : 'Get started'} →</a><a class="button" href="/workbench/">{zh ? '在线体验' : 'Try online'} ↗</a></div>
+      <p class="muted">JDK 17 · 21 · 25 · {release.version}</p>
+      {release.channel === 'preview' && <p class="preview">{zh ? '开发预览 · 与所选源码版本对应' : 'Development preview · built from the selected source revision'}</p>}
+    </div>
+    <div class="diagram" role="img" aria-label={zh ? '示例流程：开始、校验、分支、结束' : 'Illustrative workflow: start, validate, branch, finish'}>
+      <div class="diagram-head">order.flow <span>TBBPM / BPMN</span></div>
+      <svg viewBox="0 0 420 280" aria-hidden="true">
+        <defs><pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".7" class="grid-dot"/></pattern><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10Z" fill="currentColor"/></marker></defs>
+        <rect width="420" height="280" fill="url(#grid)"/>
+        <g class="flow-lines" fill="none" marker-end="url(#arrow)"><path d="M210 44V70"/><path d="M210 112V136"/><path d="M185 162H105V193"/><path d="M235 162H315V193"/><path d="M105 234V251H196"/><path d="M315 234V251H224"/></g>
+        <circle cx="210" cy="30" r="13" class="start"/>
+        <rect x="145" y="71" width="130" height="40" rx="6" class="node"/><text x="210" y="95" text-anchor="middle">{zh ? '校验订单' : 'Validate order'}</text>
+        <path d="M210 137L235 162L210 187L185 162Z" class="start"/><text x="210" y="167" text-anchor="middle">?</text>
+        <rect x="42" y="194" width="126" height="39" rx="6" class="start"/><text x="105" y="218" text-anchor="middle">{zh ? '批准' : 'Approve'}</text>
+        <rect x="252" y="194" width="126" height="39" rx="6" class="node"/><text x="315" y="218" text-anchor="middle">{zh ? '拒绝' : 'Reject'}</text>
+        <circle cx="210" cy="251" r="12" class="end"/>
+      </svg>
+      <div class="diagram-head">{zh ? '流程示意' : 'Illustrative workflow'} <span>{zh ? '可视化设计' : 'Visual authoring'}</span></div>
+    </div>
+  </section>
+  <section class="wrap section">
+    <p class="eyebrow">CAPABILITIES</p><h2>{zh ? '一个内核，按需组合' : 'One engine. Composable capabilities.'}</h2>
+    <p class="lead">{zh ? '从进程内流程开始，按需引入部署与持久化能力。' : 'Start with an in-process workflow. Add deployment and durable execution when needed.'}</p>
+    <div class="features">{features.map(([name, text, link], i) => <a class="feature" href={link === '/workbench/' ? link : prefix + link}><span class="eyebrow">0{i+1}</span><h3>{name}</h3><p>{text}</p><span>↗</span></a>)}</div>
+  </section>
+  <section class="wrap section final"><div><h2>{zh ? '从一个流程开始' : 'Start with a process.'}</h2><p>{zh ? '阅读真实 Java 示例，或直接打开工作台设计流程。浏览器模拟不等同于 Java 引擎执行。' : 'Read a runnable Java example or design a workflow directly in your browser. Browser simulation is distinct from Java engine execution.'}</p></div><a class="button primary" href={prefix + '/docs/quick-start/'}>{zh ? '阅读快速开始' : 'Read the quick start'} →</a></section>
+</SiteLayout>
