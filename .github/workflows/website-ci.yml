@@ -57,6 +57,11 @@ jobs:
           pnpm --dir compileflow-workbench audit --registry=https://registry.npmjs.org --audit-level high
       - name: Install browser
         run: pnpm --dir website exec playwright install --with-deps chromium
+      - name: Verify connected Workbench production budget
+        env:
+          VITE_COMPILEFLOW_WORKBENCH_MODE: connected
+          VITE_COMPILEFLOW_OPERATE_MODE: real
+        run: pnpm --dir compileflow-workbench build:web
       - name: Verify and build
         run: |
           pnpm --dir website check

@@ -9,6 +9,7 @@ export default defineConfig({
     'journey-aio.spec.ts',
     'journey-real.spec.ts',
     'journey-secured.spec.ts',
+    'standalone.smoke.spec.ts',
   ],
 
   /* 最大失败数 */
