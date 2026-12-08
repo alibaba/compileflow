@@ -2095,7 +2095,10 @@ const zhAuthoring = {
 
   'designer.loading.rightPanel': '加载面板中…',
 
-  'designer.loading.monaco': '加载代码编辑器…',
+  'designer.loading.monacoPlain': '可直接编辑文本，增强编辑器加载中…',
+  'designer.loading.monacoReady': '增强编辑器已就绪，切换将重置编辑器撤销历史。',
+  'designer.loading.monacoUnavailable': '增强编辑器暂不可用，可继续编辑文本。',
+  'designer.loading.monacoSwitch': '切换到增强编辑器',
 
   'designer.flowInit.exampleMissingXml': '示例缺少可导入的流程 XML',
 

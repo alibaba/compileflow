@@ -64,6 +64,7 @@ vi.mock('../../designer/hooks/useClipboard', () => ({
   useClipboard: () => ({ copyNodes: vi.fn(), pasteNodes: vi.fn() }),
 }))
 vi.mock('@/shared/components/LazyMonacoEditor', () => ({
+  preloadMonacoEditor: vi.fn(),
   MonacoEditor: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
     <textarea aria-label="XML" value={value} onChange={(event) => onChange(event.target.value)} />
   ),

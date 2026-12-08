@@ -17,6 +17,7 @@ import TbbpmPropertiesPanel from '../../TbbpmPropertiesPanel'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@/shared/components/LazyMonacoEditor', () => ({
+  preloadMonacoEditor: vi.fn(),
   MonacoEditor: () => null,
 }))
 

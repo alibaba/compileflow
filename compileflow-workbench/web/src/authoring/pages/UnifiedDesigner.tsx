@@ -25,6 +25,7 @@ import {
   switchView,
 } from '@/authoring/designer/store/uiSlice'
 import { type DesignerViewMode, isDesignerViewMode } from '@/authoring/designer/types'
+import { preloadMonacoEditor } from '@/shared/components/LazyMonacoEditor'
 import { toError } from '@/shared/errors'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { createLogger } from '@/shared/logging/logger'
@@ -237,7 +238,9 @@ function DesignerViewTabs({
     <Tabs
       activeKey={viewMode}
       onChange={(key) => {
-        if (isDesignerViewMode(key)) onChange(key)
+        if (!isDesignerViewMode(key)) return
+        if (key !== 'visual') preloadMonacoEditor()
+        onChange(key)
       }}
       data-testid="designer-view-tabs"
       aria-label={t('designer.view.tabsLabel')}
@@ -248,11 +251,19 @@ function DesignerViewTabs({
         },
         {
           key: 'xml',
-          label: <span data-testid="designer-tab-xml">{t('designer.view.code')}</span>,
+          label: (
+            <span data-testid="designer-tab-xml" onPointerDown={preloadMonacoEditor}>
+              {t('designer.view.code')}
+            </span>
+          ),
         },
         {
           key: 'split',
-          label: <span data-testid="designer-tab-split">{t('designer.view.preview')}</span>,
+          label: (
+            <span data-testid="designer-tab-split" onPointerDown={preloadMonacoEditor}>
+              {t('designer.view.preview')}
+            </span>
+          ),
         },
       ]}
       styles={{ header: { marginBottom: 0, padding: '0 16px', background: 'var(--bg-secondary)' } }}

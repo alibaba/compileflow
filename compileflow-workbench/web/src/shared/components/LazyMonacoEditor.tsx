@@ -1,35 +1,131 @@
-import type { EditorProps } from '@monaco-editor/react'
-import { Spin } from 'antd'
-import React, { lazy, Suspense } from 'react'
+import type { EditorProps, OnMount } from '@monaco-editor/react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-const MonacoEditorLazy = lazy(async () => {
-  const [{ configureMonacoLocal }, editorModule] = await Promise.all([
-    import('@/shared/monaco/configureMonacoLocal'),
-    import('@monaco-editor/react'),
-  ])
-  configureMonacoLocal()
-  return { default: editorModule.default || editorModule.Editor }
-})
+import { getLoadedMonacoEditor, loadMonacoEditor } from '@/shared/monaco/loadMonacoEditor'
 
-function MonacoEditorLoading() {
+import styles from './LazyMonacoEditor.module.css'
+
+export { preloadMonacoEditor } from '@/shared/monaco/loadMonacoEditor'
+
+type MonacoEditorProps = Pick<EditorProps, 'height' | 'language' | 'options'> & {
+  value: string
+  onChange: (value: string) => void
+}
+
+type TextSelection = {
+  start: number
+  end: number
+  direction: 'forward' | 'backward' | 'none'
+}
+
+/**
+ * The caller owns the document. The plain editor and Monaco never hold separate
+ * drafts. Once a user focuses the plain editor, switching is explicit so a
+ * late download cannot interrupt typing, selection, IME, or native undo.
+ */
+export function MonacoEditor({ height, language, options, value, onChange }: MonacoEditorProps) {
   const { t } = useTranslation()
+  const [Editor, setEditor] = useState(getLoadedMonacoEditor)
+  const [failed, setFailed] = useState(false)
+  const [keepPlainEditor, setKeepPlainEditor] = useState(false)
+  const plainEditor = useRef<HTMLTextAreaElement>(null)
+  const selection = useRef<TextSelection | null>(null)
+
+  useEffect(() => {
+    if (Editor || failed) return
+    let active = true
+    void loadMonacoEditor().then(
+      (component) => {
+        if (active) setEditor(() => component)
+      },
+      () => {
+        if (active) setFailed(true)
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [Editor, failed])
+
+  const handleMount: OnMount = (editor, monaco) => {
+    const saved = selection.current
+    const model = editor.getModel()
+    if (saved && model) {
+      const start = model.getPositionAt(saved.start)
+      const end = model.getPositionAt(saved.end)
+      const [anchor, active] = saved.direction === 'backward' ? [end, start] : [start, end]
+      editor.setSelection(
+        new monaco.Selection(anchor.lineNumber, anchor.column, active.lineNumber, active.column)
+      )
+      editor.revealPositionInCenterIfOutsideViewport(active)
+      editor.focus()
+    }
+    selection.current = null
+  }
+
+  if (Editor && !keepPlainEditor) {
+    return (
+      <Editor
+        height={height}
+        language={language}
+        options={options}
+        value={value}
+        onChange={(nextValue) => onChange(nextValue ?? '')}
+        onMount={handleMount}
+      />
+    )
+  }
+
   return (
-    <div
-      style={{
-        display: 'flex',
-        justifyContent: 'center',
-        alignItems: 'center',
-        height: '100%',
-      }}
-    >
-      <Spin size="large" description={t('designer.loading.monaco')} />
+    <div className={styles.plainEditor} style={{ height: height ?? '100%' }}>
+      <div className={styles.statusBar}>
+        <span role="status">
+          {t(
+            failed
+              ? 'designer.loading.monacoUnavailable'
+              : Editor
+                ? 'designer.loading.monacoReady'
+                : 'designer.loading.monacoPlain'
+          )}
+        </span>
+        {Editor && (
+          <button
+            type="button"
+            className={styles.switchButton}
+            onClick={() => {
+              if (plainEditor.current) {
+                selection.current = {
+                  start: plainEditor.current.selectionStart,
+                  end: plainEditor.current.selectionEnd,
+                  direction: plainEditor.current.selectionDirection,
+                }
+              }
+              setKeepPlainEditor(false)
+            }}
+          >
+            {t('designer.loading.monacoSwitch')}
+          </button>
+        )}
+      </div>
+      <textarea
+        ref={plainEditor}
+        className={styles.textarea}
+        data-testid="plain-code-editor"
+        aria-label={options?.ariaLabel}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        wrap={options?.wordWrap === 'on' ? 'soft' : 'off'}
+        readOnly={options?.readOnly}
+        value={value}
+        onPointerDown={() => setKeepPlainEditor(true)}
+        onFocus={() => setKeepPlainEditor(true)}
+        onChange={(event) => {
+          setKeepPlainEditor(true)
+          onChange(event.target.value)
+        }}
+      />
     </div>
   )
 }
-
-export const MonacoEditor: React.FC<EditorProps> = (props) => (
-  <Suspense fallback={<MonacoEditorLoading />}>
-    <MonacoEditorLazy {...props} />
-  </Suspense>
-)
