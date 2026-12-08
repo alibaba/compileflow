@@ -16,21 +16,13 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { LEARN_CATEGORIES } from '@/shared/constants'
 import { useSidebar } from '@/shared/contexts/SidebarContext'
-import { isHubRootPath } from '@/shared/navigation/hubRoots'
+import type { SidebarDomain } from '@/shared/navigation/hubRoots'
 import { createLearnExamplesPath, isRouteWithin, ROUTES } from '@/shared/navigation/routes'
 
 import styles from './ContextualSidebar.module.css'
 
-type SidebarDomain = 'learn' | 'operate'
 type MenuItems = NonNullable<MenuProps['items']>
 type MenuClickInfo = Parameters<NonNullable<MenuProps['onClick']>>[0]
-const detectDomain = (pathname: string): SidebarDomain | null => {
-  if (isHubRootPath(pathname)) return null
-  if (isRouteWithin(pathname, ROUTES.LEARN)) return 'learn'
-  if (isRouteWithin(pathname, ROUTES.OPERATE)) return 'operate'
-  return null
-}
-
 const menuLink = (path: string, label: string) => <Link to={path}>{label}</Link>
 
 const buildLearnMenuItems = (t: TFunction): MenuItems => [
@@ -130,21 +122,15 @@ const getSelectedKey = (domain: SidebarDomain, pathname: string, search: string)
   return ''
 }
 
-function ContextualSidebarComponent() {
+function ContextualSidebarComponent({ domain }: { domain: SidebarDomain }) {
   const location = useLocation()
   const navigate = useNavigate()
   const { t } = useTranslation()
-  const { isCollapsed, sidebarWidth, setSidebarVisible, toggleCollapse } = useSidebar()
+  const { isCollapsed, sidebarWidth, toggleCollapse } = useSidebar()
   const [isMobile, setIsMobile] = useState(() =>
     typeof window === 'undefined' ? false : window.innerWidth <= 767
   )
   const [isMobileOpen, setIsMobileOpen] = useState(false)
-
-  const domain = useMemo(() => detectDomain(location.pathname), [location.pathname])
-
-  useEffect(() => {
-    setSidebarVisible(domain !== null)
-  }, [domain, setSidebarVisible])
 
   useEffect(() => {
     const handleResize = () => {
@@ -160,7 +146,7 @@ function ContextualSidebarComponent() {
     setIsMobileOpen(false)
   }, [location.pathname, location.search])
 
-  const menuItems = useMemo(() => (domain ? buildMenuItems(domain, t) : []), [domain, t])
+  const menuItems = useMemo(() => buildMenuItems(domain, t), [domain, t])
 
   const handleMenuClick = useCallback(
     ({ key, domEvent }: MenuClickInfo) => {
@@ -171,8 +157,6 @@ function ContextualSidebarComponent() {
     },
     [navigate]
   )
-
-  if (!domain) return null
 
   return (
     <>

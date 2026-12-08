@@ -93,6 +93,10 @@ export default defineConfig(({ mode }) => {
   // Explicit shell overrides take precedence over local env files.
   const env = {
     ...fileEnv,
+    VITE_COMPILEFLOW_WORKBENCH_MODE:
+      process.env.VITE_COMPILEFLOW_WORKBENCH_MODE ?? fileEnv.VITE_COMPILEFLOW_WORKBENCH_MODE,
+    VITE_COMPILEFLOW_BASE_PATH:
+      process.env.VITE_COMPILEFLOW_BASE_PATH ?? fileEnv.VITE_COMPILEFLOW_BASE_PATH,
     VITE_COMPILEFLOW_OPERATE_MODE:
       process.env.VITE_COMPILEFLOW_OPERATE_MODE ?? fileEnv.VITE_COMPILEFLOW_OPERATE_MODE,
     VITE_COMPILEFLOW_DEBUG: process.env.VITE_COMPILEFLOW_DEBUG ?? fileEnv.VITE_COMPILEFLOW_DEBUG,
@@ -109,16 +113,22 @@ export default defineConfig(({ mode }) => {
       ? `http://127.0.0.1:${resolveDevGatewayPort(process.env.COMPILEFLOW_DEV_GATEWAY_PORT)}`
       : (process.env.COMPILEFLOW_API_PROXY_TARGET ?? 'http://127.0.0.1:8080')
 
-  const notices = createThirdPartyNotices(__dirname, [
-    path.dirname(require.resolve('vite/package.json')),
-    path.dirname(
-      require.resolve('esbuild/package.json', {
-        paths: [path.dirname(require.resolve('vite/package.json'))],
-      })
-    ),
-  ])
+  const notices = createThirdPartyNotices(
+    __dirname,
+    [
+      path.dirname(require.resolve('vite/package.json')),
+      path.dirname(
+        require.resolve('esbuild/package.json', {
+          paths: [path.dirname(require.resolve('vite/package.json'))],
+        })
+      ),
+    ],
+    // Recharts is exclusive to the connected Operate routes.
+    buildConfig.workbenchMode === 'standalone' ? ['victory-vendor@37.3.6'] : []
+  )
 
   return {
+    base: buildConfig.basePath,
     envPrefix: 'VITE_COMPILEFLOW_',
     plugins: [
       react(),
@@ -152,6 +162,7 @@ export default defineConfig(({ mode }) => {
     },
     define: {
       __COMPILEFLOW_APP_VERSION__: JSON.stringify(WEB_PACKAGE_VERSION),
+      __COMPILEFLOW_STANDALONE__: JSON.stringify(buildConfig.workbenchMode === 'standalone'),
       'process.env': {},
     },
     server: {
@@ -160,16 +171,19 @@ export default defineConfig(({ mode }) => {
       watch: {
         ignored: ['**/playwright-report/**', '**/test-results/**'],
       },
-      proxy: {
-        '/api': apiTarget,
-        '/health':
-          buildConfig.operateMode === 'mock'
-            ? apiTarget
-            : {
-                target: apiTarget,
-                rewrite: () => '/actuator/health',
-              },
-      },
+      proxy:
+        buildConfig.workbenchMode === 'standalone'
+          ? undefined
+          : {
+              '/api': apiTarget,
+              '/health':
+                buildConfig.operateMode === 'mock'
+                  ? apiTarget
+                  : {
+                      target: apiTarget,
+                      rewrite: () => '/actuator/health',
+                    },
+            },
     },
     build: {
       outDir: 'dist',

@@ -14,6 +14,7 @@ const { Title, Paragraph } = Typography
 
 interface MarkdownRendererProps {
   content: string
+  resolveLink?: (href: string) => string
 }
 
 type SyntaxTheme = typeof vscDarkPlus
@@ -77,7 +78,10 @@ const MarkdownCode: React.FC<MarkdownCodeProps & { codeHighlightStyle: SyntaxThe
   )
 }
 
-const createMarkdownComponents = (codeHighlightStyle: SyntaxTheme): Components => ({
+const createMarkdownComponents = (
+  codeHighlightStyle: SyntaxTheme,
+  resolveLink?: MarkdownRendererProps['resolveLink']
+): Components => ({
   h1: ({ children }) => (
     <Title level={2} style={titleSpacing.h1}>
       {children}
@@ -150,7 +154,12 @@ const createMarkdownComponents = (codeHighlightStyle: SyntaxTheme): Components =
   ),
   td: ({ children }) => <td style={tableCellStyle}>{children}</td>,
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="md-link">
+    <a
+      href={href && resolveLink ? resolveLink(href) : href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="md-link"
+    >
       {children}
     </a>
   ),
@@ -165,14 +174,14 @@ const createMarkdownComponents = (codeHighlightStyle: SyntaxTheme): Components =
   ),
 })
 
-const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content }) => {
+const MarkdownRenderer: React.FC<MarkdownRendererProps> = ({ content, resolveLink }) => {
   const { theme } = useTheme()
   const codeHighlightStyle = theme === 'dark' ? vscDarkPlus : vs
 
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
-      components={createMarkdownComponents(codeHighlightStyle)}
+      components={createMarkdownComponents(codeHighlightStyle, resolveLink)}
     >
       {content}
     </ReactMarkdown>

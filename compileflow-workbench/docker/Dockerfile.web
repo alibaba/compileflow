@@ -7,6 +7,10 @@ RUN npm install --global --ignore-scripts pnpm@11.11.0
 RUN pnpm install --frozen-lockfile --filter @compileflow/workbench-web
 COPY web web
 COPY scripts/check-web-bundle-budget.mjs scripts/
+# The connected Nginx image serves the web app at /.
+# Standalone static hosting is built separately by the website project.
+ENV VITE_COMPILEFLOW_WORKBENCH_MODE=connected
+ENV VITE_COMPILEFLOW_BASE_PATH=/
 ARG VITE_COMPILEFLOW_OPERATE_MODE=real
 ARG VITE_COMPILEFLOW_DEBUG=false
 ARG VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES=false

@@ -222,17 +222,34 @@ function packageNotices(
   return [...files, ...supplemental]
 }
 
+function readSupplementalSources(directory: string): Record<string, SupplementalSource[]> {
+  const file = path.join(directory, 'sources.json')
+  return (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}) as Record<
+    string,
+    SupplementalSource[]
+  >
+}
+
+function verifySupplementalUsage(
+  sources: Record<string, SupplementalSource[]>,
+  identities: ReadonlyMap<string, unknown>,
+  allowedUnused: readonly string[]
+): void {
+  const unused = Object.keys(sources).filter(
+    (identity) => !identities.has(identity) && !allowedUnused.includes(identity)
+  )
+  if (unused.length) throw new Error(`Unused supplemental notices: ${unused.sort().join(', ')}`)
+}
+
 export function createThirdPartyNotices(
   projectDirectory: string,
-  runtimePackageRoots: string[]
+  runtimePackageRoots: string[],
+  allowedUnusedSupplementalNotices: readonly string[] = []
 ): { main: Plugin; worker: () => Plugin } {
   const projectRoot = realpathSync(projectDirectory)
   const packages = new Map<string, PackageUse>()
   const supplementalDirectory = path.join(projectRoot, 'licenses')
-  const sourceFile = path.join(supplementalDirectory, 'sources.json')
-  const sources = (
-    existsSync(sourceFile) ? JSON.parse(readFileSync(sourceFile, 'utf8')) : {}
-  ) as Record<string, SupplementalSource[]>
+  const sources = readSupplementalSources(supplementalDirectory)
 
   function register(root: string, role: string): void {
     const existing = packages.get(root)
@@ -317,8 +334,7 @@ export function createThirdPartyNotices(
       }
     }
     if (errors.length) throw new Error(errors.sort().join('\n'))
-    const unused = Object.keys(sources).filter((identity) => !identities.has(identity))
-    if (unused.length) throw new Error(`Unused supplemental notices: ${unused.sort().join(', ')}`)
+    verifySupplementalUsage(sources, identities, allowedUnusedSupplementalNotices)
     const entries = [...identities.entries()].sort(([left], [right]) =>
       left < right ? -1 : left > right ? 1 : 0
     )

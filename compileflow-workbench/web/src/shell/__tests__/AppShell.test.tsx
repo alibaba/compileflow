@@ -3,6 +3,7 @@ import { Link, MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import { SidebarProvider } from '@/shared/contexts/SidebarContext'
+import { getSidebarDomain } from '@/shared/navigation/hubRoots'
 
 import AppShell from '../AppShell'
 
@@ -16,6 +17,8 @@ describe('AppShell sidebar layout', () => {
         <SidebarProvider>
           <Link to="/build/designer">Open designer</Link>
           <Link to="/operate/processes">Open processes</Link>
+          <Link to="/learn">Open home</Link>
+          <Link to="/learn/examples">Open examples</Link>
           <AppShell
             loadExamples={() => Promise.resolve([])}
             loadProcesses={() => Promise.resolve([])}
@@ -29,5 +32,21 @@ describe('AppShell sidebar layout', () => {
     await waitFor(() => expect(screen.getByRole('main')).toHaveStyle({ marginLeft: '0px' }))
     fireEvent.click(screen.getByRole('link', { name: 'Open processes' }))
     await waitFor(() => expect(screen.getByRole('main')).toHaveStyle({ marginLeft: '212px' }))
+    fireEvent.click(screen.getByRole('link', { name: 'Open home' }))
+    expect(screen.getByRole('main')).toHaveStyle({ marginLeft: '0px' })
+    fireEvent.click(screen.getByRole('link', { name: 'Open examples' }))
+    expect(screen.getByRole('main')).toHaveStyle({ marginLeft: '212px' })
+  })
+})
+
+describe('sidebar route ownership', () => {
+  it('keeps the hubs and designer free of sidebars in both distributions', () => {
+    for (const standalone of [false, true]) {
+      for (const path of ['/learn', '/build', '/operate', '/build/designer', '/settings']) {
+        expect(getSidebarDomain(path, standalone)).toBeNull()
+      }
+      expect(getSidebarDomain('/learn/examples', standalone)).toBe('learn')
+      expect(getSidebarDomain('/operate/processes', standalone)).toBe(standalone ? null : 'operate')
+    }
   })
 })

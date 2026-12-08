@@ -1,12 +1,12 @@
 import { Layout, Spin } from 'antd'
-import { Suspense, useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Outlet, useLocation } from 'react-router-dom'
 
-import ContextualSidebar from '@/shared/components/ContextualSidebar'
 import MockBanner from '@/shared/components/MockBanner'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { useSidebar } from '@/shared/contexts/SidebarContext'
-import { isHubRootPath } from '@/shared/navigation/hubRoots'
+import { getSidebarDomain, isHubRootPath } from '@/shared/navigation/hubRoots'
 import { ROUTES } from '@/shared/navigation/routes'
 import type { AppBarProps } from '@/shell/AppBar'
 
@@ -14,6 +14,7 @@ import AppBar from './AppBar'
 import styles from './AppShell.module.css'
 
 const { Content } = Layout
+const ContextualSidebar = lazy(() => import('@/shared/components/ContextualSidebar'))
 
 function RouteContent() {
   const { t } = useTranslation()
@@ -42,31 +43,54 @@ function RouteContent() {
   )
 }
 
+function StandaloneNotice({ visible }: { visible: boolean }) {
+  const { t } = useTranslation()
+  if (!visible || !isStandaloneMode()) return null
+  return (
+    <div className={styles.standaloneNotice} role="status">
+      {t('standalone.localData')}
+    </div>
+  )
+}
+
 function AppShell({ loadExamples, loadProcesses }: AppBarProps) {
   const { t } = useTranslation()
-  const { isSidebarVisible, sidebarWidth } = useSidebar()
+  const { sidebarWidth } = useSidebar()
   const location = useLocation()
   const [showMockBanner, setShowMockBanner] = useState(true)
 
   const isDesignerPage = location.pathname.startsWith(ROUTES.BUILD_DESIGNER)
   const isHubRoot = isHubRootPath(location.pathname)
+  const sidebarDomain = getSidebarDomain(location.pathname, isStandaloneMode())
 
   return (
     <Layout
       className={`${styles.shell} ${isHubRoot ? styles.shellHub : ''} ${isDesignerPage ? styles.shellDesigner : ''}`}
     >
-      <a className={styles.skipLink} href="#main-content">
+      <a
+        className={styles.skipLink}
+        href="#main-content"
+        onClick={(event) => {
+          event.preventDefault()
+          document.getElementById('main-content')?.focus()
+        }}
+      >
         {t('common.skipToContent')}
       </a>
       <AppBar loadExamples={loadExamples} loadProcesses={loadProcesses} />
+      <StandaloneNotice visible={isHubRoot} />
       <Layout className={styles.innerLayout}>
-        {!isDesignerPage && <ContextualSidebar />}
+        {sidebarDomain && (
+          <Suspense fallback={null}>
+            <ContextualSidebar domain={sidebarDomain} />
+          </Suspense>
+        )}
         <Content
           id="main-content"
           tabIndex={-1}
-          className={`${styles.content} ${isDesignerPage ? styles.contentDesigner : styles.contentStandard} ${isSidebarVisible && !isDesignerPage ? styles.contentWithSidebar : ''}`}
+          className={`${styles.content} ${isDesignerPage ? styles.contentDesigner : styles.contentStandard} ${sidebarDomain ? styles.contentWithSidebar : ''}`}
           style={{
-            marginLeft: isSidebarVisible && !isDesignerPage ? sidebarWidth : 0,
+            marginLeft: sidebarDomain ? sidebarWidth : 0,
           }}
         >
           {isDesignerPage ? (

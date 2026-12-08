@@ -25,6 +25,7 @@ import MarkdownRenderer from '@/shared/components/MarkdownRenderer'
 import { modelTypeToTagKind, levelToTagKind, SemanticTag } from '@/shared/components/page'
 import ExampleDetailSkeleton from '@/shared/components/skeletons/ExampleDetailSkeleton'
 import TableOfContents from '@/shared/components/TableOfContents'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import type { Example } from '@/shared/contracts'
 import type { PreviewExecutionDocument } from '@/shared/contracts/executionContract'
 import { toError } from '@/shared/errors'
@@ -401,6 +402,31 @@ function ExecuteTab({
 }) {
   const { t } = useTranslation()
   const { capabilities, error, refresh } = capabilityState
+  const navigate = useNavigate()
+
+  if (isStandaloneMode()) {
+    return (
+      <Space vertical size="large" className={styles.execTabContent}>
+        <Alert
+          type="info"
+          title={t('standalone.simulationTitle')}
+          description={t('standalone.simulationDescription')}
+          showIcon
+        />
+        <Button
+          type="primary"
+          onClick={() =>
+            openDesignerFromExample(navigate, {
+              modelType: example.modelType,
+              exampleId: example.id,
+            })
+          }
+        >
+          {t('detail.openInDesigner')}
+        </Button>
+      </Space>
+    )
+  }
 
   if (error)
     return (
@@ -488,11 +514,31 @@ function ExecutionResult({ result }: { result: PreviewExecutionDocument }) {
   )
 }
 
+// The public documentation site renders the same canonical en/zh Markdown trees.
+function resolveExampleDocsLink(href: string): string {
+  const match =
+    /^https:\/\/github\.com\/alibaba\/compileflow\/blob\/master\/docs\/(en|zh)\/((?:[A-Za-z0-9-]+\/)*[A-Za-z0-9-]+)\.md$/.exec(
+      href
+    )
+  if (!match) return href
+  const [, locale, path] = match
+  const route = path.replace(/(^|\/)README$/, '$1')
+  return (
+    'https://compileflow.github.io/' +
+    (locale === 'zh' ? 'zh/' : '') +
+    'docs/' +
+    (route && !route.endsWith('/') ? route + '/' : route)
+  )
+}
+
 function DocsTab({ example }: { example: Example }) {
   const { t } = useTranslation()
 
   return example.documentation ? (
-    <MarkdownRenderer content={example.documentation} />
+    <MarkdownRenderer
+      content={example.documentation}
+      resolveLink={isStandaloneMode() ? resolveExampleDocsLink : undefined}
+    />
   ) : (
     <Empty description={t('detail.noDocs')} />
   )
@@ -526,7 +572,7 @@ function ExampleTabs({
       },
       {
         key: 'execute',
-        label: t('detail.tab.execute'),
+        label: t(isStandaloneMode() ? 'designer.debug.modeSimulation' : 'detail.tab.execute'),
         children: (
           <ExecuteTab example={example} execution={execution} capabilityState={capabilityState} />
         ),
@@ -581,7 +627,11 @@ function QuickActions({
           disabled={executionDisabled}
           onClick={onExecute}
         >
-          {executing ? t('exec.executing') : t('exec.execute')}
+          {isStandaloneMode()
+            ? t('designer.debug.modeSimulation')
+            : executing
+              ? t('exec.executing')
+              : t('exec.execute')}
         </Button>
         <Button block size="large" icon={<DownloadOutlined />} onClick={onDownload}>
           {example.code ? t('common.download') : t('detail.noCode')}
@@ -637,6 +687,16 @@ function ExampleSidebar({
   )
 }
 
+function canOpenPreview(
+  capabilities: ReturnType<typeof useExecutionCapabilities>['capabilities']
+): boolean {
+  return (
+    isStandaloneMode() ||
+    (capabilities?.previewEnabled === true &&
+      (capabilities.target === 'PROCESS' || capabilities.admissionEnabled))
+  )
+}
+
 function ExampleDetail() {
   const { message } = App.useApp()
   const { id } = useParams<{ id: string }>()
@@ -665,9 +725,7 @@ function ExampleDetail() {
   const { capabilities } = capabilityState
   const processPreviewEnabled = capabilities?.target === 'PROCESS' && capabilities.previewEnabled
   const execution = useExampleExecution(example, processPreviewEnabled)
-  const previewEnabled =
-    capabilities?.previewEnabled === true &&
-    (capabilities.target === 'PROCESS' || capabilities.admissionEnabled)
+  const previewEnabled = canOpenPreview(capabilities)
   const examplesPath = getExamplesPath(location.state)
 
   useEffect(() => {

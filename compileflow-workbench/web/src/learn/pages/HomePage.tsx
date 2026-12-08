@@ -4,8 +4,13 @@ import { useNavigate } from 'react-router-dom'
 
 import { HeroBanner } from '@/shared/components/HeroBanner'
 import { HubFeature, HubFeatureRail, HubSection, HubSurface } from '@/shared/components/page'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
-import { createLearnExamplesPath, ROUTES } from '@/shared/navigation/routes'
+import {
+  createLearnExampleDetailPath,
+  createLearnExamplesPath,
+  ROUTES,
+} from '@/shared/navigation/routes'
 
 interface WorkspaceItem {
   key: string
@@ -21,6 +26,7 @@ const HomePage = () => {
   usePageTitle('pageTitle.home')
   const navigate = useNavigate()
   const { t } = useTranslation()
+  const standalone = isStandaloneMode()
 
   const workspaces: WorkspaceItem[] = [
     {
@@ -37,7 +43,7 @@ const HomePage = () => {
       index: '02',
       accent: 'build',
       titleKey: 'feature.workspace.title',
-      descKey: 'feature.workspace.desc',
+      descKey: standalone ? 'standalone.buildDescription' : 'feature.workspace.desc',
       actionKey: 'feature.workspace.action',
       onClick: () => navigate(ROUTES.BUILD),
     },
@@ -59,13 +65,18 @@ const HomePage = () => {
         layout="split"
         tone="cinematic"
         eyebrow={t('home.eyebrow')}
-        title={t('home.title')}
-        subtitle={t('home.subtitle')}
+        title={t(standalone ? 'standalone.title' : 'home.title')}
+        subtitle={t(standalone ? 'standalone.subtitle' : 'home.subtitle')}
         showSilhouette
         primaryAction={{
           labelKey: 'home.start',
-          label: t('home.start'),
-          onClick: () => navigate(ROUTES.BUILD),
+          label: t(standalone ? 'standalone.tryRouting' : 'home.start'),
+          onClick: () =>
+            navigate(
+              standalone
+                ? createLearnExampleDetailPath('learn.bpmn.branch-selection')
+                : ROUTES.BUILD
+            ),
           type: 'primary',
         }}
         secondaryAction={{
@@ -76,23 +87,28 @@ const HomePage = () => {
         }}
       />
 
-      <HubSection title={t('home.features')} description={t('home.featuresDesc')}>
+      <HubSection
+        title={t(standalone ? 'standalone.features' : 'home.features')}
+        description={t(standalone ? 'standalone.featuresDesc' : 'home.featuresDesc')}
+      >
         <HubFeatureRail>
-          {workspaces.map((item) => (
-            <HubFeature
-              key={item.key}
-              index={item.index}
-              accent={item.accent}
-              title={t(item.titleKey)}
-              description={t(item.descKey)}
-              action={
-                <>
-                  {t(item.actionKey)} <ArrowRightOutlined />
-                </>
-              }
-              onClick={item.onClick}
-            />
-          ))}
+          {workspaces
+            .filter((item) => !standalone || item.key !== 'operate')
+            .map((item) => (
+              <HubFeature
+                key={item.key}
+                index={item.index}
+                accent={item.accent}
+                title={t(item.titleKey)}
+                description={t(item.descKey)}
+                action={
+                  <>
+                    {t(item.actionKey)} <ArrowRightOutlined />
+                  </>
+                }
+                onClick={item.onClick}
+              />
+            ))}
         </HubFeatureRail>
       </HubSection>
     </HubSurface>

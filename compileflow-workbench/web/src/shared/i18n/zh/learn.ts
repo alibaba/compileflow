@@ -132,6 +132,25 @@ const zhLearn = {
 
   'exampleNav.navigationLabel': '示例导航',
 
+  'exampleContent.learn.bpmn.branch-selection.name': 'BPMN 分支选择',
+  'exampleContent.learn.bpmn.branch-selection.description':
+    '不执行 Java 动作，观察排他网关如何在两条命名路径之间选择。',
+  'exampleContent.learn.bpmn.branch-selection.overview':
+    '流程不含脚本、服务动作或外部依赖。两个条件通过不同顺序流到达同一个结束事件，便于单独学习分支选择；真实 Java 引擎同样可以执行该流程。',
+  'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.0': '声明数值类型的流程输入',
+  'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.1': '通过 Java 条件选择顺序流',
+  'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.2':
+    '观察选中路径并在浏览器中使用断点',
+  'exampleContent.learn.bpmn.branch-selection.keyConcepts.0': '输入变量',
+  'exampleContent.learn.bpmn.branch-selection.keyConcepts.1': '排他网关',
+  'exampleContent.learn.bpmn.branch-selection.keyConcepts.2': '顺序流',
+  'exampleContent.learn.bpmn.branch-selection.explanation':
+    '当 amount 大于等于 100 时，排他网关选择 High amount，否则选择 Standard amount。打开设计器，选择调试，在初始变量中输入 {"amount":150}，然后开始模拟；执行日志会显示所选顺序流。',
+  'exampleContent.learn.bpmn.branch-selection.nextSteps':
+    '重置模拟后改用 {"amount":50}。在决策网关设置断点，开始模拟，再继续执行。浏览器模拟使用显式输入的初始变量；Java 引擎可以使用声明的默认值。',
+  'exampleContent.learn.bpmn.branch-selection.documentation':
+    '参阅 [BPMN 流程格式](https://github.com/alibaba/compileflow/blob/master/docs/zh/specifications/process-formats.md) 和 [节点支持矩阵](https://github.com/alibaba/compileflow/blob/master/docs/zh/node-support.md)。',
+
   'exampleContent.learn.tbbpm.greeting.name': 'TBBPM 问候流程',
 
   'exampleContent.learn.tbbpm.greeting.description': '使用独立的 QLExpress 脚本动作生成问候语。',

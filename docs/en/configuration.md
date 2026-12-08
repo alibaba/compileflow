@@ -769,20 +769,22 @@ code.
 
 Web `VITE_COMPILEFLOW_*` values are public **build-time** inputs embedded in the JavaScript bundle. They cannot hold
 secrets, unknown variables in that application-owned namespace fail the build, and changing a value requires rebuilding
-the image. Other tools remain free to own unrelated `VITE_*` names. Browser requests always use same-origin `/api` and
+the image. Other tools remain free to own unrelated `VITE_*` names. Connected browser requests use same-origin `/api` and
 `/health` paths; endpoint routing is a gateway, local nginx, or Vite development-proxy responsibility, not Web config.
 
 | Variable                                 | Default                                  | Purpose                                                                                                                                                                                  |
 | ---------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_COMPILEFLOW_OPERATE_MODE`          | `mock` in development, otherwise `real`  | `mock` or `real`; production builds require `real`.                                                                                                                                      |
-| `VITE_COMPILEFLOW_DEBUG`                 | `false`                                  | Strict boolean; enables sanitized diagnostic logging.                                                                                                                                    |
-| `VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES` | `true` in `mock` mode, otherwise `false` | Strict boolean selecting the Web-bundled Learn catalog instead of the Server catalog. It must be `true` in `mock` mode because the development gateway does not host the Server catalog. |
+| `VITE_COMPILEFLOW_WORKBENCH_MODE` | `connected` | `connected` or `standalone`; standalone has no Server-backed features. |
+| `VITE_COMPILEFLOW_BASE_PATH` | `/` | Static asset directory path, including the leading and trailing slash. Connected mode requires `/`. |
+| `VITE_COMPILEFLOW_OPERATE_MODE` | `mock` in development, otherwise `real` in connected mode | Connected-only: `mock` or `real`; connected production requires `real`. Do not set in standalone. |
+| `VITE_COMPILEFLOW_DEBUG` | `false` | Strict boolean; enables sanitized diagnostic logging. |
+| `VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES` | `true` in standalone and `mock` mode, otherwise `false` | Strict boolean selecting the bundled Learn catalog instead of the Server catalog. Must be `true` in standalone and `mock` mode. |
 
 The displayed Workbench version is injected from `compileflow-workbench/web/package.json` during the Vite build. It is artifact identity,
 not a deployment setting, and therefore has no `VITE_*` override.
 
 Web build modes are `development`, `production`, and `test`. Every deployable environment, including staging, runs the
-same production build with the real API, same-origin-only `connect-src`, production-strength script policy, and no
+same production build policy. Connected mode uses the real API; standalone makes no Server requests. Both use same-origin-only `connect-src`, production-strength script policy, and no
 emitted source maps. Development and test modes retain local proxy and diagnostic allowances.
 `staging` identifies a deployment environment, not a Web build mode.
 

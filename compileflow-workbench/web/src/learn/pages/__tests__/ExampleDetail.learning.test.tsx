@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { readLearningProgress, writeLearningProgress } from '@/learn/hooks/learningProgressStorage'
 import { useLearningProgress } from '@/learn/hooks/useLearningProgress'
-import { findMockExample } from '@/shared/api/exampleMockData'
+import { findBuiltInExample } from '@/shared/api/builtInExamples'
 import type { Example } from '@/shared/contracts'
 
 import ExampleDetail from '../ExampleDetail'
@@ -177,7 +177,7 @@ describe('ExampleDetail learning progress ownership', () => {
 describe('ExampleDetail table of contents target identity', () => {
   it('targets the built-in Greeting execution parameters instead of hidden learning objectives', async () => {
     mocks.params.mockReturnValue({ id: 'learn.tbbpm.greeting' })
-    mocks.one.mockResolvedValue(findMockExample('learn.tbbpm.greeting'))
+    mocks.one.mockResolvedValue(findBuiltInExample('learn.tbbpm.greeting'))
     mountPage()
     const overview = await screen.findByRole('heading', { name: 'detail.whatYouWillLearn' })
     await waitFor(() => expect(overview.id).not.toBe(''))

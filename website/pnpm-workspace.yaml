@@ -1,0 +1,8 @@
+packages:
+  - '.'
+allowBuilds:
+  esbuild: true
+  sharp: true
+  puppeteer: false
+overrides:
+  dompurify: 3.5.1

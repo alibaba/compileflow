@@ -1,0 +1,7 @@
+---
+const { editUrl, lang } = Astro.locals.starlightRoute
+---
+{editUrl && <a href={editUrl}>{lang?.startsWith('zh') ? '查看源码' : 'View source on GitHub'} ↗</a>}
+<style>
+  a { color: var(--sl-color-gray-3); text-underline-offset: 3px; }
+</style>

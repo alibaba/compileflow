@@ -1,6 +1,6 @@
 # Workbench Deployment
 
-This guide covers local evaluation and production deployment of the Workbench web app with
+This guide covers standalone static hosting, local evaluation and connected production deployment of the Workbench with
 `compileflow-workbench-server`. For incident procedures, see the repository
 [operations playbook](../docs/en/operations-playbook.md). For all configuration properties, see the
 [configuration guide](../docs/en/configuration.md).
@@ -19,6 +19,19 @@ Deploy the frontend and Server from the same CompileFlow release. The OpenAPI do
 The commands below use the default `PROCESS` host with `EMBEDDED` topology. The built-in `PROCESS` Server requires routing Outbox administration, so choose `EMBEDDED` or `DISTRIBUTED` for this host. For persisted Run execution, use the `durable` Spring profile and
 `AUTHORITY` deployment topology described in the [Durable Workbench guide](server/docs/DURABLE_WORKBENCH.md).
 Durable preview requires a separate PREVIEW Server, Store, worker group, credentials, and integrations.
+
+## Standalone static deployment
+
+From `compileflow-workbench/`, build the frontend without a Server or database:
+
+```bash
+pnpm install --frozen-lockfile
+VITE_COMPILEFLOW_WORKBENCH_MODE=standalone pnpm build:web
+```
+
+Serve `web/dist/` with a static HTTP server. To host at `/workbench/`, set `VITE_COMPILEFLOW_BASE_PATH=/workbench/` at build time and serve the same directory at that path. Standalone uses hash routes and the bundled example catalog; do not configure `VITE_COMPILEFLOW_OPERATE_MODE` for this build. Local drafts are stored per browser origin, so export a workspace backup before changing the hosting origin.
+
+The following sections describe **connected** deployments, which require a Server.
 
 ## Prerequisites
 
