@@ -14,6 +14,11 @@ on:
       - 'compileflow-workbench/docker-compose.all-in-one.yml'
       - '.github/dependabot.yml'
       - '.github/workflows/**'
+      - '.github/actions/**'
+
+concurrency:
+  group: dependency-review-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

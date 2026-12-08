@@ -56,7 +56,7 @@ export COMPILEFLOW_DEV_GATEWAY_PORT="$GATEWAY_PORT"
 pnpm --filter @compileflow/workbench-dev-gateway dev &
 gateway_pid=$!
 
-pnpm --filter @compileflow/workbench-web dev &
+pnpm --filter @compileflow/workbench-web dev --strictPort &
 web_pid=$!
 
 # Bash 3.2 (macOS /bin/bash) has no wait -n; poll until either child exits.

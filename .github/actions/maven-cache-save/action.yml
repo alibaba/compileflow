@@ -1,0 +1,18 @@
+name: Save Maven dependencies
+description: Save dependencies after successful verification without caching locally built CompileFlow artifacts.
+inputs:
+  key:
+    description: Primary cache key returned by the restore action.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Clean cache inputs
+      uses: ./.github/actions/maven-cache-clean
+    - name: Save Maven dependencies and wrapper distributions
+      uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.m2/wrapper/dists
+        key: ${{ inputs.key }}

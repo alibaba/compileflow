@@ -6,6 +6,10 @@ on:
   pull_request: { }
   workflow_dispatch: { }
 
+concurrency:
+  group: repository-hygiene-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

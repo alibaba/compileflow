@@ -3,10 +3,10 @@ updates:
   - package-ecosystem: "maven"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
-      default-days: 7
-    open-pull-requests-limit: 10
+      default-days: 14
+    open-pull-requests-limit: 3
     groups:
       maven-minor-and-patch:
         patterns:
@@ -14,14 +14,18 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      maven-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   - package-ecosystem: "npm"
     directory: "/compileflow-workbench"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
-      default-days: 7
-    open-pull-requests-limit: 10
+      default-days: 14
+    open-pull-requests-limit: 3
     groups:
       workbench-minor-and-patch:
         patterns:
@@ -29,6 +33,10 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      workbench-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
   - package-ecosystem: "npm"
     directory: "/website"
@@ -46,10 +54,10 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
-      default-days: 7
-    open-pull-requests-limit: 10
+      default-days: 14
+    open-pull-requests-limit: 2
     groups:
       github-actions-minor-and-patch:
         patterns:
@@ -57,33 +65,22 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      github-actions-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
+  # Container versions and digests are governed together by release-baselines.json.
+  # The weekly baseline freshness workflow checks official upstream channels;
+  # independent version PRs would break the coordinated image contract.
   - package-ecosystem: "docker"
     directory: "/compileflow-workbench/docker"
     schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    groups:
-      workbench-docker-minor-and-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
+      interval: "monthly"
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "docker-compose"
     directory: "/compileflow-workbench"
     schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 5
-    groups:
-      workbench-compose-minor-and-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
+      interval: "monthly"
+    open-pull-requests-limit: 0

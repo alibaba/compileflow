@@ -124,11 +124,18 @@ For contributors changing Deploy, run these checks from the repository root:
 python3 scripts/check_architecture_boundaries.py
 ```
 
-The database starter command also builds and tests its provider and auto-configuration dependencies. PostgreSQL
-contract tests require `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and
-`SPRING_DATASOURCE_PASSWORD`. MySQL contract tests require `COMPILEFLOW_MYSQL_JDBC_URL` and
-`COMPILEFLOW_MYSQL_JDBC_USERNAME`; `COMPILEFLOW_MYSQL_JDBC_PASSWORD` is optional.
+The database starter command also builds and tests its provider and auto-configuration dependencies. Configure the
+repository contract tests with `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, and
+`SPRING_DATASOURCE_PASSWORD` for PostgreSQL, or `COMPILEFLOW_MYSQL_JDBC_URL` and
+`COMPILEFLOW_MYSQL_JDBC_USERNAME` for MySQL (`COMPILEFLOW_MYSQL_JDBC_PASSWORD` is optional).
+The PostgreSQL repository tests create and drop an isolated schema; the MySQL repository tests create and drop an
+isolated database. These setup permissions are not runtime requirements.
 
-Use dedicated test infrastructure. The PostgreSQL test identity creates and drops an isolated schema; the MySQL test
-identity creates and drops an isolated database. These setup permissions are not runtime requirements. An unconfigured
-database causes its contract tests to be skipped, so a successful Maven exit alone does not verify that provider.
+The local Store contract suites use separate settings: `COMPILEFLOW_DEPLOY_POSTGRES_URL`,
+`COMPILEFLOW_DEPLOY_POSTGRES_USER`, and `COMPILEFLOW_DEPLOY_POSTGRES_PASSWORD` for PostgreSQL;
+`COMPILEFLOW_DEPLOY_MYSQL_URL`, `COMPILEFLOW_DEPLOY_MYSQL_USER`, and
+`COMPILEFLOW_DEPLOY_MYSQL_PASSWORD` for MySQL. These suites clean and migrate the configured database.
+Use only disposable databases for these settings, never an application or production database.
+
+An unconfigured database causes its contract tests to be skipped. Check the test reports for both repository and
+Store contract suites; a successful Maven exit alone does not verify that provider.

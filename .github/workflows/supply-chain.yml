@@ -6,6 +6,7 @@ on:
     tags:
       - 'v*'
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'pom.xml'
       - 'compileflow-*/pom.xml'
       - 'compileflow-spring-boot/**/pom.xml'
@@ -25,6 +26,7 @@ on:
   pull_request:
     branches: [ master ]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - 'pom.xml'
       - 'compileflow-*/pom.xml'
       - 'compileflow-spring-boot/**/pom.xml'
@@ -44,6 +46,10 @@ on:
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch: { }
+
+concurrency:
+  group: supply-chain-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -72,11 +78,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: supply-chain-maven-sbom-jdk17
+          workflow: .github/workflows/supply-chain.yml
+
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'maven'
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - name: Generate Maven aggregate SBOM
         run: |
@@ -115,3 +133,9 @@ jobs:
             target/compileflow-bom.json
             target/compileflow-bom.sha256
           retention-days: 14
+
+      - name: Save Maven dependencies
+        if: (github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}

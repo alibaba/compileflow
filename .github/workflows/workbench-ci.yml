@@ -13,8 +13,8 @@ on:
   push:
     branches: [master]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - "compileflow-workbench/**"
-      - "compileflow-workbench/server/**"
       - "compileflow-deploy/**"
       - "compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**"
       - "compileflow-common/**"
@@ -52,8 +52,8 @@ on:
   pull_request:
     branches: [master]
     paths:
+      - '.github/actions/maven-cache-*/**'
       - "compileflow-workbench/**"
-      - "compileflow-workbench/server/**"
       - "compileflow-deploy/**"
       - "compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**"
       - "compileflow-common/**"
@@ -89,6 +89,10 @@ on:
       - "scripts/verify_spotbugs_reports.py"
       - "pom.xml"
   workflow_dispatch: {}
+
+concurrency:
+  group: workbench-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -278,11 +282,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore Maven dependencies
+        id: maven-cache
+        uses: ./.github/actions/maven-cache-restore
+        with:
+          scope: workbench-ci-delivery-jdk17
+          workflow: .github/workflows/workbench-ci.yml
+
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: "17"
           distribution: "temurin"
-          cache: "maven"
+          cache-jdk: true
+          cache: ${{ steps.maven-cache.outputs.restored-key == '' && 'maven' || '' }}
+          cache-read-only: true
+
+      - name: Clean restored Maven dependencies
+        uses: ./.github/actions/maven-cache-clean
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -346,3 +362,9 @@ jobs:
             compileflow-workbench/test-results/container-delivery
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Save Maven dependencies
+        if: (github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/maven-cache-save
+        with:
+          key: ${{ steps.maven-cache.outputs.key }}

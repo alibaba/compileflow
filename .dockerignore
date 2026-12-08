@@ -17,5 +17,6 @@
 .m2
 logs
 out
+artifacts/quality-review
 *.log
 *.pid
