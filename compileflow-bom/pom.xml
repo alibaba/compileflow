@@ -84,7 +84,7 @@
         <maven.deploy.skip>false</maven.deploy.skip>
         <compileflow.version>2.0.0-SNAPSHOT</compileflow.version>
         <!-- Keep consumer patch baselines aligned with the root build. -->
-        <jackson-bom.version>3.1.8</jackson-bom.version>
+        <jackson-bom.version>3.3.0</jackson-bom.version>
         <tomcat.version>11.0.29</tomcat.version>
         <mysql.version>26.10.0</mysql.version>
     </properties>
