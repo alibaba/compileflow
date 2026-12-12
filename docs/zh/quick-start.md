@@ -17,6 +17,30 @@ java -version
 
 两条命令都必须显示受支持的 JDK（17、21 或 25）。Maven 和 `java` 命令可能使用不同的 JDK。继续前，请通过 JDK 管理工具统一使用同一个完整 JDK，或将 `JAVA_HOME` 指向该 JDK 目录并把 `$JAVA_HOME/bin` 放在 `PATH` 最前面，然后重新执行两条检查命令。
 
+## 开发快照
+
+使用以 `-SNAPSHOT` 结尾的版本时，如果公共快照已发布，可在应用的 Maven POM 中添加以下仓库：
+
+```xml
+<repositories>
+    <repository>
+        <id>central-portal-snapshots</id>
+        <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+        <releases>
+            <enabled>false</enabled>
+        </releases>
+        <snapshots>
+            <enabled>true</enabled>
+        </snapshots>
+    </repository>
+</repositories>
+```
+
+Maven Central 正式版本不需要该仓库。公共快照无需凭证，同一版本的内容可能变化，并会按仓库保留策略清理（目前为 90 天）。
+快照适用于开发和试用，不适用于要求可复现的生产构建。执行 `mvn -U verify` 可以检查快照更新。
+如果所需快照不可用，请使用下方的源码构建方式。Gradle 配置参见
+[Central Portal 快照指南](https://central.sonatype.org/publish/publish-portal-snapshots/)。
+
 ## 运行现有的普通 Java 示例
 
 在仓库根目录执行以下命令，从源码安装 BOM 和流程格式模块，再运行[独立 Java 示例](../../examples/standalone/README.zh-CN.md)：

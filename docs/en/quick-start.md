@@ -17,6 +17,31 @@ java -version
 
 Both commands must report a supported JDK (17, 21, or 25). Maven and the `java` launcher may use different installations. Before continuing, select the same full JDK for both: use your JDK manager, or set `JAVA_HOME` to the JDK directory and put `$JAVA_HOME/bin` first on `PATH`. Run both checks again.
 
+## Development snapshots
+
+For a version ending in `-SNAPSHOT`, add the following repository to your application's Maven POM when a public snapshot is available:
+
+```xml
+<repositories>
+    <repository>
+        <id>central-portal-snapshots</id>
+        <url>https://central.sonatype.com/repository/maven-snapshots/</url>
+        <releases>
+            <enabled>false</enabled>
+        </releases>
+        <snapshots>
+            <enabled>true</enabled>
+        </snapshots>
+    </repository>
+</repositories>
+```
+
+Maven Central releases do not need this repository. Public snapshots require no credentials, can change without a version
+change, and are removed by the repository's retention policy (currently 90 days). Use them for development and
+evaluation, not reproducible production builds. Run `mvn -U verify` to check for an updated snapshot.
+If the selected snapshot is unavailable, use the local source build below. See the
+[Central Portal snapshot guide](https://central.sonatype.org/publish/publish-portal-snapshots/) for Gradle configuration.
+
 ## Run the existing plain Java example
 
 From the repository root, install the BOM and process format modules from source, then run the [standalone Java example](../../examples/standalone/README.md):

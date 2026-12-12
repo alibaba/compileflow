@@ -34,6 +34,7 @@ Import `compileflow-bom` in your application as shown in the [BOM guide](../../c
 
 The database-specific Durable starter shown above supplies a Store implementation. Add the format module separately: use `compileflow-tbbpm` as shown, replace it with `compileflow-bpmn` for BPMN, or add both when needed.
 
+For published development snapshots, configure the [snapshot repository](quick-start.md#development-snapshots) in the consuming application.
 When building from source, run this command from the repository root to install the selected format module, starter, and their dependencies:
 
 ```bash

@@ -38,6 +38,31 @@ Confirm that the reported Java version is 17, 21, or 25. If necessary, configure
 Workbench development requires the Node.js and pnpm versions pinned in `compileflow-workbench/`. Use pnpm for all
 workspace commands.
 
+## Publishing development snapshots
+
+Maintainers can run **Publish Maven Snapshot** from the Actions tab on `master`. The
+workflow accepts only aligned SNAPSHOT versions, builds and tests the BOM-managed SDK
+modules and their parents, publishes using the Central Portal Maven plugin, verifies the
+public POMs and JARs (including sources, Javadoc and the Durable testkit fixtures) against the just-published local
+artifacts, and runs independent consumers with an empty Maven repository. The Workbench
+distribution, examples, benchmarks and integration-test artifacts are not published. Select
+`dry_run` when dispatching the workflow to exercise the Central plugin and verify its exact staged inventory without uploading or
+requiring publishing credentials.
+
+Enable snapshot publishing for the project's Central Portal namespace. Configure
+`CENTRAL_TOKEN_USERNAME` and `CENTRAL_TOKEN_PASSWORD` as repository Actions secrets
+using an authorized publishing token. Credentials are required only for upload; consumers
+do not need credentials. After a successful manual run, set the repository variable
+`CENTRAL_SNAPSHOT_PUBLISH` to `true` to enable publishing on relevant master changes.
+Leave it unset to avoid unattended failures before credentials are configured, and check
+[Central Portal usage](https://central.sonatype.com/publishing/usage) before enabling automatic
+publishing. Manual publication is sufficient for infrequently updated development snapshots.
+Do not run a separate local deployment concurrently with the workflow. A failed upload may
+leave a partial snapshot; correct the failure and publish the entire reactor again.
+
+The GitHub Release workflow remains separate. SNAPSHOT publication does not tag a release
+or publish an immutable Maven Central version.
+
 ## Repository Boundaries
 
 - `compileflow-api` contains the supported process API and SPI and depends on `compileflow-common`.
