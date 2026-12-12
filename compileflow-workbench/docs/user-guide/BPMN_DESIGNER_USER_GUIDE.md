@@ -83,6 +83,8 @@ To execute a published definition, use Operate and select its Version or Alias. 
 
 Open the shortcut dialog to check the bindings for your platform. Designer shortcuts do not apply when focus is in an input, the XML editor, or a dialog.
 
+The code view remains editable while the enhanced editor downloads. If you begin editing in the plain text editor, it stays active even after the enhanced editor is ready. Switch explicitly to preserve the current text and selection; the editor-local undo history starts over. If the enhanced editor cannot load, you can continue editing and applying the draft in plain text.
+
 ## Troubleshooting
 
 | Symptom                           | Check                                                                          |

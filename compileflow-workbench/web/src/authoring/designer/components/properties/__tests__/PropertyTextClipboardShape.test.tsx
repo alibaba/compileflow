@@ -16,7 +16,10 @@ import BpmnPropertiesPanel from '../../BpmnPropertiesPanel'
 import TbbpmPropertiesPanel from '../../TbbpmPropertiesPanel'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('@/shared/components/LazyMonacoEditor', () => ({ MonacoEditor: () => null }))
+vi.mock('@/shared/components/LazyMonacoEditor', () => ({
+  preloadMonacoEditor: vi.fn(),
+  MonacoEditor: () => null,
+}))
 
 afterEach(() => {
   cleanup()

@@ -16,6 +16,7 @@ import ServiceTaskPropertiesTab from '../ServiceTaskPropertiesTab'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('@/shared/components/LazyMonacoEditor', () => ({
+  preloadMonacoEditor: vi.fn(),
   MonacoEditor: ({ value, options }: { value: string; options: { ariaLabel: string } }) => (
     <textarea aria-label={options.ariaLabel} value={value} readOnly />
   ),

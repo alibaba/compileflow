@@ -2197,7 +2197,12 @@ const enAuthoring = {
 
   'designer.loading.rightPanel': 'Loading panel…',
 
-  'designer.loading.monaco': 'Loading code editor…',
+  'designer.loading.monacoPlain': 'Basic editor is ready. Loading the enhanced editor…',
+  'designer.loading.monacoReady':
+    'Enhanced editor is ready. Switching resets the editor undo history.',
+  'designer.loading.monacoUnavailable':
+    'Enhanced editor unavailable. You can continue editing here.',
+  'designer.loading.monacoSwitch': 'Switch to enhanced editor',
 
   'designer.flowInit.exampleMissingXml': 'Example has no importable flow XML',
 

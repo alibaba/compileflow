@@ -129,3 +129,129 @@ test('the standalone tutorial completes both branches, then saves and restores i
   expect(apiRequests).toEqual([])
   expect(errors).toEqual([])
 })
+
+test('XML remains editable during a delayed Monaco download and upgrades without losing text', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  const apiRequests: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('request', (request) => {
+    if (/\/(?:api|health)(?:\/|$)/.test(new URL(request.url()).pathname))
+      apiRequests.push(request.url())
+  })
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let requested = false
+  await page.route('**/assets/js/configureMonacoLocal-*.js', async (route) => {
+    requested = true
+    await gate
+    await route.continue()
+  })
+
+  try {
+    await page.goto('/workbench/#/learn/examples/learn.bpmn.branch-selection')
+    await page
+      .getByRole('button', { name: /在设计器中打开/ })
+      .first()
+      .click()
+    await expect(page.locator('.x6-graph')).toBeVisible()
+    await page.getByTestId('designer-tab-xml').hover()
+    expect(requested).toBe(false)
+    await page.getByTestId('designer-tab-xml').click()
+    const plain = page.getByTestId('plain-code-editor')
+    await expect(plain).toBeVisible({ timeout: 3000 })
+    await expect.poll(() => requested).toBe(true)
+    const edited = (await plain.inputValue()) + '\n<!-- slow connection edit -->'
+    await plain.fill(edited)
+    await plain.evaluate((element: HTMLTextAreaElement) => {
+      element.setSelectionRange(4, 10, 'backward')
+    })
+    await expect(plain).toBeFocused()
+    await expect(page.locator('.monaco-editor')).toHaveCount(0)
+    release()
+
+    const upgrade = page.getByRole('button', { name: '切换到增强编辑器' })
+    await expect(upgrade).toBeVisible({ timeout: 60_000 })
+    await expect(plain).toBeFocused()
+    await expect(plain).toHaveValue(edited)
+    await upgrade.click()
+    await expect(page.locator('.monaco-editor').first()).toBeVisible()
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const { monaco } = globalThis as typeof globalThis & {
+            monaco?: {
+              editor: {
+                getEditors(): readonly {
+                  getValue(): string
+                  getSelection(): {
+                    startLineNumber: number
+                    startColumn: number
+                    endLineNumber: number
+                    endColumn: number
+                    positionLineNumber: number
+                    positionColumn: number
+                  } | null
+                  getModel(): {
+                    getOffsetAt(position: { lineNumber: number; column: number }): number
+                  } | null
+                }[]
+              }
+            }
+          }
+          const editor = monaco?.editor.getEditors()[0]
+          const selection = editor?.getSelection()
+          const model = editor?.getModel()
+          return {
+            value: editor?.getValue(),
+            start:
+              selection && model
+                ? model.getOffsetAt({
+                    lineNumber: selection.startLineNumber,
+                    column: selection.startColumn,
+                  })
+                : null,
+            active:
+              selection && model
+                ? model.getOffsetAt({
+                    lineNumber: selection.positionLineNumber,
+                    column: selection.positionColumn,
+                  })
+                : null,
+            end:
+              selection && model
+                ? model.getOffsetAt({
+                    lineNumber: selection.endLineNumber,
+                    column: selection.endColumn,
+                  })
+                : null,
+          }
+        })
+      )
+      .toEqual({ value: edited, start: 4, end: 10, active: 4 })
+    expect(errors).toEqual([])
+    expect(apiRequests).toEqual([])
+  } finally {
+    release()
+  }
+})
+
+test('XML remains editable if Monaco cannot be downloaded', async ({ page }) => {
+  await page.route('**/assets/js/configureMonacoLocal-*.js', (route) => route.abort('failed'))
+  await page.goto('/workbench/#/learn/examples/learn.bpmn.branch-selection')
+  await page
+    .getByRole('button', { name: /在设计器中打开/ })
+    .first()
+    .click()
+  await expect(page.locator('.x6-graph')).toBeVisible()
+  await page.getByTestId('designer-tab-xml').click()
+  await expect(page.getByText('增强编辑器暂不可用，可继续编辑文本。')).toBeVisible()
+  const plain = page.getByTestId('plain-code-editor')
+  const changed = (await plain.inputValue()) + '\n<!-- fallback -->'
+  await plain.fill(changed)
+  await expect(plain).toHaveValue(changed)
+  await expect(page.getByRole('button', { name: '应用到画布' })).toBeEnabled()
+})
