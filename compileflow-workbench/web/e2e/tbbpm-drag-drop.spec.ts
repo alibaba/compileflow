@@ -210,17 +210,28 @@ async function exerciseNodeGroup(page: Page, labels: readonly string[]) {
     }))
     expect(cellSize).toEqual({ width: expectedVisual.width, height: expectedVisual.height })
 
-    const tabs = page.locator('.tbbpm-designer-right-sider .ant-tabs-tab')
+    const panel = page.locator('.tbbpm-designer-right-sider')
+    const tabs = panel.getByRole('tab')
     const hasTypeProperties = label !== '开始' && label !== '结束'
-    await expect(tabs).toHaveCount(hasTypeProperties ? 2 : 1, { timeout: TIMEOUT })
+    const hasLinksTab = hasTypeProperties && label !== '并行网关' && label !== '注释'
+    await expect(tabs).toHaveCount(hasLinksTab ? 3 : hasTypeProperties ? 2 : 1, {
+      timeout: TIMEOUT,
+    })
+    const links = panel.getByRole('tab', { name: '流向', exact: true })
+    await expect(links).toHaveCount(hasLinksTab ? 1 : 0)
+    const general = panel.getByRole('tab', { name: '通用', exact: true })
     if (hasTypeProperties) {
-      await tabs.nth(1).click()
-      await expect(
-        page.locator('.tbbpm-designer-right-sider').getByRole('tabpanel')
-      ).not.toBeEmpty()
+      await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+      await expect(panel.getByRole('tabpanel')).not.toBeEmpty()
       await exerciseSpecificProperties(page, label)
-      await tabs.first().click()
+      if (hasLinksTab) {
+        await links.click()
+        await expect(panel.getByRole('tabpanel')).toHaveText('还没有与此节点相连的连线。')
+      }
+      await general.click()
     }
+    await expect(general).toHaveAttribute('aria-selected', 'true')
+
     const editedName = `${label}已编辑`
     await page.getByRole('textbox', { name: '节点名称' }).fill(editedName)
     await expect(graphNodes.last()).toContainText(editedName)
