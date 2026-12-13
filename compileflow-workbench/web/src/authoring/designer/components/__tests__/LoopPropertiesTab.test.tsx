@@ -2,11 +2,11 @@ import { fireEvent, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { generateTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type { TbbpmProcessDefinition } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
-import { generateTbbpmXml } from '../../serialization/tbbpmXmlCodec'
-import type { TbbpmProcessDefinition } from '../../types/flowDefinition'
-import type { TbbpmNode } from '../../types/tbbpm'
 import { validateDesignerProcess } from '../../validation/designerProcessValidation'
 import { LoopPropertiesTab } from '../properties/LoopPropertiesTab'
 

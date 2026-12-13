@@ -5,6 +5,7 @@ import { Provider } from 'react-redux'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { DESIGNER_CLIPBOARD_KEY, parseClipboardData } from '../../../hooks/clipboardData'
@@ -12,7 +13,6 @@ import { clearDesignerClipboard } from '../../../hooks/clipboardStorage'
 import { useClipboard } from '../../../hooks/useClipboard'
 import { loadOperateProcess } from '../../../store/editorSlice'
 import { selectNode } from '../../../store/uiSlice'
-import type { UnifiedProcessDefinition } from '../../../types/flowDefinition'
 import BpmnPropertiesPanel from '../../BpmnPropertiesPanel'
 import TbbpmPropertiesPanel from '../../TbbpmPropertiesPanel'
 
@@ -32,9 +32,13 @@ class CaptureBoundary extends Component<{ children: ReactNode }, { error: string
   }
 }
 
-function PasteButton() {
-  const { pasteNodes } = useClipboard()
-  return <button onClick={pasteNodes}>Paste property draft</button>
+function PasteButton({ scopeId }: { scopeId?: string }) {
+  const { pasteNodes, pasteIntoScope } = useClipboard()
+  return (
+    <button onClick={() => (scopeId ? pasteIntoScope(scopeId) : pasteNodes())}>
+      Paste property draft
+    </button>
+  )
 }
 
 interface PropertyCase {
@@ -230,14 +234,31 @@ afterEach(() => {
 })
 let sequence = 0
 
+function pastedNode() {
+  const state = store.getState()
+  return state.editor.present.currentProcess?.nodes.find(
+    (node) => node.id === state.ui.selectedNodeId
+  )
+}
+
 async function pasteAndOpen(item: PropertyCase) {
   const requestId = 'property-shape-' + ++sequence
+  const loopControl = item.nodeType === 'break' || item.nodeType === 'continue'
   const flow = {
     id: requestId,
     code: requestId,
     name: requestId,
     type: item.model,
-    nodes: [],
+    nodes: loopControl
+      ? [
+          {
+            id: 'loop',
+            type: 'while',
+            position: { x: 0, y: 0 },
+            properties: { condition: 'false' },
+          },
+        ]
+      : [],
     connections: [],
     variables: [],
     messages: [],
@@ -276,7 +297,7 @@ async function pasteAndOpen(item: PropertyCase) {
     <Provider store={store}>
       <App>
         <CaptureBoundary>
-          <PasteButton />
+          <PasteButton scopeId={loopControl ? 'loop' : undefined} />
           {item.model === 'BPMN' ? <BpmnPropertiesPanel /> : <TbbpmPropertiesPanel />}
         </CaptureBoundary>
       </App>
@@ -285,9 +306,11 @@ async function pasteAndOpen(item: PropertyCase) {
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Paste property draft' }))
   })
-  const pasted = store.getState().editor.present.currentProcess?.nodes[0]
+  const pasted = pastedNode()
   expect(pasted).toBeDefined()
   expect(pasted!.id).not.toBe('clipboard-node')
+  expect(pasted!.parentId).toBe(loopControl ? 'loop' : undefined)
+  expect(store.getState().editor.present.currentProcess?.nodes).toHaveLength(loopControl ? 2 : 1)
   expect(pasted!.properties).toEqual(item.properties)
   await act(async () => {
     store.dispatch(selectNode(pasted!.id))
@@ -296,9 +319,7 @@ async function pasteAndOpen(item: PropertyCase) {
     fireEvent.click(screen.getByRole('tab', { name: 'designer.properties.tab.' + item.tab }))
   })
   expect(screen.queryByTestId('property-render-error')).toBeNull()
-  expect(store.getState().editor.present.currentProcess?.nodes[0].properties).toEqual(
-    item.properties
-  )
+  expect(pastedNode()?.properties).toEqual(item.properties)
 }
 
 test.each(repairs)(
@@ -315,9 +336,7 @@ test.each(repairs)(
       )
     })
     expect(screen.queryByTestId('property-render-error')).toBeNull()
-    expect(store.getState().editor.present.currentProcess?.nodes[0].properties).toEqual(
-      item.cleared
-    )
+    expect(pastedNode()?.properties).toEqual(item.cleared)
     expect(
       screen.queryByRole('button', { name: 'designer.props.common.removeInvalidPropertyValue' })
     ).toBeNull()
@@ -329,9 +348,7 @@ test.each(drafts)('preserves pasted draft: $name', async (item) => {
   expect(
     screen.queryByRole('button', { name: 'designer.props.common.removeInvalidPropertyValue' })
   ).toBeNull()
-  expect(store.getState().editor.present.currentProcess?.nodes[0].properties).toEqual(
-    item.properties
-  )
+  expect(pastedNode()?.properties).toEqual(item.properties)
 })
 
 test('keeps foreach output after explicit repair and continued editing', async () => {
@@ -344,15 +361,13 @@ test('keeps foreach output after explicit repair and continued editing', async (
       screen.getByRole('button', { name: 'designer.props.common.removeInvalidPropertyValue' })
     )
   })
-  expect(store.getState().editor.present.currentProcess?.nodes[0].properties).toStrictEqual(
-    item.cleared
-  )
+  expect(pastedNode()?.properties).toStrictEqual(item.cleared)
   await act(async () => {
     fireEvent.change(screen.getByLabelText('designer.props.node.loop.outputTarget'), {
       target: { value: 'next' },
     })
   })
-  expect(store.getState().editor.present.currentProcess?.nodes[0].properties).toStrictEqual({
+  expect(pastedNode()?.properties).toStrictEqual({
     ...untouched,
     output: { source: 'item', target: 'next', nestedUnknown: 7 },
   })
@@ -371,7 +386,7 @@ test('keeps malformed foreach output sibling during ordinary editing', async () 
       target: { value: 'next' },
     })
   })
-  expect(store.getState().editor.present.currentProcess?.nodes[0].properties).toStrictEqual({
+  expect(pastedNode()?.properties).toStrictEqual({
     ...untouched,
     output: { target: 'next', source: null, custom: { keep: true } },
   })
@@ -399,7 +414,7 @@ test.each(['', undefined])(
         target: { value: '' },
       })
     })
-    expect(store.getState().editor.present.currentProcess?.nodes[0].properties).toStrictEqual({
+    expect(pastedNode()?.properties).toStrictEqual({
       ...untouched,
       output: undefined,
     })

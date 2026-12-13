@@ -25,3 +25,45 @@
   border-color: var(--color-border);
   background-color: var(--color-fill-tertiary);
 }
+
+.shortcuts-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 220px);
+  align-items: center;
+  gap: var(--spacing-3);
+}
+
+@media (max-width: 575px) {
+  .shortcuts-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.shortcuts-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+}
+
+.shortcuts-list > li {
+  padding: var(--spacing-3);
+}
+
+.shortcuts-list > li + li {
+  border-top: 1px solid var(--color-border-light);
+}
+
+.shortcuts-item-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-2);
+}
+
+.shortcuts-item-description {
+  margin: var(--spacing-2) 0 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}

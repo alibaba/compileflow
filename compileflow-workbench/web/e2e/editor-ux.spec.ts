@@ -59,7 +59,7 @@ async function readDesignerXml(page: Page) {
 }
 
 async function createConnectionWithoutDragging(page: Page, source: string, target: string) {
-  await page.getByRole('button', { name: '连接节点（无需拖拽）' }).click()
+  await page.getByRole('button', { name: '连接节点（也可用键盘）' }).click()
   const dialog = page.getByRole('dialog', { name: '创建连接' })
   const visibleDropdown = page.locator('.ant-select-dropdown:visible')
   await expect(dialog).toBeVisible()
@@ -272,7 +272,7 @@ test.describe('editor interaction feedback', () => {
     await createConnectionWithoutDragging(page, '排他网关', '等待任务')
     await expect(edges).toHaveCount(initialEdges + 2, { timeout: TIMEOUT })
 
-    const name = page.getByRole('textbox', { name: '连接名称' })
+    const name = page.getByRole('textbox', { name: '连线名称' })
     const condition = page.getByRole('textbox', { name: '条件表达式' })
     await expect(condition).toBeVisible()
     await name.fill('通过')
@@ -346,12 +346,28 @@ test.describe('editor interaction feedback', () => {
       if (modelType === 'tbbpm') {
         await page.locator('.x6-node').first().click()
         await expect(page.locator('.x6-node-selected')).toHaveCount(1)
-        const viewport = await page.locator('.x6-graph-scroller').boundingBox()
-        expect(viewport).toBeTruthy()
-        await page.mouse.click(
-          viewport!.x + viewport!.width - 20,
-          viewport!.y + viewport!.height - 20
-        )
+        // Resizing and Playwright's scroll-into-view can put the node in a viewport
+        // corner. Exercise the actual blank surface rather than clicking a fixed
+        // coordinate which may now hit a node, connection, or overlay.
+        const blankPoint = await page.locator('.x6-graph-scroller').evaluate((viewport) => {
+          const { left, top, width, height } = viewport.getBoundingClientRect()
+          const candidates = [
+            { x: left + width - 20, y: top + height - 20 },
+            { x: left + 20, y: top + height - 20 },
+            { x: left + width - 20, y: top + 20 },
+            { x: left + 20, y: top + 20 },
+            { x: left + width / 2, y: top + height / 2 },
+          ]
+          return candidates.find(({ x, y }) => {
+            const target = document.elementFromPoint(x, y)
+            return (
+              target?.closest('.x6-graph-svg') &&
+              !target.closest('.x6-node, .x6-edge, .x6-widget-selection-box')
+            )
+          })
+        })
+        expect(blankPoint, 'a visible blank SVG surface must remain clickable').toBeTruthy()
+        await page.mouse.click(blankPoint!.x, blankPoint!.y)
         await expect(page.locator('.x6-node-selected')).toHaveCount(0)
       }
     })
@@ -446,7 +462,9 @@ test.describe('editor interaction feedback', () => {
     await expect(editor.getByRole('button', { name: /应用|Apply/i })).toBeEnabled()
 
     await back.click()
-    await confirmation.getByRole('button', { name: /直接离开|Leave without saving/i }).click()
+    await confirmation
+      .getByRole('button', { name: /不保存，直接离开|Leave without saving/i })
+      .click()
     await page.waitForURL(/\/build$/)
     await page.goto(designerUrl)
     await expect(page.locator('.x6-graph')).toBeVisible({ timeout: TIMEOUT })

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import type { TbbpmNode } from '../../types/tbbpm'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { TbbpmValidator } from '../TbbpmValidator'
 
 describe('TBBPM validation on cyclic parents', () => {

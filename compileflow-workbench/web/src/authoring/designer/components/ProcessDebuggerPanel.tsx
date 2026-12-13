@@ -23,10 +23,17 @@ import {
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import type { TFunction } from 'i18next'
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { generateProcessXml } from '@/authoring/designer/serialization/flowXml'
 import {
   type Breakpoint,
   type ExecutionEvent,
@@ -40,8 +47,8 @@ import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { toError } from '@/shared/errors'
 import { usePaginationItemRender } from '@/shared/hooks/usePaginationItemRender'
 import { formatTime } from '@/shared/i18n/dateTime'
-
-import type { UnifiedProcessDefinition } from '../types/flowDefinition'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 import { EngineDebugSection } from './EngineDebugSection'
 
@@ -77,6 +84,7 @@ interface SimulationDebuggerState {
   events: ExecutionEvent[]
   currentNodeId: string | null
   start: () => Promise<void>
+  initialVarsInvalid: boolean
   stepNext: () => Promise<void>
   continueExecution: () => Promise<void>
   reset: () => void
@@ -134,6 +142,35 @@ function eventDetails(record: ExecutionEvent, t: TFunction) {
   return '-'
 }
 
+function parseInitialVariables(source: string): Record<string, unknown> | null {
+  try {
+    const value: unknown = JSON.parse(source)
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      return value as Record<string, unknown>
+    }
+  } catch {
+    // Keep incomplete JSON in the input so the author can correct it.
+  }
+  return null
+}
+
+function useSimulationInitialVariables(
+  source: string,
+  engine: ProcessSimulationEngine,
+  documentId: string
+) {
+  const [requested, setRequested] = useState(false)
+  const value = useMemo(() => parseInitialVariables(source), [source])
+  useLayoutEffect(() => {
+    setRequested(false)
+  }, [documentId, engine])
+  const readInput = useCallback(() => {
+    setRequested(value === null)
+    return value
+  }, [value])
+  return { readInput, initialVarsInvalid: requested && value === null }
+}
+
 function variablesFromEngine(simulationEngine: ProcessSimulationEngine) {
   return Object.fromEntries(simulationEngine.getContext().variables)
 }
@@ -173,6 +210,36 @@ function subscribeToSimulationEvents(
   }
 }
 
+function useSimulationBreakpointActions(
+  nodes: UnifiedProcessDefinition['nodes'],
+  simulationEngine: ProcessSimulationEngine,
+  t: TFunction
+) {
+  const { message } = App.useApp()
+  const addBreakpoint = useCallback(
+    (nodeId: string, condition: string) => {
+      const node = nodes.find((candidate) => candidate.id === nodeId)
+      simulationEngine.addBreakpoint(nodeId, condition.trim() || undefined)
+      message.success(t('designer.debug.sim.breakpointAdded', { name: node?.name || nodeId }))
+    },
+    [nodes, message, simulationEngine, t]
+  )
+
+  const deleteBreakpoint = useCallback(
+    (id: string) => {
+      simulationEngine.removeBreakpoint(id)
+      message.success(t('designer.debug.sim.breakpointRemoved'))
+    },
+    [simulationEngine, message, t]
+  )
+
+  const toggleBreakpoint = useCallback(
+    (id: string) => simulationEngine.toggleBreakpoint(id),
+    [simulationEngine]
+  )
+  return { addBreakpoint, deleteBreakpoint, toggleBreakpoint }
+}
+
 function useSimulationDebugger({
   flowDefinition,
   simulationEngine,
@@ -187,6 +254,11 @@ function useSimulationDebugger({
   const [variables, setVariables] = useState<Record<string, unknown>>({})
   const [events, setEvents] = useState<ExecutionEvent[]>([])
   const [currentNodeId, setCurrentNodeId] = useState<string | null>(null)
+  const { readInput, initialVarsInvalid } = useSimulationInitialVariables(
+    initialVarsInput,
+    simulationEngine,
+    flowDefinition.id
+  )
   const requestGeneration = useRef(0)
   const engineOwner = useRef({ engine: simulationEngine, documentId: flowDefinition.id })
 
@@ -234,9 +306,10 @@ function useSimulationDebugger({
   }, [simulationEngine, flowDefinition.id, onHighlightNode, onHighlightConnection, updateVariables])
 
   const start = useCallback(async () => {
+    const initialVars = readInput()
+    if (initialVars === null) return
     const generation = ++requestGeneration.current
     try {
-      const initialVars = JSON.parse(initialVarsInput)
       setEvents([])
       setCurrentNodeId(null)
       const result = await simulationEngine.start(initialVars)
@@ -258,7 +331,7 @@ function useSimulationDebugger({
         })
       )
     }
-  }, [initialVarsInput, simulationEngine, t])
+  }, [readInput, simulationEngine, message, t])
 
   const stepNext = useCallback(async () => {
     const generation = ++requestGeneration.current
@@ -298,26 +371,10 @@ function useSimulationDebugger({
     message.info(t('designer.debug.sim.resetDone'))
   }, [simulationEngine, onHighlightNode, onHighlightConnection, t])
 
-  const addBreakpoint = useCallback(
-    (nodeId: string, condition: string) => {
-      const node = flowDefinition.nodes.find((candidate) => candidate.id === nodeId)
-      simulationEngine.addBreakpoint(nodeId, condition.trim() || undefined)
-      message.success(t('designer.debug.sim.breakpointAdded', { name: node?.name || nodeId }))
-    },
-    [flowDefinition.nodes, message, simulationEngine, t]
-  )
-
-  const deleteBreakpoint = useCallback(
-    (id: string) => {
-      simulationEngine.removeBreakpoint(id)
-      message.success(t('designer.debug.sim.breakpointRemoved'))
-    },
-    [simulationEngine, t]
-  )
-
-  const toggleBreakpoint = useCallback(
-    (id: string) => simulationEngine.toggleBreakpoint(id),
-    [simulationEngine]
+  const breakpointActions = useSimulationBreakpointActions(
+    flowDefinition.nodes,
+    simulationEngine,
+    t
   )
 
   return {
@@ -327,12 +384,11 @@ function useSimulationDebugger({
     events,
     currentNodeId,
     start,
+    initialVarsInvalid,
     stepNext,
     continueExecution,
     reset,
-    addBreakpoint,
-    deleteBreakpoint,
-    toggleBreakpoint,
+    ...breakpointActions,
   }
 }
 
@@ -347,27 +403,36 @@ function SimulationControlCard({
   onInitialVarsInputChange: (value: string) => void
   t: TFunction
 }) {
+  const inputErrorId = useId()
+
   return (
     <Card
       size="small"
       title={
-        <Space>
+        <Space wrap size={4} className="debugger-card-title">
           <BugOutlined />
           <span>{t('designer.debug.sim.panelTitle')}</span>
           {stateTag(state.executionState, t)}
         </Space>
       }
-      extra={<SimulationToolbar state={state} t={t} />}
     >
+      <SimulationToolbar state={state} t={t} />
       <div className="debugger-vars-section">
         <div className="debugger-vars-label">{t('designer.debug.sim.initialVars')}</div>
         <TextArea
+          aria-label={t('designer.debug.sim.initialVars')}
+          status={state.initialVarsInvalid ? 'error' : undefined}
+          aria-invalid={state.initialVarsInvalid}
+          aria-describedby={state.initialVarsInvalid ? inputErrorId : undefined}
           value={initialVarsInput}
           onChange={(event) => onInitialVarsInputChange(event.target.value)}
           rows={4}
           placeholder='{"amount": 1500}'
           className="debugger-vars-textarea"
         />
+        {state.initialVarsInvalid && (
+          <Alert id={inputErrorId} type="error" showIcon title={t('exec.paramError')} />
+        )}
       </div>
       {state.currentNodeId && (
         <div className="debugger-current-node">
@@ -381,7 +446,7 @@ function SimulationControlCard({
 
 function SimulationToolbar({ state, t }: { state: SimulationDebuggerState; t: TFunction }) {
   return (
-    <Space>
+    <Space wrap size={4} className="debugger-action-bar">
       <Tooltip title={t('designer.debug.sim.startTooltip')}>
         <Button
           type="primary"
@@ -536,8 +601,10 @@ function useBreakpointColumns(state: SimulationDebuggerState, t: TFunction) {
   )
 }
 
+type SimulationEventRow = ExecutionEvent & { sequence: number }
+
 function useEventColumns(t: TFunction) {
-  return useMemo<ColumnsType<ExecutionEvent>>(
+  return useMemo<ColumnsType<SimulationEventRow>>(
     () => [
       {
         title: t('designer.debug.col.time'),
@@ -576,6 +643,12 @@ function DebuggerCollapse({
   const [breakpointDialogOpen, setBreakpointDialogOpen] = useState(false)
   const breakpointColumns = useBreakpointColumns(state, t)
   const eventColumns = useEventColumns(t)
+  // Simulation events are append-only within one run. Assign the display sequence
+  // before pagination, so equal timestamps and page-local indices cannot collide.
+  const eventRows = useMemo(
+    () => state.events.map((event, index) => ({ ...event, sequence: index + 1 })),
+    [state.events]
+  )
 
   return (
     <>
@@ -636,9 +709,9 @@ function DebuggerCollapse({
             ),
             children: (
               <Table
-                dataSource={state.events}
+                dataSource={eventRows}
                 columns={eventColumns}
-                rowKey={(_record, index) => `event_${index}`}
+                rowKey="sequence"
                 size="small"
                 pagination={{
                   pageSize: 10,

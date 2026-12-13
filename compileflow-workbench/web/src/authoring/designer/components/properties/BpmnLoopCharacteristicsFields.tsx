@@ -2,15 +2,15 @@ import { AutoComplete, Divider, Form, Input, InputNumber, Select, Switch } from 
 import { useTranslation } from 'react-i18next'
 
 import { useAppSelector } from '@/app/hooks'
-
-import { selectCurrentProcess } from '../../store/editorSlice'
 import type {
   LoopCharacteristics,
   MultiInstanceLoopCharacteristics,
   StandardLoopCharacteristics,
-} from '../../types/bpmnNodeTypes'
-import { suggestCollectionItemType } from '../../types/collectionItemType'
-import { MAX_LOOP_ITERATIONS } from '../../types/loopLimits'
+} from '@/shared/processes/types/bpmnNodeTypes'
+import { suggestCollectionItemType } from '@/shared/processes/types/collectionItemType'
+import { MAX_LOOP_ITERATIONS } from '@/shared/processes/types/loopLimits'
+
+import { selectCurrentProcess } from '../../store/editorSlice'
 
 import { InvalidPropertyValue } from './InvalidPropertyValue'
 import { PropertyValueGuard } from './PropertyValueGuard'

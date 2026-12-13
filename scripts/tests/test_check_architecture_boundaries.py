@@ -1600,6 +1600,9 @@ class WorkbenchWebDependencyDirectionTest(unittest.TestCase):
             ("authoring/editor.ts", "import '../learn/setup'\n", "authoring -> learn"),
             ("authoring/page.ts", "import { api } from '@operate/api'\n", "authoring -> operate"),
             ("operate/page.ts", "const page = import('@learn/pages/ExampleList')\n", "operate -> learn"),
+            ("shared/presentation.ts", "import '@/home/ProductHome'\n", "shared -> home"),
+            ("home/page.ts", "import '../authoring/Workspace'\n", "home -> authoring"),
+            ("learn/home.ts", "import { Home } from '@/home/ProductHome'\n", "learn -> home"),
         )
         with TemporaryDirectory(dir=ROOT) as temporary_directory:
             source_root = Path(temporary_directory)
@@ -1629,7 +1632,13 @@ class WorkbenchWebDependencyDirectionTest(unittest.TestCase):
                 "import { useQuery } from '@tanstack/react-query'\n",
                 encoding="utf-8",
             )
-            shell_file.write_text("import Page from '@/operate/Page'\n", encoding="utf-8")
+            shell_file.write_text(
+                "import Page from '@/operate/Page'\nimport Home from '@/home/ProductHome'\n",
+                encoding="utf-8",
+            )
+            home_file = source_root / "home" / "ProductHome.tsx"
+            home_file.parent.mkdir(parents=True)
+            home_file.write_text("import { FlowPreview } from '@/shared/processes/presentation'\n", encoding="utf-8")
 
             with patch(
                 "scripts.check_architecture_boundaries.WORKBENCH_WEB_SOURCE",

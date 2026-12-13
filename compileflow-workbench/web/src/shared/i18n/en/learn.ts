@@ -2,7 +2,7 @@ const enLearn = {
   'examples.title': 'Examples',
 
   'examples.subtitle':
-    'Explore CompileFlow examples from basic workflows to advanced patterns. Run them when server preview is enabled.',
+    'Explore data mappings, conditional routing, and parallel orchestration in real BPMN and TBBPM definitions. Inspect the source and open each example in the designer.',
 
   'examples.difficulty': 'Difficulty',
 
@@ -158,7 +158,7 @@ const enLearn = {
   'exampleContent.learn.tbbpm.greeting.name': 'TBBPM Greeting',
 
   'exampleContent.learn.tbbpm.greeting.description':
-    'Create a greeting with a self-contained QLExpress script action.',
+    'Follow the path from process input to return value through a script task and variable mappings.',
   'exampleContent.learn.tbbpm.greeting.overview':
     'This minimal TBBPM process contains a start node, a script task, and an end node. The script has no application class dependencies. Workbench Server includes the QLExpress extension for preflight validation. Running the example on the server requires preview execution to be enabled.',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.0':
@@ -223,7 +223,7 @@ const enLearn = {
   'exampleContent.learn.bpmn.script-task.name': 'BPMN Script Task',
 
   'exampleContent.learn.bpmn.script-task.description':
-    'Write inline QLExpress code in a standard BPMN Script Task.',
+    'Model inline logic as a BPMN Script Task, configure inputs, and map its execution result.',
   'exampleContent.learn.bpmn.script-task.overview':
     'The script source is stored directly in the BPMN Script Task. CompileFlow extensions map its output to a process variable, so the example runs without external components or application classes.',
   'exampleContent.learn.bpmn.script-task.whatYouWillLearn.0':

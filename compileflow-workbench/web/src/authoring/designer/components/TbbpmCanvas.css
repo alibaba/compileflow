@@ -27,11 +27,6 @@
   left: 0;
 }
 
-.x6-widget-selection-box {
-  border: 2px solid var(--color-primary) !important;
-  background: transparent !important;
-}
-
 .x6-widget-snapline-horizontal,
 .x6-widget-snapline-vertical {
   stroke: var(--color-warning) !important;

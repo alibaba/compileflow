@@ -1,9 +1,14 @@
-import type { VariableMapping } from '../types/action'
-import { findInapplicableTbbpmNodeProperties } from '../types/nodePropertyContracts'
-import { getTbbpmChildNodeTypes, type TbbpmConnection, type TbbpmNode } from '../types/tbbpm'
+import type { VariableMapping } from '@/shared/processes/types/action'
+import { findInapplicableTbbpmNodeProperties } from '@/shared/processes/types/nodePropertyContracts'
+import {
+  findEnclosingTbbpmLoop,
+  getTbbpmChildNodeTypes,
+  type TbbpmConnection,
+  type TbbpmNode,
+} from '@/shared/processes/types/tbbpm'
+import { findDirectJavaMutation } from '@/shared/processes/validation/javaConditionExpression'
 
 import { indexConnections } from './connectionIndex'
-import { findDirectJavaMutation } from './javaConditionExpression'
 import { mappingFindings } from './mappingValidation'
 import type { ValidationContext } from './NodeValidationStrategy'
 import { validateTbbpmNode } from './tbbpmNodeValidation'
@@ -103,7 +108,7 @@ export class TbbpmValidator {
       }
       if (
         (node.type === 'continue' || node.type === 'break') &&
-        !hasEnclosingLoop(node, nodesById)
+        !findEnclosingTbbpmLoop(node, nodesById)
       ) {
         this.addError(node.id, 'loop.rootOnlyChildType', 'error', 'structure')
       }
@@ -261,17 +266,4 @@ export class TbbpmValidator {
       category,
     })
   }
-}
-
-function hasEnclosingLoop(node: TbbpmNode, nodesById: ReadonlyMap<string, TbbpmNode>): boolean {
-  const visited = new Set<string>()
-  let parentId = node.parentId
-  while (parentId && !visited.has(parentId)) {
-    visited.add(parentId)
-    const parent = nodesById.get(parentId)
-    if (!parent) return false
-    if (parent.type === 'while' || parent.type === 'foreach') return true
-    parentId = parent.parentId
-  }
-  return false
 }

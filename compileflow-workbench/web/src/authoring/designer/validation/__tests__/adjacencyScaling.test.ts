@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { BpmnNode } from '../../types/flowDefinition'
-import type { TbbpmNode } from '../../types/tbbpm'
+import type { BpmnNode } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { BpmnValidator } from '../BpmnValidator'
 import { TbbpmValidator } from '../TbbpmValidator'
 

@@ -1,4 +1,5 @@
-import type { TbbpmNode } from '../../types/tbbpm'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import type { ValidationContext, ValidationIssue } from '../NodeValidationStrategy'
 
 import { AutoTaskNodeValidator } from './AutoTaskNodeValidator'

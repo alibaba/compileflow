@@ -12,7 +12,12 @@ import {
   setProcessConflict,
   updateProcessInfo,
 } from '@/authoring/designer/store/editorSlice'
-import { switchView } from '@/authoring/designer/store/uiSlice'
+import {
+  selectHasPendingFieldDrafts,
+  setRightPanelTab,
+  switchView,
+} from '@/authoring/designer/store/uiSlice'
+import * as designerValidation from '@/authoring/designer/validation/designerProcessValidation'
 import i18n from '@/shared/i18n'
 import { renderWithAntd as render } from '@/test/renderWithAntd'
 
@@ -38,17 +43,25 @@ vi.mock('../../designer/components/TbbpmDesigner', () => ({ default: () => null 
 vi.mock('../../designer/components/DesignerStatusBar', () => ({ default: () => null }))
 vi.mock('../../designer/components/DesignerHeader', () => ({
   default: ({
+    currentProcess,
+    onNameDraftChange,
     onShowXmlEditor,
     onSave,
     onDuplicate,
     onImportXml,
     onShowLocalSnapshots,
+    onValidate,
+    onDebug,
   }: {
+    currentProcess: { name: string }
+    onNameDraftChange: (pending: boolean) => void
     onShowXmlEditor: () => void
     onSave: () => void
     onDuplicate: () => void
     onImportXml: () => void
     onShowLocalSnapshots: () => void
+    onValidate: () => void
+    onDebug: () => void
   }) => (
     <>
       <button onClick={onShowXmlEditor}>Open XML editor</button>
@@ -56,6 +69,17 @@ vi.mock('../../designer/components/DesignerHeader', () => ({
       <button onClick={onDuplicate}>Duplicate document</button>
       <button onClick={onImportXml}>Import XML</button>
       <button onClick={onShowLocalSnapshots}>Open local snapshots</button>
+      <button onClick={onValidate}>Validate document</button>
+      <button onClick={onDebug}>Debug document</button>
+      <input
+        aria-label="Pending property"
+        defaultValue={currentProcess.name}
+        onChange={(event) => onNameDraftChange(event.currentTarget.value !== currentProcess.name)}
+        onBlur={(event) => {
+          store.dispatch(updateProcessInfo({ name: event.currentTarget.value }))
+          onNameDraftChange(false)
+        }}
+      />
     </>
   ),
 }))
@@ -139,6 +163,30 @@ function renderDesigner(
   return router
 }
 
+function applyProtectedDraft(draft: string) {
+  expect(screen.getByLabelText('XML')).toHaveValue(draft)
+  expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
+  const apply = screen.getByRole('button', { name: i18n.t('designer.xmlEditor.apply') })
+  expect(apply).toBeEnabled()
+  fireEvent.click(apply)
+  expect(apply).toBeDisabled()
+  expect(store.getState().editor.present.currentProcess?.nodes.map((node) => node.id)).toEqual([
+    'pending-start',
+  ])
+  return (screen.getByLabelText('XML') as HTMLTextAreaElement).value
+}
+
+function checkOriginalAfterReplacement(original: string, replaced: boolean) {
+  if (replaced)
+    act(() => {
+      store.dispatch(UndoActionCreators.undo())
+    })
+  expect(screen.getByLabelText('XML')).toHaveValue(original)
+  expect(store.getState().editor.present.currentProcess?.nodes.map((node) => node.id)).toEqual([
+    'pending-start',
+  ])
+}
+
 describe('designer document authority', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
@@ -151,6 +199,7 @@ describe('designer document authority', () => {
     })
     load('initial')
     store.dispatch(switchView('visual'))
+    store.dispatch(setRightPanelTab('none'))
     await i18n.changeLanguage('en')
   })
 
@@ -313,6 +362,161 @@ describe('designer document authority', () => {
     expect(store.getState().editor.present.isModified).toBe(false)
   })
 
+  it.each(['Validate document', 'Debug document'])(
+    'retains invalid XML and blocks %s instead of using the old canvas',
+    (command) => {
+      const validate = vi.spyOn(designerValidation, 'validateDesignerProcess')
+      renderDesigner()
+      fireEvent.click(screen.getByTestId('designer-tab-xml'))
+      fireEvent.change(screen.getByLabelText('XML'), { target: { value: '<unfinished' } })
+
+      fireEvent.click(screen.getByRole('button', { name: command }))
+
+      expect(validate).not.toHaveBeenCalled()
+      expect(screen.getByLabelText('XML')).toHaveValue('<unfinished')
+      expect(screen.getByText(i18n.t('designer.xmlEditor.parseError'))).toBeInTheDocument()
+      expect(store.getState().ui.viewMode).toBe('xml')
+      expect(store.getState().ui.rightPanelTab).toBe('none')
+      expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
+    }
+  )
+
+  it.each([
+    ['Validate document', 'validation'],
+    ['Debug document', 'debug'],
+  ] as const)('applies XML before %s and reveals the requested panel', (command, tab) => {
+    const validate = vi.spyOn(designerValidation, 'validateDesignerProcess')
+    renderDesigner()
+    fireEvent.click(screen.getByTestId('designer-tab-xml'))
+    fireEvent.change(screen.getByLabelText('XML'), {
+      target: { value: '<bpm code="draft"><start id="current-xml-start"/></bpm>' },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: command }))
+
+    const process = store.getState().editor.present.currentProcess
+    expect(process?.nodes.map((node) => node.id)).toEqual(['current-xml-start'])
+    if (tab === 'validation') expect(validate).toHaveBeenCalledWith(process)
+    expect(store.getState().ui.viewMode).toBe('split')
+    expect(store.getState().ui.rightPanelTab).toBe(tab)
+    expect(document.querySelector('.unified-designer-canvas-pane')).toHaveAttribute(
+      'aria-hidden',
+      'false'
+    )
+  })
+
+  it('saves the latest XML using Cmd+S while its editor has focus', async () => {
+    renderDesigner()
+    fireEvent.click(screen.getByTestId('designer-tab-xml'))
+    const editor = screen.getByLabelText('XML')
+    fireEvent.change(editor, {
+      target: { value: '<bpm code="draft"><start id="keyboard-saved"/></bpm>' },
+    })
+    editor.focus()
+
+    fireEvent.keyDown(editor, { key: 's', metaKey: true })
+
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce())
+    expect(mocks.update.mock.calls[0]?.[1].xml).toContain('id="keyboard-saved"')
+    expect(store.getState().editor.present.isModified).toBe(false)
+  })
+
+  it('protects a focused field buffer before commit and pauses automatic saving', () => {
+    renderDesigner()
+    const input = screen.getByLabelText('Pending property')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Pending name' } })
+
+    expect(store.getState().editor.present.isModified).toBe(false)
+    expect(store.getState().editor.present.currentProcess?.name).toBe('Draft')
+    expect(store.getState().editor.past).toHaveLength(0)
+    expect(selectHasPendingFieldDrafts(store.getState())).toBe(true)
+    expect(mocks.autoSave).toHaveBeenLastCalledWith(expect.objectContaining({ canSave: false }))
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
+  })
+
+  it('blocks navigation initiated without blurring a pending field', async () => {
+    const router = renderDesigner()
+    const input = screen.getByLabelText('Pending property')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Pending name' } })
+    await act(async () => {
+      await router.navigate('/outside')
+    })
+    expect(router.state.location.pathname).toBe('/designer')
+    expect([...router.state.blockers.values()][0]?.state).toBe('blocked')
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      i18n.t('designer.actions.unsavedLeaveTitle')
+    )
+  })
+
+  it('releases the field guard when the author restores the unchanged value', () => {
+    renderDesigner()
+    const input = screen.getByLabelText('Pending property')
+    fireEvent.change(input, { target: { value: 'Pending name' } })
+    fireEvent.change(input, { target: { value: 'Draft' } })
+
+    expect(selectHasPendingFieldDrafts(store.getState())).toBe(false)
+    expect(store.getState().editor.present.isModified).toBe(false)
+    expect(mocks.autoSave).toHaveBeenLastCalledWith(expect.objectContaining({ canSave: true }))
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+  })
+
+  it('releases an old pending field when the same process opens as a fresh document', () => {
+    renderDesigner()
+    fireEvent.change(screen.getByLabelText('Pending property'), {
+      target: { value: 'Obsolete name' },
+    })
+    expect(selectHasPendingFieldDrafts(store.getState())).toBe(true)
+    act(() => load('replacement-document'))
+
+    expect(screen.getByLabelText('Pending property')).toHaveValue('Draft')
+    expect(selectHasPendingFieldDrafts(store.getState())).toBe(false)
+    expect(store.getState().ui.pendingFieldDrafts).toEqual({})
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+  })
+
+  it('commits a focused property before keyboard save and restores its focus', async () => {
+    renderDesigner()
+    const input = screen.getByLabelText('Pending property')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'Committed by keyboard' } })
+    expect(store.getState().editor.present.currentProcess?.name).toBe('Draft')
+
+    fireEvent.keyDown(input, { key: 's', ctrlKey: true })
+
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce())
+    expect(mocks.update.mock.calls[0]?.[1].xml).toContain('name="Committed by keyboard"')
+    expect(store.getState().editor.present.currentProcess?.name).toBe('Committed by keyboard')
+    expect(selectHasPendingFieldDrafts(store.getState())).toBe(false)
+    expect(store.getState().editor.present.isModified).toBe(false)
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('detects the XML conflict created by committing a focused property before save', () => {
+    renderDesigner()
+    fireEvent.click(screen.getByTestId('designer-tab-split'))
+    const draft = '<bpm code="draft"><start id="unapplied"/></bpm>'
+    fireEvent.change(screen.getByLabelText('XML'), { target: { value: draft } })
+    const input = screen.getByLabelText('Pending property')
+    input.focus()
+    fireEvent.change(input, { target: { value: 'New canvas name' } })
+
+    fireEvent.keyDown(input, { key: 's', ctrlKey: true })
+
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(store.getState().editor.present.currentProcess?.name).toBe('New canvas name')
+    expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
+    expect(screen.getByLabelText('XML')).toHaveValue(draft)
+    expect(screen.getByText(i18n.t('designer.xmlEditor.conflictTitle'))).toBeInTheDocument()
+  })
+
   it('copies unapplied XML into a duplicated local document', async () => {
     loadLocalDocument()
     renderDesigner('/designer?source=workspaceProcess&processId=draft&modelType=tbbpm')
@@ -372,20 +576,21 @@ describe('designer document authority', () => {
       const imported = valid
         ? '<bpm code="imported"><start id="imported-start"/></bpm>'
         : '<unfinished'
+      const read = vi.fn(async () => new TextEncoder().encode(imported).buffer)
       vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
         this: HTMLInputElement
       ) {
-        fireEvent.change(this, {
-          target: {
-            files: [{ arrayBuffer: async () => new TextEncoder().encode(imported).buffer }],
-          },
-        })
+        fireEvent.change(this, { target: { files: [{ arrayBuffer: read }] } })
       })
-
+      const importXml = screen.getByRole('button', { name: 'Import XML' })
+      fireEvent.click(importXml)
+      expect(read).not.toHaveBeenCalled()
+      const original = applyProtectedDraft(draft)
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Import XML' }))
+        fireEvent.click(importXml)
         await Promise.resolve()
       })
+      expect(read).toHaveBeenCalledOnce()
 
       if (valid) {
         expect(
@@ -398,9 +603,9 @@ describe('designer document authority', () => {
           'pending-start'
         )
       } else {
-        expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
-        expect(screen.getByLabelText('XML')).toHaveValue(draft)
+        expect(await screen.findByText(/^Import failed:/)).toBeInTheDocument()
       }
+      checkOriginalAfterReplacement(original, valid)
     }
   )
 
@@ -409,19 +614,21 @@ describe('designer document authority', () => {
     async (change) => {
       renderDesigner()
       fireEvent.click(screen.getByTestId('designer-tab-xml'))
-      fireEvent.change(screen.getByLabelText('XML'), {
-        target: { value: '<bpm code="draft"><start id="pending-start"/></bpm>' },
-      })
       let finishRead!: (bytes: ArrayBuffer) => void
       const reading = new Promise<ArrayBuffer>((resolve) => {
         finishRead = resolve
       })
+      const read = vi.fn(() => reading)
       vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
         this: HTMLInputElement
       ) {
-        fireEvent.change(this, { target: { files: [{ arrayBuffer: () => reading }] } })
+        fireEvent.change(this, { target: { files: [{ arrayBuffer: read }] } })
       })
       fireEvent.click(screen.getByRole('button', { name: 'Import XML' }))
+      expect(read).toHaveBeenCalledOnce()
+      fireEvent.change(screen.getByLabelText('XML'), {
+        target: { value: '<bpm code="draft"><start id="pending-start"/></bpm>' },
+      })
       const newerDraft = '<bpm code="draft"><start id="newer-start"/></bpm>'
       const applies = change !== 'edit'
       const expectedNode = change === 'apply' ? 'pending-start' : 'newer-start'
@@ -469,11 +676,18 @@ describe('designer document authority', () => {
       fireEvent.click(screen.getByTestId('designer-tab-xml'))
       const draft = '<bpm code="draft"><start id="pending-start"/></bpm>'
       fireEvent.change(screen.getByLabelText('XML'), { target: { value: draft } })
-      fireEvent.click(screen.getByRole('button', { name: 'Open local snapshots' }))
-      const restore = await screen.findByRole('button', {
-        name: i18n.t('designer.localSnapshots.restore'),
-      })
-      fireEvent.click(restore)
+      const restore = async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Open local snapshots' }))
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: i18n.t('designer.localSnapshots.restore'),
+          })
+        )
+      }
+      await restore()
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      const original = applyProtectedDraft(draft)
+      await restore()
 
       if (valid) {
         expect(
@@ -486,9 +700,9 @@ describe('designer document authority', () => {
           'pending-start'
         )
       } else {
-        expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
-        expect(screen.getByLabelText('XML')).toHaveValue(draft)
+        expect(await screen.findByText(/^Restore failed:/)).toBeInTheDocument()
       }
+      checkOriginalAfterReplacement(original, valid)
     }
   )
 

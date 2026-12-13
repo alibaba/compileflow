@@ -23,7 +23,7 @@
 }
 
 .shellHub {
-  background: #05070d;
+  background: var(--bg-canvas);
 }
 
 .shellDesigner {
@@ -36,11 +36,6 @@
 .shellDesigner .contentDesigner {
   flex: 1;
   min-height: 0;
-}
-
-:global([data-theme='dark']) .shellHub {
-  background: #05070d;
-  color: #f8fafc;
 }
 
 .innerLayout {
@@ -75,8 +70,7 @@
 }
 
 .pageContainerHub {
-  max-width: none;
-  padding: 0 var(--spacing-8) 0;
+  max-width: var(--page-max-width);
 }
 
 .designerContainer {
@@ -100,7 +94,7 @@
   }
 
   .pageContainerHub {
-    padding: 0 var(--spacing-4) var(--spacing-12);
+    padding: var(--spacing-4) var(--spacing-4) var(--spacing-8);
   }
 }
 

@@ -1,4 +1,4 @@
-import { isExactIdentity } from '../types/exactIdentity'
+import { isExactIdentity } from '@/shared/processes/types/exactIdentity'
 
 export interface ProcessCallReferenceFields {
   code?: unknown

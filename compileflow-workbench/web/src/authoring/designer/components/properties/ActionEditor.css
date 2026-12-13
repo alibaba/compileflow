@@ -15,11 +15,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--spacing-2);
   min-height: 32px;
   margin-bottom: var(--spacing-2);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
+}
+
+.action-mapping-card-header > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.action-mapping-card-header > .ant-space,
+.action-mapping-card-header > .ant-btn {
+  flex-shrink: 0;
 }
 
 .action-mapping-card .ant-form-item {

@@ -1,11 +1,11 @@
 import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { generateBpmnXml, parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import type { LoopCharacteristics } from '@/shared/processes/types/bpmnNodeTypes'
+import type { BpmnProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
-import { generateBpmnXml, parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import type { LoopCharacteristics } from '../../types/bpmnNodeTypes'
-import type { BpmnProcessDefinition } from '../../types/flowDefinition'
 import { validateDesignerProcess } from '../../validation/designerProcessValidation'
 import ReceiveTaskPropertiesTab from '../properties/ReceiveTaskPropertiesTab'
 
@@ -129,7 +129,6 @@ describe('ReceiveTask loop support', () => {
       target: { value: '3' },
     })
     expect(onUpdate).toHaveBeenLastCalledWith('receive', {
-      ...node.properties,
       loopCharacteristics: { type: 'standard', testBefore: false, loopMaximum: 3 },
     })
   })

@@ -1,31 +1,91 @@
+declare const __COMPILEFLOW_STANDALONE__: boolean
+
 const zhAuthoring = {
-  'designer.props.wait.resolvedAtVariable': '裁决时间写入变量',
+  ...(typeof __COMPILEFLOW_STANDALONE__ !== 'boolean' || __COMPILEFLOW_STANDALONE__
+    ? {
+        'standalone.designerJava.cases': '3. 回归用例',
+        'standalone.designerJava.privateCases':
+          '关闭窗口或切换流程会清空用例。可导入 .cases.json 追加用例，请按当前流程复核预期。下载文件含明文数据，请勿填写敏感信息。',
+        'standalone.designerJava.importCases': '导入并追加',
+        'standalone.designerJava.invalidCases':
+          '请选择有效的 UTF-8 .cases.json 文件，每条用例仅包含 name、input、expected，键名不能重复。',
+        'standalone.designerJava.useInput': '用本次输入添加用例',
+        'standalone.designerJava.caseName': '用例名称',
+        'standalone.designerJava.caseInput': '用例输入（留空用默认值）',
+        'standalone.designerJava.expected': '完整预期输出（JSON）',
+        'standalone.designerJava.reviewOutput':
+          '可粘贴上一步的输出，按业务规则核对后再确认。预期没有输出时，填写 {}。',
+        'standalone.designerJava.confirmAdd': '确认预期并添加',
+        'standalone.designerJava.confirmEdit': '确认预期并更新',
+        'standalone.designerJava.downloadCases': '下载用例 JSON',
+        'standalone.designerJava.casePaths':
+          '请核对 XML 和用例文件的下载路径，有变化时同步修改测试命令。',
+        'standalone.designerJava.repeat':
+          '普通测试和保存报告二选一。每条用例在编译和解释模式下各执行一次，外部写入不会回滚。请只测试能安全重复执行的流程。',
+        'standalone.designerJava.copyTest': '复制测试命令',
+        'standalone.designerJava.saveReport': '保存并回读报告',
+        'standalone.designerJava.copyReport': '复制报告命令',
+        'standalone.designerJava.importReport': '导入测试报告',
+        'standalone.designerJava.reportHint':
+          '命令会在下载目录生成 .cases.json.xml。即使用例未通过，也可在此导入报告。只导入可信文件，文件摘要用于核对流程与用例。',
+        'standalone.designerJava.invalidReport':
+          '无法读取测试报告。请选择报告命令生成的完整 XML 文件。',
+        'standalone.designerJava.differentXml':
+          '报告与当前流程 XML 不匹配。请核对流程版本和命令中的文件路径。',
+        'standalone.designerJava.differentCases':
+          '报告与当前用例不匹配。请核对用例文件、顺序及预期输出。',
+        'standalone.designerJava.digestUnavailable':
+          '当前浏览器无法核对文件摘要。请通过 HTTPS 或 localhost 打开设计器。',
+        'standalone.designerJava.summary': '通过 {{successful}} / {{total}}',
+        'standalone.designerJava.failedOnly': '只看未通过',
+        'standalone.designerJava.reviewFailure':
+          '请先核对流程和输入。只有业务规则改变时，才编辑相应的预期输出。修改后重新下载用例并测试。',
+        'standalone.designerJava.compiled': '编译模式 · {{result}}',
+        'standalone.designerJava.interpreted': '解释模式 · {{result}}',
+        'standalone.designerJava.passed': '通过',
+        'standalone.designerJava.engineFailed': '引擎异常',
+        'standalone.designerJava.executionFailed': '执行失败',
+        'standalone.designerJava.preflightFailed': '预检失败',
+        'standalone.designerJava.notRun': '未执行',
+        'standalone.designerJava.trigger': '等待触发',
+        'standalone.designerJava.invalidOutput': '输出无法序列化',
+        'standalone.designerJava.outputMismatch': '输出不符',
+        'standalone.designerJava.testResult':
+          '通过时应显示 passed={{total}}、failed=0。失败行中的 case 编号对应上方列表。',
+        'standalone.designerJava.caseCount': '每个文件支持 1 至 256 条用例。',
+        'standalone.designerJava.invalidName': '请填写用例名称，去掉首尾空格后不能重名。',
+        'standalone.designerJava.invalidExpected':
+          '请填写键名唯一的完整 JSON 对象。预期没有输出时，请明确填写 {}。',
+        'standalone.designerJava.casesTooLarge': '用例文件超过 1 MiB，请精简内容或减少用例。',
+      }
+    : {}),
+
+  'designer.props.wait.resolvedAtVariable': '等待判定时间变量',
   'designer.props.wait.resolvedAtVariableHelp':
-    '可选的 Instant 变量，记录原裁决所用的数据库时间样本。它不是事务提交完成时间、业务决定时间，也不是恢复时观察到的时间。',
-  'designer.props.wait.resolvedAtVariableInvalid':
-    '请选择已声明且类型严格为 java.time.Instant 的流程变量。',
+    '可选的 Instant 变量，记录引擎判断等待完成或超时时使用的数据库时间。不是事务提交时间、业务决定时间或恢复执行时的时间。',
+  'designer.props.wait.resolvedAtVariableInvalid': '请选择已声明的 java.time.Instant 类型变量。',
   'designer.props.wait.resolvedAtVariableEmpty': '请先声明 Instant 流程变量。',
   'designer.props.wait.outputs': '回调字段映射',
   'designer.props.wait.outputsHelp':
-    '回调须恰好提供已列出的顶层字段。目标变量类型允许时可传 null。没有映射时，请发送空对象 {} 确认完成。',
+    '回调必须提供下方列出的全部顶层字段，不多也不少。变量类型允许时可传 null。未配置映射时，传入空对象 {} 完成等待。',
   'designer.props.wait.timeoutOutputsHint':
-    '超时不会写入回调字段，目标变量保留原值。如果后续步骤需要本轮回复，请绑定等待结果变量并在 COMPLETED 分支读取；有意使用旧值作为兜底时可不绑定。',
+    '超时时不写入回调字段，目标变量保留原值。如果后续任务需要本次回调的数据，请设置等待结果变量，只在 COMPLETED 分支读取；若有意使用旧值作为兜底，可不设置。',
   'designer.props.wait.outputSource': '回调字段',
   'designer.props.wait.outputTarget': '流程变量',
   'designer.props.wait.addOutput': '添加回调字段',
   'designer.props.wait.removeOutput': '删除回调字段',
-  'designer.validation.property.wait.resolvedAt.invalid': '等待裁决时间必须写入 Instant 变量',
+  'designer.validation.property.wait.resolvedAt.invalid': '等待判定时间只能写入 Instant 类型变量',
   'designer.validation.property.wait.outputs.invalid':
-    '等待映射的源字段和目标变量均不得重复，目标变量必须已声明，且不得与投影目标冲突',
+    '回调字段和目标变量不能重复。目标变量须已声明，不能与等待结果或判定时间变量冲突。',
   'designer.props.wait.timeoutExpression': '相对超时表达式',
-  'designer.props.wait.outcomeVariable': '等待完成或超时结果写入变量',
+  'designer.props.wait.outcomeVariable': '等待结果变量',
   'designer.props.wait.outcomeVariableHelp':
-    '可选的已声明 WaitOutcome 变量。每次等待恢复时写入结果：已接纳外部完成为 COMPLETED，等待期限耗尽为 TIMED_OUT。沿用普通变量的输入、默认值和 Action 输出规则；COMPLETED 不表示业务已批准。',
-  'designer.props.wait.outcomeVariableInvalid': '请选择已声明且类型严格为 WaitOutcome 的流程变量。',
+    '可选的已声明 WaitOutcome 变量。恢复执行时写入 COMPLETED（已接受完成请求）或 TIMED_OUT（等待超时）。沿用普通变量的输入、默认值和 Action 输出规则；COMPLETED 不代表业务审批通过。',
+  'designer.props.wait.outcomeVariableInvalid': '请选择已声明的 WaitOutcome 类型变量。',
   'designer.props.wait.outcomeVariableEmpty': '请先在流程变量中声明 WaitOutcome 变量。',
   'designer.props.common.executionUnspecified': '未指定（普通引擎）',
-  'designer.props.col.value': '字面量值',
-  'designer.props.ph.value': '输入字面量值',
+  'designer.props.col.value': '字面量',
+  'designer.props.ph.value': '输入字面量',
   'designer.props.node.timerTask.wakeAt': '唤醒时刻',
   'designer.props.node.timerTask.wakeAtHelp': 'ISO-8601 Instant，例如 2026-12-01T09:00:00Z',
   'designer.validation.property.timerTask.wakeAt': '唤醒时刻须为带时区的 ISO-8601 Instant。',
@@ -36,20 +96,19 @@ const zhAuthoring = {
   'designer.props.wait.deadlineAt': '绝对截止时刻（Instant）',
   'designer.props.wait.deadlineAtExpression': '绝对截止时刻表达式',
   'designer.props.wait.deadlineHelp':
-    '只能选择一种期限。相对超时表达式返回 Duration，绝对截止时间表达式返回 Instant；两者均须精确到整毫秒。',
+    '只能选择一种截止方式。相对超时表达式返回 Duration，绝对截止时间表达式返回 Instant，均须精确到整毫秒。',
 
-  'designer.conflict.title': '已保留当前编辑，保存已暂停',
+  'designer.conflict.title': '保存已暂停，当前修改已保留',
   'designer.conflict.changed':
-    '流程已在其他位置更改。可以继续编辑、导出当前内容或另存本地副本；确认不再需要当前编辑时，再加载最新版本。',
-  'designer.conflict.deleted':
-    '流程已在其他位置删除，当前编辑仍保留在这里。请导出或另存本地副本以恢复内容。',
-  'designer.conflict.export': '导出当前编辑',
+    '此流程已在别处修改。可以继续编辑、导出当前内容或另存本地副本。加载最新版会覆盖当前编辑。',
+  'designer.conflict.deleted': '此流程已在别处删除，当前修改仍在这里。可以导出或另存本地副本。',
+  'designer.conflict.export': '导出当前内容',
   'designer.conflict.copy': '另存本地副本',
   'designer.conflict.copySuffix': '（恢复副本）',
   'designer.conflict.copied': '已将“{{name}}”保存到本地工作区，当前编辑仍然保留。',
   'designer.conflict.reload': '加载最新版本',
   'designer.conflict.reloadConfirm':
-    '这将替换当前所有编辑，包括尚未应用的 XML。需要保留时请先导出或另存副本。',
+    '加载最新版本会覆盖当前修改，包括尚未应用的 XML。需要保留时，请先导出或另存副本。',
   'designer.conflict.reloadFailed': '无法加载最新版本，当前编辑已保留。',
 
   'code.copy': '复制',
@@ -75,7 +134,8 @@ const zhAuthoring = {
 
   'exec.execute': '执行流程',
 
-  'exec.executing': '执行中…',
+  'exec.executing': '等待预览响应…',
+  'exec.previewPending': '正在等待已有预览请求的响应。切换页面不会取消请求。',
 
   'exec.success': '执行成功',
   'exec.reachedTrigger': '本次调用已到达触发入口',
@@ -94,7 +154,7 @@ const zhAuthoring = {
 
   'workspace.title': '构建',
 
-  'workspace.subtitle': '从空白画布创建流程，或使用模板快速开始。',
+  'workspace.subtitle': '创建、编辑和管理保存在当前浏览器中的流程草稿。',
 
   'workspace.newBpmn': '新建 BPMN',
 
@@ -108,11 +168,11 @@ const zhAuthoring = {
 
   'workspace.newTbbpmAction': '新建 TBBPM 流程',
 
-  'workspace.newTbbpmDesc': '创建支持编译执行的 TBBPM 流程。',
+  'workspace.newTbbpmDesc': '从空白画布创建 TBBPM 流程。',
 
   'workspace.browseExamplesAction': '浏览示例',
 
-  'workspace.browseExamplesDesc': '查看常用流程模式和配置。',
+  'workspace.browseExamplesDesc': '查看常用的流程写法与配置。',
 
   'workspace.apiIntegration': 'API 集成',
 
@@ -128,37 +188,47 @@ const zhAuthoring = {
 
   'workspace.thisMonth': '本月',
 
-  'workspace.recentProjects': '最近项目',
+  'workspace.recentProjects': '最近编辑',
 
-  'workspace.noRecentProjects': '暂无最近项目',
+  'workspace.noRecentProjects': '还没有本地流程',
 
   'workspace.open': '打开',
 
   'workspace.quickStart': '快速开始',
 
-  'workspace.myWork': '我的工作',
+  'workspace.myWork': '流程库',
 
-  'workspace.quickTemplates': '快速模板',
+  'workspace.quickTemplates': '流程模板',
 
   'workspace.use': '使用',
+
+  'workspace.previewLoading': '正在读取流程…',
+
+  'workspace.previewEmpty': '空白画布',
+
+  'workspace.previewUnavailable': '无法预览',
+
+  'workspace.emptyShelfHint': '新建流程或选择模板，保存后即可在这里打开。',
+
+  'workspace.templateGalleryHint': '选择模板，直接创建可编辑的流程副本。',
 
   'workspace.importFileLabel': '选择 Workbench JSON 文件',
 
   'workspace.template.tpl-1.name': 'BPMN 入门模板',
 
-  'workspace.template.tpl-1.description': '从开始到结束的最小可执行流程',
+  'workspace.template.tpl-1.description': '从开始事件到结束事件的最小 BPMN 流程。',
 
   'workspace.template.tpl-2.name': 'TBBPM 问候示例',
 
-  'workspace.template.tpl-2.description': '包含输入和输出映射的 QLExpress 脚本',
+  'workspace.template.tpl-2.description': '通过脚本任务接收参数，并将结果写入返回变量。',
 
   'workspace.template.tpl-3.name': '空白 BPMN',
 
-  'workspace.template.tpl-3.description': '用于可视化建模的空白 BPMN 流程',
+  'workspace.template.tpl-3.description': '在空白画布上添加任务、事件和连线。',
 
   'workspace.template.tpl-4.name': 'TBBPM 入门模板',
 
-  'workspace.template.tpl-4.description': '最小可执行 TBBPM 流程',
+  'workspace.template.tpl-4.description': '只包含开始和结束节点的 TBBPM 流程。',
 
   // 运维首页
 
@@ -216,19 +286,19 @@ const zhAuthoring = {
   'designer.xmlEditor.editorRegion': 'XML 代码编辑器',
 
   'designer.debug.simulationBanner':
-    '浏览器模拟仅支持部分 Java 条件，动作结果为模拟数据。服务器执行能力由所连接 Server 的显式配置决定。',
+    '浏览器仅模拟受支持的节点和 Java 条件。服务任务只记录经过的路径，实际调用需要服务器支持。',
 
   'designer.debug.modeSimulation': '浏览器模拟',
 
   'designer.debug.modeEngine': '服务器执行',
 
   'designer.debug.engineBanner':
-    '在当前 ProcessEngine Server 上执行受信任的草稿 XML。Durable Run 使用独立的执行入口和隔离预览环境。',
+    '在当前 ProcessEngine 服务器执行可信草稿。Durable 草稿运行需要独立的预览环境。',
 
   'designer.debug.engineMockBanner':
-    '当前连接开发模拟服务。预览返回模拟结果，不会执行草稿中的脚本、类方法动作或 Bean。',
+    '当前为开发模拟模式。不会真正执行草稿中的脚本、类方法或 Bean。',
 
-  'designer.debug.engineUnavailable': '所连接服务器的配置已禁用草稿预览。',
+  'designer.debug.engineUnavailable': '当前服务器未启用草稿预览。',
 
   'designer.debug.engineTitle': '服务器执行',
 
@@ -236,18 +306,18 @@ const zhAuthoring = {
 
   'designer.debug.enginePreviewDisabled': '预览已禁用',
 
-  'designer.debug.engineRefreshCapabilities': '刷新执行能力',
+  'designer.debug.engineRefreshCapabilities': '刷新执行环境',
 
   'designer.debug.engineRun': '在服务器运行草稿',
 
   'designer.debug.engineExecutionWarningTitle': '服务器执行',
 
   'designer.debug.engineExecutionWarning':
-    '此操作会在 Workbench Server 上执行当前草稿。脚本、类方法动作和 Bean 可以访问服务器资源和外部系统。',
+    '当前草稿将在 Workbench Server 上执行。脚本、类方法和 Bean 可以访问服务器资源及外部系统。',
 
   'designer.debug.engineReset': '清空日志',
 
-  'designer.debug.engineProcessCode': '流程代码',
+  'designer.debug.engineProcessCode': '流程编码',
 
   'designer.debug.engineParams': '输入参数（JSON）',
 
@@ -263,24 +333,30 @@ const zhAuthoring = {
 
   'designer.save.workspaceSuccess': '已保存',
 
-  'designer.save.operateSuccess': '已保存到流程管理',
+  'designer.save.operateSuccess': '服务器草稿已保存',
+
+  'designer.save.newerEdits': '本次提交的版本已保存，请确认当前修改后重新保存。',
 
   'designer.save.incomplete': '更改尚未保存：请先完善以下流程配置。',
 
   'designer.save.failed': '保存失败',
 
-  'designer.delete.operateSuccess': '流程已删除',
+  'designer.delete.operateSuccess': '服务器草稿已删除',
 
   'designer.autoSave.failed': '自动保存失败',
 
   'designer.autoSave.pending': '未保存 · 即将自动保存',
 
   'designer.toolbar.label': '画布工具栏',
+  'designer.statusBar.actualSizeHint': '在当前视口恢复 100% 缩放',
+
+  'designer.shortcuts.item.duplicate': '创建选中节点的副本',
+
   'designer.toolbar.moreActions': '更多画布操作',
 
-  'designer.toolbar.alignGroup': '对齐工具',
+  'designer.toolbar.alignGroup': '对齐',
 
-  'designer.toolbar.distributeGroup': '分布工具',
+  'designer.toolbar.distributeGroup': '分布',
 
   'designer.toolbar.batchGroup': '批量操作',
 
@@ -304,7 +380,7 @@ const zhAuthoring = {
 
   'designer.toolbar.copySelected': '创建选中节点的副本（Ctrl+D）',
 
-  'designer.toolbar.createConnection': '连接节点（无需拖拽）',
+  'designer.toolbar.createConnection': '连接节点（也可用键盘）',
 
   'designer.toolbar.deleteSelected': '删除选中节点（Delete）',
 
@@ -316,7 +392,7 @@ const zhAuthoring = {
 
   'designer.toolbar.zoomFit': '适应画布',
 
-  'designer.toolbar.zoomReset': '重置视图',
+  'designer.toolbar.zoomReset': '重置视图（100% 并居中）',
 
   'designer.layout.tabProperties': '属性',
 
@@ -334,11 +410,201 @@ const zhAuthoring = {
 
   'designer.layout.collapseProperties': '收起属性面板',
 
-  'designer.layout.emptyTitle': '选择节点或边',
+  'designer.layout.emptyCanvasTitle': '开始设计你的流程',
 
-  'designer.layout.emptySub': '在画布上点击元素以查看其属性',
+  'designer.layout.emptyCanvasHint': '点击节点工具箱中的节点，或将节点拖到画布中。',
 
-  'designer.layout.emptyHint': '使用工具栏中的「验证」和「调试」检查流程',
+  'designer.layout.emptyCanvasCollapsed': '展开节点工具箱，添加第一个节点。',
+
+  'studio.localDrafts': '本地草稿',
+
+  'studio.documentFilter': '流程筛选',
+
+  'studio.allFlows': '所有流程',
+
+  'studio.findFlow': '搜索流程…',
+
+  'studio.documentView': '流程展示方式',
+
+  'studio.listView': '列表',
+
+  'studio.gridView': '卡片',
+
+  'studio.flowResults': '显示 {{shown}} / {{total}} 个流程',
+
+  'studio.noFlows': '没有匹配的流程',
+
+  'studio.openDocuments': '已打开的流程',
+
+  'studio.openWorkspace': '打开工作区',
+
+  'studio.localDocument': '本地',
+
+  'studio.remoteDocument': '服务端',
+
+  'studio.unsavedDocument': '未保存的修改',
+
+  'studio.switchDocument': '打开 {{name}}（{{owner}}）',
+
+  'studio.closeDocument': '关闭 {{name}}',
+
+  'studio.tools': '设计工具',
+
+  'studio.nodes': '节点',
+
+  'studio.outline': '大纲',
+
+  'studio.inspector': '属性',
+  'studio.flowOverview': '流程概览',
+  'studio.flowScope': '整个流程（含子流程）',
+  'studio.flowConnections': '连线',
+  'studio.flowVariables': '变量',
+  'studio.flowEntries': '流程入口',
+  'studio.locateEntry': '定位 {{name}}',
+  'studio.noFlowEntries': '根流程还没有入口节点。',
+  'studio.moreFlowEntries': '其余 {{count}} 个入口可在大纲中查看',
+  'studio.flowNext': '下一步',
+  'studio.inspectValidation': '查看验证结果',
+  'studio.inspectDebug': '打开调试面板',
+
+  'designer.script.expand': '放大编辑',
+  'designer.script.collapse': '收起编辑器',
+  'studio.nodeLinks': '流向',
+  'studio.openLink': '编辑连线 {{name}}',
+  'studio.goToNode': '转到 {{name}}',
+  'studio.copyNodeId': '复制节点 ID',
+  'studio.findProperty': '查找属性',
+  'studio.nextFields': '查找当前节点的属性',
+  'studio.copyIdError': '无法自动复制，请选中 ID 复制。',
+  'studio.moreBranches': '显示更多连线',
+  'studio.noLinks': '还没有与此节点相连的连线。',
+  'studio.compare': '对比节点配置',
+  'studio.compareShort': '对比',
+  'studio.compareSource': '来源',
+  'studio.compareScope': '只读对比节点类型、说明和配置。名称、ID、位置和连线不参与对比。',
+  'studio.compareWith': '选择对比节点',
+  'studio.compareAbsent': '未设置',
+  'studio.compareChanges': '只看差异',
+  'studio.compareAll': '全部属性',
+  'studio.compareEqual': '两边的节点配置一致。',
+  'studio.startFlow': '添加并连接起止节点',
+  'studio.sourceFind': '在 XML 中查找节点',
+  'studio.locateSourceNode': '定位到画布',
+  'studio.upstream': '上游',
+  'studio.downstream': '下游',
+  'studio.showSource': '在分栏中查看 XML',
+  'studio.quickInsert': '插入任务',
+  'studio.present': '演示',
+  'studio.presentation': '流程演示',
+  'studio.presentationKeys': '← → 沿连线前后导航 · ↑ ↓ 选择分支 · Enter 确认',
+  'studio.presentationExit': '退出演示',
+  'studio.presentationMode': '只读',
+  'studio.map': '导航图',
+  'studio.mapHint': '点击或拖动平移画布，也可以使用方向键。',
+  'studio.neighbors': '节点导航',
+  'studio.focus': '专注',
+
+  'studio.searchOutline': '搜索节点和作用域…',
+
+  'studio.noElements': '没有匹配的元素',
+
+  'studio.moreElements': '显示更多（剩余 {{count}} 项）',
+
+  'studio.resizeExplorer': '调整节点面板宽度',
+
+  'studio.resizeInspector': '调整属性面板宽度',
+
+  'studio.resolvedAtTarget': '等待判定时间变量',
+  'studio.indexVariable': '索引变量',
+  'studio.maxIterations': '最大迭代次数',
+  'studio.classpath': '类路径',
+  'studio.declaredMappings': '数据映射',
+  'studio.metadataSource': '元数据：{{value}}',
+  'studio.inputMapping': '入',
+  'studio.outputMapping': '出',
+  'studio.unspecifiedSource': '未指定',
+  'studio.recovery': '恢复方式',
+  'studio.maxAttempts': '最大尝试次数',
+  'studio.maxReconcileAttempts': '最大核实次数',
+  'studio.recoveryDelay': '恢复间隔',
+  'studio.attemptTimeout': '单次超时',
+  'studio.literalSource': '字面值：{{value}}',
+  'studio.mappingConflict': '来源配置冲突',
+  'studio.insertNode': '在连线上插入节点',
+  'studio.insertHelp': '插入任务时保留原有分支条件与顺序。运行前需要配置新任务。',
+  'studio.insertStructured': '此连线属于结构化分支或汇聚边界，请手动调整流程。',
+  'studio.insertGeometry': '此连线的路径信息无法安全拆分，请手动编辑以保留原布局。',
+  'studio.insertUnavailable': '当前连线或文档状态不支持插入。',
+  'studio.rootScope': '根流程',
+  'studio.scopeNavigation': '流程作用域导航',
+  'studio.scopeElements': '{{count}} 个元素',
+  'studio.scopeBrowse': '查看当前作用域',
+  'studio.scopePaste': '粘贴到当前作用域',
+  'studio.scopeFit': '定位作用域',
+  'studio.scopeFitHint': '在画布上定位当前作用域，其他元素仍然可见。',
+  'studio.resultRange': '{{start}}–{{end}} / {{total}} 项',
+  'studio.searchScope': '搜索当前作用域',
+  'studio.behavior': '节点说明',
+
+  'studio.event': '事件 / 消息',
+
+  'studio.deadline': '截止时间',
+
+  'studio.deadlineExpression': '截止时间表达式',
+
+  'studio.timeout': '超时',
+
+  'studio.timeoutExpression': '超时表达式',
+
+  'studio.outcome': '等待结果变量',
+
+  'studio.duration': '等待时长',
+
+  'studio.durationExpression': '时长表达式',
+
+  'studio.wakeAt': '唤醒时间',
+
+  'studio.wakeAtExpression': '唤醒表达式',
+
+  'studio.collection': '集合',
+
+  'studio.item': '循环项变量',
+
+  'studio.condition': '条件',
+
+  'studio.nodeExecution': '执行方式',
+
+  'studio.component': '组件',
+
+  'studio.class': '类',
+
+  'studio.method': '方法',
+
+  'studio.language': '语言',
+
+  'studio.target': '目标',
+
+  'studio.version': '版本',
+
+  'studio.waitBehavior': '普通执行到达等待节点后返回；Durable 保存等待状态，在完成或超时后继续。',
+
+  'studio.timerBehavior': '定时条件满足后继续执行，需要 Durable。',
+
+  'studio.loopBehavior': '按配置的条件或集合重复执行内部流程。',
+
+  'studio.effectBehavior': '执行外部操作，按配置的恢复策略处理结果不确定的情况。',
+
+  'studio.actionBehavior': '执行任务配置的动作，通过映射传入参数和接收结果。',
+
+  'studio.callBehavior': '调用指定流程，按路由配置选择版本并传递参数。',
+
+  'studio.definitionBehavior': '查看属性和连线以了解节点的行为。',
+
+  'designer.layout.emptyTitle': '选择节点或连线',
+
+  'designer.layout.emptySub': '选中画布中的元素，查看并编辑属性。',
+
+  'designer.layout.emptyHint': '使用工具栏中的「验证」检查流程，或通过「调试」查看执行过程。',
 
   'designer.statusBar.zoomOut': '缩小',
 
@@ -348,11 +614,11 @@ const zhAuthoring = {
 
   'designer.statusBar.nodeCount': '节点数',
 
-  'designer.statusBar.edgeCount': '边数',
+  'designer.statusBar.edgeCount': '连线数',
 
-  'designer.statusBar.nodes': '{{count}} 节点',
+  'designer.statusBar.nodes': '{{count}} 个节点',
 
-  'designer.statusBar.edges': '{{count}} 连线',
+  'designer.statusBar.edges': '{{count}} 条连线',
 
   'designer.statusBar.saving': '保存中…',
 
@@ -368,9 +634,7 @@ const zhAuthoring = {
 
   'designer.contextMenu.breakpoint': '设置断点',
 
-  'designer.contextMenu.editCondition': '编辑条件',
-
-  'designer.contextMenu.deleteEdge': '删除连接',
+  'designer.contextMenu.deleteEdge': '删除连线',
 
   'designer.contextMenu.paste': '粘贴',
 
@@ -432,15 +696,17 @@ const zhAuthoring = {
 
   'designer.header.menu.deleteProcess': '删除流程',
 
-  'designer.header.deleteConfirmTitle': '删除流程？',
+  'designer.header.deleteConfirmTitle': '删除草稿？',
 
-  'designer.header.deleteConfirmContent': '删除流程「{{name}}」？此操作无法撤销。',
+  'designer.header.deleteConfirmContent': '删除草稿「{{name}}」？此操作无法撤销。',
+  'designer.header.deleteManagedDraftConfirmContent':
+    '删除草稿「{{name}}」？草稿无法恢复，但已发布版本和部署不受影响。',
 
   'designer.layout.breakpointSet': '已在节点 {{nodeId}} 设置断点',
 
-  'designer.debug.sim.runComplete': '执行完成',
+  'designer.debug.sim.runComplete': '模拟完成',
 
-  'designer.debug.sim.runFailed': '执行失败：{{message}}',
+  'designer.debug.sim.runFailed': '模拟失败：{{message}}',
 
   'designer.debug.sim.resetDone': '已重置',
 
@@ -470,15 +736,15 @@ const zhAuthoring = {
 
   'designer.debug.sim.reset': '重置',
 
-  'designer.debug.sim.startTooltip': '开始执行',
+  'designer.debug.sim.startTooltip': '开始模拟',
 
-  'designer.debug.sim.stepTooltip': '单步执行',
+  'designer.debug.sim.stepTooltip': '单步模拟',
 
   'designer.debug.sim.continueTooltip': '继续执行',
 
   'designer.debug.sim.resetTooltip': '重置',
 
-  'designer.debug.sim.initialVars': '初始变量（JSON格式）',
+  'designer.debug.sim.initialVars': '初始变量（JSON）',
 
   'designer.debug.sim.currentNode': '当前节点',
 
@@ -486,7 +752,7 @@ const zhAuthoring = {
 
   'designer.debug.sim.variables': '变量',
 
-  'designer.debug.sim.eventLog': '执行日志',
+  'designer.debug.sim.eventLog': '模拟日志',
 
   'designer.debug.sim.noVariables': '暂无变量',
 
@@ -506,7 +772,7 @@ const zhAuthoring = {
 
   'designer.debug.event.nodeExit': '退出节点',
 
-  'designer.debug.event.edgeTraverse': '遍历连线',
+  'designer.debug.event.edgeTraverse': '经过连线',
 
   'designer.debug.event.variableChange': '变量变化',
 
@@ -588,11 +854,11 @@ const zhAuthoring = {
 
   'designer.palette.tbbpm.node.timerTask': '定时任务',
 
-  'designer.palette.tbbpm.node.timerTaskDesc': 'Durable 等待固定时长或指定时刻',
+  'designer.palette.tbbpm.node.timerTaskDesc': 'Durable 定时等待，到期后继续执行',
 
   'designer.palette.tbbpm.node.scriptTask': '脚本任务',
 
-  'designer.palette.tbbpm.node.scriptTaskDesc': '内联代码 · Java、QLExpress',
+  'designer.palette.tbbpm.node.scriptTaskDesc': '执行脚本并映射输入与输出',
 
   'designer.palette.tbbpm.node.exclusive': '排他网关',
 
@@ -652,7 +918,7 @@ const zhAuthoring = {
 
   'designer.palette.bpmn.node.serviceTask': '服务任务',
 
-  'designer.palette.bpmn.node.serviceTaskDesc': '自动化服务',
+  'designer.palette.bpmn.node.serviceTaskDesc': '调用 Java 方法或 Bean',
 
   'designer.palette.bpmn.node.scriptTask': '脚本任务',
 
@@ -701,11 +967,11 @@ const zhAuthoring = {
   'designer.props.common.execution': '执行语义',
 
   'designer.props.common.executionHelp':
-    '普通引擎（直接或托管执行）可省略此配置。Durable 必须明确选择：确定性重放，或持久化操作请求及结果。外部接口支持幂等重试并不等于可重放。',
+    '普通执行可省略此配置。Durable 必须选择 replayable（确定性重放）或 effect（持久化操作请求及结果）。外部接口幂等不代表该操作可以重放。',
 
   'designer.props.common.executionReplayable': '确定性重放（replayable）',
 
-  'designer.props.common.executionEffect': '持久化操作结果（effect）',
+  'designer.props.common.executionEffect': '持久化外部操作（effect）',
 
   'designer.props.common.effectPolicyEnabled': '配置操作恢复策略',
 
@@ -721,7 +987,7 @@ const zhAuthoring = {
 
   'designer.props.common.effectRecoveryRetry': '重试',
 
-  'designer.props.common.effectRecoveryReconcile': '对账',
+  'designer.props.common.effectRecoveryReconcile': '核实结果',
 
   'designer.props.common.recoveryPlanVariable': '恢复计划变量',
 
@@ -729,11 +995,11 @@ const zhAuthoring = {
 
   'designer.props.common.maxRecoveryDuration': '最长恢复时长',
 
-  'designer.props.common.maxReconcileAttempts': '最大对账尝试次数',
+  'designer.props.common.maxReconcileAttempts': '最大核实次数',
 
-  'designer.props.common.reconcileActionEnabled': '配置对账动作',
+  'designer.props.common.reconcileActionEnabled': '配置核实动作',
   'designer.props.common.reconcileJavaScriptHelp':
-    '内置 java 脚本语言执行器只支持 Java 平台类型。对账动作可使用返回 EffectReconcileOutcome 的 Java 类、Bean 或支持该类型的自定义执行器。',
+    '内置 java 脚本执行器仅支持 Java 平台类型。核实结果时，请使用返回 EffectReconcileOutcome 的 Java 类、Bean 或兼容的自定义执行器。',
   'designer.validation.property.effectPolicy.effectIdType':
     'Effect ID 以字符串传入，类型 {{type}} 无法接收该值。',
 
@@ -746,7 +1012,7 @@ const zhAuthoring = {
   'designer.props.common.methodNameOptional': '方法名（可选）',
 
   'designer.props.common.methodNameOptionalHelp':
-    '默认调用 execute。输入的 target 填写声明类型上的方法形参名。',
+    '默认为 execute。输入映射的 target 应与声明类型上的方法参数名一致。',
 
   'designer.props.common.beanName': 'Bean 名称',
 
@@ -801,19 +1067,28 @@ const zhAuthoring = {
 
   'designer.props.common.retryOn': '重试条件',
   'designer.props.common.broadRetryWarning':
-    '多次尝试且 retryOn=always（默认值）时，调用失败后可能再次执行该业务方法。请确认操作可以安全重试，或选择更严格的重试条件。',
+    '启用多次尝试且 retryOn=always（默认）时，失败的业务方法可能再次执行。请确认操作可安全重试，或缩小重试条件。',
 
   'designer.props.common.onFailure': '失败处理',
   'designer.props.common.onFailureHelp':
-    'continue 适用于弱依赖：最终失败后继续，保留原有输出值；成功返回 null 时仍写入 null。',
+    'continue 表示最终失败后仍继续执行，原有输出值不变。若调用成功并返回 null，则写入 null。',
 
   'designer.props.common.action': '动作',
 
   'designer.props.common.defaultValueEnabled': '配置默认值',
 
-  'designer.props.common.defaultEdgeId': '默认出向流',
+  'designer.props.gateway.direction': '网关方向声明',
+  'designer.props.gateway.directionHelp':
+    '网关方向由连线决定。手动指定时必须与连线一致；清除后不写入 XML。并行和包容网关不支持混合方向。',
+  'designer.props.gateway.directionAbsent': '未声明（按连线判断）',
+  'designer.props.gateway.direction.Unspecified': '未指定（Unspecified）',
+  'designer.props.gateway.direction.Converging': '汇合（Converging）',
+  'designer.props.gateway.direction.Diverging': '分支（Diverging）',
+  'designer.props.gateway.direction.Mixed': '混合（Mixed）',
 
-  'designer.props.common.defaultEdgeIdHelp': '没有任何条件命中时使用的已有出向流',
+  'designer.props.common.defaultEdgeId': '默认分支',
+
+  'designer.props.common.defaultEdgeIdHelp': '没有条件命中时，走指定的默认出边。',
 
   'designer.props.common.gatewayJoinNoConfig': '汇合网关无需配置路由条件。',
 
@@ -835,12 +1110,12 @@ const zhAuthoring = {
 
   'designer.props.section.effectPolicyTitle': 'Effect 恢复',
 
-  'designer.props.section.reconcileActionTitle': '对账动作',
+  'designer.props.section.reconcileActionTitle': '核实动作',
 
   'designer.props.common.methodParameter': '方法形参名',
   'designer.props.common.moveInputUp': '提前对此输入求值',
   'designer.props.common.moveInputDown': '延后对此输入求值',
-  'designer.props.section.varParams': '变量参数',
+  'designer.props.section.varParams': '参数',
 
   'designer.props.section.varTransfer': '变量映射',
 
@@ -885,12 +1160,12 @@ const zhAuthoring = {
   'designer.props.node.parallel.title': '并行网关',
 
   'designer.props.node.parallel.desc':
-    '分叉时激活所有出分支；汇合时等待匹配分叉本次激活的逻辑分支完成',
+    '分流时激活所有出边；汇聚时等待匹配分流本次激活的各个分支完成。',
 
   'designer.props.node.parallel.noConfig': '无需额外配置',
 
   'designer.props.node.parallel.noConfigDesc':
-    '所有出边都会被激活并行执行。汇聚时等待所有并行分支全部到达后继续。',
+    '分流时并行执行各分支。汇聚时等待匹配分流激活的所有分支完成。',
 
   'designer.props.node.break.title': '中断循环（break）',
 
@@ -933,9 +1208,9 @@ const zhAuthoring = {
 
   'designer.props.node.bpmCall.desc': '调用另一个 BPM 定义',
 
-  'designer.props.node.bpmCall.code': 'BPM 代码',
+  'designer.props.node.bpmCall.code': 'BPM 编码',
 
-  'designer.props.node.bpmCall.codeHelp': '被调用 BPM 的唯一标识',
+  'designer.props.node.bpmCall.codeHelp': '填写被调用流程的编码。',
 
   'designer.props.node.waitTask.title': '等待任务',
 
@@ -970,7 +1245,8 @@ const zhAuthoring = {
 
   'designer.props.node.scriptTbbpm.title': '脚本任务',
 
-  'designer.props.node.scriptTbbpm.desc': '执行内联 QLExpress 或受信任的进程内 Java 17 代码',
+  'designer.props.node.scriptTbbpm.desc':
+    '执行内联脚本。可用语言取决于运行环境中安装的脚本执行器。只应执行可信代码。',
 
   'designer.props.node.loop.whileTitle': 'While 循环',
 
@@ -978,7 +1254,8 @@ const zhAuthoring = {
 
   'designer.props.node.loop.forEachTitle': 'Foreach 循环',
 
-  'designer.props.node.loop.forEachDesc': '顺序处理集合，或使用 Durable 有序并行执行',
+  'designer.props.node.loop.forEachDesc':
+    '顺序遍历集合，或使用 Durable 并行处理。配置输出时，按输入顺序汇总结果。',
 
   'designer.props.node.loop.execution': '执行方式',
 
@@ -1019,7 +1296,7 @@ const zhAuthoring = {
     '用于按输入顺序接收结果的已声明 List 流程变量；两个输出字段必须同时配置或同时留空',
 
   'designer.props.node.loop.outputSourceHelp':
-    '已声明的内部流程变量；每次迭代前重置，迭代后追加到输出集合',
+    '已声明的内部流程变量，每次迭代前重置，迭代结束后将它的值追加到输出集合。',
 
   'designer.props.node.loop.bodyNodes': '循环体节点',
 
@@ -1049,7 +1326,7 @@ const zhAuthoring = {
   'designer.props.subProcess.children': '直属子节点',
 
   'designer.props.subProcess.childrenHelp':
-    '请选择且仅选择一个开始事件、一个结束事件，以及该子流程直接拥有的全部节点',
+    '选择该子流程直接包含的全部节点，其中必须有且仅有一个开始事件和一个结束事件。',
 
   'designer.props.subProcess.boundaryHint': '顺序流不能跨越内嵌子流程的边界。',
 
@@ -1061,12 +1338,10 @@ const zhAuthoring = {
   'designer.props.node.inclusiveGateway.title': '包容网关（OR）',
 
   'designer.props.node.inclusiveGateway.desc':
-    '所有条件为真的出边都会被激活并行执行；汇聚时等待所有被激活的入边完成。',
+    '分流时激活所有条件为真的分支；汇聚时等待本次实际激活的分支完成。',
 
   'designer.props.node.parallelGateway.desc':
-    '分叉时激活所有出边并行执行；汇聚时等待所有入边完成后继续。无需配置额外属性。',
-
-  'designer.props.node.edgeConditionHint': '选中连接线后在「边属性」面板编辑条件',
+    '分流时激活所有出边并行执行；汇聚时等待匹配分流激活的各个分支完成。',
 
   'designer.validation.title': '流程验证',
 
@@ -1077,7 +1352,7 @@ const zhAuthoring = {
   'designer.validation.notRunDesc': '点击工具栏中的「验证流程」进行检查',
 
   'designer.validation.executionBoundary':
-    '这里执行本地模型检查。发布由所连接 Server 按配置的执行类型进行预检查；通过预检查不代表 Run 已接收或 Worker 已就绪。',
+    '这里仅检查流程模型。发布时，服务器会按执行模式做预检；预检通过不代表 Run 已创建或 Worker 已就绪。',
 
   'designer.validation.passed': '本地模型检查通过',
 
@@ -1166,8 +1441,8 @@ const zhAuthoring = {
   'designer.props.common.policyInvalidShape':
     '策略结构或字段类型无效。关闭此策略可移除导入的配置。',
   'designer.props.common.reconcileActionInvalidShape':
-    '对账动作结构或字段类型无效。请先移除此动作，再重新配置。',
-  'designer.props.common.removeInvalidReconcileAction': '移除无效对账动作',
+    '核实动作的结构或字段类型有误。请移除该动作，再重新配置。',
+  'designer.props.common.removeInvalidReconcileAction': '移除无效的核实动作',
   'designer.props.common.actionInvalidShape': '导入的动作结构无效。请明确替换该动作后重新配置。',
   'designer.props.common.replaceInvalidAction': '替换无效动作',
   'designer.props.common.actionFieldsInvalidShape':
@@ -1198,13 +1473,15 @@ const zhAuthoring = {
   'designer.validation.property.effectPolicy.recoveryPlanVariableType':
     '恢复方案变量 {{name}} 必须声明为 EffectRecoveryPlan 类型。',
   'designer.props.common.chooseOneSource': '请选择一种来源，修正冲突的配置。',
+  'designer.props.common.scheduleConflictValues': '冲突的时间配置',
+  'designer.props.common.scheduleConflictHelp': '选择前请核对当前值，其他已配置的来源将被清除。',
   'designer.props.col.inputValueSource': '参数值来源',
   'designer.props.common.inputFromProcess': '流程数据或表达式',
   'designer.props.common.inputFromLiteral': '固定值',
   'designer.props.common.inputFromRequest': '原请求字段',
   'designer.props.common.inputFromGeneratedRequest': '引擎生成的请求标识',
   'designer.props.common.generatedRequestHelp':
-    '引擎为每次 Effect 操作生成独立标识，重试和对账复用它。它不能用于不同 Run 之间去重；外部服务仍需支持安全重试或结果查询。',
+    '每次 Effect 都有独立标识，重试和核实结果时沿用该标识。它不能用于不同 Run 间去重；外部服务仍需支持安全重试或结果查询。',
   'designer.props.common.savedRequestFieldHelp':
     '填写原动作的参数名。恢复时读取保存的请求值，而不是当前流程变量。',
   'designer.props.common.invalidInputSource':
@@ -1225,10 +1502,10 @@ const zhAuthoring = {
 
   'designer.validation.property.action.invalidMethod': '请输入有效的 Java 方法名',
 
-  'designer.validation.property.action.missingBean': '请输入动作对应的Bean名称',
+  'designer.validation.property.action.missingBean': '请输入动作对应的 Bean 名称',
 
   'designer.validation.property.action.invalidBean':
-    'Bean名称不能有首尾空白，也不能包含控制字符或隐藏格式字符',
+    'Bean 名称不能含首尾空白、控制字符或隐藏格式字符',
 
   'designer.validation.property.action.missingScriptLanguage': '请选择脚本语言',
 
@@ -1390,7 +1667,7 @@ const zhAuthoring = {
   'designer.validation.property.bpmn.message.duplicateId': 'BPMN 消息 ID「{{messageId}}」重复',
 
   'designer.validation.property.bpmn.message.idCollision':
-    'BPMN 消息 ID「{{messageId}}」与节点或顺序流 ID 冲突',
+    'BPMN 消息 ID「{{messageId}}」已被文档中的其他元素使用',
 
   'designer.validation.property.bpmn.message.missingName':
     '请为 BPMN 消息「{{messageId}}」输入运行时事件名',
@@ -1506,15 +1783,15 @@ const zhAuthoring = {
 
   'designer.validation.issue.multiStart.missingSuggestion': '添加一个开始节点',
 
-  'designer.validation.issue.multiStart.multiple': '流程有 {{count}} 个起点节点',
+  'designer.validation.issue.multiStart.multiple': '流程有 {{count}} 个开始节点',
 
   'designer.validation.issue.multiStart.multipleSuggestion': '仅保留一个开始节点',
 
-  'designer.validation.issue.noEnd.message': '流程缺少终点节点',
+  'designer.validation.issue.noEnd.message': '流程缺少结束节点',
 
   'designer.validation.issue.noEnd.suggestion': '添加一个结束节点',
 
-  'designer.validation.issue.multiEnd.message': '流程存在 {{count}} 个终点节点',
+  'designer.validation.issue.multiEnd.message': '流程有 {{count}} 个结束节点',
 
   'designer.validation.issue.multiEnd.suggestion': '仅保留一个结束节点',
 
@@ -1536,7 +1813,7 @@ const zhAuthoring = {
   'designer.validation.issue.orphanEdge.suggestion': '删除这些孤立的连接线',
 
   'designer.validation.issue.deadlock.ambiguous':
-    '并行网关「{{name}}」的连线结构无效（入度={{inDegree}}，出度={{outDegree}}）',
+    '并行网关「{{name}}」的连线结构不符合要求（{{inDegree}} 条入边、{{outDegree}} 条出边）。',
 
   'designer.validation.issue.deadlock.ambiguousSuggestion':
     '分流网关需要 1 条入边和多条出边；汇合网关需要多条入边和 1 条出边',
@@ -1566,8 +1843,8 @@ const zhAuthoring = {
   'designer.clipboard.pasted': '已粘贴 {{count}} 个节点',
 
   'designer.clipboard.pasteFailed': '粘贴失败',
-
-  'designer.clipboard.cleared': '剪贴板已清空',
+  'designer.clipboard.scopeUnavailable': '目标作用域已不存在或不可用',
+  'designer.clipboard.loopScopeRequired': '循环控制节点需要粘贴到循环内部。',
 
   'designer.properties.panel.tbbpm': '属性',
 
@@ -1630,6 +1907,11 @@ const zhAuthoring = {
   'designer.localSnapshots.snapshotSize': '{{chars}} 个字符',
 
   'designer.debug.sim.errorNoStart': '流程缺少起点节点',
+  'designer.debug.sim.errorMultipleStarts': '浏览器模拟要求根流程只有一个开始节点。',
+  'designer.debug.sim.errorRoutingUnsupported':
+    '浏览器无法模拟节点 {{nodeId}} 的分支路由。请检查流程，并使用网关表达分支。',
+  'designer.debug.sim.errorServiceSemanticsUnsupported':
+    '节点 {{nodeId}} 配置了变量映射、调用策略或 Effect，超出浏览器模拟范围。请在支持这些能力的服务器上验证。',
 
   'designer.debug.sim.errorStepNotPaused': '只能在暂停状态下单步执行',
 
@@ -1648,7 +1930,7 @@ const zhAuthoring = {
   'designer.debug.sim.errorServiceActionUnsupported':
     '节点「{{nodeId}}」仅支持模拟 class 或 bean 动作。',
   'designer.debug.sim.errorTimerUnsupported':
-    '浏览器模拟无法推进定时任务 {{nodeId}}，请使用 Durable Runtime 验证定时行为。',
+    '浏览器不能模拟定时任务 {{nodeId}}，请使用 Durable 验证。',
 
   'designer.debug.sim.errorLoopUnsupported':
     '浏览器模拟不支持节点 {{nodeId}} 的循环，请使用服务器执行。',
@@ -1660,11 +1942,11 @@ const zhAuthoring = {
     '浏览器模拟不支持节点 {{nodeId}} 的内嵌子流程，请使用服务器执行。',
 
   'designer.debug.sim.errorExpressionEvaluationFailed':
-    '浏览器预览无法安全求值 {{elementId}} 上的表达式',
+    '无法在浏览器中安全计算 {{elementId}} 的表达式。',
 
   'designer.debug.sim.errorDeadEnd': '执行停在没有出边的非结束节点 {{nodeId}}',
-  'designer.debug.sim.errorCycle': '模拟再次到达节点 {{nodeId}}，已停止。',
-  'designer.debug.sim.errorStepLimit': '模拟在节点 {{nodeId}} 附近达到步数上限，已停止。',
+  'designer.debug.sim.errorCycle': '模拟再次到达 {{nodeId}}，为防止无限循环已停止。',
+  'designer.debug.sim.errorStepLimit': '模拟在 {{nodeId}} 附近达到最大步数，已停止。',
   'designer.debug.sim.errorRunSuperseded': '已开始新的模拟，本次运行已停止。',
 
   'designer.node.bpmn.start': '开始',
@@ -1755,14 +2037,6 @@ const zhAuthoring = {
 
   'designer.props.section.execConfig': '执行配置',
 
-  'designer.props.section.whileConfig': '条件循环配置',
-
-  'designer.props.section.foreachConfig': '集合遍历配置',
-
-  'designer.props.section.loopBody': '循环体',
-
-  'designer.props.section.edgeConditionNote': '出边条件说明',
-
   'designer.props.table.emptyActionVars': '暂无变量参数',
 
   'designer.props.node.parallelGateway.title': 'AND 网关（并行网关）',
@@ -1770,13 +2044,7 @@ const zhAuthoring = {
   'designer.props.node.waitTask.triggerTip':
     'Durable 为每次到达此节点生成独立 WaitToken。调用 completeWait(token, payload) 恢复对应的等待。截止时间和结果映射需要 Durable。',
 
-  'designer.props.node.loop.whileExampleTitle': '// 条件循环示例',
-
-  'designer.props.node.loop.forEachExampleTitle': '// 集合遍历示例',
-
   'designer.props.node.loop.controlTitle': '循环控制',
-
-  'designer.props.node.loop.controlSupported': '支持的控制语句：',
 
   'designer.props.node.loop.breakDesc': '— 立即退出循环',
 
@@ -1827,7 +2095,7 @@ const zhAuthoring = {
 
   'designer.actions.saveAndLeave': '保存并离开',
 
-  'designer.actions.leaveWithoutSaving': '直接离开',
+  'designer.actions.leaveWithoutSaving': '不保存，直接离开',
 
   'designer.actions.noProcessToExport': '没有可导出的流程',
 
@@ -1846,7 +2114,7 @@ const zhAuthoring = {
 
   'designer.actions.canvasNotReady': '画布尚未就绪，请稍后重试',
 
-  'designer.actions.duplicateSuccess': '流程已复制，可在流程列表中打开副本',
+  'designer.actions.duplicateSuccess': '已创建副本，可在流程列表中打开。',
 
   'designer.actions.duplicateFailed': '创建副本失败',
 
@@ -1901,7 +2169,7 @@ const zhAuthoring = {
 
   'designer.properties.selectNodeHint': '点击画布中的节点查看和编辑属性',
 
-  'designer.properties.selectEdge': '请选择一个连接线',
+  'designer.properties.selectEdge': '请选择一条连线',
 
   'designer.properties.selectEdgeHint': '点击画布中的连接线查看和编辑属性',
 
@@ -1911,11 +2179,17 @@ const zhAuthoring = {
 
   'designer.edge.title': '连接线属性',
 
-  'designer.edge.name': '连接名称',
+  'designer.edge.path': '连线路径',
+  'designer.edge.addPoint': '添加折点',
+  'designer.edge.resetPath': '重置路径',
+  'designer.edge.pointUnavailable': '当前路径无法再添加折点，可先移动节点或调整已有折点。',
+  'designer.edge.pathHelp': '按住 Shift 单击连线添加折点。拖动折点调整路径，双击折点删除。',
+
+  'designer.edge.name': '连线名称',
 
   'designer.edge.nameTooltip': '用于标识连线，如「同意」「拒绝」或「默认」',
 
-  'designer.edge.namePlaceholder': '请输入连接名称',
+  'designer.edge.namePlaceholder': '输入连线名称',
 
   'designer.edge.condition': '条件表达式',
 
@@ -1939,8 +2213,7 @@ const zhAuthoring = {
 
   'designer.connection.create': '创建',
 
-  'designer.connection.createHint':
-    '选择源节点和目标节点。此方式无需精确拖拽端口，也可使用键盘完成。',
+  'designer.connection.createHint': '选择源节点和目标节点即可连线，也支持键盘操作。',
 
   'designer.connection.source': '源节点',
 
@@ -1975,7 +2248,7 @@ const zhAuthoring = {
 
   'designer.variableManager.col.defaultValue': '默认值',
 
-  'designer.variableManager.col.description': '描述',
+  'designer.variableManager.col.description': '说明',
 
   'designer.variableManager.col.actions': '操作',
 
@@ -2013,25 +2286,25 @@ const zhAuthoring = {
 
   'designer.variableManager.field.direction': '方向',
 
-  'designer.variableManager.field.description': '描述',
+  'designer.variableManager.field.description': '说明',
 
-  'designer.variableManager.field.descriptionPlaceholder': '可选：变量描述',
+  'designer.variableManager.field.descriptionPlaceholder': '变量说明（可选）',
 
   'designer.variableManager.field.defaultValue': '默认值',
 
-  'designer.variableManager.field.defaultValuePlaceholder': '按声明数据类型解析的字面量',
+  'designer.variableManager.field.defaultValuePlaceholder': '与所选 Java 类型匹配的字面量',
 
   'designer.nodeSearch.title': '搜索节点',
 
   'designer.nodeSearch.total': '（共 {{count}} 个节点）',
 
-  'designer.nodeSearch.placeholder': '按节点名称、ID 或类型搜索…',
+  'designer.nodeSearch.placeholder': '按节点名称、ID、类型或作用域搜索…',
 
   'designer.nodeSearch.noResults': '未找到匹配的节点',
 
   'designer.nodeSearch.startHint': '输入关键词',
 
-  'designer.nodeSearch.startSubhint': '支持按节点名称、ID 或类型搜索',
+  'designer.nodeSearch.startSubhint': '支持按节点名称、ID、类型或作用域搜索',
 
   'designer.nodeSearch.position': '位置',
 
@@ -2039,9 +2312,9 @@ const zhAuthoring = {
 
   'designer.nodeSearch.tipsTitle': '搜索提示：',
 
-  'designer.nodeSearch.tip1': '支持模糊搜索，不区分大小写',
+  'designer.nodeSearch.tip1': '按关键词匹配，不区分大小写',
 
-  'designer.nodeSearch.tip2': '点击搜索结果可快速定位到节点',
+  'designer.nodeSearch.tip2': 'Enter 定位确切 ID 或唯一结果；按 ↓ 进入候选列表。',
 
   'designer.nodeSearch.tip3': '快捷键：Ctrl/Cmd + F 打开搜索',
 
@@ -2136,6 +2409,8 @@ const zhAuthoring = {
 
   'designer.flowInit.backToWorkspace': '返回工作区',
 
+  'designer.flowInit.backToExamples': '返回示例列表',
+
   'designer.condition.title': '条件表达式编辑器',
 
   'designer.condition.tab.editor': '编辑器',
@@ -2180,7 +2455,7 @@ const zhAuthoring = {
 
   'designer.condition.tpl.compare.qtyRange': '数量在范围内',
 
-  'designer.condition.tpl.compare.priceNotEmpty': '价格不为空',
+  'designer.condition.tpl.compare.priceNotEmpty': '价格大于 0（非空）',
 
   'designer.condition.tpl.string': '字符串判断',
 
@@ -2200,7 +2475,7 @@ const zhAuthoring = {
 
   'designer.condition.tpl.collection': '集合操作',
 
-  'designer.condition.tpl.collection.itemsNotEmpty': '订单项不为空',
+  'designer.condition.tpl.collection.itemsNotEmpty': '订单项非空',
 
   'designer.condition.tpl.collection.listGt3': '列表长度大于 3',
 
@@ -2242,7 +2517,7 @@ const zhAuthoring = {
 
   'designer.expr.syntaxHint': '语法提示',
 
-  'designer.expr.syntaxTip1': '变量名使用字母、数字、下划线',
+  'designer.expr.syntaxTip1': '使用已声明的 Java 变量名，注意大小写。',
 
   'designer.expr.syntaxTip2': '字符串使用双引号，通过 "active".equals(status) 比较值',
 
@@ -2254,7 +2529,7 @@ const zhAuthoring = {
 
   'designer.expr.validation.parens': '括号不匹配',
 
-  'designer.expr.validation.illegal': '包含非法字符',
+  'designer.expr.validation.illegal': '包含不支持的字符',
 
   'designer.expr.validation.ok': '基础检查通过，以服务端编译结果为准',
 
@@ -2294,9 +2569,9 @@ const zhAuthoring = {
 
   'designer.expr.cat.null': '判空',
 
-  'designer.expr.fn.isEmpty': '判断字符串是否为空',
+  'designer.expr.fn.isEmpty': '判断字符串是否为 null 或空字符串',
 
-  'designer.expr.fn.isNotEmpty': '判断字符串是否非空',
+  'designer.expr.fn.isNotEmpty': '判断字符串是否非 null 且非空',
 
   'designer.expr.fn.contains': '判断是否包含子串',
 
@@ -2308,7 +2583,7 @@ const zhAuthoring = {
 
   'designer.expr.fn.parseInt': '转换为整数',
 
-  'designer.expr.fn.parseDouble': '转换为浮点数',
+  'designer.expr.fn.parseDouble': '转换为 double 浮点数',
 
   'designer.expr.tpl.strEq': '字符串相等',
 
@@ -2324,7 +2599,7 @@ const zhAuthoring = {
 
   'designer.expr.tpl.notEmpty': '非空判断',
 
-  'designer.expr.tpl.notEmptyDesc': '判断非空且非空字符串',
+  'designer.expr.tpl.notEmptyDesc': '判断字符串非 null 且非空',
 
   'designer.expr.tpl.contains': '包含判断',
 
@@ -2384,7 +2659,7 @@ const zhAuthoring = {
 
   'designer.shortcuts.item.delete': '删除选中节点',
 
-  'designer.shortcuts.item.selectAll': '全选所有节点',
+  'designer.shortcuts.item.selectAll': '全选元素',
 
   'designer.shortcuts.item.deselect': '取消选择',
 
@@ -2467,13 +2742,13 @@ const zhAuthoring = {
   'designer.help.quickStart.step4.li1': '点击工具栏的「验证」按钮检查流程错误',
 
   'designer.help.quickStart.step4.li2':
-    '点击「调试」，在浏览器中模拟支持的节点；动作结果为模拟值，不会实际调用 Java 方法或执行脚本',
+    '点击「调试」可在浏览器中模拟支持的节点。服务任务只记录经过的路径，不会调用 Java 方法',
 
   'designer.help.quickStart.step4.li3': '设置断点，单步调试',
 
   'designer.help.quickStart.step5.title': '第五步：保存和导出',
 
-  'designer.help.quickStart.step5.li1': '点击「保存」保存流程',
+  'designer.help.quickStart.step5.li1': '保存当前流程',
 
   'designer.help.quickStart.step5.li2': '导出 XML 流程定义',
 
@@ -2536,11 +2811,11 @@ const zhAuthoring = {
 
   'designer.help.faq.panel.a': '请尝试：',
 
-  'designer.help.faq.panel.li1': '刷新页面重新加载流程',
+  'designer.help.faq.panel.li1': '先保存或导出未保存的内容，再刷新页面。',
 
   'designer.help.faq.panel.li2': '检查浏览器控制台是否有错误信息',
 
-  'designer.help.faq.panel.li3': '确保节点已成功添加到画布（查看状态栏节点数）',
+  'designer.help.faq.panel.li3': '确认节点已添加到画布，可查看状态栏的节点数量。',
 
   'designer.help.faq.variables.q': '如何引用流程变量？',
 
@@ -2576,7 +2851,7 @@ const zhAuthoring = {
 
   'designer.help.faq.debug.li4': '点击「开始」运行模拟',
 
-  'designer.help.faq.debug.li5': '观察「变量」和「执行日志」面板',
+  'designer.help.faq.debug.li5': '查看「变量」和「模拟日志」中的变化。',
 
   'designer.help.faq.rubberband.q': '如何框选多个节点？',
 
@@ -2590,27 +2865,28 @@ const zhAuthoring = {
 
   'designer.help.practices.naming.li2': '变量名称：使用驼峰命名法，如 orderAmount、userName',
 
-  'designer.help.practices.naming.li3': '流程代码：使用小写字母+下划线，如 order_process',
+  'designer.help.practices.naming.li3': '流程编码：使用稳定的业务名称，如 order.fulfillment。',
 
   'designer.help.practices.design.title': '流程设计原则',
 
-  'designer.help.practices.design.li1': '单一职责：一个流程只做一件事',
+  'designer.help.practices.design.li1': '让每个流程负责一项清晰的业务任务。',
 
   'designer.help.practices.design.li2': '将较大的流程片段拆分为子流程，保持结构清晰',
 
   'designer.help.practices.design.li3': '为关键动作设计失败处理',
 
-  'designer.help.practices.design.li4': '可读性：使用注释节点说明复杂逻辑',
+  'designer.help.practices.design.li4': '用注释说明不易从流程图看出的业务规则。',
 
   'designer.help.practices.performance.title': '性能优化',
 
-  'designer.help.practices.performance.li1': '避免在循环中调用耗时操作',
+  'designer.help.practices.performance.li1':
+    '在循环中调用外部服务时，注意调用次数、超时和重试成本。',
 
-  'designer.help.practices.performance.li2': '当多个分支可以并发执行时，使用并行网关',
+  'designer.help.practices.performance.li2': '只有业务操作和输出互不依赖时，才适合使用并行网关。',
 
-  'designer.help.practices.performance.li3': '合理使用子流程，避免流程定义过大',
+  'designer.help.practices.performance.li3': '在应用中复用长生命周期的引擎，避免每次请求重复创建。',
 
-  'designer.help.practices.performance.li4': '脚本任务中避免复杂计算，优先使用 Java 方法',
+  'designer.help.practices.performance.li4': '复杂计算优先放在便于测试和维护的 Java 方法中。',
 
   'designer.help.practices.security.title': '安全建议',
 
@@ -2630,7 +2906,7 @@ const zhAuthoring = {
 
   'designer.help.links.docsDesc': '— 使用指南与参考',
 
-  'designer.help.links.nodeSupport': '节点支持列表',
+  'designer.help.links.nodeSupport': '节点支持矩阵',
 
   'designer.help.links.nodeSupportDesc': '— TBBPM 与 BPMN 执行支持',
 
@@ -2644,6 +2920,8 @@ const zhAuthoring = {
 
   'workspace.exportFailed': '导出失败',
 
+  'workspace.importHistoryFull':
+    '已导入 {{success}} 项，跳过 {{skipped}} 项，失败 {{failed}} 项。跳过的项目中有 {{skippedAtCapacity}} 个快照超出历史记录上限。本地历史已保留，请保管好原备份。',
   'workspace.importSummary':
     '导入完成：成功 {{success}} 项，跳过 {{skipped}} 项，失败 {{failed}} 项。',
 

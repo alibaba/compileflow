@@ -1,9 +1,24 @@
-import { createContext, ReactNode, useContext, useEffect } from 'react'
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
-export type Language = 'zh' | 'en'
+import i18n, {
+  LANGUAGE_STORAGE_KEY,
+  loadCatalog,
+  rememberLanguage,
+  type WorkbenchLanguage,
+} from '@/shared/i18n'
 
-const LANGUAGE_STORAGE_KEY = 'compileflow:language'
+import styles from './LanguageContext.module.css'
+
+export type Language = WorkbenchLanguage
 
 function isLanguage(value: string | null): value is Language {
   return value === 'zh' || value === 'en'
@@ -18,7 +33,9 @@ interface LanguageContextType {
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined)
 
 export const LanguageProvider = ({ children }: { children: ReactNode }) => {
-  const { t, i18n } = useTranslation()
+  // react-i18next replaces its wrapper object on language changes. Keep the
+  // transaction and storage listener bound to the stable application instance.
+  const { t } = useTranslation()
 
   const currentLanguage: Language = i18n.resolvedLanguage === 'en' ? 'en' : 'zh'
 
@@ -28,29 +45,65 @@ export const LanguageProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [currentLanguage])
 
+  const intent = useRef(0)
+  const [failedLanguage, setFailedLanguage] = useState<Language | null>(null)
+  const switchLanguage = useCallback(async (lang: Language, persist = true) => {
+    const request = ++intent.current
+    setFailedLanguage(null)
+    try {
+      if (!i18n.hasResourceBundle(lang, 'translation')) {
+        const { default: translations } = await loadCatalog(lang)
+        if (request !== intent.current) return
+        i18n.addResourceBundle(lang, 'translation', translations)
+      }
+      if (request !== intent.current) return
+      await i18n.changeLanguage(lang)
+      if (persist && request === intent.current && i18n.resolvedLanguage === lang)
+        rememberLanguage(lang)
+    } catch {
+      if (request === intent.current) {
+        // A failed cross-tab load must not overwrite another tab's committed preference.
+        setFailedLanguage(lang)
+      }
+    }
+  }, [])
+
   useEffect(() => {
     const syncLanguage = (event: StorageEvent) => {
       if (event.key === LANGUAGE_STORAGE_KEY && isLanguage(event.newValue)) {
-        void i18n.changeLanguage(event.newValue)
+        void switchLanguage(event.newValue, false)
       }
     }
     window.addEventListener('storage', syncLanguage)
-    try {
-      const storedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY)
-      if (isLanguage(storedLanguage)) void i18n.changeLanguage(storedLanguage)
-    } catch {
-      // Browser policy can deny storage while the current locale remains usable.
+    return () => {
+      intent.current += 1
+      window.removeEventListener('storage', syncLanguage)
     }
-    return () => window.removeEventListener('storage', syncLanguage)
-  }, [i18n])
+  }, [switchLanguage])
 
   const setLanguage = (lang: Language) => {
-    void i18n.changeLanguage(lang)
+    void switchLanguage(lang)
   }
 
   return (
     <LanguageContext.Provider value={{ language: currentLanguage, setLanguage, t }}>
       {children}
+      {failedLanguage && (
+        <div role="alert" className={styles.failure}>
+          <span>{t('common.languageLoadFailed')}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void switchLanguage(failedLanguage)
+            }}
+          >
+            {t('common.retry')}
+          </button>
+          <button type="button" onClick={() => setFailedLanguage(null)}>
+            {t('common.close')}
+          </button>
+        </div>
+      )}
     </LanguageContext.Provider>
   )
 }

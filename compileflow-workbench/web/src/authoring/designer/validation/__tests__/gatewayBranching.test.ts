@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 
-import type { BpmnNode, UnifiedProcessDefinition } from '../../types/flowDefinition'
-import type { TbbpmConnection, TbbpmNode } from '../../types/tbbpm'
+import type { BpmnNode, UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmConnection, TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { BpmnValidator } from '../BpmnValidator'
 import { validateDesignerProcess } from '../designerProcessValidation'
 import { validateProcessTopology, ValidationLevel } from '../ProcessTopologyValidator'

@@ -1,9 +1,26 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-/** Replace through the focused editor's real keyboard input, then read its public API. */
+/** Replace through a native clipboard gesture, then read the editor's public API. */
 export async function replaceMonacoText(editor: Locator, value: string): Promise<void> {
   await expect(editor).toBeVisible({ timeout: 60_000 })
-  await editor.locator('.view-lines').click()
+  const page = editor.page()
+  const clipboardSource = await page.evaluateHandle((text) => {
+    const source = document.createElement('textarea')
+    source.value = text
+    document.body.append(source)
+    source.focus()
+    source.select()
+    return source
+  }, value)
+  try {
+    await page.keyboard.press('ControlOrMeta+C')
+  } finally {
+    await clipboardSource.evaluate((element) => element.remove())
+    await clipboardSource.dispose()
+  }
+
+  // The virtual text layer can extend outside the visible editor viewport.
+  await editor.click()
   const input = editor.locator('textarea.inputarea:focus, .native-edit-context:focus')
   await expect(input).toBeFocused()
 
@@ -18,7 +35,8 @@ export async function replaceMonacoText(editor: Locator, value: string): Promise
   })
   await input.press(selectAll)
   await expect(input).toBeFocused()
-  await editor.page().keyboard.insertText(value)
+  // Native paste preserves literal XML and works where synthetic clipboard events are ignored.
+  await page.keyboard.press('ControlOrMeta+V')
 
   await expect
     .poll(() =>
@@ -38,10 +56,10 @@ export async function replaceMonacoText(editor: Locator, value: string): Promise
           .find((candidate) => candidate.getDomNode() === element)
         if (!instance)
           throw new Error('The mounted Monaco editor is unavailable through its public API')
-        return instance.getValue()
+        return instance.getValue().replace(/\r\n/g, '\n')
       })
     )
-    .toBe(value)
+    .toBe(value.replace(/\r\n/g, '\n'))
 }
 
 /** Assert the complete script from an XML string downloaded through the export UI. */

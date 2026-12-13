@@ -21,12 +21,15 @@ export function ProcessConflictAlert({
   const [copying, setCopying] = useState(false)
   const { conflict, currentProcess, documentRequestId, operateBinding } = editor
   const mounted = useRef(false)
+  const copyRequestId = useRef<string | null>(null)
   const reloadConfirmation = useRef<ReturnType<typeof modal.confirm> | null>(null)
   const abortReload = useRef<(() => void) | null>(null)
   useLayoutEffect(() => {
     mounted.current = true
+    setCopying(false)
     return () => {
       mounted.current = false
+      copyRequestId.current = null
       abortReload.current?.()
       abortReload.current = null
       reloadConfirmation.current?.destroy()
@@ -34,6 +37,18 @@ export function ProcessConflictAlert({
     }
   }, [documentRequestId])
   if (!conflict || !currentProcess) return null
+
+  const ownsDocument = () =>
+    mounted.current &&
+    documentRequestId !== null &&
+    dispatch((_dispatch, getState) => {
+      const current = getState().editor.present
+      return (
+        !current.isLoading &&
+        current.activeContentRequestId === null &&
+        current.documentRequestId === documentRequestId
+      )
+    })
 
   const canExport = xml !== null && xml.trim().length > 0
   const exportEdits = () => {
@@ -46,15 +61,20 @@ export function ProcessConflictAlert({
     URL.revokeObjectURL(url)
   }
   const copyEdits = async () => {
-    if (!applyXml()) return
+    if (copyRequestId.current !== null || !ownsDocument() || !applyXml()) return
+    copyRequestId.current = documentRequestId
     setCopying(true)
     try {
       const copy = await dispatch(saveLocalCopy(t('designer.conflict.copySuffix'))).unwrap()
-      message.success(t('designer.conflict.copied', { name: copy.name }))
+      if (ownsDocument()) message.success(t('designer.conflict.copied', { name: copy.name }))
     } catch {
-      message.error(t('designer.save.failed'))
+      if (ownsDocument()) message.error(t('designer.save.failed'))
     } finally {
-      setCopying(false)
+      // The stored copy still belongs to its original document after navigation.
+      if (copyRequestId.current === documentRequestId) {
+        copyRequestId.current = null
+        setCopying(false)
+      }
     }
   }
   const reload = () => {
@@ -64,16 +84,7 @@ export function ProcessConflictAlert({
       content: t('designer.conflict.reloadConfirm'),
       okText: t('designer.conflict.reload'),
       onOk: async () => {
-        if (!mounted.current) return
-        const ownsDocument = dispatch((_dispatch, getState) => {
-          const current = getState().editor.present
-          return (
-            !current.isLoading &&
-            current.activeContentRequestId === null &&
-            current.documentRequestId === documentRequestId
-          )
-        })
-        if (!ownsDocument) return
+        if (!ownsDocument()) return
         const request = operateBinding
           ? dispatch(loadOperateProcess(operateBinding.processCode))
           : dispatch(loadProcess(currentProcess.id))

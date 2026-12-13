@@ -1,4 +1,4 @@
-import type { TbbpmNode, TbbpmNodeType } from '../types/tbbpm'
+import type { TbbpmNode, TbbpmNodeType } from '@/shared/processes/types/tbbpm'
 
 import type {
   NodeValidationStrategy,

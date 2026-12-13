@@ -1,0 +1,33 @@
+.stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-width: 0;
+}
+.workspace {
+  --studio-stage-text: var(--text-primary);
+  --studio-stage-title: var(--text-primary);
+  --studio-stage-body: var(--text-secondary);
+  --studio-stage-caption: var(--text-secondary);
+  --studio-stage-inset: var(--bg-panel);
+  --studio-stage-inset-border: var(--border-color);
+  --studio-stage-focus: var(--primary-400);
+  --studio-stage-value: var(--text-primary);
+  --studio-stage-accent: var(--color-primary);
+  overflow: hidden;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-2xl);
+  padding: clamp(16px, 2.1vw, 28px);
+  box-shadow: var(--shadow-sm);
+}
+.workspace::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(ellipse at 82% 120%, #7a6aff26, transparent 48%),
+    radial-gradient(ellipse at 100% 12%, #37d7ff19, transparent 45%);
+}

@@ -10,8 +10,14 @@ import {
 } from '@ant-design/icons'
 import type { Graph } from '@antv/x6'
 import { Button, Tooltip } from 'antd'
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { useAppSelector } from '@/app/hooks'
+
+import { executeViewCommand } from '../canvas/viewCommands'
+import { useGraphStatus } from '../hooks/useGraphStatus'
+import { selectViewMode } from '../store/uiSlice'
 
 import './DesignerStatusBar.css'
 
@@ -22,12 +28,6 @@ interface DesignerStatusBarProps {
   autoSavePending?: boolean
 }
 
-interface StatusState {
-  zoom: number
-  nodeCount: number
-  edgeCount: number
-}
-
 const DesignerStatusBar = memo(function DesignerStatusBar({
   graph,
   isModified,
@@ -35,41 +35,13 @@ const DesignerStatusBar = memo(function DesignerStatusBar({
   autoSavePending = false,
 }: DesignerStatusBarProps) {
   const { t } = useTranslation()
-  const [status, setStatus] = useState<StatusState>({
-    zoom: 1,
-    nodeCount: 0,
-    edgeCount: 0,
-  })
+  const canvasVisible = useAppSelector(selectViewMode) !== 'xml'
+  const status = useGraphStatus(graph)
 
-  const refresh = useCallback(() => {
-    if (!graph) return
-    setStatus({
-      zoom: graph.zoom(),
-      nodeCount: graph.getNodes().length,
-      edgeCount: graph.getEdges().length,
-    })
-  }, [graph])
-
-  useEffect(() => {
-    if (!graph) return
-    refresh()
-    graph.on('node:added', refresh)
-    graph.on('node:removed', refresh)
-    graph.on('edge:added', refresh)
-    graph.on('edge:removed', refresh)
-    graph.on('scale', refresh)
-    return () => {
-      graph.off('node:added', refresh)
-      graph.off('node:removed', refresh)
-      graph.off('edge:added', refresh)
-      graph.off('edge:removed', refresh)
-      graph.off('scale', refresh)
-    }
-  }, [graph, refresh])
-
-  const zoomIn = useCallback(() => graph?.zoom(0.1), [graph])
-  const zoomOut = useCallback(() => graph?.zoom(-0.1), [graph])
-  const zoomReset = useCallback(() => graph?.zoomTo(1), [graph])
+  const zoomIn = () => executeViewCommand(graph, 'zoom-in', canvasVisible)
+  const zoomOut = () => executeViewCommand(graph, 'zoom-out', canvasVisible)
+  const zoomReset = () => executeViewCommand(graph, 'actual-size', canvasVisible)
+  const canZoom = Boolean(graph) && canvasVisible
 
   const zoomPct = Math.round(status.zoom * 100)
 
@@ -89,16 +61,16 @@ const DesignerStatusBar = memo(function DesignerStatusBar({
           size="small"
           icon={<MinusOutlined />}
           onClick={zoomOut}
-          disabled={!graph}
+          disabled={!canZoom}
           aria-label={t('designer.statusBar.zoomOut')}
         />
       </Tooltip>
-      <Tooltip title={t('designer.statusBar.zoomReset')}>
+      <Tooltip title={t('designer.statusBar.actualSizeHint')}>
         <button
           type="button"
           className="status-bar-zoom-btn"
           onClick={zoomReset}
-          disabled={!graph}
+          disabled={!canZoom}
           aria-label={t('designer.statusBar.zoomReset')}
         >
           <ZoomInOutlined />
@@ -111,52 +83,58 @@ const DesignerStatusBar = memo(function DesignerStatusBar({
           size="small"
           icon={<PlusOutlined />}
           onClick={zoomIn}
-          disabled={!graph}
+          disabled={!canZoom}
           aria-label={t('designer.statusBar.zoomIn')}
         />
       </Tooltip>
 
       <div className="status-bar-divider" />
 
-      <Tooltip title={t('designer.statusBar.nodeCount')}>
-        <span className="status-bar-stat">
-          <ApartmentOutlined />
-          <span>{t('designer.statusBar.nodes', { count: status.nodeCount })}</span>
-        </span>
-      </Tooltip>
+      <div className="status-bar-info">
+        <Tooltip title={t('designer.statusBar.nodeCount')}>
+          <span className="status-bar-stat">
+            <ApartmentOutlined />
+            <span>{t('designer.statusBar.nodes', { count: status.nodeCount })}</span>
+          </span>
+        </Tooltip>
 
-      <div className="status-bar-divider-sm" />
+        <div className="status-bar-divider-sm" />
 
-      <Tooltip title={t('designer.statusBar.edgeCount')}>
-        <span className="status-bar-stat">
-          <ShareAltOutlined />
-          <span>{t('designer.statusBar.edges', { count: status.edgeCount })}</span>
-        </span>
-      </Tooltip>
+        <Tooltip title={t('designer.statusBar.edgeCount')}>
+          <span className="status-bar-stat">
+            <ShareAltOutlined />
+            <span>{t('designer.statusBar.edges', { count: status.edgeCount })}</span>
+          </span>
+        </Tooltip>
 
-      <div className="status-bar-spacer" />
+        <div className="status-bar-spacer" />
 
-      <span className={saveStatusClass}>
-        {isSaving ? (
-          <>
-            <LoadingOutlined /> {t('designer.statusBar.saving')}
-          </>
-        ) : isModified ? (
-          autoSavePending ? (
+        <span className={saveStatusClass}>
+          {isSaving ? (
             <>
-              <ClockCircleOutlined /> {t('designer.autoSave.pending')}
+              <LoadingOutlined />{' '}
+              <span className="status-bar-save-label">{t('designer.statusBar.saving')}</span>
             </>
+          ) : isModified ? (
+            autoSavePending ? (
+              <>
+                <ClockCircleOutlined />{' '}
+                <span className="status-bar-save-label">{t('designer.autoSave.pending')}</span>
+              </>
+            ) : (
+              <>
+                <ClockCircleOutlined />{' '}
+                <span className="status-bar-save-label">{t('designer.statusBar.unsaved')}</span>
+              </>
+            )
           ) : (
             <>
-              <ClockCircleOutlined /> {t('designer.statusBar.unsaved')}
+              <CheckCircleOutlined />{' '}
+              <span className="status-bar-save-label">{t('designer.statusBar.saved')}</span>
             </>
-          )
-        ) : (
-          <>
-            <CheckCircleOutlined /> {t('designer.statusBar.saved')}
-          </>
-        )}
-      </span>
+          )}
+        </span>
+      </div>
     </div>
   )
 })

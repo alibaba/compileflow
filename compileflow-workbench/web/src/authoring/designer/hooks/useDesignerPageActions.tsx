@@ -18,7 +18,6 @@ import { useAppSelector } from '@/app/hooks'
 import type { AppDispatch } from '@/app/store'
 import { UndoActionCreators } from '@/app/store'
 import { exportBoth } from '@/authoring/designer/canvas/canvasExport'
-import { generateProcessXml } from '@/authoring/designer/serialization/flowXml'
 import { validateDesignerProcess } from '@/authoring/designer/validation/designerProcessValidation'
 import { toError } from '@/shared/errors'
 import { readUtf8File } from '@/shared/fileText'
@@ -28,6 +27,8 @@ import {
   openDesignerFromWorkspaceProcess,
 } from '@/shared/navigation/designerNavigation'
 import { ROUTES } from '@/shared/navigation/routes'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 import {
   createProcess,
@@ -36,12 +37,19 @@ import {
   saveProcess,
   updateProcessInfo,
 } from '../store/editorSlice'
-import { openRightPanelTab, switchView, toggleGridlines, togglePanel } from '../store/uiSlice'
-import type { UnifiedProcessDefinition } from '../types/flowDefinition'
+import {
+  openRightPanelTab,
+  selectHasPendingFieldDrafts,
+  switchView,
+  toggleGridlines,
+  togglePanel,
+} from '../store/uiSlice'
+
+import type { BeginXmlReplacement } from './useXmlDraft'
 
 interface UseDesignerPageActionsOptions {
   xmlForExport?: string
-  beginXmlReplacement: () => (apply: () => void) => boolean
+  beginXmlReplacement: BeginXmlReplacement
   currentProcess: UnifiedProcessDefinition | null
   graph: Graph | null
   dispatch: AppDispatch
@@ -54,17 +62,8 @@ interface UseDesignerPageActionsOptions {
 }
 
 type OperateBinding = { processCode: string; revision: string } | null | undefined
-type DesignerProcessRef = MutableRefObject<UnifiedProcessDefinition | null>
 
 const logger = createLogger('useDesignerPageActions')
-
-function useLatestRef<T>(value: T) {
-  const ref = useRef(value)
-  useEffect(() => {
-    ref.current = value
-  }, [value])
-  return ref
-}
 
 function useMountedRef() {
   const mounted = useRef(false)
@@ -103,7 +102,8 @@ async function saveCurrentProcess(
   dispatch: AppDispatch,
   mounted: MutableRefObject<boolean>,
   t: TFunction,
-  message: MessageInstance
+  message: MessageInstance,
+  isCurrentDraft: () => boolean
 ) {
   const { currentProcess, documentRequestId, operateBinding } = dispatch(
     (_dispatch, getState) => getState().editor.present
@@ -119,18 +119,26 @@ async function saveCurrentProcess(
   try {
     const saved = await dispatch(saveProcess({ createSnapshot: true })).unwrap()
     if (!ownsDocument()) return false
-    message.success(
-      operateBinding ? t('designer.save.operateSuccess') : t('designer.save.workspaceSuccess')
-    )
-    return dispatch((_dispatch, getState) => {
-      const editor = getState().editor.present
-      return (
-        editor.documentRequestId === saved.documentRequestId &&
-        !editor.isModified &&
-        !editor.isLoading &&
-        !editor.isSaving
+    const clean =
+      dispatch((_dispatch, getState) => {
+        const state = getState()
+        const editor = state.editor.present
+        return (
+          editor.documentRequestId === saved.documentRequestId &&
+          !editor.isModified &&
+          !editor.isLoading &&
+          !editor.isSaving &&
+          !selectHasPendingFieldDrafts(state)
+        )
+      }) && isCurrentDraft()
+    if (clean) {
+      message.success(
+        operateBinding ? t('designer.save.operateSuccess') : t('designer.save.workspaceSuccess')
       )
-    })
+    } else {
+      message.warning(t('designer.save.newerEdits'))
+    }
+    return clean
   } catch (error) {
     if (!ownsDocument()) return false
     logger.error('Failed to save designer flow', toError(error))
@@ -154,7 +162,8 @@ function useSaveNavigationActions({
   const { message } = App.useApp()
   const mounted = useMountedRef()
   const handleSave = useCallback(
-    () => saveCurrentProcess(dispatch, mounted, t, message),
+    (isCurrentDraft: () => boolean = () => true) =>
+      saveCurrentProcess(dispatch, mounted, t, message, isCurrentDraft),
     [dispatch, message, mounted, t]
   )
 
@@ -228,6 +237,14 @@ function useFileActions({
 }) {
   const { message } = App.useApp()
   const mounted = useMountedRef()
+  const closeExportMessage = useRef<ReturnType<MessageInstance['success']> | null>(null)
+  useEffect(
+    () => () => {
+      closeExportMessage.current?.()
+      closeExportMessage.current = null
+    },
+    []
+  )
   const handleExportXml = useCallback(() => {
     if (!currentProcess) {
       message.warning(t('designer.actions.noProcessToExport'))
@@ -239,7 +256,8 @@ function useFileActions({
         flowXmlFileName(currentProcess),
         'application/xml;charset=utf-8'
       )
-      message.success(t('designer.actions.exportXmlSuccess'))
+      closeExportMessage.current?.()
+      closeExportMessage.current = message.success(t('designer.actions.exportXmlSuccess'))
     } catch (error) {
       logger.error('Failed to export XML', toError(error))
       message.error(t('designer.actions.exportXmlFailed'))
@@ -249,6 +267,11 @@ function useFileActions({
   const handleImportXml = useCallback(() => {
     if (!currentProcess) return
     const replaceXml = beginXmlReplacement()
+    if (!replaceXml) {
+      message.warning(t('designer.xmlEditor.discardMessage'))
+      dispatch(switchView('xml'))
+      return
+    }
     const { documentRequestId: documentId, changeToken } = dispatch(
       (_dispatch, getState) => getState().editor.present
     )
@@ -267,10 +290,13 @@ function useFileActions({
       try {
         const xmlText = await readUtf8File(file)
         if (!ownsDocument()) return
-        const currentChangeToken = dispatch(
-          (_dispatch, getState) => getState().editor.present.changeToken
-        )
-        if (currentChangeToken !== changeToken) {
+        const changedWhileReading = dispatch((_dispatch, getState) => {
+          const state = getState()
+          return (
+            state.editor.present.changeToken !== changeToken || selectHasPendingFieldDrafts(state)
+          )
+        })
+        if (changedWhileReading) {
           message.warning(t('designer.actions.importXmlDraftChanged'))
           return
         }
@@ -418,15 +444,7 @@ function useProcessLifecycleActions({
   return { handleDelete, handleDuplicate }
 }
 
-function usePanelActions({
-  currentProcessRef,
-  dispatch,
-  t,
-}: {
-  currentProcessRef: DesignerProcessRef
-  dispatch: AppDispatch
-  t: TFunction
-}) {
+function usePanelActions({ dispatch, t }: { dispatch: AppDispatch; t: TFunction }) {
   const { message } = App.useApp()
   const collapseLeftForRightPanel = () => window.innerWidth <= 768
   const handleValidate = useCallback(() => {
@@ -436,7 +454,7 @@ function usePanelActions({
         collapseLeft: collapseLeftForRightPanel(),
       })
     )
-    const flow = currentProcessRef.current
+    const flow = dispatch((_dispatch, getState) => getState().editor.present.currentProcess)
     if (!flow) return
     const result = validateDesignerProcess(flow)
     if (result.valid && result.issues.length === 0) {
@@ -446,7 +464,7 @@ function usePanelActions({
     } else {
       message.warning(t('designer.validation.toast.warnings', { count: result.warningCount }))
     }
-  }, [currentProcessRef, dispatch, message, t])
+  }, [dispatch, message, t])
 
   const handleDebug = useCallback(() => {
     dispatch(
@@ -514,7 +532,6 @@ export function useDesignerPageActions({
   xmlForExport,
 }: UseDesignerPageActionsOptions) {
   const { t } = useTranslation()
-  const currentProcessRef = useLatestRef(currentProcess)
   const exitRoute =
     entryPayload?.source === 'operateProcessCode' ? ROUTES.OPERATE_PROCESSES : ROUTES.BUILD
 
@@ -554,7 +571,7 @@ export function useDesignerPageActions({
     handleShowShortcuts,
     handleToggleGrid,
     handleValidate,
-  } = usePanelActions({ currentProcessRef, dispatch, t })
+  } = usePanelActions({ dispatch, t })
   const handleShowXmlEditor = useCallback(() => {
     dispatch(switchView('xml'))
   }, [dispatch])

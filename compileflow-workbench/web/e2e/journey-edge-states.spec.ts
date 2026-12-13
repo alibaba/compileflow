@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs'
+
 import { expect, test } from '@playwright/test'
 
 const TIMEOUT = 25_000
 const PRIMARY_ROUTES = [
+  '/',
   '/learn',
   '/learn/examples',
   '/learn/examples/learn.tbbpm.greeting',
@@ -26,6 +29,7 @@ test.describe('Workbench semantic and edge-state journeys', () => {
     page,
   }) => {
     await page.goto('/learn')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: TIMEOUT })
     await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab')
     const skipLink = page.getByRole('link', { name: /跳转到主要内容|Skip to main content/i })
     await expect(skipLink).toBeFocused()
@@ -41,23 +45,33 @@ test.describe('Workbench semantic and edge-state journeys', () => {
     await expect(page).toHaveTitle(new RegExp(processName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   })
 
-  test('hub entry rails expose real list and list-item semantics', async ({ page }) => {
-    for (const route of ['/learn', '/build', '/operate']) {
+  test('workspace entry collections expose native list and list-item semantics', async ({
+    page,
+  }) => {
+    const collections = [
+      { route: '/learn', selector: '[class*="actionGrid"]', count: 3 },
+      { route: '/build', selector: '[class*="documentGrid"]', count: 4 },
+      { route: '/operate', selector: '[class*="actionGrid"]', count: 4 },
+    ]
+    for (const { route, selector, count } of collections) {
       await page.goto(route)
-      const hubList = page.locator('[data-hub-surface] > div section ul').first()
-      await expect(hubList).toBeVisible({ timeout: TIMEOUT })
-      await expect(hubList.locator(':scope > li')).toHaveCount(route === '/operate' ? 5 : 3)
-      await expect(hubList.locator(':scope > li > button').first()).toBeVisible()
+      const collection = page.locator(`[data-hub-surface] ${selector}`).first()
+      await expect(collection).toBeVisible({ timeout: TIMEOUT })
+      await expect(collection).toHaveJSProperty('tagName', 'UL')
+      await expect(collection.locator(':scope > li')).toHaveCount(count)
+      await expect(collection.locator(':scope > li > button')).toHaveCount(count)
+      await expect(collection.locator(':scope > li > button').first()).toBeVisible()
     }
   })
 
-  test('learn hero product image is loaded, not only present in the DOM', async ({ page }) => {
+  test('learn hero renders actual workflow topology instead of decorative images', async ({
+    page,
+  }) => {
     await page.goto('/learn')
-    const image = page.getByTestId('product-shot').locator('img')
-    await expect(image).toBeVisible({ timeout: TIMEOUT })
-    await expect
-      .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
-      .toBeGreaterThan(0)
+    const preview = page.locator('[data-flow-preview="ready"]')
+    await expect(preview).toBeVisible({ timeout: TIMEOUT })
+    await expect(preview.locator('[data-element-id]')).toHaveCount(3)
+    await expect(preview.locator('svg > path[marker-end]')).toHaveCount(2)
   })
 
   test('home document title follows the selected language', async ({ page }) => {
@@ -74,10 +88,7 @@ test.describe('Workbench semantic and edge-state journeys', () => {
     const breadcrumbs = page.getByRole('navigation', {
       name: /面包屑导航|Breadcrumb/i,
     })
-    await expect(breadcrumbs.getByRole('link', { name: /首页|Home/i })).toHaveAttribute(
-      'href',
-      '/learn'
-    )
+    await expect(breadcrumbs.getByRole('link', { name: /首页|Home/i })).toHaveAttribute('href', '/')
     await expect(breadcrumbs.getByRole('link', { name: /运维|Operate/i })).toHaveAttribute(
       'href',
       '/operate'
@@ -203,8 +214,18 @@ test.describe('Workbench semantic and edge-state journeys', () => {
   test('learning progress is correct on first direct visit and survives reload', async ({
     page,
   }) => {
+    const catalog = JSON.parse(
+      readFileSync(
+        new URL('../../server/src/main/resources/learn/examples-catalog.json', import.meta.url),
+        'utf8'
+      )
+    ) as { id: string }[]
+    const totalExamples = catalog.length
+    expect(totalExamples).toBeGreaterThan(0)
     await page.goto('/learn/examples/learn.tbbpm.greeting')
-    await expect(page.getByText('0 / 4', { exact: true })).toBeVisible({ timeout: TIMEOUT })
+    await expect(page.getByText(`0 / ${totalExamples}`, { exact: true })).toBeVisible({
+      timeout: TIMEOUT,
+    })
     await expect(page.getByRole('heading', { name: '原理说明' })).toBeVisible()
     await expect(page.getByRole('heading', { name: '下一步' })).toBeVisible()
     await expect(page.getByText('声明流程输入变量和返回变量')).toBeVisible()
@@ -231,9 +252,11 @@ test.describe('Workbench semantic and edge-state journeys', () => {
     await expect(page).toHaveURL(/learn\/examples\/learn\.tbbpm\.greeting$/)
 
     await page.getByRole('button', { name: /标记为已完成|Mark as complete/i }).click()
-    await expect(page.getByText('1 / 4', { exact: true })).toBeVisible()
+    await expect(page.getByText(`1 / ${totalExamples}`, { exact: true })).toBeVisible()
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await expect(page.getByText('1 / 4', { exact: true })).toBeVisible({ timeout: TIMEOUT })
+    await expect(page.getByText(`1 / ${totalExamples}`, { exact: true })).toBeVisible({
+      timeout: TIMEOUT,
+    })
     await expect(page.getByText(/已完成|Completed/i).first()).toBeVisible()
   })
 

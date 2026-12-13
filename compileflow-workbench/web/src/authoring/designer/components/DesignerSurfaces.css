@@ -2,10 +2,10 @@
 .node-palette.surface-panel {
   height: 100%;
   border: none;
-  border-right: 1px solid var(--border-color);
+  border-right: none;
   border-radius: 0;
   box-shadow: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 28%), var(--bg-panel);
+  background: var(--color-bg-container);
 }
 
 .node-palette.surface-panel .ant-card {
@@ -52,11 +52,6 @@
 }
 
 /* Dark mode */
-[data-theme='dark'] .node-palette.surface-panel {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), transparent 30%), var(--bg-panel);
-  border-right-color: rgba(148, 163, 184, 0.12);
-}
-
 [data-theme='dark'] .designer-surface-modal .ant-modal-content {
   background: var(--color-bg-container);
   border-color: var(--border-color);

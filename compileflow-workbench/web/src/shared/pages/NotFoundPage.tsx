@@ -27,7 +27,7 @@ const NotFoundPage: React.FC = () => {
         title={<h1 style={{ margin: 0, fontSize: 'inherit' }}>404</h1>}
         subTitle={t('notFound.message')}
         extra={
-          <Button type="primary" icon={<HomeOutlined />} onClick={() => navigate(ROUTES.LEARN)}>
+          <Button type="primary" icon={<HomeOutlined />} onClick={() => navigate(ROUTES.HOME)}>
             {t('notFound.home')}
           </Button>
         }

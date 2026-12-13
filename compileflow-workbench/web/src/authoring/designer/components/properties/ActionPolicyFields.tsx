@@ -1,9 +1,9 @@
 import { useAppSelector } from '@/app/hooks'
+import type { ActionDefinition } from '@/shared/processes/types/action'
+import type { ProcessNode } from '@/shared/processes/types/flowDefinition'
+import { visibleActionVariableTypes } from '@/shared/processes/types/visibleActionVariables'
 
 import { selectCurrentProcess } from '../../store/editorSlice'
-import type { ActionDefinition } from '../../types/action'
-import type { ProcessNode } from '../../types/flowDefinition'
-import { visibleActionVariableTypes } from '../../types/visibleActionVariables'
 
 import { EffectPolicyFields } from './EffectPolicyFields'
 import { InvocationPolicyFields } from './InvocationPolicyFields'

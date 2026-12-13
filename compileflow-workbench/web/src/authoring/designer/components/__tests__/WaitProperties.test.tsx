@@ -2,9 +2,10 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { Form } from 'antd'
 import { describe, expect, test, vi } from 'vitest'
 
-import type { BpmnNode } from '../../types/flowDefinition'
-import type { TbbpmNode } from '../../types/tbbpm'
-import type { WaitDeadline } from '../../types/waitDeadline'
+import type { BpmnNode } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+import type { WaitDeadline } from '@/shared/processes/types/waitDeadline'
+
 import ReceiveTaskPropertiesTab from '../properties/ReceiveTaskPropertiesTab'
 import { TimerTaskPropertiesTab } from '../properties/TimerTaskPropertiesTab'
 import { WaitDeadlineFields } from '../properties/WaitDeadlineFields'
@@ -13,9 +14,8 @@ import { WaitTaskPropertiesTab } from '../properties/WaitTaskPropertiesTab'
 
 const dispatch = vi.hoisted(() => vi.fn())
 
-vi.mock('@/app/hooks', () => ({
-  useAppDispatch: () => dispatch,
-  useAppSelector: () => ({
+vi.mock('@/app/hooks', () => {
+  const currentProcess = {
     variables: [
       {
         name: 'waitOutcome',
@@ -42,8 +42,13 @@ vi.mock('@/app/hooks', () => ({
       { name: 'text', type: 'java.lang.String', inOutType: 'inner' },
     ],
     messages: [{ id: 'decision', name: 'decided' }],
-  }),
-}))
+  }
+  const state = { editor: { present: { currentProcess, documentRequestId: null } } }
+  return {
+    useAppDispatch: () => dispatch,
+    useAppSelector: (selector: (snapshot: typeof state) => unknown) => selector(state),
+  }
+})
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -160,35 +165,16 @@ describe('trigger entry properties', () => {
       position: { x: 0, y: 0 },
       properties: {},
     }
-    const view = render(<ReceiveTaskPropertiesTab node={node} onUpdate={onUpdate} />)
+    render(<ReceiveTaskPropertiesTab node={node} onUpdate={onUpdate} />)
     const input = screen.getByRole('combobox', {
       name: 'designer.props.node.receiveTask.messageId',
     })
     fireEvent.focus(input)
     fireEvent.change(input, { target: { value: ' new-message ' } })
-    expect(onUpdate).toHaveBeenLastCalledWith('wait', { messageRef: ' new-message ' })
-    view.rerender(
-      <ReceiveTaskPropertiesTab
-        node={{ ...node, properties: { messageRef: ' new-message ' } }}
-        onUpdate={onUpdate}
-      />
-    )
-
-    fireEvent.blur(
-      screen.getByRole('combobox', { name: 'designer.props.node.receiveTask.messageId' })
-    )
-
-    expect(onUpdate).toHaveBeenLastCalledWith('wait', { messageRef: 'new-message' })
-    expect(dispatch).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        payload: {
-          messages: [
-            { id: 'decision', name: 'decided' },
-            { id: 'new-message', name: 'new-message' },
-          ],
-        },
-      })
-    )
+    expect(onUpdate).not.toHaveBeenCalled()
+    fireEvent.blur(input)
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith('wait', { messageRef: 'new-message' })
+    expect(dispatch).not.toHaveBeenCalled()
   })
 
   test.each([undefined, 'decided'])('explains and preserves the event selector %s', (event) => {

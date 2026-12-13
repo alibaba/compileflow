@@ -3,11 +3,14 @@ import { describe, expect, test } from 'vitest'
 
 import enAuthoring from '@/shared/i18n/en/authoring'
 import zhAuthoring from '@/shared/i18n/zh/authoring'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateTbbpmXml, parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type {
+  ProcessVariable,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 
-import { parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import { generateTbbpmXml, parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
-import type { ProcessVariable, UnifiedProcessDefinition } from '../../types/flowDefinition'
-import type { TbbpmNode } from '../../types/tbbpm'
 import { validateDesignerProcess } from '../designerProcessValidation'
 import { translateValidationIssue } from '../topologyValidationI18n'
 

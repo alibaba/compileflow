@@ -23,8 +23,8 @@ The designer supports editing only the CompileFlow-supported BPMN subset.
 | Canvas adapter             | `web/src/authoring/designer/components/BpmnCanvas.tsx`              |
 | Palette                    | `web/src/authoring/designer/components/BpmnNodePalette.tsx`         |
 | Property panel             | `web/src/authoring/designer/components/BpmnPropertiesPanel.tsx`     |
-| Node type union            | `web/src/authoring/designer/types/bpmnNodeTypes.ts`                 |
-| XML codec                  | `web/src/authoring/designer/serialization/bpmnXmlCodec.ts`          |
+| Node type union            | `web/src/shared/processes/types/bpmnNodeTypes.ts`                   |
+| XML codec                  | `web/src/shared/processes/serialization/bpmnXmlCodec.ts`            |
 | Validation entry           | `web/src/authoring/designer/validation/BpmnValidator.ts`            |
 | Shared topology validation | `web/src/authoring/designer/validation/ProcessTopologyValidator.ts` |
 | Editor state               | `web/src/authoring/designer/store/`                                 |

@@ -6,8 +6,9 @@ import {
   BPMN_ACTION_XML,
   generateActionElementXml,
   parseActionElement,
-} from '../../../serialization/actionXml'
-import type { ActionDefinition } from '../../../types/action'
+} from '@/shared/processes/serialization/actionXml'
+import type { ActionDefinition } from '@/shared/processes/types/action'
+
 import { ActionEditor } from '../ActionEditor'
 
 vi.mock('@/app/hooks', () => ({ useAppSelector: () => ({ variables: [] }) }))

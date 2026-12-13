@@ -1,4 +1,4 @@
-import type { ProcessVariable } from '../types/flowDefinition'
+import type { ProcessVariable } from '@/shared/processes/types/flowDefinition'
 
 type TokenType = 'number' | 'string' | 'identifier' | 'operator' | 'punctuation' | 'eof'
 

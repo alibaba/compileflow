@@ -3,11 +3,15 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
+import { isContainerChildCandidate } from '@/shared/processes/types/nodeHierarchy'
+import {
+  findEnclosingTbbpmLoop,
+  TBBPM_STRUCTURED_SCOPE_CHILD_NODE_TYPES,
+  type TbbpmNode,
+} from '@/shared/processes/types/tbbpm'
 
 import { replaceContainerChildren, selectTbbpmNodes } from '../../store/editorSlice'
-import { isNodeAncestor } from '../../types/nodeHierarchy'
 import type { TbbpmNodePropertyTabProps } from '../../types/propertyTabs'
-import { TBBPM_STRUCTURED_SCOPE_CHILD_NODE_TYPES, type TbbpmNode } from '../../types/tbbpm'
 
 import { PropertiesTabLayout } from './PropertiesTabLayout'
 
@@ -23,16 +27,17 @@ export function SubBpmPropertiesTab({ node }: TbbpmNodePropertyTabProps) {
     () => nodes.filter((candidate) => candidate.parentId === node.id).map(({ id }) => id),
     [node.id, nodes]
   )
-  const insideLoop = useMemo(() => hasEnclosingLoop(node, nodesById), [node, nodesById])
+  const insideLoop = useMemo(
+    () => Boolean(findEnclosingTbbpmLoop(node, nodesById)),
+    [node, nodesById]
+  )
   const candidates = useMemo(
     () =>
       nodes.filter(
         (candidate) =>
-          candidate.id !== node.id &&
           TBBPM_STRUCTURED_SCOPE_CHILD_NODE_TYPES.has(candidate.type) &&
           (!isLoopControl(candidate) || insideLoop || candidate.parentId === node.id) &&
-          (candidate.parentId === node.parentId || candidate.parentId === node.id) &&
-          !isNodeAncestor(candidate.id, node, nodesById)
+          isContainerChildCandidate(node, candidate, nodesById)
       ),
     [insideLoop, node, nodes, nodesById]
   )
@@ -74,17 +79,4 @@ export function SubBpmPropertiesTab({ node }: TbbpmNodePropertyTabProps) {
 
 function isLoopControl(node: TbbpmNode): boolean {
   return node.type === 'break' || node.type === 'continue'
-}
-
-function hasEnclosingLoop(node: TbbpmNode, nodesById: ReadonlyMap<string, TbbpmNode>): boolean {
-  const visited = new Set<string>()
-  let parentId = node.parentId
-  while (parentId && !visited.has(parentId)) {
-    visited.add(parentId)
-    const parent = nodesById.get(parentId)
-    if (!parent) return false
-    if (parent.type === 'while' || parent.type === 'foreach') return true
-    parentId = parent.parentId
-  }
-  return false
 }

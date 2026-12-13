@@ -1,68 +1,373 @@
 .workspaceContainer {
-  /* HubSurface owns ambient canvas */
+  --site-max-width: 1320px;
+  --accent: var(--color-primary);
 }
-
-.sectionHeader {
+.workspaceStage {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+}
+.stageCopy h1 {
+  margin: 0;
+  font-size: clamp(26px, 2.5vw, 34px);
+  line-height: 1.15;
+}
+.stageCopy p {
+  margin: 10px 0 22px;
+  color: var(--hub-muted);
+}
+.stageActions,
+.sectionHeader,
+.documentToolbar,
+.documentSearch,
+.documentFilters,
+.libraryHeading,
+.emptyShelf,
+.workspaceSignalHead,
+.resumeDocument,
+.cardAction {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--spacing-5);
+  gap: 10px;
 }
-
+.stageActions,
+.sectionHeader,
+.libraryHeading,
+.documentToolbar {
+  flex-wrap: wrap;
+}
+.workspaceSignal {
+  display: grid;
+  grid-template-columns: 42% minmax(0, 1fr);
+  gap: 8px 16px;
+  align-content: center;
+  color: var(--hub-muted);
+  font-size: 13px;
+}
+.folder {
+  grid-area: 1 / 1 / 3;
+  align-self: center;
+  width: 100%;
+  margin: -18px 0;
+}
+.workspaceSignalHead {
+  align-self: end;
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--hub-ink);
+}
+.workspaceSignalHead strong {
+  font-size: 13px;
+  background: var(--bg-selected);
+  padding: 2px 8px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.resumeDocument,
+.documentRow,
+.documentCard,
+.documentFilters button,
+.documentSearch button {
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.resumeDocument,
+.documentCard,
+.emptyShelf,
+.documentList,
+.documentSearch,
+.documentFilters {
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+}
+.resumeDocument {
+  padding: 12px 16px;
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+.resumeCopy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+}
+.resumeCopy strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--hub-ink);
+  font-size: 15px;
+}
+.resumeCopy span:last-child {
+  color: var(--hub-muted);
+}
+.sectionHeader {
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
 .sectionTitle {
   margin: 0;
-  font-family: var(--font-family-display);
-  font-size: clamp(1.2rem, 2vw, 1.4rem);
-  font-weight: 650;
-  letter-spacing: -0.03em;
-  color: inherit;
+  font-size: 22px;
 }
-
-.sectionActions {
+.library {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 26px;
+  font-size: 13px;
+  color: var(--hub-muted);
+}
+.libraryHeading {
+  margin-bottom: 12px;
+  align-items: baseline;
+}
+.libraryHeading h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.emptyShelf {
+  padding: 18px 20px;
+  gap: 14px;
+}
+.emptyShelf p {
+  margin: 2px 0 0;
+}
+.emptyShelf strong,
+.documentRow strong,
+.documentFilters button[aria-pressed='true'] {
+  color: var(--hub-ink);
+}
+.documentGrid,
+.documentList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.documentGrid:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+.documentGrid li {
+  display: flex;
+}
+.library li[data-model='BPMN'] {
+  --accent: var(--color-build);
+  --label-size: 13px;
+}
+.documentCard {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+.documentCard:is(:hover, :focus-visible),
+.resumeDocument:is(:hover, :focus-visible) {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+}
+.thumbnail {
+  position: relative;
+  min-width: 0;
+}
+.thumbnail [data-flow-preview] {
+  --preview-line: color-mix(in srgb, var(--accent) 60%, var(--border-color));
+  --preview-outline: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 9%, var(--bg-elevated));
+  background-image:
+    radial-gradient(circle, var(--border-strong) 0.8px, transparent 1px),
+    linear-gradient(150deg, transparent, var(--bg-elevated));
+  background-size:
+    15px 15px,
+    cover;
+  padding: 28px 12px 16px;
+  height: 144px;
+}
+/* The bundled templates use short labels. Keep the original scale on custom flows. */
+.thumbnail[data-built-in] text {
+  font-size: var(--label-size, 19px);
+}
+.modelBadge,
+.rowModel,
+.documentGlyph {
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-elevated));
+  color: color-mix(in srgb, var(--accent) 78%, var(--hub-ink));
+}
+.rowModel,
+.modelBadge {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.modelBadge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: var(--bg-elevated);
+}
+.cardCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 15px 16px;
+  overflow-wrap: anywhere;
+}
+.cardTitle {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--hub-ink);
+}
+.cardAction {
+  margin-top: auto;
+  padding-top: 10px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.documentSearch,
+.documentFilters {
+  min-height: 38px;
+  border-radius: 10px;
+}
+.documentSearch {
+  flex: 1 1 min(175px, 100%);
+  padding: 0 12px;
+}
+.documentSearch:focus-within {
+  border-color: var(--primary-400);
+  box-shadow: var(--focus-ring);
+}
+.documentSearch input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--hub-ink);
+  font: inherit;
+}
+.documentSearch button {
+  padding: 6px;
+}
+.documentFilters {
+  padding: 3px;
+  gap: 2px;
+  background: var(--bg-panel);
+}
+.documentFilters button {
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+.documentFilters button[aria-pressed='true'] {
+  background: var(--bg-elevated);
+  font-weight: 600;
+  box-shadow: var(--shadow-xs);
+}
+.documentFilters button:hover,
+.documentSearch button:hover {
+  color: var(--accent);
+}
+.documentList {
+  overflow: hidden;
+}
+.documentList li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+.documentRow {
+  display: grid;
+  grid-template-columns: 36px 1fr 72px 125px 20px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+}
+.documentRow:hover {
+  background: var(--bg-hover);
+}
+.documentRow:focus-visible {
+  outline-offset: -2px;
+}
+.documentRow strong {
+  overflow-wrap: anywhere;
+}
+.documentGlyph {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 17px;
   flex-shrink: 0;
 }
-
-.subtleAction {
-  color: var(--text-secondary) !important;
-  font-size: var(--font-size-sm) !important;
+.rowModel {
+  justify-self: start;
 }
-
-.subtleAction:hover {
-  color: var(--color-build) !important;
+.rowDate,
+.documentResultCount {
+  font-size: 12px;
 }
-
-.listSection {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: var(--spacing-6);
+@media (prefers-reduced-motion: no-preference) {
+  .files,
+  .documentCard,
+  .resumeDocument {
+    transition:
+      transform 0.25s,
+      box-shadow 0.25s,
+      border-color 0.25s;
+  }
+  .workspaceSignal:is(:hover, :focus-within) .files {
+    transform: translateY(-13px);
+  }
+  .documentCard:hover,
+  .resumeDocument:hover {
+    transform: translateY(-3px);
+  }
 }
-
-.dateText {
-  color: var(--text-tertiary);
-  font-size: var(--font-size-xs);
+@media (max-width: 1120px) {
+  .stageActions button {
+    padding-inline: 8px;
+    font-size: 13px;
+  }
 }
-
-.workspaceEmpty {
-  padding: var(--spacing-12) 0;
-}
-
 @media (max-width: 991px) {
-  .listSection {
-    grid-template-columns: 1fr;
+  .documentGrid:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workspaceStage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspaceSignal {
+    grid-template-columns: 150px minmax(0, 1fr);
   }
 }
-
 @media (max-width: 575px) {
-  .sectionHeader {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--spacing-2);
+  .workspaceSignal {
+    grid-template-columns: 30% minmax(0, 1fr);
+    column-gap: 6px;
   }
-}
-.templateAction {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-1);
-  color: var(--color-primary);
-  white-space: nowrap;
+  .documentGrid:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .documentSearch {
+    flex-basis: 100%;
+  }
+  .documentRow {
+    grid-template-columns: 36px 1fr auto;
+    gap: 8px;
+    padding: 10px;
+  }
+  .rowDate,
+  .documentRow > :last-child {
+    display: none;
+  }
 }

@@ -1,13 +1,13 @@
 import { register } from '@antv/x6-react-shape'
 
+import { createLogger } from '@/shared/logging/logger'
 import {
+  BPMN_NODE_SIZES,
   BPMN_NODE_TYPES,
   isBpmnNodeType,
   type BpmnNodeType,
-} from '@/authoring/designer/types/bpmnNodeTypes'
-import { createLogger } from '@/shared/logging/logger'
-
-import { CONNECTION_PORTS } from '../../types/graphTypes'
+} from '@/shared/processes/types/bpmnNodeTypes'
+import { CONNECTION_PORTS } from '@/shared/processes/types/graphTypes'
 
 import { BpmnScriptTaskNode } from './BpmnScriptTaskNode'
 import { CallActivityNode } from './CallActivityNode'
@@ -27,15 +27,13 @@ const BPMN_NODE_CONFIGS = {
   'bpmn:StartEvent': {
     shape: 'bpmn-start-event',
     component: StartEventNode,
-    width: 36,
-    height: 36,
+    ...BPMN_NODE_SIZES['bpmn:StartEvent'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
   'bpmn:EndEvent': {
     shape: 'bpmn-end-event',
     component: EndEventNode,
-    width: 36,
-    height: 36,
+    ...BPMN_NODE_SIZES['bpmn:EndEvent'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
 
@@ -43,22 +41,19 @@ const BPMN_NODE_CONFIGS = {
   'bpmn:ServiceTask': {
     shape: 'bpmn-service-task',
     component: ServiceTaskNode,
-    width: 100,
-    height: 80,
+    ...BPMN_NODE_SIZES['bpmn:ServiceTask'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
   'bpmn:ScriptTask': {
     shape: 'bpmn-script-task',
     component: BpmnScriptTaskNode,
-    width: 100,
-    height: 80,
+    ...BPMN_NODE_SIZES['bpmn:ScriptTask'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
   'bpmn:ReceiveTask': {
     shape: 'bpmn-receive-task',
     component: ReceiveTaskNode,
-    width: 100,
-    height: 80,
+    ...BPMN_NODE_SIZES['bpmn:ReceiveTask'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
 
@@ -66,22 +61,19 @@ const BPMN_NODE_CONFIGS = {
   'bpmn:ExclusiveGateway': {
     shape: 'bpmn-exclusive-gateway',
     component: ExclusiveGatewayNode,
-    width: 50,
-    height: 50,
+    ...BPMN_NODE_SIZES['bpmn:ExclusiveGateway'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
   'bpmn:ParallelGateway': {
     shape: 'bpmn-parallel-gateway',
     component: ParallelGatewayNode,
-    width: 50,
-    height: 50,
+    ...BPMN_NODE_SIZES['bpmn:ParallelGateway'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
   'bpmn:InclusiveGateway': {
     shape: 'bpmn-inclusive-gateway',
     component: InclusiveGatewayNode,
-    width: 50,
-    height: 50,
+    ...BPMN_NODE_SIZES['bpmn:InclusiveGateway'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
 
@@ -89,15 +81,13 @@ const BPMN_NODE_CONFIGS = {
   'bpmn:CallActivity': {
     shape: 'bpmn-call-activity',
     component: CallActivityNode,
-    width: 140,
-    height: 100,
+    ...BPMN_NODE_SIZES['bpmn:CallActivity'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
   'bpmn:SubProcess': {
     shape: 'bpmn-sub-process',
     component: SubProcessNode,
-    width: 320,
-    height: 220,
+    ...BPMN_NODE_SIZES['bpmn:SubProcess'],
     ports: CONNECTION_PORTS.map((id) => ({ id, group: id })),
   },
 } as const

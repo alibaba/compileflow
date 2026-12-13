@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest'
 
-import type { VariableMapping } from '../../types/action'
-import type { TbbpmConnection, TbbpmNode } from '../../types/tbbpm'
+import type { VariableMapping } from '@/shared/processes/types/action'
+import type { TbbpmConnection, TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { TbbpmValidator } from '../TbbpmValidator'
 
 describe('TbbpmValidator', () => {

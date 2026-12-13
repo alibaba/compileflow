@@ -1,18 +1,18 @@
+import type { TbbpmNodeType } from '@/shared/processes/types/tbbpm'
+
 import { AutoTaskPropertiesTab } from '../components/properties/AutoTaskPropertiesTab'
 import { BpmCallPropertiesTab } from '../components/properties/BpmCallPropertiesTab'
 import { BreakPropertiesTab } from '../components/properties/BreakPropertiesTab'
 import { ContinuePropertiesTab } from '../components/properties/ContinuePropertiesTab'
-import { ExclusivePropertiesTab } from '../components/properties/ExclusivePropertiesTab'
-import { InclusivePropertiesTab } from '../components/properties/InclusivePropertiesTab'
 import { LoopPropertiesTab } from '../components/properties/LoopPropertiesTab'
 import { NotePropertiesTab } from '../components/properties/NotePropertiesTab'
 import { ParallelPropertiesTab } from '../components/properties/ParallelPropertiesTab'
 import { ScriptTaskTbbpmPropertiesTab } from '../components/properties/ScriptTaskTbbpmPropertiesTab'
 import { SubBpmPropertiesTab } from '../components/properties/SubBpmPropertiesTab'
+import { TbbpmRoutingPropertiesTab } from '../components/properties/TbbpmRoutingPropertiesTab'
 import { TimerTaskPropertiesTab } from '../components/properties/TimerTaskPropertiesTab'
 import { WaitTaskPropertiesTab } from '../components/properties/WaitTaskPropertiesTab'
 import type { TbbpmNodePropertyTabConfig } from '../types/propertyTabs'
-import type { TbbpmNodeType } from '../types/tbbpm'
 
 const TBBPM_NODE_PROPERTY_CONFIGS: Record<TbbpmNodeType, TbbpmNodePropertyTabConfig | null> = {
   start: null,
@@ -35,7 +35,7 @@ const TBBPM_NODE_PROPERTY_CONFIGS: Record<TbbpmNodeType, TbbpmNodePropertyTabCon
   exclusive: {
     key: 'specific',
     labelKey: 'designer.properties.tab.exclusive',
-    component: ExclusivePropertiesTab,
+    component: TbbpmRoutingPropertiesTab,
   },
   parallel: {
     key: 'specific',
@@ -45,7 +45,7 @@ const TBBPM_NODE_PROPERTY_CONFIGS: Record<TbbpmNodeType, TbbpmNodePropertyTabCon
   inclusive: {
     key: 'specific',
     labelKey: 'designer.properties.tab.inclusive',
-    component: InclusivePropertiesTab,
+    component: TbbpmRoutingPropertiesTab,
   },
   subBpm: {
     key: 'specific',

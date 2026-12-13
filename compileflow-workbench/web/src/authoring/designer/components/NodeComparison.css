@@ -1,0 +1,50 @@
+.node-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: center;
+  margin: 8px 0 16px;
+}
+.node-comparison > * {
+  min-width: 0;
+}
+.node-differences {
+  max-height: 48dvh;
+  overflow: auto;
+  margin-top: 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.node-differences small {
+  font: 12px var(--font-family-code);
+  color: var(--text-secondary);
+}
+.node-differences pre {
+  margin: 0;
+  white-space: pre-wrap;
+  align-self: stretch;
+  padding: 10px;
+  border-radius: 6px;
+  font: 13px/1.6 var(--font-family-code);
+  background: var(--bg-panel);
+}
+.node-differences [data-different='true'] pre {
+  background: var(--bg-selected);
+  box-shadow: inset 3px 0 var(--primary-400);
+}
+.node-differences [data-different='true'] pre:first-child {
+  background: color-mix(in srgb, var(--info-main) 9%, transparent);
+  box-shadow: inset 3px 0 var(--info-main);
+}
+
+.node-comparison > .ant-flex .studio-node-symbol {
+  color: var(--info-main);
+}
+.node-comparison .studio-flow-entry-copy {
+  line-height: 1.4;
+}
+@media (max-width: 520px) {
+  .node-comparison .studio-node-symbol {
+    display: none;
+  }
+}

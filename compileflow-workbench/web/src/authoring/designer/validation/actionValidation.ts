@@ -4,17 +4,20 @@ import {
   type ReconcileActionDefinition,
   EFFECT_ID_METADATA,
   persistedEffectRequestFields,
-} from '../types/action'
-import { EFFECT_RECOVERY_PLAN_TYPE, validateEffectPolicy } from '../types/effectPolicy'
-import { isExactIdentity } from '../types/exactIdentity'
+} from '@/shared/processes/types/action'
+import {
+  EFFECT_RECOVERY_PLAN_TYPE,
+  validateEffectPolicy,
+} from '@/shared/processes/types/effectPolicy'
+import { isExactIdentity } from '@/shared/processes/types/exactIdentity'
 import {
   isJavaClassName,
   isJavaIdentifier,
   isReservedJavaIdentifier,
-} from '../types/javaIdentifiers'
-import { isPolicyObject } from '../types/policyShape'
-import { isSymbolicIdentifier } from '../types/symbolicIdentifier'
-import type { VisibleVariableTypes } from '../types/visibleActionVariables'
+} from '@/shared/processes/types/javaIdentifiers'
+import { isPolicyObject } from '@/shared/processes/types/policyShape'
+import { isSymbolicIdentifier } from '@/shared/processes/types/symbolicIdentifier'
+import type { VisibleVariableTypes } from '@/shared/processes/types/visibleActionVariables'
 
 import { hasValidMappingShape } from './mappingValidation'
 

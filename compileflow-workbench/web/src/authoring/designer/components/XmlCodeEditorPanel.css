@@ -25,3 +25,23 @@
   border-top: 1px solid var(--color-border-light);
   background: var(--color-bg-container);
 }
+
+.studio-source-nav {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  font: 12px var(--font-family-code);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.studio-source-pin {
+  cursor: pointer;
+  background: radial-gradient(circle, var(--primary-400) 3px, transparent 4px);
+}
+
+.studio-source-line {
+  background: color-mix(in srgb, var(--primary-400) 16%, transparent);
+  box-shadow: inset 3px 0 var(--primary-400);
+}

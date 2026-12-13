@@ -1,73 +1,33 @@
 .drag-palette-item {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--spacing-2);
-  padding: 10px 12px 10px 16px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.72), transparent 48%),
-    var(--bg-elevated, var(--color-bg-container));
-  border: 1px solid var(--color-border-light);
-  border-radius: 10px;
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.7) inset,
-    0 1px 2px rgba(15, 23, 42, 0.04);
+  gap: 10px;
+  padding: 5px 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
   cursor: grab;
   user-select: none;
   min-height: 44px;
   width: 100%;
   color: inherit;
   font: inherit;
+  --tint: color-mix(in srgb, var(--drag-accent-color) 11%, transparent);
   text-align: left;
   touch-action: pan-y;
   transition:
-    transform var(--transition-base),
-    box-shadow var(--transition-base),
-    border-color var(--transition-base),
-    opacity var(--transition-fast);
+    background var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
-/* Left accent bar — colored via inline style override */
-.drag-palette-item::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--drag-accent-color, var(--color-primary));
-  transition:
-    width var(--transition-base),
-    background var(--transition-base);
-}
-
-/* Hover state */
-.drag-palette-item:hover {
-  border-color: color-mix(
-    in srgb,
-    var(--drag-accent-color, var(--color-primary)) 55%,
-    var(--color-border-light)
-  );
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.8) inset,
-    0 8px 18px
-      color-mix(in srgb, var(--drag-accent-color, var(--color-primary)) 12%, rgba(15, 23, 42, 0.08));
-}
-
-.drag-palette-item:hover::before {
-  width: 4px;
+.drag-palette-item:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--tint);
+  border-color: var(--tint);
 }
 
 .drag-palette-item:disabled {
   opacity: 0.55;
   cursor: wait;
-  transform: none;
-  box-shadow: none;
-}
-
-.drag-palette-item:disabled::before {
-  width: 3px;
 }
 
 /* Dragging state */
@@ -85,9 +45,17 @@
 }
 
 .drag-palette-item-icon {
-  font-size: 18px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  font-size: 17px;
+  font-weight: 600;
   flex-shrink: 0;
-  color: var(--drag-accent-color, var(--color-primary));
+  border-radius: 9px;
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--tint);
+  color: color-mix(in srgb, var(--drag-accent-color) 80%, var(--text-primary));
 }
 
 .drag-palette-item-content {
@@ -98,7 +66,7 @@
 
 .drag-palette-item-label {
   display: block;
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-sm);
   color: var(--color-text-primary);
   line-height: var(--line-height-tight);
@@ -109,7 +77,7 @@
 
 .drag-palette-item-desc {
   display: block;
-  font-size: var(--font-size-xs);
+  font-size: 11px;
   color: var(--color-text-tertiary);
   margin-top: 2px;
   line-height: var(--line-height-normal);
@@ -118,35 +86,9 @@
   white-space: nowrap;
 }
 
-/* Dark mode */
-[data-theme='dark'] .drag-palette-item {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent 50%),
-    var(--bg-elevated, var(--color-bg-container));
-  border-color: rgba(148, 163, 184, 0.16);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.05) inset,
-    0 6px 14px rgba(0, 0, 0, 0.22);
-}
-
-[data-theme='dark'] .drag-palette-item:hover {
-  border-color: color-mix(in srgb, var(--drag-accent-color, var(--color-primary)) 45%, transparent);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.08) inset,
-    0 10px 22px rgba(0, 0, 0, 0.32);
-}
-
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .drag-palette-item {
-    transition: none;
-  }
-
-  .drag-palette-item:hover {
-    transform: none;
-  }
-
-  .drag-palette-item::before {
     transition: none;
   }
 }

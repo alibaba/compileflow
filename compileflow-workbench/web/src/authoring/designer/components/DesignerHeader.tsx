@@ -1,6 +1,5 @@
 import {
   ArrowLeftOutlined,
-  BorderOutlined,
   BugOutlined,
   CheckOutlined,
   CheckSquareOutlined,
@@ -10,7 +9,6 @@ import {
   DownloadOutlined,
   EditOutlined,
   ExportOutlined,
-  FileOutlined,
   HistoryOutlined,
   KeyOutlined,
   MoreOutlined,
@@ -26,12 +24,12 @@ import {
 import type { MenuProps } from 'antd'
 import { App, Button, Dropdown, Input, Space, Tag, Tooltip } from 'antd'
 import type { TFunction } from 'i18next'
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { LocalizedModal } from '@/shared/components/LocalizedModal'
 import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
-
-import type { UnifiedProcessDefinition } from '../types'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 interface DesignerHeaderProps {
   currentProcess: UnifiedProcessDefinition
@@ -46,6 +44,7 @@ interface DesignerHeaderProps {
   onCopy?: () => void
   onPaste?: () => void
   onUpdateName: (name: string) => void
+  onNameDraftChange?: (pending: boolean) => void
   onExportXml?: () => void
   onImportXml?: () => void
   onExportImage?: () => void
@@ -71,12 +70,14 @@ interface ProcessNameEditorProps {
   currentProcess: UnifiedProcessDefinition
   isModified: boolean
   onUpdateName: (name: string) => void
+  onNameDraftChange?: (pending: boolean) => void
 }
 
 interface ToolButtonProps {
   ariaLabel: string
   disabled?: boolean
   icon: React.ReactNode
+  label?: string
   onClick?: HeaderActionDefinition
   pressed?: boolean
   title: string
@@ -87,6 +88,7 @@ interface HeaderLeftProps {
   isModified: boolean
   onBack: () => void
   onUpdateName: (name: string) => void
+  onNameDraftChange?: (pending: boolean) => void
   operateProcessCode?: string | null
 }
 
@@ -110,6 +112,7 @@ interface MoreMenuOptions {
 interface CompactMenuOptions extends MoreMenuOptions {
   canRedo: boolean
   canUndo: boolean
+  showGridlines: boolean
   onCopy?: () => void
   onDebug?: () => void
   onPaste?: () => void
@@ -128,6 +131,7 @@ const HeaderToolButton = ({
   ariaLabel,
   disabled,
   icon,
+  label,
   onClick,
   pressed,
   title,
@@ -141,11 +145,30 @@ const HeaderToolButton = ({
       disabled={disabled}
       aria-label={ariaLabel}
       aria-pressed={pressed}
-    />
+      className={label ? 'header-labeled-tool' : undefined}
+    >
+      {label && <span className="header-tool-label">{label}</span>}
+    </Button>
   </Tooltip>
 )
 
-function buildMoreActions({
+type HeaderCommand = {
+  key: string
+  label: string
+  icon: React.ReactNode
+  onClick?: HeaderActionDefinition
+  disabled?: boolean
+  pressed?: boolean
+  danger?: boolean
+}
+
+interface HeaderCommandGroup {
+  key: string
+  label: string
+  children: HeaderCommand[]
+}
+
+function buildFileCommands({
   confirmDelete,
   onDuplicate,
   onExportImage,
@@ -154,8 +177,8 @@ function buildMoreActions({
   onShowXmlEditor,
   operateProcessCode,
   t,
-}: MoreMenuOptions): NonNullable<MenuProps['items']> {
-  const flowChildren: NonNullable<MenuProps['items']> = []
+}: MoreMenuOptions): HeaderCommandGroup[] {
+  const flowChildren: HeaderCommand[] = []
 
   if (!operateProcessCode) {
     flowChildren.push({
@@ -177,7 +200,6 @@ function buildMoreActions({
   return [
     {
       key: 'export',
-      type: 'group' as const,
       label: t('designer.header.menu.exportGroup'),
       children: [
         {
@@ -206,23 +228,40 @@ function buildMoreActions({
         },
       ],
     },
-    { type: 'divider' as const },
     {
       key: 'flow',
-      type: 'group' as const,
       label: t('designer.header.menu.flowGroup'),
       children: flowChildren,
     },
   ]
 }
 
-function buildCompactActions(options: CompactMenuOptions): NonNullable<MenuProps['items']> {
-  const toolItems: NonNullable<MenuProps['items']> = [
+function buildMoreActions(options: MoreMenuOptions): NonNullable<MenuProps['items']> {
+  const [files, flow] = buildFileCommands(options)
+  return [{ ...files, type: 'group' }, { type: 'divider' }, { ...flow, type: 'group' }]
+}
+
+function GridIcon() {
+  return (
+    <svg width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        d="M2 2h.1M8 2h.1M14 2h.1M2 8h.1M8 8h.1M14 8h.1M2 14h.1M8 14h.1M14 14h.1"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeWidth="2.4"
+      />
+    </svg>
+  )
+}
+
+function buildCompactActions(options: CompactMenuOptions): HeaderCommandGroup[] {
+  const toolItems: HeaderCommand[] = [
     {
       key: 'toggle-grid',
       label: options.t('designer.header.toggleGrid'),
-      icon: <BorderOutlined />,
+      icon: <GridIcon />,
       onClick: options.onToggleGrid,
+      pressed: options.showGridlines,
     },
     {
       key: 'search',
@@ -286,14 +325,25 @@ function buildCompactActions(options: CompactMenuOptions): NonNullable<MenuProps
       label: options.t('designer.header.menu.toolsGroup'),
       children: toolItems,
     },
-    ...buildMoreActions(options),
+    ...buildFileCommands(options),
   ]
 }
 
-function ProcessNameEditor({ currentProcess, isModified, onUpdateName }: ProcessNameEditorProps) {
+function ProcessNameEditor({
+  currentProcess,
+  isModified,
+  onUpdateName,
+  onNameDraftChange,
+}: ProcessNameEditorProps) {
   const { t } = useTranslation()
   const [isEditingName, setIsEditingName] = useState(false)
   const [tempName, setTempName] = useState('')
+  const pendingName =
+    isEditingName && Boolean(tempName.trim()) && tempName.trim() !== currentProcess.name
+  useLayoutEffect(() => {
+    onNameDraftChange?.(pendingName)
+    return () => onNameDraftChange?.(false)
+  }, [onNameDraftChange, pendingName])
 
   const startEditingName = useCallback(() => {
     setTempName(currentProcess.name)
@@ -318,6 +368,7 @@ function ProcessNameEditor({ currentProcess, isModified, onUpdateName }: Process
               onChange={(event) => setTempName(event.target.value)}
               onSearch={handleNameSave}
               onBlur={handleNameSave}
+              onFocus={(event) => event.target.select()}
               onKeyDown={(event) => event.key === 'Escape' && setIsEditingName(false)}
               enterButton={<CheckOutlined aria-label={t('common.save')} />}
               aria-label={t('designer.header.editName')}
@@ -333,7 +384,7 @@ function ProcessNameEditor({ currentProcess, isModified, onUpdateName }: Process
               aria-label={t('designer.header.editName')}
             >
               <span className="flow-name-text">{currentProcess.name}</span>
-              <EditOutlined className="edit-icon" />
+              <EditOutlined aria-hidden="true" className="edit-icon" />
               {isModified && (
                 <span className="modified-indicator" title={t('designer.header.unsavedChanges')}>
                   ●
@@ -354,11 +405,7 @@ function ProcessIdentityTags({
   const { t } = useTranslation()
   return (
     <Space size={4} className="header-type-tags">
-      <Tag
-        color={currentProcess.type === 'BPMN' ? 'blue' : 'purple'}
-        icon={<FileOutlined />}
-        className="header-type-tag"
-      >
+      <Tag color={currentProcess.type === 'BPMN' ? 'blue' : 'purple'} className="header-type-tag">
         {currentProcess.type}
       </Tag>
       {operateProcessCode && (
@@ -378,6 +425,7 @@ function HeaderLeft({
   isModified,
   onBack,
   onUpdateName,
+  onNameDraftChange,
   operateProcessCode,
 }: HeaderLeftProps) {
   const { t } = useTranslation()
@@ -396,7 +444,9 @@ function HeaderLeft({
           className="back-button"
           aria-label={backTitle}
         >
-          {operateProcessCode ? t('designer.header.operate') : t('designer.header.workspace')}
+          <span className="back-label">
+            {operateProcessCode ? t('designer.header.operate') : t('designer.header.workspace')}
+          </span>
         </Button>
       </Tooltip>
 
@@ -405,6 +455,7 @@ function HeaderLeft({
         currentProcess={currentProcess}
         isModified={isModified}
         onUpdateName={onUpdateName}
+        onNameDraftChange={onNameDraftChange}
       />
       <ProcessIdentityTags
         currentProcess={currentProcess}
@@ -475,33 +526,40 @@ function ViewToolControls({
 >) {
   const { t } = useTranslation()
   return (
-    <div className="toolbar-strip">
-      <HeaderToolButton
-        title={t('designer.header.toggleGrid')}
-        ariaLabel={t('designer.header.toggleGrid')}
-        icon={<BorderOutlined />}
-        onClick={onToggleGrid}
-        pressed={showGridlines}
-      />
-      <HeaderToolButton
-        title={t('designer.header.searchNodes')}
-        ariaLabel={t('designer.header.searchNodes')}
-        icon={<SearchOutlined />}
-        onClick={onSearch}
-      />
-      <HeaderToolButton
-        title={t('designer.header.validate')}
-        ariaLabel={t('designer.header.validate')}
-        icon={<CheckSquareOutlined />}
-        onClick={onValidate}
-      />
-      <HeaderToolButton
-        title={t('designer.header.debug')}
-        ariaLabel={t('designer.header.debug')}
-        icon={<BugOutlined />}
-        onClick={onDebug}
-      />
-    </div>
+    <>
+      <div className="toolbar-strip">
+        <HeaderToolButton
+          title={t('designer.header.toggleGrid')}
+          ariaLabel={t('designer.header.toggleGrid')}
+          icon={<GridIcon />}
+          onClick={onToggleGrid}
+          pressed={showGridlines}
+        />
+        <HeaderToolButton
+          title={t('designer.header.searchNodes')}
+          ariaLabel={t('designer.header.searchNodes')}
+          icon={<SearchOutlined />}
+          onClick={onSearch}
+        />
+      </div>
+      <HeaderDivider />
+      <div className="toolbar-strip primary-tools">
+        <HeaderToolButton
+          title={t('designer.header.validate')}
+          ariaLabel={t('designer.header.validate')}
+          label={t('designer.layout.tabValidation')}
+          icon={<CheckSquareOutlined />}
+          onClick={onValidate}
+        />
+        <HeaderToolButton
+          title={t('designer.header.debug')}
+          ariaLabel={t('designer.header.debug')}
+          label={t('designer.layout.tabDebug')}
+          icon={<BugOutlined />}
+          onClick={onDebug}
+        />
+      </div>
+    </>
   )
 }
 
@@ -574,9 +632,9 @@ function SaveButton({ isModified, isSaving, onSave }: SaveButtonProps) {
 
   return (
     <Button
-      type="primary"
+      type={isModified || isSaving ? 'primary' : 'default'}
       size="small"
-      icon={<SaveOutlined />}
+      icon={isModified || isSaving ? <SaveOutlined /> : <CheckOutlined />}
       loading={isSaving}
       onClick={onSave}
       className={`header-save-btn${isModified && !isSaving ? ' save-btn-modified' : ''}`}
@@ -589,6 +647,79 @@ function SaveButton({ isModified, isSaving, onSave }: SaveButtonProps) {
 
 function HeaderDivider() {
   return <div className="tool-group-divider" />
+}
+
+/** Compact commands are a bounded, touch-friendly surface, never hover submenus. */
+function CompactActionsButton({ groups }: { groups: HeaderCommandGroup[] }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement | HTMLAnchorElement>(null)
+  const restoreFocus = useRef(true)
+  const close = () => {
+    restoreFocus.current = true
+    setOpen(false)
+  }
+
+  return (
+    <>
+      <Button
+        ref={trigger}
+        type="text"
+        size="small"
+        icon={<MoreOutlined />}
+        className="header-more-btn"
+        aria-label={t('designer.header.menu.moreActions')}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      />
+      <LocalizedModal
+        title={t('designer.header.menu.moreActions')}
+        open={open}
+        centered
+        width={560}
+        footer={null}
+        className="designer-command-modal"
+        destroyOnHidden
+        focusable={{ focusTriggerAfterClose: false }}
+        onCancel={close}
+        afterClose={() => {
+          // Do not steal focus from an editor or dialog opened by a command.
+          if (restoreFocus.current || document.activeElement === document.body) {
+            trigger.current?.focus()
+          }
+        }}
+      >
+        <div className="designer-command-groups">
+          {groups.map((group) => (
+            <section key={group.key} className="designer-command-group" aria-label={group.label}>
+              <h3>{group.label}</h3>
+              <div className="designer-command-grid">
+                {group.children.map((action) => (
+                  <Button
+                    key={action.key}
+                    type="text"
+                    icon={action.icon}
+                    aria-label={action.label}
+                    aria-pressed={action.pressed}
+                    danger={action.danger}
+                    disabled={action.disabled || !action.onClick}
+                    onClick={() => {
+                      restoreFocus.current = false
+                      setOpen(false)
+                      action.onClick?.()
+                    }}
+                  >
+                    {action.label}
+                  </Button>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      </LocalizedModal>
+    </>
+  )
 }
 
 function HeaderRight({
@@ -613,6 +744,7 @@ function HeaderRight({
   const compactActions = buildCompactActions({
     canRedo: props.canRedo,
     canUndo: props.canUndo,
+    showGridlines: props.showGridlines,
     confirmDelete,
     onCopy: props.onCopy,
     onDebug: props.onDebug,
@@ -645,16 +777,7 @@ function HeaderRight({
             onUndo={props.onUndo}
             onRedo={props.onRedo}
           />
-          <HeaderDivider />
           <ClipboardControls onCopy={props.onCopy} onPaste={props.onPaste} />
-          <HeaderDivider />
-          <ViewToolControls
-            onToggleGrid={props.onToggleGrid}
-            onSearch={props.onSearch}
-            onValidate={props.onValidate}
-            onDebug={props.onDebug}
-            showGridlines={props.showGridlines}
-          />
           <HeaderDivider />
           <InfoControls
             onShowVariables={props.onShowVariables}
@@ -664,22 +787,35 @@ function HeaderRight({
             operateProcessCode={props.operateProcessCode}
           />
           <HeaderDivider />
+          <ViewToolControls
+            onToggleGrid={props.onToggleGrid}
+            onSearch={props.onSearch}
+            onValidate={props.onValidate}
+            onDebug={props.onDebug}
+            showGridlines={props.showGridlines}
+          />
         </>
       )}
       <SaveButton isModified={props.isModified} isSaving={props.isSaving} onSave={props.onSave} />
-      <Dropdown
-        menu={{ items: compact ? compactActions : moreActions }}
-        trigger={['click']}
-        placement="bottomRight"
-      >
-        <Button
-          type="text"
-          size="small"
-          icon={<MoreOutlined />}
-          className="header-more-btn"
-          aria-label={t('designer.header.menu.moreActions')}
-        />
-      </Dropdown>
+      {compact ? (
+        <CompactActionsButton groups={compactActions} />
+      ) : (
+        // Keep commands stationary between pointer down and up, even during a large import.
+        <Dropdown
+          menu={{ items: moreActions }}
+          trigger={['click']}
+          placement="bottomRight"
+          transitionName=""
+        >
+          <Button
+            type="text"
+            size="small"
+            icon={<MoreOutlined />}
+            className="header-more-btn"
+            aria-label={t('designer.header.menu.moreActions')}
+          />
+        </Dropdown>
+      )}
     </div>
   )
 }
@@ -690,13 +826,18 @@ const DesignerHeader = memo(function DesignerHeader(props: DesignerHeaderProps) 
   const confirmDelete = useCallback(() => {
     modal.confirm({
       title: t('designer.header.deleteConfirmTitle'),
-      content: t('designer.header.deleteConfirmContent', { name: props.currentProcess.name }),
+      content: t(
+        props.operateProcessCode
+          ? 'designer.header.deleteManagedDraftConfirmContent'
+          : 'designer.header.deleteConfirmContent',
+        { name: props.currentProcess.name }
+      ),
       okText: t('common.delete'),
       okType: 'danger',
       cancelText: t('common.cancel'),
       onOk: props.onDelete,
     })
-  }, [modal, props.currentProcess.name, props.onDelete, t])
+  }, [modal, props.currentProcess.name, props.onDelete, props.operateProcessCode, t])
 
   return (
     <div className="designer-header">
@@ -705,6 +846,7 @@ const DesignerHeader = memo(function DesignerHeader(props: DesignerHeaderProps) 
         isModified={props.isModified}
         onBack={props.onBack}
         onUpdateName={props.onUpdateName}
+        onNameDraftChange={props.onNameDraftChange}
         operateProcessCode={props.operateProcessCode}
       />
       <HeaderRight confirmDelete={confirmDelete} props={props} />

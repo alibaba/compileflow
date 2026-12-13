@@ -3,11 +3,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import { listBuiltInExamples } from '@/shared/api/builtInExamples'
+import { getExecutionCapabilities } from '@/shared/api/execution'
 import type { Example } from '@/shared/contracts'
 import { renderWithAntd as render } from '@/test/renderWithAntd'
 
 import { DeferredGlobalSearch, GlobalSearchTrigger } from '../DeferredGlobalSearch'
 import { GlobalSearch } from '../GlobalSearch'
+
+vi.mock('@/shared/api/execution', () => ({ getExecutionCapabilities: vi.fn() }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -26,6 +29,34 @@ function renderSearch(loadExamples: () => Promise<Example[]>, loadProcesses: () 
 }
 
 describe('GlobalSearch catalog lifecycle', () => {
+  it.each(['PROCESS', 'DURABLE'] as const)(
+    'shows only valid execution quick links for %s',
+    async (target) => {
+      vi.mocked(getExecutionCapabilities).mockResolvedValue({
+        target,
+        environment: 'PRODUCTION',
+        admissionEnabled: true,
+        previewEnabled: false,
+        resultsEnabled: target === 'DURABLE',
+        operatorEnabled: target === 'DURABLE',
+        routeCompletion: target === 'PROCESS' ? 'LOCAL_EXECUTABLE' : 'AUTHORITY_VISIBLE',
+      })
+      renderSearch(
+        async () => [],
+        async () => []
+      )
+      fireEvent.click(screen.getByRole('button', { name: /打开全局搜索/ }))
+      expect(await screen.findByRole('button', { name: /执行与运行/ })).toBeInTheDocument()
+      if (target === 'PROCESS') {
+        expect(screen.getByRole('button', { name: /搜索执行日志/ })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /查看实时运行指标/ })).toBeInTheDocument()
+      } else {
+        expect(screen.queryByRole('button', { name: /搜索执行日志/ })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /查看实时运行指标/ })).not.toBeInTheDocument()
+      }
+    }
+  )
+
   it('defers search code and catalog reads until the first user intent', async () => {
     const loadExamples = vi.fn<() => Promise<Example[]>>().mockResolvedValue(listBuiltInExamples())
     const loadProcesses = vi.fn<() => Promise<[]>>().mockResolvedValue([])

@@ -1,6 +1,6 @@
 import { RightOutlined, SearchOutlined } from '@ant-design/icons'
 import { Dnd, Graph } from '@antv/x6'
-import { App, Badge, Card, Collapse, Empty, Input, Space } from 'antd'
+import { App, Card, Collapse, Empty, Input, Space } from 'antd'
 import { debounce } from 'lodash-es'
 import React, { ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -11,6 +11,7 @@ import { toError } from '@/shared/errors'
 import { createLogger } from '@/shared/logging/logger'
 
 import { DragPaletteItem } from './DragPaletteItem'
+import { NodeGlyph } from './NodeGlyph'
 
 import './BasePalette.css'
 import './DesignerSurfaces.css'
@@ -18,7 +19,7 @@ import './DesignerSurfaces.css'
 interface PaletteNodeConfig {
   type: string
   label: string
-  icon?: string
+  icon?: ReactNode
   description?: string
 }
 
@@ -193,7 +194,7 @@ const PaletteItem = React.memo(function PaletteItem({
       description={
         description && searchQuery ? highlightMatch(description, searchQuery) : description
       }
-      icon={icon}
+      icon={icon ?? <NodeGlyph type={type} />}
       color={color}
       graph={graph}
       dnd={dnd}
@@ -284,14 +285,10 @@ export const BasePalette = React.memo(function BasePalette({
     <div ref={paletteRef} className="node-palette surface-panel">
       <Card
         title={
-          <Space>
+          <span className="palette-library-heading">
             <span>{title}</span>
-            <Badge
-              count={totalNodeCount}
-              color={undefined}
-              style={{ backgroundColor: 'var(--success-main)' }}
-            />
-          </Space>
+            <span className="palette-count">{totalNodeCount}</span>
+          </span>
         }
         variant="borderless"
         styles={{ body: { padding: 0 } }}
@@ -325,21 +322,16 @@ export const BasePalette = React.memo(function BasePalette({
             items={filteredCategories.map((category) => ({
               key: category.key,
               label: (
-                <Space>
-                  <span
-                    className="palette-category-accent"
-                    style={{ background: category.color }}
-                  />
-                  <span>{category.icon}</span>
+                <span className="palette-category-heading">
+                  <span className="palette-category-icon" aria-hidden="true">
+                    {category.icon}
+                  </span>
                   <span className="palette-category-title">{category.title}</span>
-                  <Badge
-                    count={category.nodes.length}
-                    style={{ backgroundColor: category.color }}
-                  />
-                </Space>
+                  <span className="palette-count">{category.nodes.length}</span>
+                </span>
               ),
               children: (
-                <Space vertical style={{ width: '100%' }} size={8}>
+                <Space vertical style={{ width: '100%' }} size={2}>
                   {category.nodes.map((node) => (
                     <PaletteItem
                       key={node.type}

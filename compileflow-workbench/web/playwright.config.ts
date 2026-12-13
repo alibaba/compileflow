@@ -6,6 +6,7 @@ export default defineConfig({
   testDir: './e2e',
   testIgnore: [
     'integration/**',
+    'preview/**',
     'journey-aio.spec.ts',
     'journey-real.spec.ts',
     'journey-secured.spec.ts',

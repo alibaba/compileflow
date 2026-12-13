@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
 
-import type { BpmnNode } from './flowDefinition'
-import type { TbbpmNode } from './tbbpm'
+import type { BpmnNode } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 export interface BpmnNodePropertyTabProps {
   node: BpmnNode

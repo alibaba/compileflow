@@ -2,7 +2,8 @@ import { configureStore } from '@reduxjs/toolkit'
 import undoable, { ActionCreators } from 'redux-undo'
 import { describe, expect, it } from 'vitest'
 
-import type { UnifiedProcessDefinition } from '../../types/flowDefinition'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+
 import editorReducer, {
   createProcess,
   deleteProcess,

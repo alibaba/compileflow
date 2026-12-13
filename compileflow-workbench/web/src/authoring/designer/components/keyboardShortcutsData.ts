@@ -1,5 +1,7 @@
 import type { TFunction } from 'i18next'
 
+import { CANVAS_SHORTCUTS } from '../hooks/canvasShortcuts'
+
 export type ShortcutCategory = 'file' | 'edit' | 'canvas' | 'node' | 'nav' | 'other'
 
 export interface ShortcutItem {
@@ -51,30 +53,12 @@ export function buildShortcutItems(t: TFunction): ShortcutItem[] {
       shortcut: 'Ctrl+V',
       descriptionKey: 'designer.shortcuts.item.paste',
     },
-    {
-      key: 'delete',
-      category: 'edit',
-      shortcut: 'Delete',
-      descriptionKey: 'designer.shortcuts.item.delete',
-    },
-    {
-      key: 'zoom-in',
-      category: 'canvas',
-      shortcut: 'Ctrl+Plus / Ctrl+=',
-      descriptionKey: 'designer.shortcuts.item.zoomIn',
-    },
-    {
-      key: 'zoom-out',
-      category: 'canvas',
-      shortcut: 'Ctrl+Minus',
-      descriptionKey: 'designer.shortcuts.item.zoomOut',
-    },
-    {
-      key: 'zoom-fit',
-      category: 'canvas',
-      shortcut: 'Ctrl+0',
-      descriptionKey: 'designer.shortcuts.item.zoomFit',
-    },
+    ...CANVAS_SHORTCUTS.map(({ key, category, shortcut, descriptionKey }) => ({
+      key,
+      category,
+      shortcut,
+      descriptionKey,
+    })),
     {
       key: 'node-properties',
       category: 'node',
@@ -92,18 +76,6 @@ export function buildShortcutItems(t: TFunction): ShortcutItem[] {
       category: 'node',
       shortcut: t('designer.shortcuts.gesture.dragNode'),
       descriptionKey: 'designer.shortcuts.item.nodeMove',
-    },
-    {
-      key: 'search',
-      category: 'nav',
-      shortcut: 'Ctrl+F',
-      descriptionKey: 'designer.shortcuts.item.search',
-    },
-    {
-      key: 'help',
-      category: 'other',
-      shortcut: 'Ctrl+/',
-      descriptionKey: 'designer.shortcuts.item.help',
     },
   ]
 }

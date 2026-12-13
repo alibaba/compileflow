@@ -2,7 +2,7 @@ const zhLearn = {
   'examples.title': '示例库',
 
   'examples.subtitle':
-    '通过示例学习 CompileFlow，从基础用法逐步进阶。启用服务端预览执行后可运行示例。',
+    '从真实 BPMN / TBBPM 定义理解数据映射、条件路由和并行编排。阅读源码，并在设计器中实践。',
 
   'examples.difficulty': '难度',
 
@@ -153,7 +153,8 @@ const zhLearn = {
 
   'exampleContent.learn.tbbpm.greeting.name': 'TBBPM 问候流程',
 
-  'exampleContent.learn.tbbpm.greeting.description': '使用独立的 QLExpress 脚本动作生成问候语。',
+  'exampleContent.learn.tbbpm.greeting.description':
+    '通过脚本任务与变量映射，理解从流程参数到返回值的执行路径。',
 
   'exampleContent.learn.tbbpm.greeting.overview':
     '这个最小 TBBPM 流程由开始节点、脚本任务和结束节点组成。脚本不依赖应用中的类。Workbench Server 已包含 QLExpress 扩展，可对示例进行预检。若要在服务端实际运行，还需启用预览执行。',
@@ -212,7 +213,7 @@ const zhLearn = {
   'exampleContent.learn.bpmn.script-task.name': 'BPMN 脚本任务',
 
   'exampleContent.learn.bpmn.script-task.description':
-    '在标准 BPMN 脚本任务中直接编写 QLExpress 脚本。',
+    '将内联逻辑作为 BPMN 脚本任务，配置输入并映射执行结果。',
 
   'exampleContent.learn.bpmn.script-task.overview':
     '脚本源代码直接保存在 BPMN 脚本任务中，CompileFlow 扩展负责将输出映射到流程变量。本示例不依赖外部组件或应用类。',

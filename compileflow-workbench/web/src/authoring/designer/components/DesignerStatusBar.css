@@ -44,6 +44,15 @@
   opacity: 0.5;
 }
 
+/* Keep variable-length status information separate from the zoom controls. */
+.status-bar-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+
 .status-bar-divider {
   width: 1px;
   height: 16px;
@@ -111,8 +120,35 @@
     padding-block: var(--spacing-1);
   }
 
-  .status-bar-stat,
+  /* The status row is always reserved, so saving/unsaved labels never resize the canvas. */
+  .designer-status-bar > .status-bar-divider {
+    display: none;
+  }
+
+  .status-bar-info {
+    flex: 0 0 100%;
+    height: 22px;
+    min-width: 0;
+  }
+
+  .status-bar-stat {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
   .status-bar-save-status {
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .status-bar-save-status .anticon {
+    flex-shrink: 0;
+  }
+
+  .status-bar-save-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 }
@@ -131,5 +167,22 @@
 @media (prefers-reduced-motion: reduce) {
   .status-bar-zoom-btn {
     transition: none;
+  }
+}
+
+@media (hover: none), (pointer: coarse), (max-width: 768px) {
+  .designer-status-bar {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+  }
+  .designer-status-bar .ant-btn,
+  .designer-status-bar .status-bar-zoom-btn {
+    /* Ant's compact icon-button rules also set an explicit width and height. */
+    min-width: 44px !important;
+    min-height: 44px !important;
+    flex-shrink: 0;
+    justify-content: center;
+    transition-property: color, background-color, border-color;
   }
 }

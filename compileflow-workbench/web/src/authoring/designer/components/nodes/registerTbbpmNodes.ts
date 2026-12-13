@@ -1,15 +1,14 @@
 import { register } from '@antv/x6-react-shape'
 
+import { createLogger } from '@/shared/logging/logger'
+import { CONNECTION_PORTS } from '@/shared/processes/types/graphTypes'
 import {
   isTbbpmNodeType,
   TBBPM_NODE_SIZES,
   TBBPM_NODE_TYPES,
   type TbbpmNodeType,
-} from '@/authoring/designer/types/tbbpm'
-import { createLogger } from '@/shared/logging/logger'
+} from '@/shared/processes/types/tbbpm'
 import { getNodeColor } from '@/shared/styles/design-tokens'
-
-import { CONNECTION_PORTS } from '../../types/graphTypes'
 
 import { AutoTaskNode } from './AutoTaskNode'
 import { EndNode } from './EndNode'

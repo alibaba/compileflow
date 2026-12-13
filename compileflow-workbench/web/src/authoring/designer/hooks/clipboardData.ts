@@ -1,9 +1,12 @@
 import { z } from 'zod'
 
 import type { ProcessModelType } from '@/shared/contracts'
-
-import type { BaseConnection, BaseNode, BpmnMessageDefinition } from '../types/flowDefinition'
-import { isBpmnNode, isTbbpmNode } from '../types/typeGuards'
+import type {
+  BaseConnection,
+  BaseNode,
+  BpmnMessageDefinition,
+} from '@/shared/processes/types/flowDefinition'
+import { isBpmnNode, isTbbpmNode } from '@/shared/processes/types/typeGuards'
 
 export const DESIGNER_CLIPBOARD_KEY = 'compileflow:designer-clipboard'
 export const DESIGNER_CLIPBOARD_TTL_MS = 60 * 60 * 1000

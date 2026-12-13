@@ -34,6 +34,7 @@ interface LearnExamplePayload {
 
 export interface ProcessInitOptions {
   entryPayload: DesignerEntryDescriptor
+  onExampleCreated?: (exampleId: string, documentId: string) => void
 }
 
 export interface ProcessInitState {
@@ -77,8 +78,7 @@ interface ProcessInitRuntime {
   markFailed: (errorMsg: string, navigateTo?: string) => void
 }
 
-interface ProcessInitRequest extends ProcessInitRuntime {
-  entryPayload: DesignerEntryDescriptor
+interface ProcessInitRequest extends ProcessInitRuntime, ProcessInitOptions {
   cancelled: CancellationToken
   setReady: () => void
 }
@@ -86,7 +86,7 @@ interface ProcessInitRequest extends ProcessInitRuntime {
 async function resolveExampleById(id: string, t: TFunction): Promise<LearnExamplePayload> {
   const { getExample } = await import('@/shared/api/examples')
   const example = await getExample(id)
-  if (!example.code) {
+  if (!example.code?.trim()) {
     throw new Error(t('designer.flowInit.exampleMissingXml'))
   }
 
@@ -110,22 +110,26 @@ async function loadFromExampleId(request: ProcessInitRequest): Promise<void> {
     const example = await resolveExampleById(entryPayload.exampleId, t)
     if (cancelled.value) return
 
-    const flow = await awaitAbortableLoad(
-      cancelled,
-      dispatch(
-        createProcess({
-          definition: example.processXml,
-          type: example.modelType,
-          name: example.processName || t('designer.flow.exampleName'),
-        })
-      )
+    const creation = dispatch(
+      createProcess({
+        definition: example.processXml,
+        type: example.modelType,
+        name: example.processName || t('designer.flow.exampleName'),
+      })
     )
+    const flow = await awaitAbortableLoad(cancelled, creation)
 
     if (cancelled.value) return
 
     messageApi.success(
       t('designer.flowInit.exampleLoaded', { name: example.processName || example.exampleId })
     )
+    if (
+      example.exampleId === entryPayload.exampleId &&
+      example.modelType.toLowerCase() === entryPayload.modelType
+    ) {
+      request.onExampleCreated?.(example.exampleId, creation.requestId)
+    }
     request.openCreatedProcess(flow.flow)
   } catch (err: unknown) {
     if (!cancelled.value) {
@@ -279,6 +283,7 @@ async function runProcessInitialization(request: ProcessInitRequest): Promise<vo
 
 export const useProcessInitialization = ({
   entryPayload,
+  onExampleCreated,
 }: ProcessInitOptions): ProcessInitState => {
   const { t } = useTranslation()
   const { source, processId, modelType, templateId, exampleId, processCode } = entryPayload
@@ -320,13 +325,22 @@ export const useProcessInitialization = ({
 
   const latestRuntime = useRef({
     entryPayload,
+    onExampleCreated,
     currentProcess,
     operateBinding,
     messageApi,
     navigate,
     t,
   })
-  latestRuntime.current = { entryPayload, currentProcess, operateBinding, messageApi, navigate, t }
+  latestRuntime.current = {
+    entryPayload,
+    onExampleCreated,
+    currentProcess,
+    operateBinding,
+    messageApi,
+    navigate,
+    t,
+  }
 
   useEffect(() => {
     const cancelled: CancellationToken = { value: false, abortCurrentLoad: null }
@@ -356,6 +370,7 @@ export const useProcessInitialization = ({
           cancelled,
           dispatch,
           entryPayload: runtime.entryPayload,
+          onExampleCreated: runtime.onExampleCreated,
           markFailed,
           messageApi: runtime.messageApi,
           openCreatedProcess: (flow) => {

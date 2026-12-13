@@ -15,7 +15,7 @@ export interface DragPaletteItemProps {
   accessibleLabel?: string
   label: ReactNode
   description?: ReactNode
-  icon?: string
+  icon?: ReactNode
   color: string
   graph: Graph | null
   dnd: Dnd | null
@@ -36,7 +36,7 @@ interface PaletteButtonProps {
   color: string
   description?: ReactNode
   disabled: boolean
-  icon?: string
+  icon?: ReactNode
   isDragging: boolean
   itemRef: RefObject<HTMLButtonElement | null>
   label: ReactNode
@@ -79,10 +79,21 @@ function PaletteButton({
         onKeyAddNode?.()
       }}
     >
-      {icon && <span className="drag-palette-item-icon">{icon}</span>}
+      {icon && (
+        <span className="drag-palette-item-icon" aria-hidden="true">
+          {icon}
+        </span>
+      )}
       <span className="drag-palette-item-content">
         <span className="drag-palette-item-label">{label}</span>
-        {description && <span className="drag-palette-item-desc">{description}</span>}
+        {description && (
+          <span
+            className="drag-palette-item-desc"
+            title={typeof description === 'string' ? description : undefined}
+          >
+            {description}
+          </span>
+        )}
       </span>
     </button>
   )

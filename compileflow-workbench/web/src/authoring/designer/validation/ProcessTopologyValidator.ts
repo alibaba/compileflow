@@ -1,4 +1,8 @@
-import type { BaseConnection, BaseNode, UnifiedProcessDefinition } from '../types/flowDefinition'
+import type {
+  BaseConnection,
+  BaseNode,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
 
 import { indexConnections, isTerminalScopeExit } from './connectionIndex'
 import { collectReachableNodes, findDirectedCycles } from './directedGraph'

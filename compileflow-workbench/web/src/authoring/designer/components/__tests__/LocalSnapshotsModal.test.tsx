@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { App } from 'antd'
 import { Provider } from 'react-redux'
 import { expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import { loadProcess } from '@/authoring/designer/store/editorSlice'
 import i18n from '@/shared/i18n'
 import { renderWithAntd as render } from '@/test/renderWithAntd'
 
+import { useXmlDraft } from '../../hooks/useXmlDraft'
 import LocalSnapshotsModal from '../LocalSnapshotsModal'
 
 const getProcessSnapshots = vi.hoisted(() => vi.fn())
@@ -77,6 +78,38 @@ it('reloads snapshots when the same process is loaded into a new document', asyn
   expect(store.getState().editor.present.documentRequestId).toBe('second')
   expect(store.getState().editor.present.isModified).toBe(true)
   expect(onClose).toHaveBeenCalledTimes(1)
+})
+
+it('keeps an unapplied XML draft when restoring a snapshot and reveals the editor', async () => {
+  await i18n.changeLanguage('en')
+  getProcessSnapshots.mockReset().mockResolvedValue([snapshot('draft', 'old')])
+  load('draft', 'snapshot')
+  const onClose = vi.fn()
+  const { result: xml } = renderHook(() =>
+    useXmlDraft({ sourceXml: '<canvas/>', documentId: 'snapshot', onApply: vi.fn() })
+  )
+  act(() => xml.current.handleChange('<unfinished'))
+  const original = store.getState().editor.present.currentProcess
+  render(
+    <Provider store={store}>
+      <App>
+        <LocalSnapshotsModal
+          open
+          onClose={onClose}
+          beginXmlReplacement={xml.current.beginReplacement}
+        />
+      </App>
+    </Provider>
+  )
+  fireEvent.click(
+    await screen.findByRole('button', { name: i18n.t('designer.localSnapshots.restore') })
+  )
+  expect(xml.current).toMatchObject({ draft: '<unfinished', isDirty: true })
+  expect(store.getState().editor.present.currentProcess).toBe(original)
+  expect(store.getState().editor.present.isModified).toBe(false)
+  expect(store.getState().ui.viewMode).toBe('xml')
+  expect(onClose).toHaveBeenCalledOnce()
+  expect(await screen.findByText(i18n.t('designer.xmlEditor.discardMessage'))).toBeVisible()
 })
 
 it('does not offer a snapshot belonging to another process', async () => {

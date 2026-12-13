@@ -1,23 +1,30 @@
 import { Edge, Graph, Node } from '@antv/x6'
 import { memo, useEffect, useRef } from 'react'
+import { useStore } from 'react-redux'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
-import type { AppDispatch } from '@/app/store'
+import type { RootState } from '@/app/store'
 import { createLogger } from '@/shared/logging/logger'
+import type { ActionDefinition } from '@/shared/processes/types/action'
+import type { BpmnConnection, BpmnNode } from '@/shared/processes/types/flowDefinition'
 
 import { canConnectNodes } from '../canvas/connectionRules'
 import {
   type ConnectionsRef,
+  type EdgeGeometryEventOptions,
+  ownedGraphDispatch,
   registerContextMenuEvents,
+  registerEdgeGeometryEvents,
   registerSelectionEvents,
   registerSelectionSync,
   runGraphMutation,
+  selectionMoveConnections,
   selectionMoveTargets,
-  type SyncingRef,
   useLatestRef,
 } from '../canvas/graphEvents'
 import { useDesignerContext } from '../context'
 import { useCanvasSync } from '../hooks/useCanvasSync'
+import { useDocumentViewport } from '../hooks/useDocumentViewport'
 import { useX6Graph } from '../hooks/useX6Graph'
 import {
   addConnection,
@@ -35,8 +42,6 @@ import {
   selectSelectedEdgeId,
   selectShowGridlines,
 } from '../store/uiSlice'
-import type { ActionDefinition } from '../types/action'
-import type { BpmnConnection, BpmnNode } from '../types/flowDefinition'
 
 import { getBpmnNodeConfig, getBpmnTypeByShape, registerBpmnNodes } from './nodes/registerBpmnNodes'
 
@@ -53,10 +58,8 @@ interface BpmnCanvasProps {
 
 type BpmnConnectionsRef = ConnectionsRef<BpmnConnection>
 
-interface BpmnGraphEventOptions {
+interface BpmnGraphEventOptions extends EdgeGeometryEventOptions {
   connectionsRef: BpmnConnectionsRef
-  dispatch: AppDispatch
-  isSyncingRef: SyncingRef
 }
 
 function bpmnNodeToX6Cell(node: BpmnNode): Record<string, unknown> {
@@ -193,7 +196,8 @@ function registerBpmnMutationEvents(
           targets.map((target) => ({
             id: target.id,
             ...target.position(),
-          }))
+          })),
+          selectionMoveConnections(graph, node)
         )
       )
     })
@@ -225,31 +229,15 @@ function registerBpmnMutationEvents(
     if (shouldSkipMutation()) return
     runGraphMutation(isSyncingRef, () => dispatch(deleteConnection(edge.id)))
   })
-
-  graph.on('edge:change:vertices', ({ edge }: { edge: Edge }) => {
-    if (shouldSkipMutation()) return
-    const conn = connectionsRef.current.find((c) => c.id === edge.id)
-    if (!conn) return
-
-    runGraphMutation(isSyncingRef, () => {
-      const vertices = (edge.getVertices() ?? []) as Array<{ x: number; y: number }>
-      dispatch(
-        updateConnection({
-          id: edge.id,
-          updates: {
-            waypoints: vertices.length > 0 ? vertices : undefined,
-          },
-        })
-      )
-    })
-  })
 }
 
 function registerBpmnGraphEvents(graph: Graph, options: BpmnGraphEventOptions) {
   registerSelectionEvents(graph, options.dispatch, options.connectionsRef)
   registerContextMenuEvents(graph, options.dispatch)
   registerBpmnMutationEvents(graph, options)
+  const releaseGeometry = registerEdgeGeometryEvents(graph, options)
   registerSelectionSync(graph, options.dispatch, options.connectionsRef, options.isSyncingRef)
+  return releaseGeometry
 }
 
 // Restore edge geometry from connection-owned waypoints when re-rendering.
@@ -279,6 +267,7 @@ function bpmnConnectionToX6Edge(connection: BpmnConnection): Record<string, unkn
 
 const BpmnCanvas = memo(function BpmnCanvas({ onGraphReady }: BpmnCanvasProps) {
   const dispatch = useAppDispatch()
+  const store = useStore<RootState>()
   const { graphRef } = useDesignerContext()
 
   // Filter to BPMN-typed nodes only using the isBpmnNode type guard — avoids double-as
@@ -309,9 +298,21 @@ const BpmnCanvas = memo(function BpmnCanvas({ onGraphReady }: BpmnCanvasProps) {
       graphRef.current = graph
       onGraphReady?.(graph)
 
-      registerBpmnGraphEvents(graph, {
+      const documentId = store.getState().editor.present.documentRequestId
+      return registerBpmnGraphEvents(graph, {
         connectionsRef,
-        dispatch,
+        dispatch: ownedGraphDispatch(
+          dispatch,
+          () =>
+            localGraphRef.current === graph &&
+            store.getState().editor.present.documentRequestId === documentId
+        ),
+        readConnection: (id) => {
+          const editor = store.getState().editor.present
+          if (localGraphRef.current !== graph || editor.documentRequestId !== documentId) return
+          const connection = editor.currentProcess?.connections.find((item) => item.id === id)
+          return connection ? { connection, scope: editor.connectionScope } : undefined
+        },
         isSyncingRef,
       })
     },
@@ -321,7 +322,9 @@ const BpmnCanvas = memo(function BpmnCanvas({ onGraphReady }: BpmnCanvasProps) {
     registerBpmnNodes()
   }, [])
 
+  const viewport = useDocumentViewport(localGraphRef)
   useCanvasSync(localGraphRef, isSyncingRef, {
+    ...viewport,
     nodes,
     connections,
     selectedNodeId,

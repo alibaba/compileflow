@@ -5,8 +5,9 @@ import {
   WAIT_DEADLINE_PROPERTIES,
   type WaitDeadline,
   type WaitDeadlineProperty,
-} from '../../types/waitDeadline'
+} from '@/shared/processes/types/waitDeadline'
 
+import { ConflictingScheduleValues } from './ConflictingScheduleValues'
 import { PropertyValueGuard } from './PropertyValueGuard'
 
 export function WaitDeadlineFields({
@@ -50,6 +51,14 @@ export function WaitDeadlineFields({
           }))}
         />
       </Form.Item>
+      {conflict && (
+        <ConflictingScheduleValues
+          entries={declared.map((key) => ({
+            label: t(`designer.props.wait.${key}`),
+            value: value[key],
+          }))}
+        />
+      )}
       {selected !== null && selected !== 'none' && (
         <Form.Item
           label={t(`designer.props.wait.${selected}`)}

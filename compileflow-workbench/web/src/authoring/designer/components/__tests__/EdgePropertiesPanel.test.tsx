@@ -1,14 +1,20 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { Graph } from '@antv/x6'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { App } from 'antd'
+import type { ReactElement } from 'react'
 import { Provider } from 'react-redux'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { useAppSelector } from '@/app/hooks'
 import { store, UndoActionCreators } from '@/app/store'
 import i18n, { i18nReady } from '@/shared/i18n'
+import { generateBpmnXml, parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import { generateTbbpmXml, parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import { createConnectionRouteFixture } from '@/test/connectionRouteFixture'
+import { renderWithAntd } from '@/test/renderWithAntd'
 
-import { generateBpmnXml, parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import { generateTbbpmXml, parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
+import { DesignerProvider } from '../../context'
 import { loadOperateProcess, selectCurrentProcess } from '../../store/editorSlice'
 import EdgePropertiesPanel from '../EdgePropertiesPanel'
 
@@ -18,6 +24,22 @@ const selectedEdge = {
   targetId: 'accepted',
 }
 
+const graphRef: { current: Graph | null } = { current: null }
+
+function render(ui: ReactElement) {
+  const wrap = (content: ReactElement) => (
+    <DesignerProvider graphRef={graphRef}>{content}</DesignerProvider>
+  )
+  const result = renderWithAntd(wrap(ui))
+  return { ...result, rerender: (next: ReactElement) => result.rerender(wrap(next)) }
+}
+
+function renderConnectionGraph(length = 480) {
+  const { edge, graph } = createConnectionRouteFixture(selectedEdge, length)
+  graphRef.current = graph
+  return edge
+}
+
 function CanonicalEdgePanel() {
   const process = useAppSelector(selectCurrentProcess)
   return <EdgePropertiesPanel edge={process?.connections[0] ?? null} />
@@ -25,6 +47,7 @@ function CanonicalEdgePanel() {
 
 describe('EdgePropertiesPanel', () => {
   beforeEach(async () => {
+    graphRef.current = null
     await i18nReady
     await i18n.changeLanguage('zh')
     store.dispatch(loadOperateProcess.pending('document', 'flow'))
@@ -73,6 +96,96 @@ describe('EdgePropertiesPanel', () => {
       )
     )
     store.dispatch(UndoActionCreators.clearHistory())
+  })
+
+  it('adds and resets a rendered path as separate undoable changes', () => {
+    renderConnectionGraph()
+    render(
+      <Provider store={store}>
+        <App>
+          <CanonicalEdgePanel />
+        </App>
+      </Provider>
+    )
+    const xml = () => generateProcessXml(store.getState().editor.present.currentProcess!)
+    const original = xml()
+    const reset = screen.getByRole('button', { name: '重置路径' })
+    expect(reset).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '添加折点' }))
+    expect(store.getState().editor.present.currentProcess?.connections[0].waypoints).toEqual([
+      { x: 80, y: 160 },
+    ])
+    expect(store.getState().editor.past).toHaveLength(1)
+    const withPoint = xml()
+    expect(withPoint).not.toBe(original)
+    expect(reset).toBeEnabled()
+
+    fireEvent.click(reset)
+    expect(store.getState().editor.present.currentProcess?.connections[0].waypoints).toBeUndefined()
+    expect(store.getState().editor.past).toHaveLength(2)
+    expect(xml()).toBe(original)
+    act(() => {
+      store.dispatch(UndoActionCreators.undo())
+    })
+    expect(xml()).toBe(withPoint)
+    act(() => {
+      store.dispatch(UndoActionCreators.undo())
+    })
+    expect(xml()).toBe(original)
+  })
+
+  it('keeps an unavailable or already reset path out of the operation history', () => {
+    render(
+      <Provider store={store}>
+        <App>
+          <CanonicalEdgePanel />
+        </App>
+      </Provider>
+    )
+    const changeToken = store.getState().editor.present.changeToken
+    const add = screen.getByRole('button', { name: '添加折点' })
+    const reset = screen.getByRole('button', { name: '重置路径' })
+    expect(add).toBeDisabled()
+    expect(reset).toBeDisabled()
+    fireEvent.click(add)
+    fireEvent.click(reset)
+    expect(store.getState().editor.present.changeToken).toBe(changeToken)
+    expect(store.getState().editor.past).toHaveLength(0)
+  })
+
+  it('explains why a short path cannot accept another point without changing the document', async () => {
+    renderConnectionGraph(8)
+    render(
+      <Provider store={store}>
+        <App>
+          <CanonicalEdgePanel />
+        </App>
+      </Provider>
+    )
+    const changeToken = store.getState().editor.present.changeToken
+    fireEvent.click(screen.getByRole('button', { name: '添加折点' }))
+    expect(
+      await screen.findByText('当前路径无法再添加折点，可先移动节点或调整已有折点。')
+    ).toBeVisible()
+    expect(store.getState().editor.present.changeToken).toBe(changeToken)
+    expect(store.getState().editor.past).toHaveLength(0)
+  })
+
+  it('does not commit a path from a stale canvas connection', () => {
+    const edge = renderConnectionGraph()
+    edge.setTarget({ cell: 'replaced-target' })
+    render(
+      <Provider store={store}>
+        <App>
+          <CanonicalEdgePanel />
+        </App>
+      </Provider>
+    )
+    const changeToken = store.getState().editor.present.changeToken
+    fireEvent.click(screen.getByRole('button', { name: '添加折点' }))
+    expect(store.getState().editor.present.changeToken).toBe(changeToken)
+    expect(store.getState().editor.past).toHaveLength(0)
   })
 
   it('offers condition editing for TBBPM inclusive-gateway branches', () => {
@@ -170,7 +283,7 @@ describe('EdgePropertiesPanel', () => {
       </Provider>
     )
 
-    const input = screen.getByRole('textbox', { name: '连接名称' })
+    const input = screen.getByRole('textbox', { name: '连线名称' })
     fireEvent.change(input, { target: { value: '通过' } })
     expect(store.getState().editor.present.currentProcess?.connections[0].name).toBeUndefined()
 
@@ -180,7 +293,9 @@ describe('EdgePropertiesPanel', () => {
     expect(store.getState().editor.past).toHaveLength(pastCount + 1)
     const past = store.getState().editor.past
     expect(past[past.length - 1]?.currentProcess?.connections[0].name).toBeUndefined()
-    store.dispatch(UndoActionCreators.undo())
+    act(() => {
+      store.dispatch(UndoActionCreators.undo())
+    })
     expect(store.getState().editor.present.currentProcess?.connections[0].name).toBeUndefined()
   })
 
@@ -230,7 +345,7 @@ describe('EdgePropertiesPanel', () => {
     ).toHaveValue('')
   })
 
-  it('starts a separate edit session when selection changes while the advanced editor is open', () => {
+  it('closes the advanced editor on selection change and opens a separate edit session on request', async () => {
     const edges = store.getState().editor.present.currentProcess!.connections
     const panel = (index: number) => (
       <Provider store={store}>
@@ -248,6 +363,8 @@ describe('EdgePropertiesPanel', () => {
       }
     )
     rerender(panel(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /高级编辑/ }))
     expect(
       within(screen.getByRole('dialog')).getByRole('textbox', { name: '条件表达式' })
     ).toHaveValue('')

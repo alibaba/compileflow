@@ -38,8 +38,8 @@ test('simulation execution logs keep usable ten-row pages after more than fifty 
   await expect(debug.getByText('已完成', { exact: true })).toBeVisible({ timeout: 20_000 })
   const events = debug
     .locator('.ant-collapse-item')
-    .filter({ has: page.getByText('执行日志', { exact: true }) })
-  await events.getByRole('button', { name: /执行日志/ }).click()
+    .filter({ has: page.getByText('模拟日志', { exact: true }) })
+  await events.getByRole('button', { name: /模拟日志/ }).click()
   await expect(events.locator('tbody tr.ant-table-row')).toHaveCount(10)
   await expect(events.locator('.ant-pagination-options-size-changer')).toHaveCount(0)
   const firstPage = await events.locator('tbody').innerText()

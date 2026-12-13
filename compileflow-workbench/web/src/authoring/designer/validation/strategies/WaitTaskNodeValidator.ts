@@ -1,11 +1,12 @@
-import { isExactIdentity } from '../../types/exactIdentity'
-import type { TbbpmNode } from '../../types/tbbpm'
-import { validateWaitDeadline } from '../../types/waitDeadline'
+import { isExactIdentity } from '@/shared/processes/types/exactIdentity'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+import { validateWaitDeadline } from '@/shared/processes/types/waitDeadline'
 import {
   validateOutcomeVariable,
   validateWaitResolvedAtVariable,
   validateWaitOutputs,
-} from '../../types/waitTargets'
+} from '@/shared/processes/types/waitTargets'
+
 import { BaseNodeValidator, type ValidationContext } from '../NodeValidationStrategy'
 
 export class WaitTaskNodeValidator extends BaseNodeValidator {

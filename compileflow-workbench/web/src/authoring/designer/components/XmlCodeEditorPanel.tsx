@@ -1,22 +1,31 @@
+import type { OnMount } from '@monaco-editor/react'
 import { Alert, Button, Space } from 'antd'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { MonacoEditor } from '@/shared/components/LazyMonacoEditor'
 
 import type { useXmlDraft } from '../hooks/useXmlDraft'
 
+import { SourceNavigator, type SourceNavigation } from './SourceNavigator'
+
 import './XmlCodeEditorPanel.css'
 
 export interface XmlCodeEditorPanelProps {
   editor: ReturnType<typeof useXmlDraft>
+  navigation?: SourceNavigation
 }
 
-export function XmlCodeEditorPanel({ editor }: XmlCodeEditorPanelProps) {
+export function XmlCodeEditorPanel({ editor, navigation }: XmlCodeEditorPanelProps) {
+  const [instance, setInstance] = useState<Parameters<OnMount>>()
   const { t } = useTranslation()
   const { draft, isDirty, isConflicted, error, handleChange, handleApply, handleReset } = editor
 
   return (
     <div className="xml-code-editor-panel">
+      {navigation && !isDirty && (
+        <SourceNavigator navigation={navigation} instance={instance} xml={draft} />
+      )}
       {isConflicted && (
         <Alert
           type="warning"
@@ -52,12 +61,21 @@ export function XmlCodeEditorPanel({ editor }: XmlCodeEditorPanelProps) {
       >
         <MonacoEditor
           language="xml"
+          onMount={(editor, monaco) => setInstance([editor, monaco])}
           value={draft}
           height="100%"
           options={{
             ariaLabel: t('designer.xmlEditor.editorRegion'),
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
+            lineNumbersMinChars: 3,
+            glyphMargin: true,
+            padding: { top: 10, bottom: 10 },
+            wordWrap: 'on',
+            wrappingIndent: 'indent',
+            fontSize: 13,
+            lineHeight: 22,
+            stickyScroll: { enabled: false },
           }}
           onChange={handleChange}
         />

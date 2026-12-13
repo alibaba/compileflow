@@ -11,11 +11,12 @@ const enCommon = {
         'standalone.deploy': 'Deployment guide',
         'standalone.title': 'Design and simulate Java workflows',
         'standalone.subtitle':
-          'Create BPMN or TBBPM definitions, validate them, and save drafts in your browser.',
-        'standalone.features': 'Learn and build',
-        'standalone.featuresDesc': 'Explore examples and build your own flows without a Server.',
+          'Define business tasks and control flow in BPMN or TBBPM. Design, validate, and simulate supported paths in your browser without deploying a Server.',
+        'standalone.features': 'From examples to definitions',
+        'standalone.featuresDesc':
+          'Read real workflow definitions, explore modeling patterns, and keep reusable drafts in your browser without a Server.',
         'standalone.buildDescription':
-          'Design visually or edit XML, validate the model, and simulate supported paths.',
+          'Work with a visual canvas and XML, validate definitions, and simulate supported execution paths.',
         'standalone.workbenchMode': 'Workbench mode',
         'standalone.localData':
           'Standalone · Flows are stored in this browser. Export a workspace backup to keep a copy. Java execution and Operate require a Server.',
@@ -29,6 +30,8 @@ const enCommon = {
   'common.loading': 'Loading…',
   'common.skipToContent': 'Skip to main content',
 
+  'common.languageLoadFailed':
+    'Could not load the selected language. Your current language is unchanged.',
   'common.retry': 'Retry',
 
   'common.back': 'Back',
@@ -113,7 +116,8 @@ const enCommon = {
 
   // Page titles (appended with " | CompileFlow Workbench")
 
-  'pageTitle.home': 'Learn',
+  'pageTitle.home': 'Home',
+  'pageTitle.learnHome': 'Learn',
 
   'pageTitle.learn': 'Process Examples',
 
@@ -146,6 +150,26 @@ const enCommon = {
   // Application shell
 
   'navigation.main': 'Main navigation',
+  'studio.overview': 'Overview',
+  'studio.workspaceTitle': 'Design workflows for execution',
+  'studio.localLibrary': 'Local workflow library',
+  'studio.resume': 'Resume editing',
+  'studio.libraryPending': 'Reading the local workflow library, or storage is unavailable.',
+  'studio.workspaceEmpty':
+    'Create a BPMN or TBBPM definition, or start from a template. Drafts stay in this browser.',
+  'studio.runIdentityHelp': 'Run identity and read semantics',
+  'studio.execution': 'Runs & execution',
+  'studio.runtime': 'Execution environment',
+  'studio.local': 'Local',
+  'studio.process': 'Process',
+  'studio.durable': 'Durable',
+  'studio.unknown': 'Unavailable',
+  'studio.connecting': 'Connecting',
+  'studio.preview': 'Preview environment',
+  'studio.production': 'Execution host',
+  'studio.localDescription': 'Browser workspace',
+  'studio.connectionDescription': 'Discovering server capabilities',
+  'studio.refreshConnection': 'Refresh connection details',
 
   'navigation.mainMenu': 'Main menu',
 
@@ -191,7 +215,8 @@ const enCommon = {
 
   'settings.title': 'Settings',
 
-  'settings.subtitle': 'Customize the workbench and view build information',
+  'settings.subtitle':
+    'Manage language and theme preferences, and inspect the Workbench version, build mode, and runtime mode.',
 
   'settings.eyebrow': 'Preferences',
 
@@ -217,16 +242,71 @@ const enCommon = {
 
   // Home Page
 
-  'home.eyebrow': 'Visual process orchestration for Java applications',
+  'landing.title': 'Workflows that evolve with your business',
+  'landing.subtitle': 'Orchestrate business services and AI agents on one canvas.',
+  'landing.openStudio': 'Start designing',
+  'landing.openLearn': 'Explore examples',
+  'landing.openOperate': 'Releases & execution',
+  'landing.showcase': 'Flow preview',
+  'landing.modelSwitch': 'Choose a flow format',
+  'landing.viewSwitch': 'Choose a preview view',
+  'landing.diagramView': 'Diagram',
+  'landing.sourceView': 'XML source',
+  'landing.parallel': 'Parallel split and join',
+  'landing.branch': 'Conditional routing',
+  'landing.definitionPreview': 'Definition preview · not a run',
+  'landing.bundledPreview': 'Server example unavailable · showing the built-in definition',
+  'landing.inspectExample': 'Inspect example',
+  'landing.inspectNodeHint': 'Select a node to inspect it',
+  'landing.clearNode': 'Clear node selection',
+  'landing.pause': 'Pause flow animation',
+  'landing.animate': 'Play flow animation',
+  'landing.editExample': 'Edit example',
+  'landing.editNode': 'Edit this node',
+  'landing.incoming': 'Incoming',
+  'landing.outgoing': 'Outgoing',
+  'landing.engineTitle': 'Engine capabilities',
+  'landing.engineDescription': 'From in-process calls to long-running workflows across systems',
+  'landing.processTitle': 'In-process execution',
+  'landing.processDescription':
+    'Compile workflows to reusable Java code or interpret them directly in your application.',
+  'landing.deployTitle': 'Independent releases',
+  'landing.deployDescription':
+    'Release workflows independently of your application. Roll out changes gradually or revert to an earlier version.',
+  'landing.durableTitle': 'Durable execution',
+  'landing.durableDescription':
+    'Persist progress while waiting for approval or an AI agent’s response. Resume after a restart.',
+  'landing.localBoundary':
+    'Standalone mode supports design, validation, and simulation of supported paths. Connect to Workbench Server to run the engine, deploy versions, or inspect executions.',
+  'landing.connectedBoundary':
+    'Connected mode. Available execution, release, and operational actions depend on server configuration and access permissions.',
 
-  'home.title': 'Design, run, and manage business processes',
+  'home.eyebrow': 'Workflow orchestration',
 
-  'home.subtitle':
-    'Create BPMN or TBBPM definitions, publish versions, and inspect process execution and recovery.',
+  'home.title': 'Design, run, and manage workflows',
+
+  'home.subtitle': 'Design BPMN or TBBPM workflows, release versions, and inspect execution.',
 
   'home.start': 'Create your first process',
 
   'home.docs': 'Explore examples',
+
+  'home.starterEyebrow': 'Getting started',
+
+  'home.starterTitle': 'Start with a workflow',
+
+  'home.starterDescription':
+    'Start with a greeting flow to see how a task receives input and returns a result. Then try conditional branches and parallel flows.',
+
+  'home.starterAction': 'Edit greeting flow',
+
+  'home.starterPreviewNote': 'Select a node to see how the greeting takes shape.',
+  'home.starterInput': 'The workflow accepts a name. Its default value is World.',
+  'home.starterScript': 'The script joins “Hello, ” and name, then writes the greeting to message.',
+  'home.starterOutput':
+    'The workflow returns message. With the default input, that’s “Hello, World”.',
+
+  'home.starterPreviewKind': 'Input / output mapping',
 
   'home.status': 'Status',
 
@@ -234,33 +314,30 @@ const enCommon = {
 
   'home.version': 'v{{version}} · {{status}}',
 
-  'home.features': 'Learn, build, and operate',
-
-  'home.featuresDesc':
-    'Learn common patterns from examples, build your own processes, and manage versions and runtime state.',
+  'home.features': 'Examples and tools',
 
   // Features
 
-  'feature.learn.title': 'Learn',
+  'feature.learn.title': 'Execution patterns',
 
   'feature.learn.desc':
-    'Learn how to map variables, write scripts, route decisions, and run parallel branches through examples.',
+    'Read actual definitions to understand variable mappings, conditional routing, and parallel branches.',
 
   'feature.learn.action': 'Explore examples',
 
-  'feature.workspace.title': 'Build',
+  'feature.workspace.title': 'Design and build',
 
   'feature.workspace.desc':
-    'Design processes visually or edit their source, validate definitions, and try draft preview when enabled.',
+    'Edit the canvas and XML, configure tasks and variables, validate definitions, and verify behavior when preview execution is enabled.',
 
   'feature.workspace.action': 'Open workspace',
 
-  'feature.ops.title': 'Operate',
+  'feature.ops.title': 'Release and operate',
 
   'feature.ops.desc':
-    'Publish immutable versions, route canary traffic, and inspect the versions and results of published executions.',
+    'Publish immutable versions, manage alias and canary routing, and inspect invocations or durable runs according to host capabilities.',
 
-  'feature.ops.action': 'Open operations',
+  'feature.ops.action': 'Open run console',
 
   // Example List
 
@@ -451,6 +528,7 @@ const enCommon = {
   'search.quickLink.monitoringDesc': 'Live runtime metrics',
 
   'search.quickLink.logsDesc': 'Search execution logs',
+  'search.quickLink.executionDesc': 'Inspect or execute published workflows',
 
   // Workspace messages
 } as const

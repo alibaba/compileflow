@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react'
 
+const activeSurfaces: symbol[] = []
+
 /**
- * Closes a top-level surface consistently in browsers where a portalled dialog
- * does not always receive the initial Escape key during its enter transition.
+ * Handles Escape when focus has not yet entered a portalled surface.
+ * Nested controls and dialogs consume the key before this window fallback.
  */
 export function useEscapeToClose(open: boolean, onClose: () => void) {
   const onCloseRef = useRef(onClose)
@@ -14,14 +16,25 @@ export function useEscapeToClose(open: boolean, onClose: () => void) {
   useEffect(() => {
     if (!open) return
 
+    const surface = Symbol()
+    activeSurfaces.push(surface)
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        activeSurfaces[activeSurfaces.length - 1] !== surface
+      )
+        return
       event.preventDefault()
       event.stopPropagation()
       onCloseRef.current()
     }
 
-    window.addEventListener('keydown', handleKeyDown, { capture: true })
-    return () => window.removeEventListener('keydown', handleKeyDown, { capture: true })
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      activeSurfaces.splice(activeSurfaces.indexOf(surface), 1)
+    }
   }, [open])
 }

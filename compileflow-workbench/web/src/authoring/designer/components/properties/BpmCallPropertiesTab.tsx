@@ -1,9 +1,10 @@
 import { Divider, Form, Input } from 'antd'
 import { useTranslation } from 'react-i18next'
 
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { usePropertyChange } from '../../hooks/usePropertyChange'
 import { usePropertyLabels } from '../../hooks/usePropertyLabels'
-import type { TbbpmNode } from '../../types/tbbpm'
 
 import { VariableMappingsEditor } from './ActionEditor'
 import { ProcessCallTargetFields } from './ProcessCallTargetFields'

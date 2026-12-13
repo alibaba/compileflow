@@ -1,0 +1,154 @@
+/* Navigation follows the canonical containment tree; it never hides or deletes cells. */
+.studio-scope-navigator {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  z-index: 1;
+}
+.studio-scope-path {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+  gap: 3px;
+}
+.studio-scope-segment {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  max-width: 100%;
+  gap: 3px;
+}
+.studio-scope-path button,
+.studio-scope-command {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  border-radius: 4px;
+  padding: 5px 7px;
+  min-height: 27px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.studio-scope-path button {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.studio-scope-segment > button {
+  flex: 0 1 auto;
+}
+.studio-scope-segment > span,
+.studio-scope-path button > .anticon {
+  flex-shrink: 0;
+}
+.studio-scope-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio-scope-path button[aria-current='location'] {
+  color: var(--text-primary);
+  font-weight: 650;
+  background: var(--bg-selected);
+}
+.studio-scope-command {
+  flex: 0 0 auto;
+  border: 1px solid var(--border-color);
+}
+.studio-scope-command:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.studio-scope-command:not(:disabled):hover,
+.studio-scope-path button:hover {
+  color: var(--color-primary);
+  background: var(--bg-hover);
+}
+.studio-scope-navigator button:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: -2px;
+}
+.studio-scope-menu {
+  max-height: min(440px, 65dvh);
+  overflow: auto;
+  min-width: 210px;
+  max-width: min(360px, 90vw);
+}
+.studio-scope-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.studio-scope-child > span {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.studio-scope-child > small {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+@media (max-width: 600px) {
+  .studio-scope-fit > span {
+    display: none;
+  }
+  .studio-scope-navigator {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+}
+
+/* The existing Focus overlay belongs to the graph, not the breadcrumb row. */
+.studio-editor
+  :is(.tbbpm-designer-content, .bpmn-designer-content):has(.studio-scope-navigator)
+  > .studio-view-tools {
+  top: 45px;
+}
+
+.studio-scope-popup {
+  max-width: min(360px, 90vw);
+  min-width: 210px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-panel);
+  box-shadow: 0 6px 20px #0002;
+}
+.studio-scope-filter {
+  display: block;
+  width: calc(100% - 16px);
+  margin: 8px;
+  padding: 7px 9px;
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 12px;
+}
+.studio-scope-filter:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: -1px;
+}
+.studio-scope-no-results {
+  padding: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  margin: 0;
+}

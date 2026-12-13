@@ -1,6 +1,6 @@
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import type { FormInstance } from 'antd'
-import { App, Button, Form, Input, Popconfirm, Select, Space, Table } from 'antd'
+import { App, Button, Empty, Form, Input, Popconfirm, Select, Space, Table } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,10 +8,14 @@ import { useTranslation } from 'react-i18next'
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
 import { useEscapeToClose } from '@/shared/hooks/useEscapeToClose'
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
+import type { ProcessVariable } from '@/shared/processes/types/flowDefinition'
+import {
+  isJavaIdentifier,
+  isReservedJavaIdentifier,
+} from '@/shared/processes/types/javaIdentifiers'
 
 import { selectCurrentProcess, updateProcessInfo } from '../store/editorSlice'
-import type { ProcessVariable } from '../types/flowDefinition'
-import { isJavaIdentifier, isReservedJavaIdentifier } from '../types/javaIdentifiers'
 
 import { DefaultValueEditor } from './properties/DefaultValueEditor'
 
@@ -66,9 +70,65 @@ function useDirectionLabel() {
   )
 }
 
+function formatDefaultValue(value: string | undefined) {
+  return value === undefined ? '-' : value === '' ? '""' : value
+}
+
+function VariableActions({
+  row,
+  onEdit,
+  onDelete,
+}: Pick<VariableTableProps, 'onEdit' | 'onDelete'> & { row: VariableTableRow }) {
+  const { t } = useTranslation()
+  const [deleteTarget, setDeleteTarget] = useState<VariableTableRow | null>(null)
+  return (
+    <Space>
+      <Button
+        type="link"
+        size="small"
+        data-variable-edit-index={row._index}
+        onClick={() => onEdit(row, row._index)}
+      >
+        {t('common.edit')}
+      </Button>
+      <Popconfirm
+        title={t('designer.variableManager.deleteConfirm')}
+        description={
+          <code
+            style={{
+              display: 'block',
+              maxWidth: 'min(240px, calc(100vw - 100px))',
+              overflowWrap: 'anywhere',
+            }}
+          >
+            {row.name}
+          </code>
+        }
+        open={deleteTarget === row}
+        onOpenChange={(nextOpen) => setDeleteTarget(nextOpen ? row : null)}
+        onConfirm={() => {
+          // A reused table position must not confirm deletion of a replacement variable.
+          if (deleteTarget !== row) return
+          setDeleteTarget(null)
+          onDelete(row._index)
+        }}
+      >
+        <Button
+          type="link"
+          size="small"
+          danger
+          icon={<DeleteOutlined />}
+          aria-label={t('common.delete')}
+        />
+      </Popconfirm>
+    </Space>
+  )
+}
+
 function VariableTable({ rows, onDelete, onEdit }: VariableTableProps) {
   const { t } = useTranslation()
   const directionLabel = useDirectionLabel()
+  const compact = useMediaQuery('(max-width: 767px)')
   const columns = useMemo<ColumnsType<VariableTableRow>>(
     () => [
       {
@@ -95,8 +155,7 @@ function VariableTable({ rows, onDelete, onEdit }: VariableTableProps) {
         dataIndex: 'defaultValue',
         key: 'defaultValue',
         ellipsis: true,
-        render: (value: string | undefined) =>
-          value === undefined ? '-' : value === '' ? '""' : value,
+        render: formatDefaultValue,
       },
       {
         title: t('designer.variableManager.col.description'),
@@ -108,29 +167,53 @@ function VariableTable({ rows, onDelete, onEdit }: VariableTableProps) {
         title: t('designer.variableManager.col.actions'),
         key: 'actions',
         width: 100,
-        render: (_, record) => (
-          <Space>
-            <Button type="link" size="small" onClick={() => onEdit(record, record._index)}>
-              {t('common.edit')}
-            </Button>
-            <Popconfirm
-              title={t('designer.variableManager.deleteConfirm')}
-              onConfirm={() => onDelete(record._index)}
-            >
-              <Button
-                type="link"
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-                aria-label={t('common.delete')}
-              />
-            </Popconfirm>
-          </Space>
-        ),
+        render: (_, record) => <VariableActions row={record} onEdit={onEdit} onDelete={onDelete} />,
       },
     ],
     [directionLabel, onDelete, onEdit, t]
   )
+
+  if (compact) {
+    if (!rows.length) {
+      return (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={t('designer.variableManager.empty')}
+        />
+      )
+    }
+    return (
+      <ul className="variable-manager-list" aria-label={t('designer.variableManager.title')}>
+        {rows.map((row) => (
+          <li key={row.key} className="variable-manager-item">
+            <div className="variable-manager-item-heading">
+              <strong>{row.name}</strong>
+              <span className="variable-manager-direction">{directionLabel(row.inOutType)}</span>
+            </div>
+            <dl className="variable-manager-item-details">
+              <dt>{t('designer.variableManager.col.dataType')}</dt>
+              <dd>
+                <code>{row.type}</code>
+              </dd>
+              <dt>{t('designer.variableManager.col.defaultValue')}</dt>
+              <dd>
+                <code>{formatDefaultValue(row.defaultValue)}</code>
+              </dd>
+              {row.description && (
+                <>
+                  <dt>{t('designer.variableManager.col.description')}</dt>
+                  <dd>{row.description}</dd>
+                </>
+              )}
+            </dl>
+            <div className="variable-manager-item-actions">
+              <VariableActions row={row} onEdit={onEdit} onDelete={onDelete} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    )
+  }
 
   return (
     <Table
@@ -194,6 +277,7 @@ function VariableEditModal({ editingIndex, form, open, onCancel, onSave }: Varia
         <Form.Item
           label={t('designer.variableManager.field.dataType')}
           name="type"
+          extra={decodeVariableTip(t('designer.variableManager.tip'))}
           rules={[
             {
               type: 'string',
@@ -243,6 +327,36 @@ function VariableEditModal({ editingIndex, form, open, onCancel, onSave }: Varia
   )
 }
 
+function useVariableDeleteFocus(
+  open: boolean,
+  documentId: string | null,
+  variables: ProcessVariable[] | undefined
+) {
+  const variableListRef = useRef<HTMLDivElement>(null)
+  const pendingDeleteFocus = useRef<{
+    documentId: string | null
+    variables: ProcessVariable[]
+    index: number
+  } | null>(null)
+
+  useLayoutEffect(() => {
+    const pending = pendingDeleteFocus.current
+    pendingDeleteFocus.current = null
+    if (!open || !pending || pending.documentId !== documentId || pending.variables !== variables) {
+      return
+    }
+    // Restore focus only after the confirmed deletion is rendered.
+    const target =
+      variableListRef.current?.querySelector<HTMLButtonElement>(
+        `[data-variable-edit-index="${pending.index}"]`
+      ) ??
+      variableListRef.current?.querySelector<HTMLButtonElement>('.variable-manager-actions button')
+    target?.focus()
+  }, [documentId, open, variables])
+
+  return { variableListRef, pendingDeleteFocus }
+}
+
 function ProcessVariablesDialog({ open, onClose }: ProcessVariablesDialogProps) {
   const { message } = App.useApp()
   const { t } = useTranslation()
@@ -253,6 +367,11 @@ function ProcessVariablesDialog({ open, onClose }: ProcessVariablesDialogProps) 
   const [editingIndex, setEditingIndex] = useState<number>(-1)
   const [form] = Form.useForm<ProcessVariable>()
   const editGeneration = useRef(0)
+  const { variableListRef, pendingDeleteFocus } = useVariableDeleteFocus(
+    open,
+    documentId,
+    currentProcess?.variables
+  )
   const cancelEdit = useCallback(() => {
     editGeneration.current += 1
     setShowEditModal(false)
@@ -264,6 +383,7 @@ function ProcessVariablesDialog({ open, onClose }: ProcessVariablesDialogProps) 
       editGeneration.current += 1
     }
   }, [documentId, open, currentProcess?.variables, cancelEdit])
+
   useEscapeToClose(open && !showEditModal, onClose)
   const vars = currentProcess?.variables ?? []
   const rows = useMemo(
@@ -309,10 +429,19 @@ function ProcessVariablesDialog({ open, onClose }: ProcessVariablesDialogProps) 
 
   const handleDelete = useCallback(
     (index: number) => {
-      if (!saveVars(vars.filter((_, itemIndex) => itemIndex !== index))) return
+      const variables = vars.filter((_, itemIndex) => itemIndex !== index)
+      pendingDeleteFocus.current = {
+        documentId,
+        variables,
+        index: Math.min(index, variables.length - 1),
+      }
+      if (!saveVars(variables)) {
+        pendingDeleteFocus.current = null
+        return
+      }
       message.success(t('designer.variableManager.deleted'))
     },
-    [saveVars, t, vars]
+    [documentId, message, pendingDeleteFocus, saveVars, t, vars]
   )
 
   const handleSave = useCallback(async () => {
@@ -361,18 +490,17 @@ function ProcessVariablesDialog({ open, onClose }: ProcessVariablesDialogProps) 
         open={open}
         onCancel={onClose}
         footer={null}
-        width={700}
+        width={880}
         className="designer-surface-modal"
         destroyOnHidden
       >
-        <div className="variable-manager-actions">
-          <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-            {t('designer.variableManager.add')}
-          </Button>
-        </div>
-        <VariableTable rows={rows} onDelete={handleDelete} onEdit={handleEdit} />
-        <div className="variable-manager-tip">
-          {decodeVariableTip(t('designer.variableManager.tip'))}
+        <div ref={variableListRef}>
+          <div className="variable-manager-actions">
+            <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+              {t('designer.variableManager.add')}
+            </Button>
+          </div>
+          <VariableTable key={documentId} rows={rows} onDelete={handleDelete} onEdit={handleEdit} />
         </div>
       </Modal>
 

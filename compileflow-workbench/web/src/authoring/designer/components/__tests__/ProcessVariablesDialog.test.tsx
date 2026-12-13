@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { App } from 'antd'
 import { Provider } from 'react-redux'
 import { ActionCreators as UndoActionCreators } from 'redux-undo'
 import { describe, expect, it, vi } from 'vitest'
@@ -121,6 +122,65 @@ describe('variable form history ownership', () => {
     expect(store.getState().editor.present.currentProcess?.variables).toEqual([
       { name: 'renamedValue', type: 'java.lang.String', inOutType: 'param' },
     ])
+    expect(store.getState().editor.present.currentProcess?.name).toBe('Renamed process')
+  })
+})
+
+describe('variable deletion ownership', () => {
+  it.each(['document', 'variables'] as const)(
+    'does not confirm deletion against replacement %s',
+    async (replacement) => {
+      load('delete-original', 'original')
+      render(
+        <Provider store={store}>
+          <App>
+            <ProcessVariablesDialog open onClose={vi.fn()} />
+          </App>
+        </Provider>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+      expect(await screen.findByRole('button', { name: 'OK' })).toBeInTheDocument()
+
+      await act(async () => {
+        if (replacement === 'document') load('delete-replacement', 'replacement')
+        else {
+          store.dispatch(
+            updateProcessInfo({
+              variables: [{ name: 'replacement', type: 'java.lang.String', inOutType: 'param' }],
+            })
+          )
+        }
+      })
+      const staleConfirmation = screen.queryByRole('button', { name: 'OK' })
+      if (staleConfirmation) fireEvent.click(staleConfirmation)
+
+      await waitFor(() =>
+        expect(store.getState().editor.present.currentProcess?.variables).toEqual([
+          { name: 'replacement', type: 'java.lang.String', inOutType: 'param' },
+        ])
+      )
+      expect(screen.queryByRole('button', { name: 'OK' })).not.toBeInTheDocument()
+    }
+  )
+
+  it('deletes the explicitly confirmed variable while retaining unrelated metadata changes', async () => {
+    load('delete-current', 'current')
+    render(
+      <Provider store={store}>
+        <App>
+          <ProcessVariablesDialog open onClose={vi.fn()} />
+        </App>
+      </Provider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'common.delete' }))
+    expect(await screen.findByRole('button', { name: 'OK' })).toBeInTheDocument()
+    await act(async () => {
+      store.dispatch(updateProcessInfo({ name: 'Renamed process' }))
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    await waitFor(() =>
+      expect(store.getState().editor.present.currentProcess?.variables).toEqual([])
+    )
     expect(store.getState().editor.present.currentProcess?.name).toBe('Renamed process')
   })
 })

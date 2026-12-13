@@ -1,3 +1,5 @@
+import { matchPath } from 'react-router-dom'
+
 export const ROUTES = {
   HOME: '/',
   LEARN: '/learn',
@@ -18,8 +20,13 @@ export const ROUTES = {
   SERVER_ERROR: '/500',
 } as const
 
+/** Use the same matching rules as the router, including trailing slashes and case. */
+export function matchesRoute(pathname: string, pattern: string): boolean {
+  return matchPath(pattern, pathname) !== null
+}
+
 export function isRouteWithin(pathname: string, root: string): boolean {
-  return pathname === root || pathname.startsWith(`${root}/`)
+  return matchPath({ path: root, end: false }, pathname) !== null
 }
 
 // 'system' key covers the /settings route; uses a neutral color since settings is not a primary module.
@@ -63,6 +70,10 @@ export function buildDeploymentDetailPath(id: string): string {
   return `${ROUTES.OPERATE_DEPLOYMENTS}/${encodeURIComponent(id)}`
 }
 
+export function createOperateProcessPath(processCode: string): string {
+  return appendQuery(ROUTES.OPERATE_PROCESSES, { keyword: processCode })
+}
+
 export function createOperateDeployWizardPath(
   params: {
     processCode?: string
@@ -76,6 +87,12 @@ export function createOperateExecutionPath(
   params: { processCode?: string; version?: string; invocationId?: string } = {}
 ): string {
   return appendQuery(ROUTES.OPERATE_EXECUTIONS, params)
+}
+
+export function createDurableRunPath(
+  params: { runId?: string; code?: string; version?: string } = {}
+): string {
+  return appendQuery(ROUTES.OPERATE_DURABLE_RUNS, params)
 }
 
 export type DesignerRouteProcessType = 'bpmn' | 'tbbpm'

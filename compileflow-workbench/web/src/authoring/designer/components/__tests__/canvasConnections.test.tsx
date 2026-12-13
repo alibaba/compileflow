@@ -1,5 +1,6 @@
 import type { Edge, Graph, Node } from '@antv/x6'
 import { act, render } from '@testing-library/react'
+import { Provider } from 'react-redux'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
@@ -13,6 +14,8 @@ import TbbpmCanvas from '../TbbpmCanvas'
 
 const graph = vi.hoisted(() => ({
   on: vi.fn(),
+  off: vi.fn(),
+  getPlugin: vi.fn(),
   select: vi.fn(),
   getSelectedCells: vi.fn(),
   getCellById: vi.fn(),
@@ -100,7 +103,8 @@ describe.each(['BPMN', 'TBBPM'] as const)('%s canvas connection round-trip', (ty
     )
   })
 
-  const mount = () => render(type === 'BPMN' ? <BpmnCanvas /> : <TbbpmCanvas />)
+  const mount = () =>
+    render(<Provider store={store}>{type === 'BPMN' ? <BpmnCanvas /> : <TbbpmCanvas />}</Provider>)
 
   it('restores persisted TBBPM node sizes on creation and history synchronization', () => {
     if (type !== 'TBBPM') return
@@ -189,6 +193,7 @@ describe.each(['BPMN', 'TBBPM'] as const)('%s canvas connection round-trip', (ty
       return {
         id,
         isNode: () => true,
+        isEdge: () => false,
         getData: () => (id === 'child' ? { [parentKey]: 'parent' } : {}),
         size: () => ({ width, height: 40 }),
         getBBox: () => ({ ...position, width, height: 40 }),
@@ -258,6 +263,81 @@ describe.each(['BPMN', 'TBBPM'] as const)('%s canvas connection round-trip', (ty
       store.dispatch(UndoActionCreators.redo())
     })
     expect(positions()).toEqual(movedPositions)
+  })
+
+  it('persists a mixed node and independent edge drag as one history entry', () => {
+    for (const [id, x, y] of [
+      ['a', 0, 0],
+      ['b', 200, 0],
+      ['c', 100, 140],
+    ] as const) {
+      store.dispatch(
+        addNode(
+          type === 'BPMN'
+            ? { id, type: 'bpmn:ServiceTask', position: { x, y }, properties: {} }
+            : { id, type: 'autoTask', position: { x, y }, properties: {} }
+        )
+      )
+    }
+    store.dispatch(UndoActionCreators.clearHistory())
+    const finalPosition = { x: 160, y: 180 }
+    const finalVertices = [{ x: 70, y: 60 }]
+    const node = {
+      id: 'c',
+      isNode: () => true,
+      isEdge: () => false,
+      position: () => finalPosition,
+    } as unknown as Node
+    const edge = {
+      id: original.id,
+      isNode: () => false,
+      isEdge: () => true,
+      getVertices: () => finalVertices,
+    } as unknown as Edge
+    graph.getSelectedCells.mockReturnValue([node, edge])
+    graph.getCellById.mockImplementation((id: string) =>
+      id === node.id ? node : id === edge.id ? edge : undefined
+    )
+    mount()
+    const verticesChanged = graph.on.mock.calls.find(
+      ([name]) => name === 'edge:change:vertices'
+    )?.[1]
+    const moved = graph.on.mock.calls.find(([name]) => name === 'node:moved')?.[1]
+
+    act(() => {
+      verticesChanged({ edge, options: { selection: true } })
+    })
+    expect(store.getState().editor.past).toHaveLength(0)
+    expect(store.getState().editor.present.currentProcess?.connections).toEqual([original])
+    act(() => {
+      moved({ node })
+      moved({ node })
+    })
+
+    const current = store.getState().editor.present.currentProcess!
+    expect(current.nodes.find((item) => item.id === 'c')?.position).toEqual(finalPosition)
+    expect(current.nodes.find((item) => item.id === 'a')?.position).toEqual({ x: 0, y: 0 })
+    expect(current.nodes.find((item) => item.id === 'b')?.position).toEqual({ x: 200, y: 0 })
+    expect(current.connections).toEqual([{ ...original, waypoints: finalVertices }])
+    expect(store.getState().editor.past).toHaveLength(1)
+    act(() => {
+      store.dispatch(UndoActionCreators.undo())
+    })
+    expect(
+      store.getState().editor.present.currentProcess?.nodes.find((item) => item.id === 'c')
+        ?.position
+    ).toEqual({ x: 100, y: 140 })
+    expect(store.getState().editor.present.currentProcess?.connections).toEqual([original])
+    act(() => {
+      store.dispatch(UndoActionCreators.redo())
+    })
+    expect(store.getState().editor.present.currentProcess?.connections).toEqual([
+      { ...original, waypoints: finalVertices },
+    ])
+    expect(
+      store.getState().editor.present.currentProcess?.nodes.find((item) => item.id === 'c')
+        ?.position
+    ).toEqual(finalPosition)
   })
 
   it('creates edges with their persisted waypoints', () => {
@@ -361,11 +441,18 @@ describe.each(['BPMN', 'TBBPM'] as const)('%s canvas connection round-trip', (ty
         )
         store.dispatch(
           updateNode({
+            documentRequestId: store.getState().editor.present.documentRequestId,
             id: exitType,
             updates: { parentId: 'loop', properties: { condition: 'false' } },
           })
         )
-        store.dispatch(updateNode({ id: 'task', updates: { parentId: 'loop' } }))
+        store.dispatch(
+          updateNode({
+            documentRequestId: store.getState().editor.present.documentRequestId,
+            id: 'task',
+            updates: { parentId: 'loop' },
+          })
+        )
         mount()
         const calls = vi.mocked(useX6Graph).mock.calls
         const validateConnection = calls[calls.length - 1][1]?.validateConnection

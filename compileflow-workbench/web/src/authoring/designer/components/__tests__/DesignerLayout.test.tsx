@@ -258,6 +258,33 @@ describe('real designer layout ownership', () => {
     expect(replacement.removeAttrByPath).not.toHaveBeenCalled()
   })
 
+  it('reveals an existing edge for edge-only diagnostics without stealing node location', async () => {
+    const attrs = { line: { stroke: '#123456', strokeWidth: 5 } }
+    const edge = edgeWithStyle(attrs)
+    graph.getCellById.mockImplementation((id) => (id === 'edge' ? edge : undefined))
+    store.dispatch(setRightPanelTab('validation'))
+    mount()
+    await waitFor(() => expect(panels.validation).toHaveBeenCalled())
+    const highlight =
+      panels.validation.mock.calls[panels.validation.mock.calls.length - 1][0]
+        .onHighlightConnections
+    act(() => {
+      highlight(['missing', 'edge'], true)
+    })
+    await waitFor(() => expect(graph.centerCell).toHaveBeenCalledExactlyOnceWith(edge))
+    expect(attrs.line.stroke).toBe('var(--color-error, #ff4d4f)')
+    act(() => {
+      highlight(['edge'])
+    })
+    await waitFor(() => expect(edge.setAttrs).toHaveBeenCalledTimes(2))
+    expect(graph.centerCell).toHaveBeenCalledTimes(1)
+    act(() => {
+      highlight([])
+    })
+    await waitFor(() => expect(attrs.line).toEqual({ stroke: '#123456', strokeWidth: 5 }))
+    expect(graph.centerCell).toHaveBeenCalledTimes(1)
+  })
+
   it('restores edge styles between validation and debug panels and after unmount', async () => {
     const attrs = { line: { stroke: '#123456', strokeWidth: 5 } }
     graph.getCellById.mockReturnValue(edgeWithStyle(attrs))

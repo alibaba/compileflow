@@ -1,6 +1,6 @@
 import type { Graph, Node } from '@antv/x6'
 
-import type { NodePositionUpdate } from '../types/graphTypes'
+import type { NodePositionUpdate } from '@/shared/processes/types/graphTypes'
 
 type ApplyLayout = (positions: NodePositionUpdate[]) => void
 type Axis = 'x' | 'y'

@@ -1,0 +1,136 @@
+.studio-document-chrome,
+.document-session-bar,
+.document-session-strip,
+.document-session,
+.document-session-open {
+  display: flex;
+  min-width: 0;
+}
+.studio-document-chrome {
+  flex: none;
+  min-height: 36px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-color);
+}
+.document-session-bar,
+.document-session-strip {
+  flex: 1;
+}
+.document-session-strip {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.document-session-bar button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+.document-session-bar .document-library-link {
+  flex: 0 0 44px;
+  color: var(--text-secondary);
+  font-size: 16px;
+}
+.document-session,
+.document-session-open {
+  align-items: center;
+  gap: 7px;
+}
+.document-session {
+  flex: none;
+  max-width: min(300px, 100%);
+  border-left: 1px solid var(--border-color);
+  padding: 0 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.document-session:last-child {
+  border-right: 1px solid var(--border-color);
+}
+.document-session.current {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: inset 0 -2px var(--primary-500);
+  font-weight: 600;
+}
+.document-session-owner {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+.document-session-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.document-session-dirty {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--warning-main);
+}
+.document-session-open {
+  height: 100%;
+}
+.document-session .document-session-close {
+  font-size: 10px;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 5px;
+}
+.document-session-type,
+.document-session-bar button:hover {
+  color: var(--primary-500);
+}
+.document-session-close:hover {
+  background: var(--bg-selected);
+}
+.document-session-bar button:focus-visible {
+  outline-offset: -2px;
+}
+
+/* A segmented view switch. Ant Tabs retains its native arrow-key focus handling. */
+.studio-document-chrome .ant-tabs {
+  flex: none;
+  align-self: center;
+  margin-inline: 6px;
+}
+.studio-document-chrome .ant-tabs-nav::before,
+.studio-document-chrome .ant-tabs-ink-bar {
+  display: none;
+}
+.studio-document-chrome .ant-tabs .ant-tabs-tab {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 4px 12px;
+}
+.studio-document-chrome .ant-tabs-tab-active {
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-xs);
+}
+.studio-document-chrome .ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn {
+  color: color-mix(in srgb, var(--primary-500) 80%, var(--text-primary));
+}
+@media (max-width: 768px) {
+  /* Let the two targets scroll together on narrow screens, even with the Java action. */
+  .document-session:not(.current) {
+    max-width: 150px;
+  }
+  .document-session {
+    padding-inline: 6px;
+  }
+  .document-session-owner,
+  .document-session-type,
+  .studio-document-chrome .ant-tabs-tab-icon {
+    display: none;
+  }
+  .studio-document-chrome .ant-tabs .ant-tabs-tab {
+    padding: 6px;
+  }
+}

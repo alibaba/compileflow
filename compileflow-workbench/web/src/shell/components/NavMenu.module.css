@@ -7,7 +7,9 @@
 }
 
 .navLink {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   width: 100%;
 }
 
@@ -33,21 +35,37 @@
   color: var(--text-primary) !important;
 }
 
-/* Horizontal — underline active indicator */
+/* Module switching feels like a single, compact control. */
+.navMenuHorizontal {
+  display: flex;
+  align-items: center;
+}
+.navMenuHorizontal :global(.ant-menu-overflow-item[aria-hidden='true']) {
+  visibility: hidden;
+}
+.navMenuHorizontal :global(.ant-menu-item) {
+  line-height: 34px !important;
+  height: 34px !important;
+  margin-block: 0 !important;
+}
 .navMenuHorizontal :global(.ant-menu-item::after) {
-  border-bottom-width: 2px !important;
-  border-bottom-color: transparent !important;
-  inset-inline: var(--spacing-2) !important;
+  border-bottom: 0 !important;
 }
-
-.navMenuHorizontal :global(.ant-menu-item-selected::after) {
-  border-bottom-color: var(--primary-500) !important;
+.navMenuHorizontal :global(.ant-menu-item-selected) {
+  background: var(--bg-selected, var(--bg-hover)) !important;
+  color: var(--color-primary) !important;
 }
-
 .navMenuHorizontal :global(.ant-menu-item:hover) {
   color: var(--text-primary) !important;
+  background: var(--bg-hover) !important;
 }
 
+@media (min-width: 768px) and (max-width: 860px) {
+  .navMenuHorizontal :global(.ant-menu-item) {
+    margin-inline: 0 !important;
+    padding-inline: var(--spacing-2) !important;
+  }
+}
 /* Vertical — text-weight emphasis, subtle underline */
 .navMenuVertical :global(.ant-menu-item-selected) {
   background: transparent !important;
@@ -61,21 +79,16 @@
   border-bottom: 2px solid var(--primary-500);
 }
 
-.navMenuHub {
+.navMenuHub.navMenuHorizontal :global(.ant-menu-item) {
+  font-weight: 550 !important;
+  height: 64px !important;
+  line-height: 64px !important;
   background: transparent !important;
 }
-
-.navMenuHub :global(.ant-menu-item) {
-  font-weight: 500 !important;
-  letter-spacing: -0.015em;
-  font-size: 13.5px !important;
+.navMenuHub.navMenuHorizontal :global(.ant-menu-item-selected::after) {
+  border-bottom: 3px solid var(--primary-500) !important;
+  inset-inline: 12px !important;
 }
-
 .navMenuHub :global(.ant-menu-item-selected) {
   font-weight: 650 !important;
-}
-
-.navMenuHub :global(.ant-menu-item-selected::after) {
-  border-bottom-color: var(--primary-400) !important;
-  height: 2px !important;
 }

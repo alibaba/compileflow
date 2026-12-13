@@ -1,0 +1,38 @@
+.result {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--spacing-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.resultText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.name {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--font-size-base);
+}
+
+.code {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+}
+
+.arrow {
+  flex-shrink: 0;
+  margin-inline-start: var(--spacing-2);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}

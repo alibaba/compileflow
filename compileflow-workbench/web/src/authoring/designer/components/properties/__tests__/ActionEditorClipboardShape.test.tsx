@@ -3,12 +3,16 @@ import { Provider } from 'react-redux'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { store } from '@/app/store'
+import type {
+  BpmnNode,
+  ProcessNode,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { parseClipboardData } from '../../../hooks/clipboardData'
 import { loadOperateProcess } from '../../../store/editorSlice'
-import type { BpmnNode, ProcessNode, UnifiedProcessDefinition } from '../../../types/flowDefinition'
-import type { TbbpmNode } from '../../../types/tbbpm'
 import { AutoTaskPropertiesTab } from '../AutoTaskPropertiesTab'
 import ScriptTaskPropertiesTab from '../ScriptTaskPropertiesTab'
 import { ScriptTaskTbbpmPropertiesTab } from '../ScriptTaskTbbpmPropertiesTab'

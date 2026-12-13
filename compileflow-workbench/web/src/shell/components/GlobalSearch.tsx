@@ -16,12 +16,16 @@ import type { ProcessModelType } from '@/shared/contracts'
 import type { Example } from '@/shared/contracts'
 import { filterExamplesByText } from '@/shared/examples/exampleSearch'
 import { localizeExample } from '@/shared/examples/localizeExample'
+import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { openDesignerFromWorkspaceProcess } from '@/shared/navigation/designerNavigation'
+import { executionPath, hasProcessObservability } from '@/shared/navigation/executionNavigation'
 import {
   createLearnExampleDetailPath,
   createLearnExamplesPath,
   ROUTES,
 } from '@/shared/navigation/routes'
+
+import styles from './GlobalSearch.module.css'
 
 const { Text } = Typography
 
@@ -309,14 +313,14 @@ function SearchResults({
       </Text>
       {results.map((example) => (
         <SearchRow key={example.id} onClick={() => onResultClick(example.id)}>
-          <Space>
+          <span className={styles.result}>
             <FileTextOutlined style={{ color: 'var(--primary-400)', fontSize: 14 }} />
-            <Text strong style={{ fontSize: 'var(--font-size-base)' }}>
+            <Text strong className={styles.name} title={example.name}>
               {example.name}
             </Text>
             <Tag style={{ fontSize: 11, padding: '0 4px', margin: 0 }}>{example.modelType}</Tag>
-          </Space>
-          <ArrowRightOutlined style={{ color: 'var(--text-tertiary)', fontSize: 12 }} />
+          </span>
+          <ArrowRightOutlined className={styles.arrow} />
         </SearchRow>
       ))}
       <Divider style={{ margin: '8px 0' }} />
@@ -348,17 +352,19 @@ function ProcessSearchResults({
       </Text>
       {results.map((process) => (
         <SearchRow key={process.id} onClick={() => onResultClick(process)}>
-          <Space>
+          <span className={styles.result}>
             <NodeIndexOutlined style={{ color: 'var(--primary-400)', fontSize: 14 }} />
-            <Text strong style={{ fontSize: 'var(--font-size-base)' }}>
-              {process.name}
-            </Text>
-            <Text type="secondary" style={{ fontSize: 'var(--font-size-xs)' }}>
-              {process.code}
-            </Text>
+            <span className={styles.resultText}>
+              <Text strong className={styles.name} title={process.name}>
+                {process.name}
+              </Text>
+              <Text type="secondary" className={styles.code} title={process.code}>
+                {process.code}
+              </Text>
+            </span>
             <Tag style={{ fontSize: 11, padding: '0 4px', margin: 0 }}>{process.type}</Tag>
-          </Space>
-          <ArrowRightOutlined style={{ color: 'var(--text-tertiary)', fontSize: 12 }} />
+          </span>
+          <ArrowRightOutlined className={styles.arrow} />
         </SearchRow>
       ))}
       <Divider style={{ margin: '8px 0' }} />
@@ -377,6 +383,19 @@ function QuickLinks({
 }) {
   const { t } = useTranslation()
 
+  const { capabilities } = useExecutionCapabilities()
+  const path = executionPath(capabilities?.target)
+  const links = QUICK_LINKS.filter((link) => {
+    if (!link.path.startsWith(ROUTES.OPERATE)) return true
+    if (isStandaloneMode()) return false
+    if (link.path === ROUTES.OPERATE_MONITORING || link.path === ROUTES.OPERATE_LOGS) {
+      return hasProcessObservability(capabilities?.target)
+    }
+    return true
+  })
+  if (!isStandaloneMode() && path) {
+    links.push({ labelKey: 'studio.execution', path, descKey: 'search.quickLink.executionDesc' })
+  }
   if (!show) return null
 
   return (
@@ -391,9 +410,7 @@ function QuickLinks({
       >
         {searchValue.trim() ? t('search.noMatch') : t('search.quickNav')}
       </Text>
-      {QUICK_LINKS.filter(
-        (link) => !isStandaloneMode() || !link.path.startsWith(ROUTES.OPERATE)
-      ).map((link) => (
+      {links.map((link) => (
         <SearchRow key={link.path} onClick={() => onQuickLink(link.path)}>
           <Space>
             <NodeIndexOutlined style={{ color: 'var(--text-tertiary)', fontSize: 14 }} />

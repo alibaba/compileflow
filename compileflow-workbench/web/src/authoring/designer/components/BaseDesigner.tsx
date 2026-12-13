@@ -4,9 +4,11 @@ import { useTranslation } from 'react-i18next'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
 import { generateId } from '@/authoring/designer/identifiers'
+import type { NodePositionUpdate } from '@/shared/processes/types/graphTypes'
 
-import { fitGraphContent } from '../canvas/graphViewport'
+import { executeViewCommand } from '../canvas/viewCommands'
 import { DesignerProvider } from '../context'
+import { createCanvasShortcuts } from '../hooks/canvasShortcuts'
 import { useClipboard } from '../hooks/useClipboard'
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
 import {
@@ -22,15 +24,16 @@ import {
   selectEdge,
   selectNode,
   selectSelectedNodeId,
+  selectViewMode,
   togglePanel,
 } from '../store/uiSlice'
-import type { NodePositionUpdate } from '../types/graphTypes'
 
 import CanvasToolbar from './CanvasToolbar'
 import CreateConnectionDialog from './CreateConnectionDialog'
 import { DesignerErrorBoundary } from './DesignerErrorBoundary'
 import { DesignerLayout } from './DesignerLayout'
 import { SuspenseFallback } from './LoadingFeedback'
+import { ScopeNavigator } from './ScopeNavigator'
 
 export interface BaseDesignerProps {
   onGraphReady?: (graph: Graph | null) => void
@@ -49,7 +52,7 @@ export interface BaseDesignerCoreProps extends BaseDesignerProps {
 
 function useDesignerGraphActions(graph: Graph | null) {
   const dispatch = useAppDispatch()
-  const { copyNodes, duplicateNodes, pasteNodes } = useClipboard()
+  const { copyNodes, duplicateNodes, pasteNodes, pasteIntoScope } = useClipboard(graph)
   const selectedNodeId = useAppSelector(selectSelectedNodeId)
   const contextMenu = useAppSelector(selectContextMenu)
   const [connectionDialog, setConnectionDialog] = useState({
@@ -128,6 +131,7 @@ function useDesignerGraphActions(graph: Graph | null) {
     duplicateSelection,
     openConnectionDialog,
     pasteNodes,
+    pasteIntoScope,
   }
 }
 
@@ -143,6 +147,7 @@ export function BaseDesignerCore({
   const dispatch = useAppDispatch()
   const currentProcess = useAppSelector(selectCurrentProcess)
 
+  const canvasVisible = useAppSelector(selectViewMode) !== 'xml'
   const [graphInstance, setGraphInstance] = useState<Graph | null>(null)
   const actions = useDesignerGraphActions(graphInstance)
 
@@ -155,80 +160,23 @@ export function BaseDesignerCore({
   )
 
   // Copy/paste shortcuts are registered at UnifiedDesigner page level to avoid duplicate handlers.
-  useKeyboardShortcuts([
-    {
-      id: 'delete',
-      key: 'Delete',
-      handler: actions.deleteSelection,
-      description: t('designer.shortcuts.deleteNode'),
-    },
-    {
-      id: 'duplicate',
-      key: 'd',
-      ctrl: true,
-      handler: actions.duplicateSelection,
-      description: t('designer.toolbar.copySelected'),
-    },
-    {
-      id: 'search',
-      key: 'f',
-      ctrl: true,
-      handler: () => dispatch(togglePanel('showSearch')),
-      description: t('designer.shortcuts.searchNodes'),
-    },
-    {
-      id: 'help',
-      key: '/',
-      ctrl: true,
-      handler: () => dispatch(togglePanel('showShortcuts')),
-      description: t('designer.shortcuts.help'),
-    },
-    {
-      id: 'select-all',
-      key: 'a',
-      ctrl: true,
-      handler: () => graphInstance?.select(graphInstance.getCells()),
-      description: t('designer.shortcuts.item.selectAll'),
-    },
-    {
-      id: 'zoom-in-plus',
-      key: '+',
-      ctrl: true,
-      handler: () => graphInstance?.zoom(0.1),
-      description: t('designer.shortcuts.item.zoomIn'),
-    },
-    {
-      id: 'zoom-in-shift-plus',
-      key: '+',
-      ctrl: true,
-      shift: true,
-      handler: () => graphInstance?.zoom(0.1),
-      description: t('designer.shortcuts.item.zoomIn'),
-    },
-    {
-      id: 'zoom-in-equal',
-      key: '=',
-      ctrl: true,
-      handler: () => graphInstance?.zoom(0.1),
-      description: t('designer.shortcuts.item.zoomIn'),
-    },
-    {
-      id: 'zoom-out',
-      key: '-',
-      ctrl: true,
-      handler: () => graphInstance?.zoom(-0.1),
-      description: t('designer.shortcuts.item.zoomOut'),
-    },
-    {
-      id: 'zoom-fit',
-      key: '0',
-      ctrl: true,
-      handler: () => {
-        if (graphInstance) fitGraphContent(graphInstance)
+  const available = canvasVisible && Boolean(graphInstance)
+  useKeyboardShortcuts(
+    createCanvasShortcuts(
+      {
+        delete: actions.deleteSelection,
+        duplicate: actions.duplicateSelection,
+        search: () => dispatch(togglePanel('showSearch')),
+        help: () => dispatch(togglePanel('showShortcuts')),
+        'select-all': () => graphInstance?.select(graphInstance.getCells()),
+        'zoom-in': () => executeViewCommand(graphInstance, 'zoom-in', available),
+        'zoom-out': () => executeViewCommand(graphInstance, 'zoom-out', available),
+        'zoom-fit': () => executeViewCommand(graphInstance, 'fit', available),
       },
-      description: t('designer.shortcuts.item.zoomFit'),
-    },
-  ])
+      t,
+      available
+    )
+  )
 
   return (
     <>
@@ -236,7 +184,17 @@ export function BaseDesignerCore({
         layoutClassName={layoutClassName}
         palette={renderPalette(graphInstance)}
         canvas={
-          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+          <div
+            className="studio-canvas-frame"
+            style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+          >
+            {currentProcess && (
+              <ScopeNavigator
+                definition={currentProcess}
+                graph={graphInstance}
+                onPasteIntoScope={actions.pasteIntoScope}
+              />
+            )}
             <CanvasToolbar
               graph={graphInstance}
               onLayoutSelection={actions.applyLayout}
@@ -259,8 +217,9 @@ export function BaseDesignerCore({
         onDelete={actions.deleteContextTarget}
         processVariablesDialog={processVariablesDialog}
       />
-      {currentProcess && actions.connectionDialog.open && (
+      {currentProcess && (
         <CreateConnectionDialog
+          open={actions.connectionDialog.open}
           process={currentProcess}
           initialNodeIds={actions.connectionDialog.initialNodeIds}
           onCancel={actions.closeConnectionDialog}

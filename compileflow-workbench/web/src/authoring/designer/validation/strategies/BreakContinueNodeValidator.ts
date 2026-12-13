@@ -1,5 +1,6 @@
-import type { TbbpmNode } from '../../types/tbbpm'
-import { findDirectJavaMutation } from '../javaConditionExpression'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+import { findDirectJavaMutation } from '@/shared/processes/validation/javaConditionExpression'
+
 import {
   BaseNodeValidator,
   type ValidationContext,

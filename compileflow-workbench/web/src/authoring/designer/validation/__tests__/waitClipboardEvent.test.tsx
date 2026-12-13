@@ -4,13 +4,13 @@ import { Provider } from 'react-redux'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { DESIGNER_CLIPBOARD_KEY, parseClipboardData } from '../../hooks/clipboardData'
 import { clearDesignerClipboard } from '../../hooks/clipboardStorage'
 import { useClipboard } from '../../hooks/useClipboard'
 import { loadOperateProcess } from '../../store/editorSlice'
-import type { UnifiedProcessDefinition } from '../../types/flowDefinition'
 import { validateDesignerProcess } from '../designerProcessValidation'
 import { ValidationLevel } from '../ProcessTopologyValidator'
 

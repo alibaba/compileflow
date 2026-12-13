@@ -7,7 +7,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons'
 import type { CollapseProps } from 'antd'
-import { Alert, Badge, Button, Collapse, Space, Tag } from 'antd'
+import { Alert, Button, Collapse, Tag } from 'antd'
 import type { Key } from 'react'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -22,14 +22,19 @@ import {
   translateValidationIssue,
   translateValidationSummary,
 } from '@/authoring/designer/validation/topologyValidationI18n'
+import { paginateResults } from '@/shared/components/resultPagination'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
-import type { UnifiedProcessDefinition } from '../types/flowDefinition'
+import { ResultPager } from './ResultPager'
+
 import './ValidationResultPanel.css'
 
 interface ValidationResultPanelProps {
   flowDefinition: UnifiedProcessDefinition | null
   onHighlightNodes?: (nodeIds: string[]) => void
-  onHighlightConnections?: (connectionIds: string[]) => void
+  onHighlightConnections?: (connectionIds: string[], reveal?: boolean) => void
+  onLocateIssue?: () => void
+  onInspectConnection?: (connectionId: string) => void
   autoValidate?: boolean
 }
 
@@ -40,6 +45,10 @@ interface IssueGroups {
   warnings: ValidationIssue[]
   infos: ValidationIssue[]
 }
+
+type IssueGroup = keyof IssueGroups
+type IssuePages = Partial<Record<IssueGroup, number>>
+const ISSUE_PAGE_SIZE = 30
 
 function buildTypeTagConfig(t: ReturnType<typeof useTranslation>['t']): TypeTagConfig {
   return {
@@ -114,11 +123,11 @@ function IssueReferenceTags({
   return (
     <div className={className}>
       <strong>{label}</strong>
-      <Space size="small" wrap>
+      <div className="issue-reference-tags">
         {values.map((value) => (
           <Tag key={value}>{value}</Tag>
         ))}
-      </Space>
+      </div>
     </div>
   )
 }
@@ -127,51 +136,69 @@ function ValidationIssueItem({
   issue,
   typeTagConfig,
   onActivate,
+  onInspectConnection,
 }: {
   issue: ValidationIssue
   typeTagConfig: TypeTagConfig
   onActivate: (issue: ValidationIssue) => void
+  onInspectConnection?: (connectionId: string) => void
 }) {
   const { t } = useTranslation()
   const { message, suggestion } = translateValidationIssue(issue, t)
+  const canLocate = issue.nodeIds.length > 0 || Boolean(issue.connectionIds?.length)
   const handleActivate = () => onActivate(issue)
+  const connectionId =
+    issue.nodeIds.length === 0 && issue.connectionIds?.length === 1
+      ? issue.connectionIds[0]
+      : undefined
 
   return (
-    <div
-      className="validation-issue-item"
-      role="button"
-      tabIndex={0}
-      onClick={handleActivate}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          handleActivate()
+    <div className="validation-issue-entry">
+      <div
+        className="validation-issue-item"
+        role={canLocate ? 'button' : undefined}
+        tabIndex={canLocate ? 0 : undefined}
+        onClick={canLocate ? handleActivate : undefined}
+        onKeyDown={
+          canLocate
+            ? (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  handleActivate()
+                }
+              }
+            : undefined
         }
-      }}
-    >
-      <div className="issue-header">
-        <LevelIcon level={issue.level} />
-        <span className="issue-message">{message}</span>
-        <TypeTag type={issue.type} typeTagConfig={typeTagConfig} />
-      </div>
-
-      {suggestion && (
-        <div className="issue-suggestion">
-          <strong>{t('designer.validation.suggestion')}</strong>
-          {suggestion}
+      >
+        <div className="issue-header">
+          <LevelIcon level={issue.level} />
+          <span className="issue-message">{message}</span>
+          <TypeTag type={issue.type} typeTagConfig={typeTagConfig} />
         </div>
-      )}
 
-      <IssueReferenceTags
-        className="issue-nodes"
-        label={t('designer.validation.involvedNodes')}
-        values={issue.nodeIds}
-      />
-      <IssueReferenceTags
-        className="issue-connections"
-        label={t('designer.validation.involvedEdges')}
-        values={issue.connectionIds}
-      />
+        {suggestion && (
+          <div className="issue-suggestion">
+            <strong>{t('designer.validation.suggestion')}</strong>
+            {suggestion}
+          </div>
+        )}
+
+        <IssueReferenceTags
+          className="issue-nodes"
+          label={t('designer.validation.involvedNodes')}
+          values={issue.nodeIds}
+        />
+        <IssueReferenceTags
+          className="issue-connections"
+          label={t('designer.validation.involvedEdges')}
+          values={issue.connectionIds}
+        />
+      </div>
+      {connectionId && onInspectConnection && (
+        <Button type="link" size="small" onClick={() => onInspectConnection(connectionId)}>
+          {t('designer.edge.title')}
+        </Button>
+      )}
     </div>
   )
 }
@@ -184,35 +211,52 @@ function buildIssuesItem({
   panelKey,
   typeTagConfig,
   onActivateIssue,
+  onInspectConnection,
+  page,
+  onPageChange,
 }: {
   count: number
   icon: React.ReactNode
   issues: ValidationIssue[]
   label: string
-  panelKey: string
+  panelKey: IssueGroup
   typeTagConfig: TypeTagConfig
   onActivateIssue: (issue: ValidationIssue) => void
+  onInspectConnection?: (connectionId: string) => void
+  page: number
+  onPageChange: (group: IssueGroup, page: number) => void
 }): NonNullable<CollapseProps['items']>[number] | null {
   if (issues.length === 0) return null
+  const resultPage = paginateResults(issues, page, ISSUE_PAGE_SIZE)
 
   return {
     key: panelKey,
     label: (
       <div className="panel-header">
-        <Badge count={count} offset={[10, 0]}>
-          {icon}
-        </Badge>
+        {icon}
         <span className="panel-header-label">{label}</span>
+        <span className="panel-header-count">{count}</span>
       </div>
     ),
-    children: issues.map((issue, index) => (
-      <ValidationIssueItem
-        key={buildIssueKey(issue, index)}
-        issue={issue}
-        typeTagConfig={typeTagConfig}
-        onActivate={onActivateIssue}
-      />
-    )),
+    children: (
+      <>
+        <ResultPager
+          {...resultPage}
+          total={count}
+          label={label}
+          onChange={(next) => onPageChange(panelKey, next)}
+        />
+        {resultPage.items.map((issue, index) => (
+          <ValidationIssueItem
+            key={buildIssueKey(issue, resultPage.start - 1 + index)}
+            issue={issue}
+            typeTagConfig={typeTagConfig}
+            onActivate={onActivateIssue}
+            onInspectConnection={onInspectConnection}
+          />
+        ))}
+      </>
+    ),
   }
 }
 
@@ -247,13 +291,19 @@ function ValidationResultContent({
   result,
   typeTagConfig,
   onActivateIssue,
+  onInspectConnection,
   onActiveKeysChange,
+  pages,
+  onPageChange,
 }: {
   activeKeys: string[]
   result: TopologyValidationResult | null
   typeTagConfig: TypeTagConfig
   onActivateIssue: (issue: ValidationIssue) => void
+  onInspectConnection?: (connectionId: string) => void
   onActiveKeysChange: (keys: string[]) => void
+  pages: IssuePages
+  onPageChange: (group: IssueGroup, page: number) => void
 }) {
   const { t } = useTranslation()
 
@@ -283,6 +333,9 @@ function ValidationResultContent({
             panelKey: 'errors',
             typeTagConfig,
             onActivateIssue,
+            onInspectConnection,
+            page: pages.errors ?? 0,
+            onPageChange,
           }),
           buildIssuesItem({
             count: warnings.length,
@@ -294,6 +347,9 @@ function ValidationResultContent({
             panelKey: 'warnings',
             typeTagConfig,
             onActivateIssue,
+            onInspectConnection,
+            page: pages.warnings ?? 0,
+            onPageChange,
           }),
           buildIssuesItem({
             count: infos.length,
@@ -303,6 +359,9 @@ function ValidationResultContent({
             panelKey: 'infos',
             typeTagConfig,
             onActivateIssue,
+            onInspectConnection,
+            page: pages.infos ?? 0,
+            onPageChange,
           }),
         ].filter((item): item is NonNullable<typeof item> => item !== null)}
       />
@@ -342,38 +401,52 @@ const ValidationResultPanel = React.memo(function ValidationResultPanel({
   flowDefinition,
   onHighlightNodes,
   onHighlightConnections,
+  onLocateIssue,
+  onInspectConnection,
   autoValidate = true,
 }: ValidationResultPanelProps) {
   const { t } = useTranslation()
   const [validationResult, setValidationResult] = useState<TopologyValidationResult | null>(null)
   const [activeKeys, setActiveKeys] = useState<string[]>([])
+  const [pages, setPages] = useState<IssuePages>({})
   const typeTagConfig = useMemo(() => buildTypeTagConfig(t), [t])
 
-  const runValidation = useCallback(() => {
-    if (!flowDefinition) {
-      setValidationResult(null)
-      return
-    }
-
-    const result = validateDesignerProcess(flowDefinition)
-    setValidationResult(result)
-    setActiveKeys(getDefaultActiveKeys(result))
-  }, [flowDefinition])
-
-  useEffect(() => {
-    setValidationResult(null)
-    setActiveKeys([])
+  const clearHighlights = useCallback(() => {
     onHighlightNodes?.([])
     onHighlightConnections?.([])
-    if (autoValidate) runValidation()
-  }, [autoValidate, flowDefinition, runValidation, onHighlightNodes, onHighlightConnections])
+  }, [onHighlightNodes, onHighlightConnections])
+
+  const runValidation = useCallback(() => {
+    clearHighlights()
+    setPages({})
+    const result = flowDefinition ? validateDesignerProcess(flowDefinition) : null
+    setValidationResult(result)
+    setActiveKeys(result ? getDefaultActiveKeys(result) : [])
+  }, [clearHighlights, flowDefinition])
+
+  useEffect(() => {
+    if (autoValidate) {
+      runValidation()
+    } else {
+      clearHighlights()
+      setValidationResult(null)
+      setActiveKeys([])
+      setPages({})
+    }
+  }, [autoValidate, clearHighlights, runValidation])
 
   const handleIssueClick = useCallback(
     (issue: ValidationIssue) => {
       onHighlightNodes?.(issue.nodeIds)
-      onHighlightConnections?.(issue.connectionIds ?? [])
+      const connectionIds = issue.connectionIds ?? []
+      if (issue.nodeIds.length === 0 && connectionIds.length > 0) {
+        onHighlightConnections?.(connectionIds, true)
+      } else {
+        onHighlightConnections?.(connectionIds)
+      }
+      onLocateIssue?.()
     },
-    [onHighlightConnections, onHighlightNodes]
+    [onHighlightConnections, onHighlightNodes, onLocateIssue]
   )
 
   return (
@@ -392,7 +465,10 @@ const ValidationResultPanel = React.memo(function ValidationResultPanel({
           result={validationResult}
           typeTagConfig={typeTagConfig}
           onActivateIssue={handleIssueClick}
+          onInspectConnection={onInspectConnection}
           onActiveKeysChange={setActiveKeys}
+          pages={pages}
+          onPageChange={(group, page) => setPages((current) => ({ ...current, [group]: page }))}
         />
       </div>
     </div>

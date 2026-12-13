@@ -163,7 +163,8 @@ export const ThemeProvider = ({ children }: ThemeProviderProps) => {
           token: isDark ? DARK_TOKENS : LIGHT_TOKENS,
           components: {
             Button: {
-              primaryShadow: '0 2px 10px color-mix(in srgb, #6b57ff 28%, transparent)',
+              primaryShadow: isDark ? 'none' : '0 3px 8px #5b49ec20, inset 0 1px #ffffff30',
+              primaryColor: isDark ? '#171c26' : '#fff',
               defaultShadow: 'none',
               fontWeight: 500,
             },

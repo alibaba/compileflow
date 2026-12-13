@@ -1,9 +1,10 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+import { isTbbpmNode } from '@/shared/processes/types/typeGuards'
+
 import { getTbbpmPropertyConfig } from '../config/tbbpmPropertyConfig'
-import type { TbbpmNode } from '../types/tbbpm'
-import { isTbbpmNode } from '../types/typeGuards'
 
 import { BasePropertiesPanel } from './BasePropertiesPanel'
 

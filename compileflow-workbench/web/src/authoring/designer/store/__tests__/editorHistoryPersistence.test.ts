@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
-import type { TbbpmNode } from '@/authoring/designer/types/tbbpm'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 import {
+  addGraph,
   addNode,
   loadOperateProcess,
   moveNodes,
@@ -185,6 +186,129 @@ describe('editor history persistence metadata', () => {
       ).toEqual(expected)
     }
   )
+
+  function addNestedGeometry() {
+    const nodes: TbbpmNode[] = [
+      { id: 'container', type: 'while', position: { x: 10, y: 20 }, properties: {} },
+      {
+        id: 'a',
+        type: 'autoTask',
+        parentId: 'container',
+        position: { x: 40, y: 60 },
+        properties: {},
+      },
+      {
+        id: 'b',
+        type: 'autoTask',
+        parentId: 'container',
+        position: { x: 180, y: 60 },
+        properties: {},
+      },
+      { id: 'c', type: 'autoTask', position: { x: 420, y: 200 }, properties: {} },
+    ]
+    const connections = [
+      { id: 'inner', sourceId: 'a', targetId: 'b', waypoints: [{ x: 100, y: 120 }] },
+      { id: 'external', sourceId: 'container', targetId: 'c', waypoints: [{ x: 300, y: 160 }] },
+    ]
+    store.dispatch(addGraph({ nodes, connections, messages: [] }))
+    store.dispatch(UndoActionCreators.clearHistory())
+    return { nodes, connections }
+  }
+
+  it('commits a node and an unrelated selected edge together without changing unselected edges', () => {
+    const original = addNestedGeometry()
+    const positions = [{ id: 'c', x: 480, y: 240 }]
+    const connections = [{ id: 'inner', waypoints: [{ x: 160, y: 160 }] }]
+    store.dispatch(moveNodes(positions, connections))
+
+    const first = store.getState().editor.present.currentProcess!
+    expect(first.nodes.find((node) => node.id === 'c')?.position).toEqual({ x: 480, y: 240 })
+    expect(first.nodes.filter((node) => node.id !== 'c')).toEqual(
+      original.nodes.filter((node) => node.id !== 'c')
+    )
+    expect(first.connections).toEqual([
+      { ...original.connections[0], waypoints: connections[0].waypoints },
+      original.connections[1],
+    ])
+    expect(store.getState().editor.past).toHaveLength(1)
+
+    const unchanged = store.getState().editor.present
+    store.dispatch(moveNodes(positions, connections))
+    expect(store.getState().editor.present).toBe(unchanged)
+    expect(store.getState().editor.past).toHaveLength(1)
+    store.dispatch(UndoActionCreators.undo())
+    expect(store.getState().editor.present.currentProcess?.nodes).toEqual(original.nodes)
+    expect(store.getState().editor.present.currentProcess?.connections).toEqual(
+      original.connections
+    )
+    store.dispatch(UndoActionCreators.redo())
+    expect(store.getState().editor.present.currentProcess?.nodes).toEqual(first.nodes)
+    expect(store.getState().editor.present.currentProcess?.connections).toEqual(first.connections)
+
+    store.dispatch(
+      moveNodes([{ id: 'c', x: 540, y: 280 }], [{ id: 'inner', waypoints: [{ x: 220, y: 200 }] }])
+    )
+    expect(store.getState().editor.past).toHaveLength(2)
+    store.dispatch(UndoActionCreators.undo())
+    expect(store.getState().editor.present.currentProcess?.nodes).toEqual(first.nodes)
+    expect(store.getState().editor.present.currentProcess?.connections).toEqual(first.connections)
+  })
+
+  it.each(['endpoints', 'container'] as const)(
+    'does not translate explicit edge geometry twice when moving its %s',
+    (selection) => {
+      const original = addNestedGeometry()
+      const positions =
+        selection === 'container'
+          ? [{ id: 'container', x: 70, y: 60 }]
+          : [
+              { id: 'a', x: 100, y: 100 },
+              { id: 'b', x: 240, y: 100 },
+            ]
+      const connections = [{ id: 'inner', waypoints: [{ x: 160, y: 160 }] }]
+      store.dispatch(moveNodes(positions, connections))
+
+      const current = store.getState().editor.present.currentProcess!
+      expect(current.nodes.find((node) => node.id === 'a')?.position).toEqual({ x: 100, y: 100 })
+      expect(current.nodes.find((node) => node.id === 'b')?.position).toEqual({ x: 240, y: 100 })
+      expect(current.nodes.find((node) => node.id === 'c')).toEqual(original.nodes[3])
+      expect(current.connections).toEqual([
+        { ...original.connections[0], waypoints: connections[0].waypoints },
+        original.connections[1],
+      ])
+      expect(store.getState().editor.past).toHaveLength(1)
+      store.dispatch(moveNodes(positions, connections))
+      expect(store.getState().editor.past).toHaveLength(1)
+      store.dispatch(UndoActionCreators.undo())
+      expect(store.getState().editor.present.currentProcess?.nodes).toEqual(original.nodes)
+      expect(store.getState().editor.present.currentProcess?.connections).toEqual(
+        original.connections
+      )
+    }
+  )
+
+  it('can clear explicit geometry even when the final node positions did not change', () => {
+    const original = addNestedGeometry()
+    const positions = [{ id: 'c', ...original.nodes[3].position }]
+    store.dispatch(moveNodes(positions, [{ id: 'inner', waypoints: [] }]))
+    expect(store.getState().editor.present.currentProcess?.nodes).toEqual(original.nodes)
+    expect(store.getState().editor.present.currentProcess?.connections[0].waypoints).toBeUndefined()
+    expect(store.getState().editor.past).toHaveLength(1)
+    store.dispatch(moveNodes(positions, [{ id: 'inner', waypoints: undefined }]))
+    expect(store.getState().editor.past).toHaveLength(1)
+    store.dispatch(UndoActionCreators.undo())
+    expect(store.getState().editor.present.currentProcess?.connections).toEqual(
+      original.connections
+    )
+  })
+
+  it('ignores geometry for a connection that no longer exists', () => {
+    addNestedGeometry()
+    const original = store.getState().editor.present
+    store.dispatch(moveNodes([], [{ id: 'missing', waypoints: [{ x: 100, y: 200 }] }]))
+    expect(store.getState().editor.present).toBe(original)
+    expect(store.getState().editor.past).toHaveLength(0)
+  })
 
   it('keeps separate node drags undoable while grouping one multi-node layout action', () => {
     const node = (id: string, x: number): TbbpmNode => ({

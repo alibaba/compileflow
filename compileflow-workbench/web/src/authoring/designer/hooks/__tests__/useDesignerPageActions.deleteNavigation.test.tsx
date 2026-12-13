@@ -6,15 +6,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useAppSelector } from '@/app/hooks'
 import { store } from '@/app/store'
-import { generateProcessXml } from '@/authoring/designer/serialization/flowXml'
 import {
   loadOperateProcess,
   replaceImportedProcess,
   saveProcess,
   updateProcessInfo,
 } from '@/authoring/designer/store/editorSlice'
-import type { UnifiedProcessDefinition } from '@/authoring/designer/types/flowDefinition'
 import { ROUTES } from '@/shared/navigation/routes'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { useDesignerPageActions } from '../useDesignerPageActions'

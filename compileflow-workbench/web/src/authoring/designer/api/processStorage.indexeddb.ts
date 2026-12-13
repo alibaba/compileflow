@@ -119,12 +119,16 @@ function sameSnapshot(left: ProcessSnapshot, right: ProcessSnapshot): boolean {
 
 async function storeNewSnapshots(
   existing: ProcessSnapshot[],
-  additions: ProcessSnapshot[]
-): Promise<number> {
+  additions: ProcessSnapshot[],
+  mode: 'save' | 'merge'
+): Promise<{ added: number; skippedAtCapacity: number }> {
   const existingIds = new Set(existing.map((snapshot) => snapshot.id))
   const ordered = [...existing, ...additions].sort(compareProcessSnapshotsNewestFirst)
-  const retained = new Set<string>()
-  for (let start = 0; start < ordered.length && retained.size < MAX_SNAPSHOTS_PER_PROCESS;) {
+  // A backup can fill vacant slots but must never evict a local recovery point.
+  // Read history and reserve those slots in the same transaction as the insert.
+  const retained = mode === 'merge' ? new Set(existingIds) : new Set<string>()
+  let skippedAtCapacity = 0
+  for (let start = 0; start < ordered.length;) {
     let end = start + 1
     while (end < ordered.length && ordered[end].definition === ordered[start].definition) end++
     const run = ordered.slice(start, end)
@@ -136,18 +140,23 @@ async function storeNewSnapshots(
     )
     // Preserve stored identities and annotations. A new run of automatic snapshots needs one entry.
     const chosen = explicit.length > 0 ? explicit : [ordered[start]]
-    for (const snapshot of chosen.slice(0, MAX_SNAPSHOTS_PER_PROCESS - retained.size)) {
-      retained.add(snapshot.id)
+    for (const snapshot of chosen) {
+      if (retained.has(snapshot.id)) continue
+      if (retained.size < MAX_SNAPSHOTS_PER_PROCESS) retained.add(snapshot.id)
+      else if (mode === 'merge') skippedAtCapacity++
     }
     start = end
   }
 
   const added = additions.filter((snapshot) => retained.has(snapshot.id))
-  if (added.length === 0) return 0
-  await db.snapshots.bulkAdd(added)
-  const stale = existing.filter((snapshot) => !retained.has(snapshot.id))
-  if (stale.length > 0) await db.snapshots.bulkDelete(stale.map((snapshot) => snapshot.id))
-  return added.length
+  if (added.length > 0) {
+    await db.snapshots.bulkAdd(added)
+    if (mode === 'save') {
+      const stale = existing.filter((snapshot) => !retained.has(snapshot.id))
+      if (stale.length > 0) await db.snapshots.bulkDelete(stale.map((snapshot) => snapshot.id))
+    }
+  }
+  return { added: added.length, skippedAtCapacity }
 }
 
 function escapeRegExp(value: string): string {
@@ -168,7 +177,7 @@ async function persistSnapshot(snapshot: ProcessSnapshot): Promise<boolean> {
   }
 
   const existing = await db.snapshots.where('processId').equals(snapshot.processId).toArray()
-  return (await storeNewSnapshots(existing, [snapshot])) === 1
+  return (await storeNewSnapshots(existing, [snapshot], 'save')).added === 1
 }
 
 export class IndexedDbProcessStorage {
@@ -278,8 +287,17 @@ export class IndexedDbProcessStorage {
           additions.set(snapshot.id, snapshot)
         }
       }
-      const success = await storeNewSnapshots(existing, [...additions.values()])
-      return { success, skipped: snapshots.length - success - failed, failed }
+      const { added: success, skippedAtCapacity } = await storeNewSnapshots(
+        existing,
+        [...additions.values()],
+        'merge'
+      )
+      return {
+        success,
+        skipped: snapshots.length - success - failed,
+        failed,
+        ...(skippedAtCapacity ? { skippedAtCapacity } : {}),
+      }
     })
   }
 

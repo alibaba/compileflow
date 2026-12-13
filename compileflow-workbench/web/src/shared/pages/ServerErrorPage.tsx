@@ -34,7 +34,7 @@ const ServerErrorPage: React.FC = () => {
           <Button type="primary" icon={<ReloadOutlined />} onClick={handleReload} key="reload">
             {t('serverError.reload')}
           </Button>,
-          <Button icon={<HomeOutlined />} onClick={() => navigate(ROUTES.LEARN)} key="home">
+          <Button icon={<HomeOutlined />} onClick={() => navigate(ROUTES.HOME)} key="home">
             {t('serverError.home')}
           </Button>,
         ]}

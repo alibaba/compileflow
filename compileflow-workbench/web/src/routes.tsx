@@ -2,7 +2,6 @@ import { lazy } from 'react'
 import {
   createBrowserRouter,
   createHashRouter,
-  Navigate,
   type RouteObject,
   useSearchParams,
 } from 'react-router-dom'
@@ -12,7 +11,8 @@ import { ROUTES } from '@/shared/navigation/routes'
 
 import App from './App'
 
-const HomePage = lazy(() => import('@/learn/pages/HomePage'))
+const ProductHome = lazy(() => import('@/home/ProductHome'))
+const LearnHome = lazy(() => import('@/learn/pages/HomePage'))
 const ExampleList = lazy(() => import('@/learn/pages/ExampleList'))
 const ExampleDetail = lazy(() => import('@/learn/pages/ExampleDetail'))
 const BuildWorkspace = lazy(() => import('@/authoring/pages/Workspace'))
@@ -66,8 +66,11 @@ const routes: RouteObject[] = [
   {
     element: <App />,
     children: [
-      { path: ROUTES.HOME, element: <Navigate to={ROUTES.LEARN} replace /> },
-      { path: ROUTES.LEARN, element: <HomePage /> },
+      {
+        path: ROUTES.HOME,
+        element: <ProductHome />,
+      },
+      { path: ROUTES.LEARN, element: <LearnHome /> },
       { path: ROUTES.LEARN_EXAMPLES, element: <ExampleList /> },
       { path: ROUTES.LEARN_EXAMPLE_DETAIL, element: <ExampleDetail /> },
       { path: ROUTES.BUILD, element: <BuildWorkspace /> },

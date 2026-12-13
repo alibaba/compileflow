@@ -15,6 +15,17 @@ describe.each([
     ['SIM_ERROR_STEP_LIMIT:node:42', 'designer.debug.sim.errorStepLimit', { nodeId: 'node:42' }],
     ['SIM_ERROR_RUN_SUPERSEDED', 'designer.debug.sim.errorRunSuperseded', {}],
     ['SIM_NO_START', 'designer.debug.sim.errorNoStart', {}],
+    ['SIM_ERROR_MULTIPLE_STARTS', 'designer.debug.sim.errorMultipleStarts', {}],
+    [
+      'SIM_ERROR_ROUTING_UNSUPPORTED:node:42',
+      'designer.debug.sim.errorRoutingUnsupported',
+      { nodeId: 'node:42' },
+    ],
+    [
+      'SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED:node:42',
+      'designer.debug.sim.errorServiceSemanticsUnsupported',
+      { nodeId: 'node:42' },
+    ],
     ['SIM_STEP_NOT_PAUSED', 'designer.debug.sim.errorStepNotPaused', {}],
     ['SIM_ERROR_CONTINUE_NOT_PAUSED', 'designer.debug.sim.errorContinueNotPaused', {}],
     [

@@ -11,7 +11,7 @@ import type { MutableRefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { checkJavaConditionExpression } from '../validation/javaConditionExpression'
+import { checkJavaConditionExpression } from '@/shared/processes/validation/javaConditionExpression'
 
 import type { ExpressionVariable } from './expressionVariables'
 

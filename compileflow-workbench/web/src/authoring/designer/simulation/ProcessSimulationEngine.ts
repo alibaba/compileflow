@@ -1,13 +1,12 @@
 import { toError } from '@/shared/errors'
 import { logger } from '@/shared/logging/logger'
-
-import type { ActionDefinition } from '../types/action'
+import type { ActionDefinition } from '@/shared/processes/types/action'
 import type {
   BaseConnection,
   BaseNode,
   BpmnNode,
   UnifiedProcessDefinition,
-} from '../types/flowDefinition'
+} from '@/shared/processes/types/flowDefinition'
 
 import { evaluateSafeExpression, evaluateSafeJavaCondition } from './safeExpressionEvaluator'
 import {
@@ -21,6 +20,9 @@ import {
   SIM_ERROR_LOOP_UNSUPPORTED,
   SIM_ERROR_NO_BRANCH_MATCHED,
   SIM_ERROR_NO_START,
+  SIM_ERROR_MULTIPLE_STARTS,
+  SIM_ERROR_ROUTING_UNSUPPORTED,
+  SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED,
   SIM_ERROR_NODE_NOT_FOUND,
   SIM_ERROR_RUN_SUPERSEDED,
   SIM_ERROR_SERVICE_ACTION_UNSUPPORTED,
@@ -219,15 +221,16 @@ export class ProcessSimulationEngine {
     const context = this.context
     const events = this.events
 
-    // 找到起点节点
-    const startNode = this.flowDef.nodes.find(
+    const starts = this.flowDef.nodes.filter(
       (node) => !node.parentId && (node.type === 'start' || node.type === 'bpmn:StartEvent')
     )
 
-    if (!startNode) {
-      this.failRun(new Error(SIM_ERROR_NO_START))
-      return this.result(ExecutionState.ERROR, context, events, SIM_ERROR_NO_START)
+    if (starts.length !== 1) {
+      const error = starts.length === 0 ? SIM_ERROR_NO_START : SIM_ERROR_MULTIPLE_STARTS
+      this.failRun(new Error(error))
+      return this.result(ExecutionState.ERROR, context, events, error)
     }
+    const startNode = starts[0]
 
     try {
       await this.executeNode(startNode.id, generation)
@@ -335,6 +338,7 @@ export class ProcessSimulationEngine {
       return
     }
 
+    this.requireSupportedRouting(node)
     await this.executeNodeLogic(node)
     this.requireGeneration(generation)
     this.exitNode(nodeId)
@@ -463,9 +467,6 @@ export class ProcessSimulationEngine {
     generation: number,
     pauseAtTarget: boolean
   ): Promise<void> {
-    if (connections.length > 1) {
-      throw new Error(SIM_ERROR_CONCURRENT_GATEWAY_UNSUPPORTED)
-    }
     await this.executeFirstOutgoingConnection(
       nodeId,
       connections,
@@ -490,6 +491,59 @@ export class ProcessSimulationEngine {
     await this.executeNode(connection.targetId, generation, visited, pauseAtTarget)
   }
 
+  private requireExclusiveRouting(node: BaseNode, connections: BaseConnection[]): void {
+    if (node.type === 'bpmn:ExclusiveGateway' && connections.length > 1) {
+      // Only an explicitly designated BPMN default may be unconditional.
+      const fallback = node.properties.default
+      if (
+        (fallback !== undefined && !connections.some((edge) => edge.id === fallback)) ||
+        connections.some((edge) =>
+          edge.id === fallback ? edge.condition !== undefined : !edge.condition?.trim()
+        )
+      ) {
+        throw new Error(`${SIM_ERROR_ROUTING_UNSUPPORTED}:${node.id}`)
+      }
+      return
+    }
+    // TBBPM represents its default as an unconditional transition.
+    if (
+      connections.filter((connection) => connection.condition === undefined).length > 1 ||
+      connections.some(
+        (connection) => connection.condition !== undefined && !connection.condition.trim()
+      )
+    ) {
+      throw new Error(`${SIM_ERROR_ROUTING_UNSUPPORTED}:${node.id}`)
+    }
+  }
+
+  private requireSupportedRouting(node: BaseNode): void {
+    const connections = this.connectionMap.get(node.id) ?? []
+    if (node.type === 'exclusive' || node.type === 'bpmn:ExclusiveGateway') {
+      this.requireExclusiveRouting(node, connections)
+      return
+    }
+    if (
+      node.type === 'parallel' ||
+      node.type === 'bpmn:ParallelGateway' ||
+      node.type === 'inclusive' ||
+      node.type === 'bpmn:InclusiveGateway'
+    ) {
+      if (connections.length > 1) throw new Error(SIM_ERROR_CONCURRENT_GATEWAY_UNSUPPORTED)
+      if (connections.some((connection) => connection.condition !== undefined)) {
+        throw new Error(`${SIM_ERROR_ROUTING_UNSUPPORTED}:${node.id}`)
+      }
+      return
+    }
+    if (
+      this.isEndNode(node)
+        ? connections.length !== 0
+        : connections.length > 1 ||
+          connections.some((connection) => connection.condition !== undefined)
+    ) {
+      throw new Error(`${SIM_ERROR_ROUTING_UNSUPPORTED}:${node.id}`)
+    }
+  }
+
   private async executeNodeLogic(node: BaseNode): Promise<void> {
     if (node.properties?.loopCharacteristics || node.type === 'while' || node.type === 'foreach') {
       throw new Error(`${SIM_ERROR_LOOP_UNSUPPORTED}:${node.id}`)
@@ -511,14 +565,19 @@ export class ProcessSimulationEngine {
     if (action && action.actionType !== 'class' && action.actionType !== 'bean') {
       throw new Error(`${SIM_ERROR_SERVICE_ACTION_UNSUPPORTED}:${node.id}`)
     }
-    const resultVar = `${node.id}_result`
-    const result = {
-      success: true,
-      data: `Mock result from ${node.name || node.id}`,
-      timestamp: Date.now(),
+    // This is a synthetic traversal aid, not an invocation of a host component.
+    // Do not fabricate results for declared mappings, retries, or Effect recovery.
+    if (
+      action &&
+      (action.execution === 'effect' ||
+        action.effectPolicy !== undefined ||
+        Boolean(action.mappings?.length) ||
+        Object.values(action.invocationPolicy ?? {}).some((value) => value !== undefined))
+    ) {
+      throw new Error(`${SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED}:${node.id}`)
     }
-
-    this.setVariable(resultVar, result)
+    // The node-enter/exit events record the simulated visit. Without an
+    // output mapping a service task must not write to process variables.
   }
 
   private async executeScript(node: BaseNode): Promise<void> {
@@ -641,6 +700,7 @@ export class ProcessSimulationEngine {
     this.state = ExecutionState.RUNNING
     this.pausedExecution = null
     try {
+      this.requireSupportedRouting(node)
       await this.executeNodeLogic(node)
       this.requireGeneration(generation)
       this.exitNode(node.id)

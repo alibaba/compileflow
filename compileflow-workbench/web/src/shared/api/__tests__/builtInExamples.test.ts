@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseBpmnXml } from '@/authoring/designer/serialization/bpmnXmlCodec'
-import { parseTbbpmXml } from '@/authoring/designer/serialization/tbbpmXmlCodec'
 import {
   createSimulationEngine,
   ExecutionState,
 } from '@/authoring/designer/simulation/ProcessSimulationEngine'
 import { validateDesignerProcess } from '@/authoring/designer/validation/designerProcessValidation'
 import { LEARN_CATEGORIES } from '@/shared/constants'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 
 import { listBuiltInExamples } from '../builtInExamples'
 

@@ -1,10 +1,16 @@
-import { ExclamationCircleOutlined } from '@ant-design/icons'
-import { AutoComplete, Divider, Form, Input, InputNumber, Select } from 'antd'
-import type { CSSProperties, ReactNode } from 'react'
+import { AutoComplete, Collapse, Form, Input, InputNumber, Select } from 'antd'
+import type { CSSProperties } from 'react'
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
+import { suggestCollectionItemType } from '@/shared/processes/types/collectionItemType'
+import { MAX_LOOP_ITERATIONS } from '@/shared/processes/types/loopLimits'
+import { isContainerChildCandidate } from '@/shared/processes/types/nodeHierarchy'
+import {
+  TBBPM_STRUCTURED_SCOPE_CHILD_NODE_TYPES,
+  type TbbpmNode,
+} from '@/shared/processes/types/tbbpm'
 
 import { usePropertyChange } from '../../hooks/usePropertyChange'
 import { usePropertyLabels } from '../../hooks/usePropertyLabels'
@@ -13,10 +19,6 @@ import {
   selectCurrentProcess,
   selectTbbpmNodes,
 } from '../../store/editorSlice'
-import { suggestCollectionItemType } from '../../types/collectionItemType'
-import { MAX_LOOP_ITERATIONS } from '../../types/loopLimits'
-import { isNodeAncestor } from '../../types/nodeHierarchy'
-import { TBBPM_STRUCTURED_SCOPE_CHILD_NODE_TYPES, type TbbpmNode } from '../../types/tbbpm'
 
 import { InvalidPropertyValue } from './InvalidPropertyValue'
 import { PropertiesTabLayout } from './PropertiesTabLayout'
@@ -34,55 +36,13 @@ const CODE_FONT_STYLE: CSSProperties = {
   fontSize: 12,
 }
 
-const EXAMPLE_BOX_STYLE: CSSProperties = {
-  padding: 12,
-  background: 'var(--color-fill-secondary)',
-  border: '1px solid var(--color-border-light)',
-  borderRadius: 4,
-  ...CODE_FONT_STYLE,
-}
-
-const CONTROL_BOX_STYLE: CSSProperties = {
-  padding: 12,
-  background: 'var(--color-fill-secondary)',
-  border: '1px solid var(--color-border-light)',
-  borderRadius: 4,
-  fontSize: 12,
-}
-
-const WARNING_BOX_STYLE: CSSProperties = {
-  padding: 12,
-  background: 'var(--color-warning-bg)',
-  border: '1px solid var(--color-warning-border)',
-  borderRadius: 4,
-  fontSize: 12,
-  color: 'var(--warning-dark)',
-  marginTop: 12,
-}
-
-function ExampleBox({ examples, title }: { examples: ReactNode[]; title: string }) {
+function ExampleBox({ examples }: { examples: string[] }) {
   return (
-    <div style={EXAMPLE_BOX_STYLE}>
-      <div style={{ color: 'var(--color-text-tertiary)', marginBottom: 8 }}>{title}</div>
+    <div style={{ ...CODE_FONT_STYLE, overflowWrap: 'anywhere' }}>
       {examples.map((example, index) => (
         <div key={index}>{example}</div>
       ))}
     </div>
-  )
-}
-
-function InlineCode({ children }: { children: ReactNode }) {
-  return (
-    <span
-      style={{
-        fontFamily: 'Monaco, Consolas, monospace',
-        background: 'var(--color-fill-secondary)',
-        padding: '2px 6px',
-        borderRadius: 3,
-      }}
-    >
-      {children}
-    </span>
   )
 }
 
@@ -100,9 +60,6 @@ function WhileSection({
 
   return (
     <>
-      <Divider style={{ margin: '24px 0 16px 0' }}>
-        {t('designer.props.section.whileConfig')}
-      </Divider>
       <Form.Item
         label={t('designer.props.node.loop.whileExpr')}
         required
@@ -123,7 +80,11 @@ function WhileSection({
           />
         </PropertyValueGuard>
       </Form.Item>
-      <Form.Item label={t('designer.props.node.loop.maxIterations')} required>
+      <Form.Item
+        label={t('designer.props.node.loop.maxIterations')}
+        required
+        help={t('designer.props.node.loop.limitBehaviorHint')}
+      >
         <PropertyValueGuard
           value={node.properties.maxIterations}
           kind="number"
@@ -139,27 +100,6 @@ function WhileSection({
           />
         </PropertyValueGuard>
       </Form.Item>
-      <Form.Item
-        label={t('designer.props.node.loop.index')}
-        help={t('designer.props.node.loop.indexHelp')}
-      >
-        <PropertyValueGuard
-          value={node.properties.index}
-          kind="string"
-          onClear={() => onUpdate(node.id, { index: undefined })}
-        >
-          <Input
-            value={node.properties.index || ''}
-            onChange={(event) => onUpdate(node.id, { index: event.target.value || undefined })}
-            placeholder={labels.phLoopIteration}
-            aria-label={t('designer.props.node.loop.index')}
-          />
-        </PropertyValueGuard>
-      </Form.Item>
-      <ExampleBox
-        title={t('designer.props.node.loop.whileExampleTitle')}
-        examples={['counter < 10', 'hasNext == true', '!finished && maxAttempts < 3']}
-      />
     </>
   )
 }
@@ -182,32 +122,6 @@ function ForEachSection({
 
   return (
     <>
-      <Divider style={{ margin: '24px 0 16px 0' }}>
-        {t('designer.props.section.foreachConfig')}
-      </Divider>
-      <Form.Item
-        label={t('designer.props.node.loop.execution')}
-        help={t('designer.props.node.loop.executionHelp')}
-      >
-        <PropertyValueGuard
-          value={node.properties.execution}
-          kind="string"
-          onClear={() => onUpdate(node.id, { execution: undefined })}
-        >
-          <Select
-            value={node.properties.execution ?? 'sequential'}
-            onChange={(execution) => onUpdate(node.id, { execution })}
-            aria-label={t('designer.props.node.loop.execution')}
-            options={[
-              {
-                value: 'sequential',
-                label: t('designer.props.node.loop.sequentialExecution'),
-              },
-              { value: 'parallel', label: t('designer.props.node.loop.parallelExecution') },
-            ]}
-          />
-        </PropertyValueGuard>
-      </Form.Item>
       <Form.Item
         label={t('designer.props.node.loop.collection')}
         required
@@ -263,29 +177,65 @@ function ForEachSection({
           />
         </PropertyValueGuard>
       </Form.Item>
-      <Form.Item
-        label={t('designer.props.node.loop.index')}
-        help={t('designer.props.node.loop.indexHelp')}
-      >
-        <PropertyValueGuard
-          value={node.properties.index}
-          kind="string"
-          onClear={() => onUpdate(node.id, { index: undefined })}
-        >
-          <Input
-            value={node.properties.index || ''}
-            onChange={(event) => onUpdate(node.id, { index: event.target.value || undefined })}
-            placeholder={labels.phLoopIndex}
-            aria-label={t('designer.props.node.loop.index')}
-          />
-        </PropertyValueGuard>
-      </Form.Item>
-      <ForEachOutputFields node={node} onUpdate={onUpdate} />
-      <ExampleBox
-        title={t('designer.props.node.loop.forEachExampleTitle')}
-        examples={['orderList (List<Order>)', 'order', 'index']}
-      />
     </>
+  )
+}
+
+function ForEachExecutionField({
+  node,
+  onUpdate,
+}: Pick<LoopPropertiesTabProps, 'node' | 'onUpdate'>) {
+  const { t } = useTranslation()
+
+  return (
+    <Form.Item
+      label={t('designer.props.node.loop.execution')}
+      help={t('designer.props.node.loop.executionHelp')}
+    >
+      <PropertyValueGuard
+        value={node.properties.execution}
+        kind="string"
+        onClear={() => onUpdate(node.id, { execution: undefined })}
+      >
+        <Select
+          value={node.properties.execution ?? 'sequential'}
+          onChange={(execution) => onUpdate(node.id, { execution })}
+          aria-label={t('designer.props.node.loop.execution')}
+          options={[
+            {
+              value: 'sequential',
+              label: t('designer.props.node.loop.sequentialExecution'),
+            },
+            { value: 'parallel', label: t('designer.props.node.loop.parallelExecution') },
+          ]}
+        />
+      </PropertyValueGuard>
+    </Form.Item>
+  )
+}
+
+function LoopIndexField({ node, onUpdate }: Pick<LoopPropertiesTabProps, 'node' | 'onUpdate'>) {
+  const { t } = useTranslation()
+  const labels = usePropertyLabels()
+
+  return (
+    <Form.Item
+      label={t('designer.props.node.loop.index')}
+      help={t('designer.props.node.loop.indexHelp')}
+    >
+      <PropertyValueGuard
+        value={node.properties.index}
+        kind="string"
+        onClear={() => onUpdate(node.id, { index: undefined })}
+      >
+        <Input
+          value={node.properties.index || ''}
+          onChange={(event) => onUpdate(node.id, { index: event.target.value || undefined })}
+          placeholder={node.type === 'while' ? labels.phLoopIteration : labels.phLoopIndex}
+          aria-label={t('designer.props.node.loop.index')}
+        />
+      </PropertyValueGuard>
+    </Form.Item>
   )
 }
 
@@ -375,15 +325,13 @@ function LoopBodySection({ node, nodes }: { node: TbbpmNode; nodes: TbbpmNode[] 
     () =>
       nodes.filter(
         (candidate) =>
-          candidate.id !== node.id &&
           TBBPM_STRUCTURED_SCOPE_CHILD_NODE_TYPES.has(candidate.type) &&
           !(
             node.properties.execution === 'parallel' &&
             candidate.type === 'break' &&
             candidate.parentId !== node.id
           ) &&
-          (candidate.parentId === node.parentId || candidate.parentId === node.id) &&
-          !isNodeAncestor(candidate.id, node, nodesById)
+          isContainerChildCandidate(node, candidate, nodesById)
       ),
     [node, nodes, nodesById]
   )
@@ -401,63 +349,70 @@ function LoopBodySection({ node, nodes }: { node: TbbpmNode; nodes: TbbpmNode[] 
   )
 
   return (
-    <>
-      <Divider style={{ margin: '24px 0 16px 0' }}>{t('designer.props.section.loopBody')}</Divider>
-      <Form.Item
-        label={t('designer.props.node.loop.bodyNodes')}
-        required
-        help={t('designer.props.node.loop.bodyNodesHelp')}
-      >
-        <Select
-          mode="multiple"
-          value={selectedIds}
-          onChange={handleChange}
-          options={candidates.map((candidate) => ({
-            value: candidate.id,
-            label: `${candidate.name || candidate.id} (${candidate.id})`,
-          }))}
-          placeholder={t('designer.props.node.loop.bodyNodesPlaceholder')}
-          optionFilterProp="label"
-          aria-label={t('designer.props.node.loop.bodyNodes')}
-        />
-      </Form.Item>
-    </>
+    <Form.Item
+      label={t('designer.props.node.loop.bodyNodes')}
+      required
+      help={t('designer.props.node.loop.bodyNodesHelp')}
+    >
+      <Select
+        mode="multiple"
+        value={selectedIds}
+        onChange={handleChange}
+        options={candidates.map((candidate) => ({
+          value: candidate.id,
+          label: `${candidate.name || candidate.id} (${candidate.id})`,
+        }))}
+        placeholder={t('designer.props.node.loop.bodyNodesPlaceholder')}
+        optionFilterProp="label"
+        aria-label={t('designer.props.node.loop.bodyNodes')}
+      />
+    </Form.Item>
   )
 }
 
-function LoopControlHint({ parallel }: { parallel: boolean }) {
+function LoopHelp({ isWhile, parallel }: { isWhile: boolean; parallel: boolean }) {
   const { t } = useTranslation()
 
   return (
-    <>
-      <Divider style={{ margin: '24px 0 16px 0' }}>
-        {t('designer.props.node.loop.controlTitle')}
-      </Divider>
-      <div style={CONTROL_BOX_STYLE}>
-        <div style={{ fontWeight: 600, marginBottom: 8, color: 'var(--color-text-primary)' }}>
-          {t('designer.props.node.loop.controlSupported')}
-        </div>
-        {!parallel && (
-          <div style={{ marginBottom: 4 }}>
-            <InlineCode>break</InlineCode> {t('designer.props.node.loop.breakDesc')}
-          </div>
-        )}
-        <div>
-          <InlineCode>continue</InlineCode> {t('designer.props.node.loop.continueDesc')}
-        </div>
-      </div>
-    </>
-  )
-}
-
-function IterationLimitHint() {
-  const { t } = useTranslation()
-
-  return (
-    <div style={WARNING_BOX_STYLE}>
-      <ExclamationCircleOutlined style={{ marginRight: 6 }} />
-      {t('designer.props.node.loop.limitBehaviorHint')}
-    </div>
+    <Collapse
+      size="small"
+      ghost
+      items={[
+        {
+          key: 'examples',
+          label: t('designer.props.exampleTitle'),
+          children: (
+            <ExampleBox
+              examples={
+                isWhile
+                  ? ['counter < 10', 'hasNext == true', '!finished && maxAttempts < 3']
+                  : [
+                      `${t('designer.props.node.loop.collection')}: orderList`,
+                      `${t('designer.props.node.loop.item')}: order`,
+                      `${t('designer.props.node.loop.itemType')}: com.example.Order`,
+                    ]
+              }
+            />
+          ),
+        },
+        {
+          key: 'control',
+          label: t('designer.props.node.loop.controlTitle'),
+          children: (
+            <>
+              {!parallel && (
+                <div>
+                  <code>break</code> {t('designer.props.node.loop.breakDesc')}
+                </div>
+              )}
+              <div>
+                <code>continue</code> {t('designer.props.node.loop.continueDesc')}
+              </div>
+            </>
+          ),
+        },
+      ]}
+    />
   )
 }
 
@@ -482,8 +437,14 @@ export function LoopPropertiesTab({ node, onUpdate }: LoopPropertiesTabProps) {
         <ForEachSection node={node} onInputChange={handleInputChange} onUpdate={onUpdate} />
       )}
       <LoopBodySection node={node} nodes={nodes} />
-      <LoopControlHint parallel={!isWhile && node.properties.execution === 'parallel'} />
-      {isWhile && <IterationLimitHint />}
+      {!isWhile && <ForEachExecutionField node={node} onUpdate={onUpdate} />}
+      <LoopIndexField node={node} onUpdate={onUpdate} />
+      {!isWhile && <ForEachOutputFields node={node} onUpdate={onUpdate} />}
+      <LoopHelp
+        key={node.id}
+        isWhile={isWhile}
+        parallel={!isWhile && node.properties.execution === 'parallel'}
+      />
     </PropertiesTabLayout>
   )
 }

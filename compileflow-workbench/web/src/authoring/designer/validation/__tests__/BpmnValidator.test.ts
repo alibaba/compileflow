@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'vitest'
 
-import { parseBpmnXml } from '../../serialization/bpmnXmlCodec'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
 import type {
   BpmnConnection,
   BpmnNode,
   BpmnNodeType,
   UnifiedProcessDefinition,
-} from '../../types/flowDefinition'
+} from '@/shared/processes/types/flowDefinition'
+
 import { BpmnValidator } from '../BpmnValidator'
 import { validateDesignerProcess } from '../designerProcessValidation'
 import { validateProcessTopology, ValidationLevel } from '../ProcessTopologyValidator'

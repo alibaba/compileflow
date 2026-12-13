@@ -147,7 +147,10 @@ test.describe('Remaining details — Settings / mobile / designer tools', () => 
     )
 
     await page.goto('/operate')
-    await expect(page.getByRole('heading', { name: /运维|Operate/i }).first()).toBeVisible()
+    await expect(page).toHaveURL('/operate')
+    await expect(
+      page.locator('[data-hub-surface="true"]').getByRole('heading', { level: 1 })
+    ).toBeVisible()
     expect(consoleErrors.filter((message) => message.includes('synchronously unmount'))).toEqual([])
     await assertNoPageErrors(errors)
   })

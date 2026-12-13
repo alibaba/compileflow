@@ -5,11 +5,14 @@ import { generateId } from '@/authoring/designer/identifiers'
 import { APP_BUILD_CONFIG } from '@/shared/config/buildConfig'
 import { createLogger } from '@/shared/logging/logger'
 
+import { createContentBoundsCache } from '../canvas/contentBoundsCache'
+import { MAX_GRAPH_SCALE, MIN_GRAPH_SCALE } from '../canvas/graphScale'
+
 const logger = createLogger('useX6Graph')
 
 export interface UseX6GraphOptions {
   showGridlines?: boolean
-  onReady?: (graph: Graph) => void
+  onReady?: (graph: Graph) => void | (() => void)
   /** Whether the graph accepts multiple edges between the same cells. */
   allowMultiEdge?: boolean
   /** Optional domain-specific connection validation. */
@@ -78,6 +81,64 @@ function observeGraphTheme(graph: Graph, showGridlines: () => boolean): Mutation
   return observer
 }
 
+interface ViewportCenter {
+  x: number
+  y: number
+}
+
+interface ViewportResizeAnchor {
+  requested: ViewportCenter
+  actual: ViewportCenter
+  scale: number
+}
+
+function isFiniteCenter(center: ViewportCenter | undefined): center is ViewportCenter {
+  return Boolean(center && Number.isFinite(center.x) && Number.isFinite(center.y))
+}
+
+function resolveResizeCenter(
+  current: ViewportCenter | undefined,
+  scale: number,
+  previous?: ViewportResizeAnchor
+) {
+  if (!current || !previous || previous.scale !== scale) return current
+  // Scrolling can round each resize by half a pixel. Reuse the unrounded target
+  // only while the current viewport is still the result of our previous resize.
+  // Any subsequent pan or zoom becomes the new target immediately.
+  return Math.abs(current.x - previous.actual.x) < 1e-8 &&
+    Math.abs(current.y - previous.actual.y) < 1e-8
+    ? previous.requested
+    : current
+}
+
+function resizeGraphViewport(
+  graph: Graph,
+  scroller: Scroller,
+  host: HTMLElement,
+  previous?: ViewportResizeAnchor
+): ViewportResizeAnchor | undefined {
+  const { clientWidth: width, clientHeight: height } = host
+  if (!width || !height) return previous
+  const bounds = graph.container.closest('.x6-graph-scroller')?.getBoundingClientRect()
+  if (bounds && Math.abs(bounds.width - width) < 1 && Math.abs(bounds.height - height) < 1)
+    return previous
+  // Compact-mode transitions resize the canvas more than once as its docks settle.
+  const preserveCenter = graph.container.closest('.studio-editor') !== null
+  const current =
+    preserveCenter && bounds && bounds.width > 1 && bounds.height > 1
+      ? graph.getGraphArea().getCenter()
+      : undefined
+  const scale = graph.zoom()
+  const center = resolveResizeCenter(current, scale, previous)
+  scroller.resize(width, height)
+  if (isFiniteCenter(center) && graph.getNodes().length) {
+    graph.centerPoint(center.x, center.y)
+    const actual = graph.getGraphArea().getCenter()
+    if (isFiniteCenter(actual)) return { requested: center, actual, scale }
+  }
+  return undefined
+}
+
 export function useX6Graph(
   containerRef: MutableRefObject<HTMLDivElement | null>,
   options: UseX6GraphOptions = {}
@@ -112,6 +173,7 @@ export function useX6Graph(
       // auto-resize observer would measure that virtual surface and create a width feedback loop.
       // The stable layout-host ResizeObserver below owns viewport synchronization instead.
       autoResize: false,
+      scaling: { min: MIN_GRAPH_SCALE, max: MAX_GRAPH_SCALE },
       grid: {
         size: 20,
         visible: showGridlines,
@@ -122,8 +184,8 @@ export function useX6Graph(
       mousewheel: {
         enabled: true,
         modifiers: ['ctrl', 'meta'],
-        minScale: 0.1,
-        maxScale: 4,
+        minScale: MIN_GRAPH_SCALE,
+        maxScale: MAX_GRAPH_SCALE,
         factor: 1.1,
       },
       panning: false,
@@ -167,6 +229,7 @@ export function useX6Graph(
       },
     })
 
+    const contentBounds = createContentBoundsCache(graphInstance)
     const scroller = new Scroller({
       enabled: true,
       pannable: true,
@@ -178,6 +241,7 @@ export function useX6Graph(
         return {
           minWidth: width / scale,
           minHeight: height / scale,
+          contentArea: contentBounds.read(),
         }
       },
     })
@@ -204,31 +268,35 @@ export function useX6Graph(
     exposeDebugGraph(graphInstance)
 
     logger.info('Graph initialized successfully')
-    onReadyRef.current?.(graphInstance)
+    const releaseReady = onReadyRef.current?.(graphInstance)
 
+    let anchor: ViewportResizeAnchor | undefined
     const handleResize = () => {
-      if (containerRef.current) {
-        // Scroller reparents the graph container into its virtual content element. Keep measuring
-        // the original layout host. The scroller's dynamic minimum size above keeps its SVG
-        // interaction surface at least as large as the viewport while still allowing content growth.
-        const { width, height } = measureGraphLayout(containerRef.current, initialLayout.host)
-        scroller.resize(width, height)
-      }
+      // Scroller reparents the graph. Measure the stable original host and preserve the viewport.
+      if (containerRef.current)
+        anchor = resizeGraphViewport(graphInstance, scroller, initialLayout.host, anchor)
     }
     window.addEventListener('resize', handleResize)
 
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => handleResize()) : null
-    if (resizeObserver) {
-      resizeObserver.observe(initialLayout.host)
-    }
+    resizeObserver?.observe(initialLayout.host)
+
+    const refreshDensity = () =>
+      initialLayout.host.classList.toggle('studio-overview', graphInstance.zoom() < 0.6)
+    refreshDensity()
+    graphInstance.on('scale', refreshDensity)
 
     const themeObserver = observeGraphTheme(graphInstance, () => showGridlinesRef.current)
 
     return () => {
+      if (typeof releaseReady === 'function') releaseReady()
       window.removeEventListener('resize', handleResize)
       resizeObserver?.disconnect()
       themeObserver.disconnect()
+      graphInstance.off('scale', refreshDensity)
+      contentBounds.dispose()
+      initialLayout.host.classList.remove('studio-overview')
       logger.info('Disposing graph...')
       // X6 React-shape nodes own nested React roots. Disposing them synchronously during the
       // parent route's React commit triggers React 19's nested-root unmount race warning.

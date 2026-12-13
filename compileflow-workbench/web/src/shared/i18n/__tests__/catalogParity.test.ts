@@ -44,3 +44,19 @@ describe.each(catalogs)('%s translation catalog', (_name, zh, en) => {
     }
   })
 })
+
+// Catalogs are flattened into one namespace; duplicate keys silently overwrite
+// unrelated copy in other product areas.
+it.each(['zh', 'en'] as const)('has no product translation key collisions in %s', (language) => {
+  const seen = new Map<string, string>()
+  const duplicates: string[] = []
+  for (const [name, zh, en] of catalogs) {
+    for (const key of Object.keys(language === 'zh' ? zh : en)) {
+      if (!/^(landing|home|studio|standalone|feature|workspace|operate)\./.test(key)) continue
+      const previous = seen.get(key)
+      if (previous) duplicates.push(`${key}: ${previous}, ${name}`)
+      else seen.set(key, name)
+    }
+  }
+  expect(duplicates).toEqual([])
+})

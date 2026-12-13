@@ -5,15 +5,15 @@ import { Provider } from 'react-redux'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
+import type { ReconcileActionDefinition } from '@/shared/processes/types/action'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+import { isTbbpmNode } from '@/shared/processes/types/typeGuards'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { DESIGNER_CLIPBOARD_KEY } from '../../../hooks/clipboardData'
 import { clearDesignerClipboard } from '../../../hooks/clipboardStorage'
 import { useClipboard } from '../../../hooks/useClipboard'
 import { loadOperateProcess } from '../../../store/editorSlice'
-import type { ReconcileActionDefinition } from '../../../types/action'
-import type { UnifiedProcessDefinition } from '../../../types/flowDefinition'
-import { isTbbpmNode } from '../../../types/typeGuards'
 import { ReconcileActionEditor } from '../ActionEditor'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))

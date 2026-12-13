@@ -1,5 +1,5 @@
 .sidebar {
-  background: var(--bg-panel);
+  background: var(--bg-elevated);
   border-right: 1px solid var(--border-subtle);
   height: calc(100vh - var(--header-height));
   position: fixed;
@@ -11,9 +11,8 @@
   z-index: var(--z-index-sticky);
 }
 
-.mobileOpenButton,
-.mobileMask {
-  display: none !important;
+.mobileDrawer {
+  background: var(--bg-elevated);
 }
 
 .toolbar {
@@ -27,7 +26,7 @@
 
 .collapseBtn {
   color: var(--text-tertiary) !important;
-  border-radius: var(--radius-md) !important;
+  border-radius: var(--radius-lg) !important;
   transition:
     color var(--duration-fast) var(--ease-in-out),
     background var(--duration-fast) var(--ease-in-out) !important;
@@ -46,7 +45,7 @@
 
 .menu :global(.ant-menu-item),
 .menu :global(.ant-menu-submenu-title) {
-  border-radius: var(--radius-md) !important;
+  border-radius: var(--radius-lg) !important;
   margin: 2px 0 !important;
   padding-inline: var(--spacing-3) !important;
   height: 36px !important;
@@ -105,41 +104,14 @@
   color: var(--text-primary) !important;
 }
 
-@media (max-width: 767px) {
-  .sidebar {
-    width: min(280px, 84vw) !important;
-    transform: translateX(-100%);
-    transition: transform var(--duration-fast) var(--ease-in-out);
-    z-index: 1001;
-    box-shadow: none;
-  }
-
-  .sidebarMobileOpen {
-    transform: translateX(0);
-    box-shadow: var(--shadow-lg);
-  }
-
-  .mobileOpenButton {
-    display: inline-flex !important;
-    position: fixed !important;
-    left: var(--spacing-3);
-    top: calc(var(--header-height) + var(--spacing-3));
-    z-index: 998;
-    background: var(--bg-panel) !important;
-    box-shadow: var(--shadow-sm);
-  }
-
-  .mobileMask {
-    display: block !important;
-    position: fixed;
-    inset: var(--header-height) 0 0;
-    padding: 0;
-    border: 0;
-    background: rgba(15, 23, 42, 0.38);
-    z-index: 1000;
-  }
+.mobileOpenButton {
+  position: fixed !important;
+  left: var(--spacing-3);
+  top: calc(var(--header-height) + var(--spacing-3));
+  z-index: 998;
+  background: var(--bg-panel) !important;
+  box-shadow: var(--shadow-sm);
 }
-
 @media (prefers-reduced-motion: reduce) {
   .sidebar {
     transition: none;

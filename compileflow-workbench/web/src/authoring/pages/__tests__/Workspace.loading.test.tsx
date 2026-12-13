@@ -8,7 +8,6 @@ import { renderWithApp } from '@/test/renderWithApp'
 import { importData } from '../../designer/api/processStorage'
 import Workspace from '../Workspace'
 
-const getRecentProcessesMock = vi.fn()
 const listProcessesMock = vi.fn()
 const ensureBuiltInTemplatesMock = vi.fn()
 
@@ -21,7 +20,6 @@ vi.mock('../../designer/api/processStorage', () => ({
   exportAllData: vi.fn(),
   importData: vi.fn(),
   processStorage: {
-    getRecentProcesses: () => getRecentProcessesMock(),
     listProcesses: () => listProcessesMock(),
   },
 }))
@@ -29,19 +27,17 @@ vi.mock('../../designer/api/processStorage', () => ({
 describe('Workspace loading state', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    getRecentProcessesMock.mockResolvedValue([])
     listProcessesMock.mockResolvedValue([])
     ensureBuiltInTemplatesMock.mockResolvedValue([])
   })
 
   test('does not present empty workspace data before storage finishes loading', async () => {
     let finishLoading: (processes: []) => void = () => undefined
-    getRecentProcessesMock.mockReturnValue(
+    listProcessesMock.mockReturnValue(
       new Promise<[]>((resolve) => {
         finishLoading = resolve
       })
     )
-    listProcessesMock.mockResolvedValue([])
     ensureBuiltInTemplatesMock.mockResolvedValue([])
 
     render(renderWithApp(<MemoryRouter>{<Workspace />}</MemoryRouter>))
@@ -58,8 +54,7 @@ describe('Workspace loading state', () => {
   })
 
   test('shows recovery without presenting failed storage as an empty workspace', async () => {
-    getRecentProcessesMock.mockRejectedValue(new Error('storage unavailable'))
-    listProcessesMock.mockResolvedValue([])
+    listProcessesMock.mockRejectedValue(new Error('storage unavailable'))
     ensureBuiltInTemplatesMock.mockResolvedValue([])
 
     render(renderWithApp(<MemoryRouter>{<Workspace />}</MemoryRouter>))
@@ -72,6 +67,7 @@ describe('Workspace loading state', () => {
 
   test.each([
     [{ success: 3, skipped: 0, failed: 0 }, 'success', 2],
+    [{ success: 1, skipped: 3, failed: 0, skippedAtCapacity: 2 }, 'warning', 2],
     [{ success: 0, skipped: 2, failed: 0 }, 'info', 1],
     [{ success: 2, skipped: 1, failed: 1 }, 'warning', 2],
     [{ success: 0, skipped: 0, failed: 2 }, 'error', 1],
@@ -90,7 +86,9 @@ describe('Workspace loading state', () => {
         target: { files: [file] },
       })
 
-      const summary = await screen.findByText(i18n.t('workspace.importSummary', result))
+      const key =
+        'skippedAtCapacity' in result ? 'workspace.importHistoryFull' : 'workspace.importSummary'
+      const summary = await screen.findByText(i18n.t(key, result))
       expect(summary.closest('.ant-message-notice')).toHaveClass(`ant-message-notice-${severity}`)
       await waitFor(() => expect(listProcessesMock).toHaveBeenCalledTimes(expectedLoadCount))
     }

@@ -1,11 +1,11 @@
 import { fireEvent, screen } from '@testing-library/react'
 import { expect, test, vi } from 'vitest'
 
+import type { ActionDefinition, EffectPolicy } from '@/shared/processes/types/action'
+import { EFFECT_RECOVERY_PLAN_TYPE } from '@/shared/processes/types/effectPolicy'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { parseClipboardData } from '../../../hooks/clipboardData'
-import type { ActionDefinition, EffectPolicy } from '../../../types/action'
-import { EFFECT_RECOVERY_PLAN_TYPE } from '../../../types/effectPolicy'
 import { ActionEditor } from '../ActionEditor'
 import { EffectPolicyFields } from '../EffectPolicyFields'
 import { InvocationPolicyFields } from '../InvocationPolicyFields'

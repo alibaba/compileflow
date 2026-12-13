@@ -91,10 +91,10 @@ async function exerciseSpecificProperties(page: Page, label: string) {
       break
     case '排他网关':
     case '包容网关':
-      await expect(page.getByRole('combobox', { name: '默认出向流' })).toBeVisible()
+      await expect(page.getByRole('combobox', { name: '默认分支' })).toBeVisible()
       break
     case '并行网关':
-      await expect(page.getByText(/无需配置额外属性/)).toBeVisible()
+      await expect(page.getByRole('combobox', { name: '网关方向声明' })).toBeVisible()
       break
     case '调用活动':
       await page.getByRole('textbox', { name: '被调用元素（calledElement）' }).fill('child.flow')
@@ -150,15 +150,25 @@ async function exerciseBpmnNode(page: Page, label: string) {
   }))
   expect(cellSize).toEqual({ width: expectedVisual.width, height: expectedVisual.height })
 
-  const tabs = page.locator('.bpmn-designer-right-sider .ant-tabs-tab')
+  const panel = page.locator('.bpmn-designer-right-sider')
+  const tabs = panel.getByRole('tab')
   const hasTypeProperties = label !== '流程开始' && label !== '流程结束'
-  await expect(tabs).toHaveCount(hasTypeProperties ? 2 : 1, { timeout: TIMEOUT })
+  const hasLinksTab = hasTypeProperties && !label.endsWith('网关')
+  await expect(tabs).toHaveCount(hasLinksTab ? 3 : hasTypeProperties ? 2 : 1, { timeout: TIMEOUT })
+  const links = panel.getByRole('tab', { name: '流向', exact: true })
+  await expect(links).toHaveCount(hasLinksTab ? 1 : 0)
+  const general = panel.getByRole('tab', { name: '通用', exact: true })
   if (hasTypeProperties) {
-    await tabs.nth(1).click()
-    await expect(page.locator('.bpmn-designer-right-sider').getByRole('tabpanel')).not.toBeEmpty()
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true')
+    await expect(panel.getByRole('tabpanel')).not.toBeEmpty()
     await exerciseSpecificProperties(page, label)
-    await tabs.first().click()
+    if (hasLinksTab) {
+      await links.click()
+      await expect(panel.getByRole('tabpanel')).toHaveText('还没有与此节点相连的连线。')
+    }
+    await general.click()
   }
+  await expect(general).toHaveAttribute('aria-selected', 'true')
 
   const editedName = `${label}已编辑`
   await page.getByRole('textbox', { name: '节点名称' }).fill(editedName)

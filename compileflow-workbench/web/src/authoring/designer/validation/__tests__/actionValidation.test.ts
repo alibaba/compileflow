@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 
-import type { ActionDefinition } from '../../types/action'
+import type { ActionDefinition } from '@/shared/processes/types/action'
+
 import { actionFindings } from '../actionValidation'
 
 describe('actionFindings', () => {

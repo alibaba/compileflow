@@ -1,16 +1,30 @@
-import type { Reducer } from '@reduxjs/toolkit'
-import { configureStore } from '@reduxjs/toolkit'
+import type { Reducer, UnknownAction } from '@reduxjs/toolkit'
+import { combineReducers, configureStore } from '@reduxjs/toolkit'
 import type { StateWithHistory } from 'redux-undo'
 import undoable, { ActionCreators, ActionTypes } from 'redux-undo'
 
+import {
+  recordDocumentViewport,
+  remapTransitionSelection,
+  transitionDocumentPresentation,
+  validViewport,
+} from '@/authoring/designer/store/documentPresentation'
+import {
+  dismissDocumentSession,
+  type SessionEditorHistory,
+  transitionDocumentHistory,
+} from '@/authoring/designer/store/documentSessions'
 import editorReducer, {
-  type EditorState,
   addConnection,
   addGraph,
   addNode,
   deleteConnection,
+  deleteProcess,
   deleteGraph,
   deleteNode,
+  loadOperateProcess,
+  loadProcess,
+  insertNodeOnConnection,
   moveExclusiveCondition,
   moveNodes,
   replaceImportedProcess,
@@ -20,7 +34,7 @@ import editorReducer, {
   updateProcessInfo,
   updateNode,
 } from '@/authoring/designer/store/editorSlice'
-import uiReducer from '@/authoring/designer/store/uiSlice'
+import uiReducer, { selectEdge, selectNode } from '@/authoring/designer/store/uiSlice'
 import { APP_BUILD_CONFIG } from '@/shared/config/buildConfig'
 import { LIMITS } from '@/shared/constants'
 
@@ -40,6 +54,7 @@ const editorHistory = undoable(editorReducer, {
       deleteNode.type,
       deleteGraph.type,
       addConnection.type,
+      insertNodeOnConnection.type,
       updateConnection.type,
       moveExclusiveCondition.type,
       deleteConnection.type,
@@ -55,36 +70,119 @@ const historyActions = new Set<string>([
   ActionTypes.JUMP_TO_PAST,
   ActionTypes.JUMP_TO_FUTURE,
 ])
-const editorWithHistory: Reducer<StateWithHistory<EditorState>> = (state, action) => {
-  const next = editorHistory(state, action)
-  if (
-    state &&
-    !historyActions.has(action.type) &&
-    next.present.documentRequestId !== state.present.documentRequestId
-  ) {
-    // Only an accepted document replacement establishes a new undo baseline.
-    return editorHistory(next, ActionCreators.clearHistory())
-  }
-  if (!state || !historyActions.has(action.type) || next.present === state.present) return next
+function inheritSessions(
+  next: StateWithHistory<import('@/authoring/designer/store/editorSlice').EditorState>,
+  previous: SessionEditorHistory
+): SessionEditorHistory {
+  return { ...next, sessions: previous.sessions, documentOrder: previous.documentOrder }
+}
+
+function restoreContent(
+  previous: SessionEditorHistory,
+  next: StateWithHistory<import('@/authoring/designer/store/editorSlice').EditorState>
+): SessionEditorHistory {
+  if (next.present === previous.present) return inheritSessions(next, previous)
   // History owns content, never persistence revisions or active request identities.
-  if (next.present.documentRequestId !== state.present.documentRequestId) return state
+  if (next.present.documentRequestId !== previous.present.documentRequestId) return previous
   const present = {
-    ...state.present,
+    ...previous.present,
     currentProcess: next.present.currentProcess
-      ? { ...next.present.currentProcess, updatedAt: state.present.currentProcess?.updatedAt }
+      ? { ...next.present.currentProcess, updatedAt: previous.present.currentProcess?.updatedAt }
       : null,
     changeToken: next.present.changeToken,
+    connectionScope: next.present.connectionScope,
     warnings: next.present.warnings,
-    isModified: next.present.changeToken !== state.present.savedChangeToken,
+    isModified: next.present.changeToken !== previous.present.savedChangeToken,
   }
-  return { ...next, present, _latestUnfiltered: present }
+  return inheritSessions({ ...next, present, _latestUnfiltered: present }, previous)
+}
+
+const editorWithHistory: Reducer<SessionEditorHistory> = (state, action) => {
+  if (state && dismissDocumentSession.match(action)) {
+    return {
+      ...state,
+      sessions: state.sessions.filter((entry) => entry.key !== action.payload),
+      documentOrder: state.documentOrder.filter((key) => key !== action.payload),
+    }
+  }
+  const next = editorHistory(state, action)
+  if (!state) return { ...next, sessions: [], documentOrder: [] }
+  if (next === state) return state
+  if (historyActions.has(action.type)) return restoreContent(state, next)
+  if (next.present.documentRequestId !== state.present.documentRequestId) {
+    // Same-document reloads intentionally establish a fresh baseline. Returning to
+    // a different saved document can recover only history for the exact loaded revision.
+    const cleared = editorHistory(next, ActionCreators.clearHistory())
+    return transitionDocumentHistory(state, cleared, {
+      retainPrevious: !deleteProcess.fulfilled.match(action),
+      restoreLoaded:
+        loadProcess.fulfilled.match(action) || loadOperateProcess.fulfilled.match(action),
+    })
+  }
+  return inheritSessions(next, state)
+}
+
+const combinedReducer = combineReducers({ editor: editorWithHistory, ui: uiReducer })
+type CombinedState = ReturnType<typeof combinedReducer>
+
+function clearRemovedSelection(state: CombinedState): CombinedState {
+  const flow = state.editor.present.currentProcess
+  const { selectedNodeId, selectedEdgeId } = state.ui
+  if (selectedNodeId && !flow?.nodes.some((node) => node.id === selectedNodeId)) {
+    return { ...state, ui: uiReducer(state.ui, selectNode(null)) }
+  }
+  if (selectedEdgeId && !flow?.connections.some((edge) => edge.id === selectedEdgeId)) {
+    return { ...state, ui: uiReducer(state.ui, selectEdge(null)) }
+  }
+  return state
+}
+
+function rootReducer(state: CombinedState | undefined, action: UnknownAction): CombinedState {
+  if (state && recordDocumentViewport.match(action)) {
+    const { documentRequestId, viewport } = action.payload
+    if (state.editor.present.documentRequestId !== documentRequestId || !validViewport(viewport))
+      return state
+    const previous = state.ui.documentViewport
+    if (
+      previous &&
+      previous.scale === viewport.scale &&
+      previous.centerX === viewport.centerX &&
+      previous.centerY === viewport.centerY
+    )
+      return state
+    return { ...state, ui: { ...state.ui, documentViewport: viewport } }
+  }
+  const next = combinedReducer(state, action)
+  if (!state) return next
+  if (next.editor.present.documentRequestId !== state.editor.present.documentRequestId) {
+    return {
+      ...next,
+      ui: transitionDocumentPresentation(
+        state.ui,
+        state.editor,
+        next.editor,
+        loadProcess.fulfilled.match(action) || loadOperateProcess.fulfilled.match(action)
+      ),
+    }
+  }
+  if (dismissDocumentSession.match(action)) {
+    return {
+      ...next,
+      ui: {
+        ...next.ui,
+        savedDocumentPresentations: next.ui.savedDocumentPresentations.filter(
+          (entry) => entry.key !== action.payload
+        ),
+      },
+    }
+  }
+  if (next.editor.present.currentProcess === state.editor.present.currentProcess) return next
+  const ui = remapTransitionSelection(next.ui, state.editor, next.editor)
+  return clearRemovedSelection(ui === next.ui ? next : { ...next, ui })
 }
 
 export const store = configureStore({
-  reducer: {
-    editor: editorWithHistory,
-    ui: uiReducer,
-  },
+  reducer: rootReducer,
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({
       serializableCheck: {

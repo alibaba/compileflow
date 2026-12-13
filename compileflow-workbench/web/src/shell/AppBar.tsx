@@ -1,16 +1,17 @@
-import { GithubOutlined, GlobalOutlined, MenuOutlined, ThunderboltFilled } from '@ant-design/icons'
+import { GithubOutlined, GlobalOutlined, MenuOutlined } from '@ant-design/icons'
 import { Button, Drawer, Layout } from 'antd'
-import type { CSSProperties } from 'react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 
 import ThemeToggle from '@/shared/components/ThemeToggle'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { useLanguage } from '@/shared/contexts/LanguageContext'
 import type { Example } from '@/shared/contracts'
+import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import { isHubRootPath } from '@/shared/navigation/hubRoots'
-import { isRouteWithin, MODULE_META, ROUTES } from '@/shared/navigation/routes'
+import { matchesRoute, ROUTES } from '@/shared/navigation/routes'
 import Breadcrumb from '@/shell/components/Breadcrumb'
 
 import styles from './AppBar.module.css'
@@ -18,6 +19,7 @@ import { AppMenu } from './components/AppMenu'
 import { DeferredGlobalSearch, GlobalSearchTrigger } from './components/DeferredGlobalSearch'
 import type { SearchableProcess } from './components/GlobalSearch'
 import { NavMenu } from './components/NavMenu'
+import brandMark from './mark.svg'
 
 const { Header } = Layout
 
@@ -25,55 +27,28 @@ const NAVBAR_HEIGHT = 52
 const BREADCRUMB_HEIGHT = 32
 const GITHUB_URL = 'https://github.com/alibaba/compileflow'
 
-type ModuleKey = keyof typeof MODULE_META
-type ModuleMeta = (typeof MODULE_META)[ModuleKey]
-
-const MODULE_ROOTS: Record<ModuleKey, string> = {
-  learn: ROUTES.LEARN,
-  build: ROUTES.BUILD,
-  operate: ROUTES.OPERATE,
-  system: ROUTES.SETTINGS,
-}
-
 export interface AppBarProps {
   loadExamples: () => Promise<Example[]>
   loadProcesses: () => Promise<SearchableProcess[]>
 }
 
-function getActiveModule(pathname: string): ModuleKey | undefined {
-  return (Object.keys(MODULE_ROOTS) as ModuleKey[]).find((key) => {
-    const root = MODULE_ROOTS[key]
-    return isRouteWithin(pathname, root)
-  })
-}
-
-function useHeaderHeight(isMobile: boolean, hideBreadcrumb: boolean): void {
+function useHeaderHeight(isMobile: boolean, hideBreadcrumb: boolean, isHub: boolean): void {
   useEffect(() => {
     const breadcrumbHeight = !isMobile && !hideBreadcrumb ? BREADCRUMB_HEIGHT : 0
-    const totalHeight = NAVBAR_HEIGHT + breadcrumbHeight
+    const totalHeight = !isMobile && isHub ? 64 : NAVBAR_HEIGHT + breadcrumbHeight
     document.documentElement.style.setProperty('--header-height', `${totalHeight}px`)
-  }, [isMobile, hideBreadcrumb])
-}
-
-function moduleBadgeStyle(moduleMeta: ModuleMeta): CSSProperties {
-  return {
-    background: `color-mix(in srgb, ${moduleMeta.color} 9%, transparent)`,
-    border: `1px solid color-mix(in srgb, ${moduleMeta.color} 18%, transparent)`,
-    color: moduleMeta.color,
-  }
+  }, [isMobile, hideBreadcrumb, isHub])
 }
 
 function BrandLink({ isMobile }: { isMobile: boolean }) {
   const { t } = useTranslation()
   return (
     <Link
-      to={ROUTES.LEARN}
+      to={ROUTES.HOME}
       aria-label={t('navigation.home')}
       className={`${styles.logoButton} ${isMobile ? styles.logoButtonMobile : styles.logoButtonDesktop}`}
     >
-      <div className={styles.logoIcon}>
-        <ThunderboltFilled style={{ color: '#fff', fontSize: 16 }} />
-      </div>
+      <img className={styles.logoIcon} src={brandMark} alt="" />
       {!isMobile && (
         <span className={styles.brandText}>
           CompileFlow
@@ -85,19 +60,32 @@ function BrandLink({ isMobile }: { isMobile: boolean }) {
   )
 }
 
-function ActiveModuleBadge({
-  moduleMeta,
-  isMobile,
-}: {
-  moduleMeta: ModuleMeta | null
-  isMobile: boolean
-}) {
+function RuntimeContext({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation()
-  if (isMobile || !moduleMeta) return null
+  const { capabilities, error, refresh } = useExecutionCapabilities()
+  const standalone = isStandaloneMode()
+  const label = standalone
+    ? t('studio.local')
+    : capabilities
+      ? t(capabilities.target === 'DURABLE' ? 'studio.durable' : 'studio.process')
+      : t(error ? 'studio.unknown' : 'studio.connecting')
+  const detail = capabilities
+    ? t(capabilities.environment === 'PREVIEW' ? 'studio.preview' : 'studio.production')
+    : t(standalone ? 'studio.localDescription' : 'studio.connectionDescription')
   return (
-    <div className={styles.moduleBadge} style={moduleBadgeStyle(moduleMeta)}>
-      {t(moduleMeta.labelKey)}
-    </div>
+    <button
+      type="button"
+      className={styles.runtimeContext}
+      data-compact={compact || undefined}
+      data-runtime={standalone ? 'local' : (capabilities?.target ?? 'unknown')}
+      title={`${detail} · ${t('studio.refreshConnection')}`}
+      aria-label={`${t('studio.runtime')}: ${label}, ${detail}`}
+      onClick={() => void refresh()}
+      disabled={standalone}
+    >
+      <span className={styles.runtimeDot} aria-hidden="true" />
+      <span>{label}</span>
+    </button>
   )
 }
 
@@ -197,9 +185,7 @@ function MobileDrawer({
     <Drawer
       title={
         <div className={styles.drawerTitle}>
-          <div className={styles.drawerLogoIcon}>
-            <ThunderboltFilled style={{ color: '#fff', fontSize: 12 }} />
-          </div>
+          <img src={brandMark} width={24} height={24} alt="" />
           {t('navigation.drawerTitle')}
         </div>
       }
@@ -236,17 +222,15 @@ function MobileDrawer({
 function AppBar({ loadExamples, loadProcesses }: AppBarProps) {
   const location = useLocation()
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 575px)')
+  const isMobile = useMediaQuery('(max-width: 767px)')
   const [drawerOpen, setDrawerOpen] = useState(false)
 
   const { language, setLanguage } = useLanguage()
-  const activeModule = getActiveModule(location.pathname)
-  const moduleMeta = activeModule ? MODULE_META[activeModule] : null
-  const isDesignerPage = location.pathname.startsWith(ROUTES.BUILD_DESIGNER)
+  const isDesignerPage = matchesRoute(location.pathname, ROUTES.BUILD_DESIGNER)
   const isHubRoot = isHubRootPath(location.pathname)
   const hideBreadcrumb = isDesignerPage || isHubRoot
 
-  useHeaderHeight(isMobile, hideBreadcrumb)
+  useHeaderHeight(isMobile, hideBreadcrumb, isHubRoot)
 
   useEffect(() => {
     setDrawerOpen(false)
@@ -274,12 +258,10 @@ function AppBar({ loadExamples, loadProcesses }: AppBarProps) {
               className={`${styles.navbarRow} ${isMobile ? styles.navbarRowMobile : styles.navbarRowDesktop}`}
             >
               <BrandLink isMobile={isMobile} />
-              {!isHubRoot && <ActiveModuleBadge isMobile={isMobile} moduleMeta={moduleMeta} />}
               <DesktopNavExtras isMobile={isMobile} />
+              <RuntimeContext compact={isMobile} />
               {!isMobile && <GlobalSearchTrigger onClick={openSearch} />}
-              <div
-                className={`${styles.rightArea} ${isMobile ? styles.rightAreaMobile : styles.rightAreaDesktop}`}
-              >
+              <div className={styles.rightArea}>
                 <DesktopUtilityButtons
                   isMobile={isMobile}
                   language={language}

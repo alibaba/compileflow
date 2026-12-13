@@ -9,11 +9,10 @@ import { useTranslation } from 'react-i18next'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
 import type { ProcessModelType } from '@/shared/contracts'
 import { useEscapeToClose } from '@/shared/hooks/useEscapeToClose'
-
 import {
   checkJavaConditionExpression,
   normalizeJavaConditionExpression,
-} from '../validation/javaConditionExpression'
+} from '@/shared/processes/validation/javaConditionExpression'
 
 import type { ExpressionVariable } from './expressionVariables'
 
@@ -381,8 +380,8 @@ export default function ConditionExpressionEditor({
   useEscapeToClose(visible, onCancel)
 
   useEffect(() => {
-    setCurrentExpression(condition)
-  }, [condition])
+    if (visible) setCurrentExpression(condition)
+  }, [condition, visible])
 
   const handleInsertVariable = useCallback(
     (variableName: string) => {
@@ -456,6 +455,7 @@ export default function ConditionExpressionEditor({
     <Modal
       title={t('designer.condition.title')}
       open={visible}
+      destroyOnHidden
       onOk={handleOk}
       onCancel={onCancel}
       width={700}

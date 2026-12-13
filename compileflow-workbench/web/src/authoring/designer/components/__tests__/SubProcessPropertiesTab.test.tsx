@@ -6,9 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { store } from '@/app/store'
 import i18n, { i18nReady } from '@/shared/i18n'
+import type { BpmnNode } from '@/shared/processes/types/flowDefinition'
 
 import { loadOperateProcess } from '../../store/editorSlice'
-import type { BpmnNode } from '../../types/flowDefinition'
 import SubProcessPropertiesTab from '../properties/SubProcessPropertiesTab'
 
 const nested: BpmnNode = {

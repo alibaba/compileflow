@@ -63,7 +63,7 @@ test.describe('运维流程 → 设计器桥接', () => {
       .first()
       .click()
     await expect(
-      page.locator('.ant-message-notice').filter({ hasText: '已保存到流程管理' }).first()
+      page.locator('.ant-message-notice').filter({ hasText: '服务器草稿已保存' }).first()
     ).toBeVisible({
       timeout: TIMEOUT,
     })

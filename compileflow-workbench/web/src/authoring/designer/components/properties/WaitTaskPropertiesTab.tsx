@@ -1,8 +1,9 @@
 import { Divider, Form, Input, Switch } from 'antd'
 import { useTranslation } from 'react-i18next'
 
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { usePropertyLabels } from '../../hooks/usePropertyLabels'
-import type { TbbpmNode } from '../../types/tbbpm'
 
 import { PropertiesTabLayout } from './PropertiesTabLayout'
 import { PropertyValueGuard } from './PropertyValueGuard'

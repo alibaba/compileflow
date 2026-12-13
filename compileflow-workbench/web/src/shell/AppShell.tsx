@@ -6,8 +6,9 @@ import { Outlet, useLocation } from 'react-router-dom'
 import MockBanner from '@/shared/components/MockBanner'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { useSidebar } from '@/shared/contexts/SidebarContext'
+import { ExecutionCapabilitiesProvider } from '@/shared/hooks/useExecutionCapabilities'
 import { getSidebarDomain, isHubRootPath } from '@/shared/navigation/hubRoots'
-import { ROUTES } from '@/shared/navigation/routes'
+import { matchesRoute, ROUTES } from '@/shared/navigation/routes'
 import type { AppBarProps } from '@/shell/AppBar'
 
 import AppBar from './AppBar'
@@ -53,13 +54,13 @@ function StandaloneNotice({ visible }: { visible: boolean }) {
   )
 }
 
-function AppShell({ loadExamples, loadProcesses }: AppBarProps) {
+function AppShellContent({ loadExamples, loadProcesses }: AppBarProps) {
   const { t } = useTranslation()
   const { sidebarWidth } = useSidebar()
   const location = useLocation()
   const [showMockBanner, setShowMockBanner] = useState(true)
 
-  const isDesignerPage = location.pathname.startsWith(ROUTES.BUILD_DESIGNER)
+  const isDesignerPage = matchesRoute(location.pathname, ROUTES.BUILD_DESIGNER)
   const isHubRoot = isHubRootPath(location.pathname)
   const sidebarDomain = getSidebarDomain(location.pathname, isStandaloneMode())
 
@@ -99,16 +100,17 @@ function AppShell({ loadExamples, loadProcesses }: AppBarProps) {
                 <MockBanner
                   closable
                   onClose={() => setShowMockBanner(false)}
-                  style={{ borderRadius: 0, flexShrink: 0 }}
+                  style={{ borderRadius: 0, flexShrink: 0, marginBottom: 0 }}
                 />
               )}
               <RouteContent />
             </div>
           ) : (
             <div className={`${styles.pageContainer} ${isHubRoot ? styles.pageContainerHub : ''}`}>
-              {showMockBanner && (!isHubRoot || location.pathname === ROUTES.OPERATE) && (
-                <MockBanner closable onClose={() => setShowMockBanner(false)} />
-              )}
+              {showMockBanner &&
+                (!isHubRoot || matchesRoute(location.pathname, ROUTES.OPERATE)) && (
+                  <MockBanner closable onClose={() => setShowMockBanner(false)} />
+                )}
               <RouteContent />
             </div>
           )}
@@ -118,4 +120,10 @@ function AppShell({ loadExamples, loadProcesses }: AppBarProps) {
   )
 }
 
-export default AppShell
+export default function AppShell(props: AppBarProps) {
+  return (
+    <ExecutionCapabilitiesProvider>
+      <AppShellContent {...props} />
+    </ExecutionCapabilitiesProvider>
+  )
+}

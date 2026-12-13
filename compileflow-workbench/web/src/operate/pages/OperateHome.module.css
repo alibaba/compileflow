@@ -1,8 +1,247 @@
 .page {
-  /* HubSurface provides the ambient canvas; keep class for local hooks. */
+  min-width: 0;
+}
+.stage {
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 0.96fr);
+  gap: clamp(20px, 4vw, 46px);
+  align-items: center;
+  min-height: 0;
+}
+.stageCopy {
+  min-width: 0;
+}
+.stage h1 {
+  color: var(--studio-stage-title);
+  font-family: var(--font-family-display);
+  font-size: clamp(26px, 2.6vw, 34px);
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+  font-weight: 650;
+  margin: 0 0 12px;
+}
+.stageCopy p {
+  color: var(--studio-stage-body);
+  font-size: 14px;
+  line-height: 1.7;
+  max-width: 45ch;
+  margin: 0 0 16px;
+}
+.stageActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.hostLabel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.hostLabel span {
+  color: var(--text-primary);
+}
+.signalFrame {
+  min-width: 0;
+  min-height: 128px;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--studio-stage-inset-border);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
+  border-radius: 13px;
+  overflow: hidden;
+}
+.signalMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+}
+.signalMetric {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px 20px;
+  min-width: 0;
+}
+.signalMetric:nth-child(odd) {
+  border-right: 1px solid var(--border-subtle);
+}
+.signalMetric:nth-child(-n + 2) {
+  border-bottom: 1px solid var(--border-subtle);
+}
+.signalMetric > span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.signalMetric strong {
+  color: var(--studio-stage-title);
+  font-size: 29px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
 }
 
+.signalMetric[data-metric='success'] strong {
+  color: var(--success-dark);
+}
+.signalMetric[data-metric='failed'] strong {
+  color: var(--error-dark);
+}
+:global([data-theme='dark']) .signalMetric[data-metric='failed'] strong {
+  color: var(--error-light);
+}
+:global([data-theme='dark']) .signalMetric[data-metric='success'] strong {
+  color: var(--success-light);
+}
+.signalMetric small {
+  font-size: 12px;
+  margin-left: 3px;
+  color: var(--text-secondary);
+}
+.signalEmpty {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding: 22px;
+  width: 100%;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.spotlight {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 16px;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.spotlight:hover {
+  background: var(--bg-hover);
+}
+.spotlight:focus-visible {
+  outline: 2px solid var(--studio-stage-focus);
+  outline-offset: -3px;
+}
+.spotlightHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.signalLabel {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.spotlightName {
+  color: var(--text-primary);
+  font-size: clamp(16px, 2vw, 21px);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.workSignal {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.workSignal span {
+  color: var(--text-secondary);
+  font-size: 12px;
+  display: flex;
+  gap: 5px;
+  flex-direction: column;
+  min-width: 0;
+}
+.workSignal b {
+  color: var(--studio-stage-value);
+  font-size: 22px;
+  line-height: 1.1;
+  font-weight: 600;
+}
+.spotlightFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--color-primary);
+  font-size: 12px;
+}
+.runState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.runState::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.runState[data-state='WAITING'] {
+  color: var(--warning-dark);
+}
+.runState[data-state='RUNNING'],
+.runState[data-state='RUNNABLE'] {
+  color: var(--color-primary);
+}
+.runState[data-state='SUCCEEDED'] {
+  color: var(--success-dark);
+}
+.runState[data-state='FAILED'] {
+  color: var(--error-dark);
+}
+.dashboardGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--spacing-4);
+}
+.dashboardGrid[data-durable] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .deployMeta {
   color: var(--text-tertiary);
   font-size: var(--font-size-xs);
+}
+@media (max-width: 1100px) {
+  .stage {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+@media (max-width: 800px) {
+  .dashboardGrid[data-durable] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 575px) {
+  .stageActions {
+    gap: 7px;
+  }
+  .signalMetric {
+    padding: 15px;
+  }
+  .signalMetric strong {
+    font-size: 24px;
+  }
 }

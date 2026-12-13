@@ -49,22 +49,24 @@
 /* ===== 问题项 ===== */
 .validation-issue-item {
   padding: var(--spacing-3); /* 12px */
-  margin-bottom: var(--spacing-2); /* 8px */
   background: var(--color-bg-layout);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md); /* 6px */
+}
+
+.validation-issue-item[role='button'] {
   cursor: pointer;
   transition: var(--transition-fast);
 }
 
-.validation-issue-item:hover {
+.validation-issue-item[role='button']:hover {
   background: var(--color-fill-secondary);
   border-color: var(--color-border);
   transform: translateX(4px);
 }
 
-.validation-issue-item:last-child {
-  margin-bottom: 0;
+.validation-issue-entry:not(:last-child) {
+  margin-bottom: var(--spacing-2);
 }
 
 /* 问题头部 */
@@ -82,6 +84,8 @@
 
 .issue-message {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 13px; /* 特殊尺寸 */
   color: var(--color-text-primary);
   font-weight: var(--font-weight-medium); /* 500 */
@@ -117,6 +121,19 @@
 .issue-connections strong {
   color: var(--color-text-secondary);
   margin-right: var(--spacing-1); /* 4px */
+}
+
+.issue-reference-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.issue-reference-tags .ant-tag {
+  max-width: 100%;
+  margin-inline-end: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ===== 滚动条样式 ===== */
@@ -161,4 +178,16 @@
 /* ===== Panel header labels ===== */
 .panel-header-label {
   margin-left: var(--spacing-2);
+}
+
+.validation-result-panel .panel-header-count {
+  margin-inline-start: var(--spacing-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.validation-result-panel .designer-result-pager {
+  margin-bottom: var(--spacing-2);
+  border-top: 0;
+  border-bottom: 1px solid var(--color-border-light);
 }

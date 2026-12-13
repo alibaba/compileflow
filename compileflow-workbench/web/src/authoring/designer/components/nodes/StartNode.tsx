@@ -1,7 +1,7 @@
 import { CaretRightOutlined } from '@ant-design/icons'
 import { Node } from '@antv/x6'
 
-import { useNodeDisplayLabel } from '../../hooks/useNodeDisplayLabel'
+import { useNodeDisplayLabel } from '@/shared/processes/presentation/useNodeDisplayLabel'
 
 import './nodes.css'
 

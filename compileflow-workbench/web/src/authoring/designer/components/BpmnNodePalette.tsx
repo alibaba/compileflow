@@ -10,6 +10,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { BasePalette, type PaletteCategoryConfig } from './BasePalette'
+import { nodeAccent } from './nodeAccent'
 import { getBpmnNodeConfig } from './nodes/registerBpmnNodes'
 
 interface BpmnNodePaletteProps {
@@ -27,13 +28,11 @@ function buildBpmnCategories(t: TFunction): readonly PaletteCategoryConfig[] {
         {
           type: 'bpmn:StartEvent',
           label: t('designer.palette.bpmn.node.startEvent'),
-          icon: '●',
           description: t('designer.palette.bpmn.node.startEventDesc'),
         },
         {
           type: 'bpmn:EndEvent',
           label: t('designer.palette.bpmn.node.endEvent'),
-          icon: '■',
           description: t('designer.palette.bpmn.node.endEventDesc'),
         },
       ],
@@ -70,19 +69,16 @@ function buildBpmnCategories(t: TFunction): readonly PaletteCategoryConfig[] {
         {
           type: 'bpmn:ExclusiveGateway',
           label: t('designer.palette.bpmn.node.exclusiveGateway'),
-          icon: '✕',
           description: t('designer.palette.bpmn.node.exclusiveGatewayDesc'),
         },
         {
           type: 'bpmn:ParallelGateway',
           label: t('designer.palette.bpmn.node.parallelGateway'),
-          icon: '＋',
           description: t('designer.palette.bpmn.node.parallelGatewayDesc'),
         },
         {
           type: 'bpmn:InclusiveGateway',
           label: t('designer.palette.bpmn.node.inclusiveGateway'),
-          icon: '○',
           description: t('designer.palette.bpmn.node.inclusiveGatewayDesc'),
         },
       ],
@@ -108,13 +104,6 @@ function buildBpmnCategories(t: TFunction): readonly PaletteCategoryConfig[] {
   ]
 }
 
-function getBpmnNodeColor(type: string): string {
-  if (type.includes('Event')) return 'var(--success-main)'
-  if (type.includes('Task')) return 'var(--color-primary)'
-  if (type.includes('Gateway')) return 'var(--warning-main)'
-  return 'var(--node-subprocess-main)'
-}
-
 export default function BpmnNodePalette({ graph }: BpmnNodePaletteProps) {
   const { t } = useTranslation()
   const categories = useMemo(() => buildBpmnCategories(t), [t])
@@ -129,7 +118,7 @@ export default function BpmnNodePalette({ graph }: BpmnNodePaletteProps) {
         if (!config) return null
         return { shape: config.shape, width: config.width, height: config.height }
       }}
-      getNodeColor={getBpmnNodeColor}
+      getNodeColor={nodeAccent}
       getNodeData={(type, label) => ({ label, type })}
       defaultActiveKeys={['events', 'tasks', 'gateways']}
       loggerName="BpmnNodePalette"

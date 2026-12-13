@@ -4,7 +4,7 @@ This guide explains where Workbench Web keeps state, how edits reach storage, an
 
 ## Local workspaces and Server drafts
 
-[Learn, Build, and Operate](../PRODUCT_SURFACES.md) describes each area and where its data is stored. The shared designer can edit either a local workspace or a Server draft opened from Operate. When editing a Server draft, the designer keeps its process code and snapshot revision. Save sends them to the process API instead of writing to IndexedDB.
+[Product areas and data ownership](../PRODUCT_SURFACES.md) describes each area and where its data is stored. The shared designer can edit either a local workspace or a Server draft opened from Operate. When editing a Server draft, the designer keeps its process code and snapshot revision. Save sends them to the process API instead of writing to IndexedDB.
 
 On a `PROCESS` Server, Learn and Build preview the current XML through `POST /api/executions/preview`. On an isolated `DURABLE` PREVIEW Server, they create a persistent Run through `POST /api/durable/preview-runs`. Operate executes published definitions selected by Version or Alias.
 
@@ -53,13 +53,18 @@ flowchart TD
     writer --> preview[Explicit preview request]
 ```
 
-The canvas and XML are two views of the same editor state. Update that state and let the format writer produce XML; do not splice XML strings in UI components. When changing a format, update its parser, writer, validator, and type definitions together.
+The XML editor keeps an unapplied text buffer alongside the canvas model. Save, duplicate, validate, and debug resolve that buffer through the same document command boundary before using the model. Invalid XML and conflicts with newer canvas edits remain visible for the author to resolve. Document commands must not silently validate or save an older canvas while newer XML is pending.
+
+Update the canonical editor state and let the format writer produce XML; do not splice XML strings in UI components. When changing a format, update its parser, writer, validator, and type definitions together.
+
+A Server preview request owns its execution state until the request settles. Clearing displayed logs does not cancel the request or release its execution slot. Replacing the draft invalidates the old result's presentation without changing the in-flight request.
 
 ## Source Layout
 
 ```text
 web/src/
 ├── app/       application store and typed hooks
+├── home/      product entry and read-only workflow showcase
 ├── learn/     Learn pages, API adapter, and components
 ├── authoring/ workspace and BPMN/TBBPM designer
 ├── operate/   server-backed operational views and API adapters
@@ -68,7 +73,8 @@ web/src/
 └── shell/     routing shell and navigation
 ```
 
-Domain code may depend on `shared`; `shared` must not depend on Learn, Build, Operate, or Shell implementations.
+Home, Learn, Authoring, Operate, and Settings are separate frontend domains. They may depend on `shared`, but not directly on one another. `shared` must not depend on these domains, App, or Shell implementations. App and Shell compose the domains.
+`shared/processes/` owns the canonical process model, schema validation, XML codecs, and read-only flow presentation. Home, Learn, Build, and Operate reuse these capabilities rather than maintaining separate parsers or presentation models. Authoring owns editable designer state, commands, and canvas interactions; Operate owns server-backed execution state and commands.
 Cross-domain navigation uses the route builders in
 [`shared/navigation/routes.ts`](../../web/src/shared/navigation/routes.ts).
 
@@ -78,7 +84,7 @@ The committed OpenAPI document defines HTTP operations and schemas. Generated Ty
 
 Responses that determine whether the UI can execute work or change status are validated at runtime against the expected field types and values. Other responses rely on generated types, compile-time checks, and Server contract tests.
 
-Browser requests use relative paths; deployment configuration chooses the destination. The API adapter selects mock or real mode explicitly and never switches between them after a failure. It also does not retry requests that change state automatically.
+Browser requests use relative paths; deployment configuration chooses the destination. The API adapter selects mock or real mode explicitly and never switches between them after a failure. It also does not retry requests that change state automatically. Mock data loads only inside the selected mock path; importing a real API adapter must not initialize demo records or require mock-only browser capabilities.
 
 ## Verification
 

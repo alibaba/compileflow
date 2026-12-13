@@ -30,9 +30,10 @@ export function DefaultValueEditor({
         onChange={(checked) => onChange(checked ? '' : undefined)}
         aria-label={enabledLabel}
       />
-      <Input
+      <Input.TextArea
         size={size}
-        style={{ flex: 1 }}
+        autoSize={{ minRows: 1, maxRows: 6 }}
+        style={{ flex: 1, minWidth: 0 }}
         disabled={disabled || !enabled}
         value={value ?? ''}
         onChange={(event) => onChange(event.target.value)}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { evaluateSafeJavaCondition } from '@/authoring/designer/simulation/safeExpressionEvaluator'
-import type { ProcessVariable } from '@/authoring/designer/types/flowDefinition'
+import type { ProcessVariable } from '@/shared/processes/types/flowDefinition'
 
 import en from '../en/authoring'
 import zh from '../zh/authoring'

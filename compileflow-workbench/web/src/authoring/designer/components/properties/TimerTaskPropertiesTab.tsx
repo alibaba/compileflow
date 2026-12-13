@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { usePropertyChange } from '../../hooks/usePropertyChange'
 import type { TbbpmNodePropertyTabProps } from '../../types/propertyTabs'
 
+import { ConflictingScheduleValues } from './ConflictingScheduleValues'
 import { PropertiesTabLayout } from './PropertiesTabLayout'
 import { PropertyValueGuard } from './PropertyValueGuard'
 
@@ -58,6 +59,14 @@ export function TimerTaskPropertiesTab({ node, onUpdate }: TbbpmNodePropertyTabP
           ))}
         </Select>
       </Form.Item>
+      {conflict && (
+        <ConflictingScheduleValues
+          entries={declared.map((key) => ({
+            label: t(`designer.props.node.timerTask.${key}`),
+            value: node.properties[key],
+          }))}
+        />
+      )}
       {scheduleProperty !== null && (
         <Form.Item
           label={t(`designer.props.node.timerTask.${scheduleProperty}`)}

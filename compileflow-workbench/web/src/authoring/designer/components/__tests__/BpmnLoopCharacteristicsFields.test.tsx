@@ -5,8 +5,8 @@ import { Provider } from 'react-redux'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { store } from '@/app/store'
-import type { LoopCharacteristics } from '@/authoring/designer/types/bpmnNodeTypes'
 import i18n, { i18nReady } from '@/shared/i18n'
+import type { LoopCharacteristics } from '@/shared/processes/types/bpmnNodeTypes'
 
 import { BpmnLoopCharacteristicsFields } from '../properties/BpmnLoopCharacteristicsFields'
 

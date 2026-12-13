@@ -1,0 +1,32 @@
+.failure {
+  position: fixed;
+  z-index: 2000;
+  inset-inline-end: 16px;
+  bottom: 16px;
+  max-width: min(440px, calc(100vw - 32px));
+  padding: 12px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-elevated, #fff);
+  color: var(--text-primary, #222);
+  border: 1px solid var(--border-color, #aaa);
+  border-radius: 8px;
+  box-shadow: 0 4px 18px #0002;
+  font-size: 13px;
+}
+.failure span {
+  flex: 1 1 180px;
+}
+.failure button {
+  border: 1px solid var(--border-color, #aaa);
+  background: transparent;
+  color: inherit;
+  border-radius: 5px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.failure button:focus-visible {
+  outline: 2px solid var(--color-primary);
+}

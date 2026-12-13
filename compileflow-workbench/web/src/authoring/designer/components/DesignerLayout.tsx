@@ -8,6 +8,7 @@ import {
 } from '@ant-design/icons'
 import type { Edge, Graph } from '@antv/x6'
 import { App, Layout, Segmented, Tooltip } from 'antd'
+import type { CSSProperties, RefObject } from 'react'
 import {
   lazy,
   ReactNode,
@@ -27,9 +28,15 @@ import type { ProcessSimulationEngine } from '@/authoring/designer/simulation/Pr
 import { createSimulationEngine } from '@/authoring/designer/simulation/ProcessSimulationEngine'
 import { useTheme } from '@/shared/contexts/ThemeContext'
 import { useCompactContainer } from '@/shared/hooks/useCompactContainer'
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
+import type {
+  ProcessConnection,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
 
 import type { DesignerContextValue } from '../context'
 import { useDesignerContext } from '../context'
+import { useConnectionInsertion } from '../hooks/useConnectionInsertion'
 import { selectCurrentProcess } from '../store/editorSlice'
 import type { UiState } from '../store/uiSlice'
 import {
@@ -37,6 +44,7 @@ import {
   openRightPanelTab,
   selectContextMenu,
   selectEdge,
+  setExplorerView as changeExplorerView,
   selectLeftPanelCollapsed,
   selectNode,
   selectRightPanelCollapsed,
@@ -52,13 +60,29 @@ import {
   togglePanel,
   toggleRightPanel,
 } from '../store/uiSlice'
-import type { ProcessConnection, UnifiedProcessDefinition } from '../types/flowDefinition'
 
+import { CanvasMap } from './CanvasMap'
 import ContextMenu from './ContextMenu'
+import emptyCanvasUrl from './emptyCanvas.svg?no-inline'
+import { EmptyFlowAction } from './EmptyFlowAction'
+import { FlowOverview } from './FlowOverview'
 import { SuspenseFallback } from './LoadingFeedback'
+import {
+  DockResizeHandle,
+  StudioOutline,
+  StudioFocusButton,
+  type StudioExplorerView,
+  useDockWidth,
+} from './StudioDock'
+import { allocateDockBudget, type DockSide } from './studioLayoutPolicy'
+
+import './ProcessDebuggerPanel.css'
+import './StudioDock.css'
+import './ValidationResultPanel.css'
 
 const ValidationResultPanel = lazy(() => import('./ValidationResultPanel'))
 const ProcessDebuggerPanel = lazy(() => import('./ProcessDebuggerPanel'))
+const FlowPresentation = lazy(() => import('./FlowPresentation'))
 const EdgePropertiesPanel = lazy(() => import('./EdgePropertiesPanel'))
 const KeyboardShortcutsModal = lazy(() => import('./KeyboardShortcutsModal'))
 const ProcessVariablesDialog = lazy(() => import('./ProcessVariablesDialog'))
@@ -103,19 +127,25 @@ interface LayoutState {
 interface LeftSiderProps {
   collapsed: boolean
   layoutClassName: string
-  onToggle: () => void
+  onToggle: (keyboard: boolean) => void
   palette: ReactNode
+  width: number
+  maxWidth: number
+  onResize: (width: number) => void
+  compact: boolean
 }
 
 interface ContentAreaProps {
   canvas: ReactNode
+  emptyCanvas: boolean
   contextMenuActions: ContextMenuActions
   contextMenuState: ContextMenuState
   layoutClassName: string
   leftPanelCollapsed: boolean
-  onToggleLeftPanel: () => void
-  onToggleRightPanel: () => void
+  onToggleLeftPanel: (keyboard: boolean) => void
+  onToggleRightPanel: (keyboard: boolean) => void
   rightPanelCollapsed: boolean
+  onFocus: () => void
 }
 
 interface RightSiderProps {
@@ -123,7 +153,7 @@ interface RightSiderProps {
   flowDefinition: UnifiedProcessDefinition
   graphHighlights: GraphHighlightHandlers
   layoutClassName: string
-  onToggleRightPanel: () => void
+  onToggleRightPanel: (keyboard: boolean) => void
   propertiesPanel: ReactNode
   rightPanelCollapsed: boolean
   rightPanelTab: RightPanelTab
@@ -131,9 +161,14 @@ interface RightSiderProps {
   selectedNodeId: string | null
   segmentedValue: RightTab
   simulationEngine: ProcessSimulationEngine
+  width: number
+  maxWidth: number
+  onResize: (width: number) => void
+  compact: boolean
 }
 
 interface DesignerModalsProps {
+  collapseLeft: boolean
   showHelpDocs: boolean
   showSearch: boolean
   showShortcuts: boolean
@@ -153,7 +188,7 @@ interface ContextMenuActions {
 interface GraphHighlightHandlers {
   onDebugHighlightConnection: (connectionId: string | null) => void
   onDebugHighlightNode: (nodeId: string | null) => void
-  onHighlightValidationConnections: (connectionIds: string[]) => void
+  onHighlightValidationConnections: (connectionIds: string[], reveal?: boolean) => void
   onHighlightValidationNodes: (nodeIds: string[]) => void
 }
 
@@ -330,7 +365,7 @@ function useGraphHighlights(
   )
 
   const onHighlightValidationConnections = useCallback(
-    (connectionIds: string[]) => {
+    (connectionIds: string[], reveal = false) => {
       const graph = graphRef.current
       if (!graph) return
       if (highlightEdgesIdleHandle.current) cancelIdle(highlightEdgesIdleHandle.current)
@@ -353,6 +388,12 @@ function useGraphHighlights(
         )
         currentGraph.stopBatch('highlight-edges')
         prevHighlightedEdgesRef.current = highlightSet
+        if (reveal) {
+          const firstEdge = connectionIds
+            .map((id) => currentGraph.getCellById(id))
+            .find((cell) => cell?.isEdge())
+          if (firstEdge) currentGraph.centerCell(firstEdge)
+        }
       })
     },
     [graphRef]
@@ -523,14 +564,14 @@ function CollapseTrigger({
 }: {
   collapsed: boolean
   direction: 'left' | 'right'
-  onClick: () => void
+  onClick: (keyboard: boolean) => void
   title: string
 }) {
   return (
     <button
       type="button"
       className={`sider-collapse-trigger sider-collapse-trigger--${direction}`}
-      onClick={onClick}
+      onClick={(event) => onClick(event.detail === 0)}
       aria-label={title}
       title={title}
     >
@@ -549,7 +590,16 @@ function CollapseTrigger({
   )
 }
 
-function DesignerLeftSider({ collapsed, layoutClassName, onToggle, palette }: LeftSiderProps) {
+function DesignerLeftSider({
+  collapsed,
+  layoutClassName,
+  onToggle,
+  palette,
+  width,
+  maxWidth,
+  onResize,
+  compact,
+}: LeftSiderProps) {
   const { t } = useTranslation()
   const { theme } = useTheme()
   const title = collapsed
@@ -558,7 +608,9 @@ function DesignerLeftSider({ collapsed, layoutClassName, onToggle, palette }: Le
 
   return (
     <Sider
-      width={260}
+      id="studio-dock-left"
+      tabIndex={-1}
+      width="var(--designer-palette-width)"
       collapsedWidth={0}
       collapsed={collapsed}
       collapsible
@@ -569,6 +621,9 @@ function DesignerLeftSider({ collapsed, layoutClassName, onToggle, palette }: Le
       inert={collapsed ? true : undefined}
     >
       {palette}
+      {!collapsed && !compact && (
+        <DockResizeHandle side="left" width={width} maxWidth={maxWidth} onResize={onResize} />
+      )}
       <CollapseTrigger collapsed={collapsed} direction="left" onClick={onToggle} title={title} />
     </Sider>
   )
@@ -591,7 +646,7 @@ function FloatingSiderTriggers({
         <button
           type="button"
           className="sider-float-trigger sider-float-trigger--left"
-          onClick={onToggleLeftPanel}
+          onClick={(event) => onToggleLeftPanel(event.detail === 0)}
           aria-label={t('designer.layout.expandPalette')}
           title={t('designer.layout.expandPalette')}
         >
@@ -602,7 +657,7 @@ function FloatingSiderTriggers({
         <button
           type="button"
           className="sider-float-trigger sider-float-trigger--right"
-          onClick={onToggleRightPanel}
+          onClick={(event) => onToggleRightPanel(event.detail === 0)}
           aria-label={t('designer.layout.expandProperties')}
           title={t('designer.layout.expandProperties')}
         >
@@ -620,6 +675,9 @@ function DesignerContextMenu({
   actions: ContextMenuActions
   contextMenu: ContextMenuState
 }) {
+  const insertion = useConnectionInsertion(
+    contextMenu.type === 'edge' ? contextMenu.targetId : undefined
+  )
   return (
     contextMenu.visible &&
     contextMenu.position && (
@@ -634,6 +692,8 @@ function DesignerContextMenu({
         onDelete={actions.onDelete}
         onBreakpoint={actions.onBreakpoint}
         onSelectAll={actions.onSelectAll}
+        insertOptions={insertion.options}
+        onInsert={insertion.insert}
       />
     )
   )
@@ -641,6 +701,7 @@ function DesignerContextMenu({
 
 function ContentArea({
   canvas,
+  emptyCanvas,
   contextMenuActions,
   contextMenuState,
   layoutClassName,
@@ -648,7 +709,9 @@ function ContentArea({
   onToggleLeftPanel,
   onToggleRightPanel,
   rightPanelCollapsed,
+  onFocus,
 }: ContentAreaProps) {
+  const { t } = useTranslation()
   return (
     <div className={`${layoutClassName}-content`}>
       <FloatingSiderTriggers
@@ -658,6 +721,29 @@ function ContentArea({
         onToggleRightPanel={onToggleRightPanel}
       />
       {canvas}
+      <div className="studio-view-tools">
+        {!emptyCanvas && (
+          <Suspense fallback={null}>
+            <FlowPresentation />
+          </Suspense>
+        )}
+        {!emptyCanvas && <CanvasMap />}
+        <StudioFocusButton active={leftPanelCollapsed && rightPanelCollapsed} onClick={onFocus} />
+      </div>
+      {emptyCanvas && (
+        <div className="designer-empty-canvas">
+          <img src={emptyCanvasUrl} alt="" width="280" height="133" />
+          <strong>{t('designer.layout.emptyCanvasTitle')}</strong>
+          <span>
+            {t(
+              leftPanelCollapsed
+                ? 'designer.layout.emptyCanvasCollapsed'
+                : 'designer.layout.emptyCanvasHint'
+            )}
+          </span>
+          <EmptyFlowAction />
+        </div>
+      )}
       <DesignerContextMenu actions={contextMenuActions} contextMenu={contextMenuState} />
     </div>
   )
@@ -667,7 +753,9 @@ function RightPanelTabs({
   onChange,
   tabs,
   value,
+  collapseTrigger,
 }: {
+  collapseTrigger: ReactNode
   onChange: (value: RightTab) => void
   tabs: { label: ReactNode; value: RightTab; icon: ReactNode }[]
   value: RightTab
@@ -692,31 +780,14 @@ function RightPanelTabs({
           value: tab.value,
         }))}
       />
-    </div>
-  )
-}
-
-function EmptyPanel({ layoutClassName }: { layoutClassName: string }) {
-  const { t } = useTranslation()
-  return (
-    <div className={`${layoutClassName}-empty-panel`}>
-      <div className={`${layoutClassName}-empty-panel-icon`}>
-        <NodeIndexOutlined style={{ fontSize: 28, color: 'var(--color-text-tertiary)' }} />
-      </div>
-      <div>
-        <div className={`${layoutClassName}-empty-panel-title`}>
-          {t('designer.layout.emptyTitle')}
-        </div>
-        <div className={`${layoutClassName}-empty-panel-sub`}>{t('designer.layout.emptySub')}</div>
-        <div className={`${layoutClassName}-empty-panel-hint`}>
-          {t('designer.layout.emptyHint')}
-        </div>
-      </div>
+      {collapseTrigger}
     </div>
   )
 }
 
 function RightPanelContent({
+  compact,
+  onToggleRightPanel,
   emptyPanel,
   flowDefinition,
   graphHighlights,
@@ -726,15 +797,32 @@ function RightPanelContent({
   selectedEdge,
   selectedNodeId,
   simulationEngine,
-}: Omit<RightSiderProps, 'onToggleRightPanel' | 'rightPanelCollapsed' | 'segmentedValue'>) {
+}: Omit<
+  RightSiderProps,
+  'rightPanelCollapsed' | 'segmentedValue' | 'width' | 'maxWidth' | 'onResize'
+>) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
+  const contentRef = useRef<HTMLDivElement>(null)
+  const documentRequestId = useAppSelector((state) => state.editor.present.documentRequestId)
+  const inspectedElement =
+    rightPanelTab === 'properties' || rightPanelTab === 'edge'
+      ? selectedNodeId
+        ? `node:${selectedNodeId}`
+        : selectedEdge
+          ? `edge:${selectedEdge.id}`
+          : null
+      : null
+
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0
+  }, [documentRequestId, rightPanelTab, inspectedElement])
   const showEdgeProperties =
     selectedEdge && !selectedNodeId && (rightPanelTab === 'edge' || rightPanelTab === 'properties')
 
   return (
     <Suspense fallback={<SuspenseFallback text={t('designer.loading.rightPanel')} />}>
-      <div className="right-panel-content">
+      <div ref={contentRef} className="right-panel-content">
         {selectedNodeId && rightPanelTab === 'properties' && propertiesPanel}
         {showEdgeProperties && (
           <EdgePropertiesPanel edge={selectedEdge} onClose={() => dispatch(selectEdge(null))} />
@@ -744,6 +832,14 @@ function RightPanelContent({
             flowDefinition={flowDefinition}
             onHighlightNodes={graphHighlights.onHighlightValidationNodes}
             onHighlightConnections={graphHighlights.onHighlightValidationConnections}
+            onLocateIssue={compact ? () => onToggleRightPanel(true) : undefined}
+            onInspectConnection={(connectionId) => {
+              if (!flowDefinition.connections.some((connection) => connection.id === connectionId))
+                return
+              dispatch(selectNode(null))
+              dispatch(selectEdge(connectionId))
+              dispatch(openRightPanelTab({ tab: 'edge', collapseLeft: compact }))
+            }}
           />
         )}
         {rightPanelTab === 'debug' && (
@@ -754,7 +850,9 @@ function RightPanelContent({
             onHighlightConnection={graphHighlights.onDebugHighlightConnection}
           />
         )}
-        {emptyPanel && <EmptyPanel layoutClassName={layoutClassName} />}
+        {emptyPanel && (
+          <FlowOverview definition={flowDefinition} layoutClassName={layoutClassName} />
+        )}
       </div>
     </Suspense>
   )
@@ -773,6 +871,10 @@ function DesignerRightSider({
   selectedNodeId,
   segmentedValue,
   simulationEngine,
+  width,
+  maxWidth,
+  onResize,
+  compact,
 }: RightSiderProps) {
   const { t } = useTranslation()
   const { theme } = useTheme()
@@ -784,7 +886,9 @@ function DesignerRightSider({
 
   return (
     <Sider
-      width={360}
+      id="studio-dock-right"
+      tabIndex={-1}
+      width="var(--designer-inspector-width)"
       collapsedWidth={0}
       collapsed={rightPanelCollapsed}
       collapsible
@@ -794,14 +898,25 @@ function DesignerRightSider({
       aria-hidden={rightPanelCollapsed}
       inert={rightPanelCollapsed ? true : undefined}
     >
-      <CollapseTrigger
-        collapsed={rightPanelCollapsed}
-        direction="right"
-        onClick={onToggleRightPanel}
-        title={collapseTitle}
+      {!rightPanelCollapsed && !compact && (
+        <DockResizeHandle side="right" width={width} maxWidth={maxWidth} onResize={onResize} />
+      )}
+      <RightPanelTabs
+        tabs={tabs}
+        value={segmentedValue}
+        onChange={handleTabChange}
+        collapseTrigger={
+          <CollapseTrigger
+            collapsed={rightPanelCollapsed}
+            direction="right"
+            onClick={onToggleRightPanel}
+            title={collapseTitle}
+          />
+        }
       />
-      <RightPanelTabs tabs={tabs} value={segmentedValue} onChange={handleTabChange} />
       <RightPanelContent
+        compact={compact}
+        onToggleRightPanel={onToggleRightPanel}
         emptyPanel={emptyPanel}
         flowDefinition={flowDefinition}
         graphHighlights={graphHighlights}
@@ -817,6 +932,7 @@ function DesignerRightSider({
 }
 
 function DesignerModals({
+  collapseLeft,
   showHelpDocs,
   showSearch,
   showShortcuts,
@@ -845,7 +961,7 @@ function DesignerModals({
         />
       </DeferredMount>
       <DeferredMount active={showSearch}>
-        <NodeSearch />
+        <NodeSearch collapseLeft={collapseLeft} />
       </DeferredMount>
     </Suspense>
   )
@@ -861,50 +977,117 @@ function DeferredMount({ active, children }: { active: boolean; children: ReactN
   return mounted ? children : null
 }
 
-export function DesignerLayout({
-  layoutClassName,
-  palette,
-  canvas,
-  propertiesPanel,
-  onCopy,
-  onPaste,
-  onDelete,
-  processVariablesDialog,
-}: DesignerLayoutProps) {
+function useStudioExplorerState() {
   const dispatch = useAppDispatch()
-  const { containerRef, compact: isMobile } = useCompactContainer(960)
-  const wasMobileRef = useRef<boolean | null>(null)
+  const explorerView = useAppSelector((state) => state.ui.explorerView)
+  const setExplorerView = (value: StudioExplorerView) => dispatch(changeExplorerView(value))
+  return { explorerView, setExplorerView }
+}
+
+function useStudioDockToggles(
+  layoutState: Pick<LayoutState, 'leftPanelCollapsed' | 'rightPanelCollapsed'>,
+  singlePanel: boolean,
+  containerRef: RefObject<HTMLDivElement | null>
+) {
+  const dispatch = useAppDispatch()
+  const pendingFocus = useRef<DockSide | null>(null)
+  useLayoutEffect(() => {
+    const side = pendingFocus.current
+    if (!side) return
+    pendingFocus.current = null
+    const collapsed =
+      side === 'left' ? layoutState.leftPanelCollapsed : layoutState.rightPanelCollapsed
+    const target = collapsed ? `.sider-float-trigger--${side}` : `#studio-dock-${side}`
+    containerRef.current?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true })
+  }, [containerRef, layoutState.leftPanelCollapsed, layoutState.rightPanelCollapsed])
+
+  const handleToggleLeftPanel = useCallback(
+    (keyboard: boolean) => {
+      if (keyboard) pendingFocus.current = 'left'
+      if (singlePanel && layoutState.leftPanelCollapsed) {
+        dispatch(setSidePanelsCollapsed({ left: false, right: true }))
+        return
+      }
+      dispatch(toggleLeftPanel())
+    },
+    [dispatch, singlePanel, layoutState.leftPanelCollapsed]
+  )
+  const handleToggleRightPanel = useCallback(
+    (keyboard: boolean) => {
+      if (keyboard) pendingFocus.current = 'right'
+      if (singlePanel && layoutState.rightPanelCollapsed) {
+        dispatch(setSidePanelsCollapsed({ left: true, right: false }))
+        return
+      }
+      dispatch(toggleRightPanel())
+    },
+    [dispatch, singlePanel, layoutState.rightPanelCollapsed]
+  )
+  return { handleToggleLeftPanel, handleToggleRightPanel }
+}
+
+function useResponsiveDockPanels(
+  layoutState: LayoutState,
+  isMobile: boolean,
+  singlePanel: boolean
+) {
+  const dispatch = useAppDispatch()
+  const previousMode = useRef<'compact' | 'single' | 'wide' | null>(null)
+  const beforeCompact = useRef<{ left: boolean; right: boolean } | null>(null)
   const previousSelectionRef = useRef<string | null>(null)
-  const { graphRef } = useDesignerContext()
-  const layoutState = useLayoutState()
-  const flowDefinition = requireCurrentProcess(layoutState.currentProcess)
-  const simulationEngine = useSimulationEngine(flowDefinition)
-  const graphHighlights = useGraphHighlights(graphRef, flowDefinition, layoutState.rightPanelTab)
-  const segmentedValue = resolveSegmentedValue(layoutState.rightPanelTab)
-  const emptyPanel =
-    !layoutState.selectedNodeId &&
-    !layoutState.selectedEdge &&
-    layoutState.rightPanelTab !== 'validation' &&
-    layoutState.rightPanelTab !== 'debug'
-  const contextMenuActions = useContextMenuActions({
-    collapseLeftWhenOpeningPanel: isMobile,
-    contextMenu: layoutState.contextMenu,
-    currentProcess: flowDefinition,
-    dispatch,
-    graphRef,
-    onCopy,
-    onDelete,
-    onPaste,
-    simulationEngine,
-  })
+  const enteringCompact = useRef(false)
   useEffect(() => {
-    if (isMobile && wasMobileRef.current !== true) {
-      dispatch(setSidePanelsCollapsed({ left: true, right: true }))
-    } else if (!isMobile && wasMobileRef.current === true) {
-      dispatch(setSidePanelsCollapsed({ left: false, right: false }))
+    const mode = isMobile ? 'compact' : singlePanel ? 'single' : 'wide'
+    const previous = previousMode.current
+    if (previous === mode) return
+    previousMode.current = mode
+    // Inspecting an XML draft opens the tool before ResizeObserver reports the split canvas.
+    // Preserve the command's panel, but never reopen a tool the user has already collapsed.
+    const inspecting =
+      !layoutState.rightPanelCollapsed &&
+      (layoutState.rightPanelTab === 'validation' || layoutState.rightPanelTab === 'debug')
+    if (mode === 'compact') {
+      enteringCompact.current = true
+      if (previous !== null)
+        beforeCompact.current = {
+          left: layoutState.leftPanelCollapsed,
+          right: layoutState.rightPanelCollapsed,
+        }
+      dispatch(setSidePanelsCollapsed({ left: true, right: !inspecting }))
+    } else if (previous === 'compact') {
+      const saved = beforeCompact.current ?? { left: false, right: mode === 'single' }
+      beforeCompact.current = null
+      dispatch(setSidePanelsCollapsed(inspecting ? { left: saved.left, right: false } : saved))
     }
-    wasMobileRef.current = isMobile
-  }, [dispatch, isMobile])
+  }, [
+    dispatch,
+    isMobile,
+    singlePanel,
+    layoutState.leftPanelCollapsed,
+    layoutState.rightPanelCollapsed,
+    layoutState.rightPanelTab,
+  ])
+
+  // On a laptop or split editor, never reserve width for two docked panels.
+  // Explicit validation/debug/property commands take precedence over the explorer.
+  useEffect(() => {
+    if (
+      !singlePanel ||
+      isMobile ||
+      layoutState.leftPanelCollapsed ||
+      layoutState.rightPanelCollapsed
+    )
+      return
+    const inspect = layoutState.rightPanelTab !== 'none'
+    dispatch(setSidePanelsCollapsed({ left: inspect, right: !inspect }))
+  }, [
+    dispatch,
+    isMobile,
+    singlePanel,
+    layoutState.leftPanelCollapsed,
+    layoutState.rightPanelCollapsed,
+    layoutState.rightPanelTab,
+  ])
 
   useEffect(() => {
     const selection = layoutState.selectedNodeId
@@ -914,6 +1097,11 @@ export function DesignerLayout({
         : null
     const previousSelection = previousSelectionRef.current
     previousSelectionRef.current = selection
+    // Do not undo the compact transition using the previous render's open docks.
+    if (enteringCompact.current) {
+      enteringCompact.current = false
+      return
+    }
     if (!isMobile) return
 
     if (
@@ -938,32 +1126,194 @@ export function DesignerLayout({
     layoutState.selectedEdge?.id,
     layoutState.selectedNodeId,
   ])
+}
 
-  const handleToggleLeftPanel = useCallback(() => {
-    if (isMobile && layoutState.leftPanelCollapsed) {
-      dispatch(setSidePanelsCollapsed({ left: false, right: true }))
-      return
-    }
-    dispatch(toggleLeftPanel())
-  }, [dispatch, isMobile, layoutState.leftPanelCollapsed])
-  const handleToggleRightPanel = useCallback(() => {
-    if (isMobile && layoutState.rightPanelCollapsed) {
-      dispatch(setSidePanelsCollapsed({ left: true, right: false }))
-      return
-    }
-    dispatch(toggleRightPanel())
-  }, [dispatch, isMobile, layoutState.rightPanelCollapsed])
+function useStudioDockState(
+  layoutState: LayoutState,
+  isMobile: boolean,
+  singlePanel: boolean,
+  containerWidth: number,
+  containerRef: RefObject<HTMLDivElement | null>
+) {
+  const dispatch = useAppDispatch()
+  const { explorerView, setExplorerView } = useStudioExplorerState()
+  const [leftPreferred, setLeftPreferred] = useDockWidth('left', 228)
+  const [rightPreferred, setRightPreferred] = useDockWidth('right', 312)
+  const { leftWidth, rightWidth, leftMax, rightMax } = allocateDockBudget(
+    containerWidth,
+    isMobile,
+    leftPreferred,
+    rightPreferred,
+    layoutState.leftPanelCollapsed,
+    layoutState.rightPanelCollapsed
+  )
+  const setLeftWidth = (width: number) => {
+    if (!layoutState.rightPanelCollapsed && rightWidth !== rightPreferred)
+      setRightPreferred(rightWidth)
+    setLeftPreferred(width)
+  }
+  const setRightWidth = (width: number) => {
+    if (!layoutState.leftPanelCollapsed && leftWidth !== leftPreferred) setLeftPreferred(leftWidth)
+    setRightPreferred(width)
+  }
+  useResponsiveDockPanels(layoutState, isMobile, singlePanel)
+  const { handleToggleLeftPanel, handleToggleRightPanel } = useStudioDockToggles(
+    layoutState,
+    singlePanel,
+    containerRef
+  )
 
+  const beforeFocus = useRef<{ left: boolean; right: boolean } | null>(null)
+  const focus = () => {
+    if (layoutState.leftPanelCollapsed && layoutState.rightPanelCollapsed) {
+      dispatch(setSidePanelsCollapsed(beforeFocus.current ?? { left: false, right: false }))
+      beforeFocus.current = null
+    } else {
+      beforeFocus.current = {
+        left: layoutState.leftPanelCollapsed,
+        right: layoutState.rightPanelCollapsed,
+      }
+      dispatch(setSidePanelsCollapsed({ left: true, right: true }))
+    }
+  }
+  const dockStyle = {
+    height: '100%',
+    '--studio-left-width': `${leftWidth}px`,
+    '--studio-right-width': `${rightWidth}px`,
+  } as CSSProperties
+  return {
+    explorerView,
+    setExplorerView,
+    leftWidth,
+    rightWidth,
+    leftMax,
+    rightMax,
+    setLeftWidth,
+    setRightWidth,
+    handleToggleLeftPanel,
+    handleToggleRightPanel,
+    focus,
+    dockStyle,
+  }
+}
+
+function StudioExplorer({
+  palette,
+  view,
+  onView,
+  definition,
+  compact,
+}: {
+  palette: ReactNode
+  view: StudioExplorerView
+  onView: (view: StudioExplorerView) => void
+  definition: UnifiedProcessDefinition
+  compact: boolean
+}) {
+  const { t } = useTranslation()
   return (
-    <Layout ref={containerRef} className={layoutClassName} style={{ height: '100%' }}>
+    <div className="studio-explorer">
+      <div className="studio-explorer-tabs" role="group" aria-label={t('studio.tools')}>
+        <button type="button" aria-pressed={view === 'nodes'} onClick={() => onView('nodes')}>
+          <AppstoreOutlined aria-hidden="true" /> <span>{t('studio.nodes')}</span>
+        </button>
+        <button type="button" aria-pressed={view === 'outline'} onClick={() => onView('outline')}>
+          <NodeIndexOutlined aria-hidden="true" /> <span>{t('studio.outline')}</span>
+        </button>
+      </div>
+      <div className="studio-explorer-body" hidden={view !== 'nodes'}>
+        {palette}
+      </div>
+      {view === 'outline' && <StudioOutline definition={definition} compact={compact} />}
+    </div>
+  )
+}
+
+export function DesignerLayout({
+  layoutClassName,
+  palette,
+  canvas,
+  propertiesPanel,
+  onCopy,
+  onPaste,
+  onDelete,
+  processVariablesDialog,
+}: DesignerLayoutProps) {
+  const dispatch = useAppDispatch()
+  const { containerRef, width: containerWidth, compact: isMobile } = useCompactContainer(960)
+  const narrowViewport = useMediaQuery('(max-width: 1200px)')
+  const singlePanel =
+    isMobile || (containerWidth === undefined ? narrowViewport : containerWidth <= 1200)
+  const { graphRef } = useDesignerContext()
+  const layoutState = useLayoutState()
+  const flowDefinition = requireCurrentProcess(layoutState.currentProcess)
+  const simulationEngine = useSimulationEngine(flowDefinition)
+  const graphHighlights = useGraphHighlights(graphRef, flowDefinition, layoutState.rightPanelTab)
+  const segmentedValue = resolveSegmentedValue(layoutState.rightPanelTab)
+  const emptyPanel =
+    !layoutState.selectedNodeId &&
+    !layoutState.selectedEdge &&
+    layoutState.rightPanelTab !== 'validation' &&
+    layoutState.rightPanelTab !== 'debug'
+  const contextMenuActions = useContextMenuActions({
+    collapseLeftWhenOpeningPanel: singlePanel,
+    contextMenu: layoutState.contextMenu,
+    currentProcess: flowDefinition,
+    dispatch,
+    graphRef,
+    onCopy,
+    onDelete,
+    onPaste,
+    simulationEngine,
+  })
+  const dock = useStudioDockState(
+    layoutState,
+    isMobile,
+    singlePanel,
+    containerWidth ?? (typeof window === 'undefined' ? 1440 : window.innerWidth),
+    containerRef
+  )
+  const {
+    explorerView,
+    setExplorerView,
+    leftWidth,
+    rightWidth,
+    leftMax,
+    rightMax,
+    setLeftWidth,
+    setRightWidth,
+    handleToggleLeftPanel,
+    handleToggleRightPanel,
+    focus,
+    dockStyle,
+  } = dock
+  return (
+    <Layout
+      ref={containerRef}
+      className={`${layoutClassName} studio-editor${isMobile ? ' studio-compact' : ''}`}
+      style={dockStyle}
+    >
       <DesignerLeftSider
         collapsed={layoutState.leftPanelCollapsed}
         layoutClassName={layoutClassName}
         onToggle={handleToggleLeftPanel}
-        palette={palette}
+        palette={
+          <StudioExplorer
+            palette={palette}
+            view={explorerView}
+            onView={setExplorerView}
+            definition={flowDefinition}
+            compact={singlePanel}
+          />
+        }
+        width={leftWidth}
+        maxWidth={leftMax}
+        onResize={setLeftWidth}
+        compact={isMobile}
       />
       <ContentArea
         canvas={canvas}
+        emptyCanvas={flowDefinition.nodes.length === 0}
         contextMenuActions={contextMenuActions}
         contextMenuState={layoutState.contextMenu}
         layoutClassName={layoutClassName}
@@ -971,6 +1321,7 @@ export function DesignerLayout({
         rightPanelCollapsed={layoutState.rightPanelCollapsed}
         onToggleLeftPanel={handleToggleLeftPanel}
         onToggleRightPanel={handleToggleRightPanel}
+        onFocus={focus}
       />
       <DesignerRightSider
         emptyPanel={emptyPanel}
@@ -985,8 +1336,13 @@ export function DesignerLayout({
         selectedNodeId={layoutState.selectedNodeId}
         segmentedValue={segmentedValue}
         simulationEngine={simulationEngine}
+        width={rightWidth}
+        maxWidth={rightMax}
+        onResize={setRightWidth}
+        compact={isMobile}
       />
       <DesignerModals
+        collapseLeft={singlePanel}
         showHelpDocs={layoutState.showHelpDocs}
         showSearch={layoutState.showSearch}
         showShortcuts={layoutState.showShortcuts}

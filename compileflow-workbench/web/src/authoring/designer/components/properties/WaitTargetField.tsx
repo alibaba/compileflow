@@ -2,9 +2,12 @@ import { Form, Select } from 'antd'
 import { useTranslation } from 'react-i18next'
 
 import { useAppSelector } from '@/app/hooks'
+import {
+  validateOutcomeVariable,
+  validateWaitResolvedAtVariable,
+} from '@/shared/processes/types/waitTargets'
 
 import { selectCurrentProcess } from '../../store/editorSlice'
-import { validateOutcomeVariable, validateWaitResolvedAtVariable } from '../../types/waitTargets'
 
 import { PropertyValueGuard } from './PropertyValueGuard'
 

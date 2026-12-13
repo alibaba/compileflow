@@ -1,7 +1,8 @@
-import { parseProtocolDuration } from '../../types/protocolDuration'
-import { isValidProtocolInstant } from '../../types/protocolInstant'
-import type { TbbpmNode } from '../../types/tbbpm'
-import { findDirectJavaMutation } from '../javaConditionExpression'
+import { parseProtocolDuration } from '@/shared/processes/types/protocolDuration'
+import { isValidProtocolInstant } from '@/shared/processes/types/protocolInstant'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+import { findDirectJavaMutation } from '@/shared/processes/validation/javaConditionExpression'
+
 import { BaseNodeValidator, type ValidationContext } from '../NodeValidationStrategy'
 
 export class TimerTaskNodeValidator extends BaseNodeValidator {

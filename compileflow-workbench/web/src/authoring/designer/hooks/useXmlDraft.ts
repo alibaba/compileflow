@@ -3,18 +3,24 @@ import { useTranslation } from 'react-i18next'
 
 import { toError } from '@/shared/errors'
 
+export type BeginXmlReplacement = () => ((apply: () => void) => boolean) | null
+
 export function useXmlDraft({
-  sourceXml,
+  sourceXml: projectedXml,
+  readSourceXml,
   documentId,
   onApply,
 }: {
   sourceXml: string
+  readSourceXml?: () => string
   documentId: string | null
   onApply: (xml: string) => void
 }) {
   const { t } = useTranslation()
-  const [draft, setDraft] = useState(sourceXml)
+  const [draft, setDraft] = useState(projectedXml)
   const [isDirty, setIsDirty] = useState(false)
+  // A hidden dirty editor must still compare against the exact canvas revision.
+  const sourceXml = isDirty && readSourceXml ? readSourceXml() : projectedXml
   const [error, setError] = useState<string | null>(null)
   const buffer = useRef({ draft: sourceXml, baseXml: sourceXml, dirty: false, version: 0 })
   const identity = useRef(documentId)
@@ -45,14 +51,15 @@ export function useXmlDraft({
       if (identity.current !== documentId) return
       buffer.current.version += 1
       const next = value ?? ''
-      if (!buffer.current.dirty || next === sourceXml) buffer.current.baseXml = sourceXml
+      const currentSource = readSourceXml?.() ?? sourceXml
+      if (!buffer.current.dirty || next === currentSource) buffer.current.baseXml = currentSource
       buffer.current.draft = next
-      buffer.current.dirty = next !== sourceXml
+      buffer.current.dirty = next !== currentSource
       setDraft(next)
       setIsDirty(buffer.current.dirty)
       setError(null)
     },
-    [documentId, sourceXml]
+    [documentId, readSourceXml, sourceXml]
   )
 
   const applyDraft = useCallback(
@@ -61,7 +68,7 @@ export function useXmlDraft({
       if (!buffer.current.dirty) return true
       // The XML buffer and canvas can be edited independently. Applying a stale buffer
       // must require the author's explicit choice rather than silently discarding a canvas edit.
-      if (!overwrite && buffer.current.baseXml !== sourceXml) return false
+      if (!overwrite && buffer.current.baseXml !== (readSourceXml?.() ?? sourceXml)) return false
       try {
         onApply(buffer.current.draft)
         buffer.current.version += 1
@@ -74,13 +81,16 @@ export function useXmlDraft({
         return false
       }
     },
-    [documentId, onApply, sourceXml, t]
+    [documentId, onApply, readSourceXml, sourceXml, t]
   )
   const handleApply = useCallback(() => applyDraft(false), [applyDraft])
   const handleOverwrite = useCallback(() => applyDraft(true), [applyDraft])
 
   const save = useCallback(
-    async (persist: () => Promise<boolean>, onApplyRejected?: () => void) => {
+    async (
+      persist: (isCurrentDraft: () => boolean) => Promise<boolean>,
+      onApplyRejected?: () => void
+    ) => {
       if (identity.current !== documentId) return false
       const version = buffer.current.version + (buffer.current.dirty ? 1 : 0)
       if (!handleApply()) {
@@ -88,14 +98,20 @@ export function useXmlDraft({
         return false
       }
       if (version !== buffer.current.version) return false
-      const saved = await persist()
-      return saved && version === buffer.current.version && !buffer.current.dirty
+      const isCurrentDraft = () =>
+        identity.current === documentId &&
+        version === buffer.current.version &&
+        !buffer.current.dirty
+      const saved = await persist(isCurrentDraft)
+      return saved && isCurrentDraft()
     },
     [documentId, handleApply]
   )
 
-  const beginReplacement = useCallback(() => {
+  const beginReplacement = useCallback<BeginXmlReplacement>(() => {
     if (identity.current !== documentId) return () => false
+    // Undo only restores canvas history. Resolve the separate XML buffer before replacing it.
+    if (buffer.current.dirty) return null
     const version = ++buffer.current.version
     return (apply: () => void) => {
       if (identity.current !== documentId || buffer.current.version !== version) return false
@@ -118,7 +134,7 @@ export function useXmlDraft({
     handleOverwrite,
     save,
     beginReplacement,
-    handleReset: () => handleChange(sourceXml),
+    handleReset: () => handleChange(readSourceXml?.() ?? sourceXml),
     clearError: () => setError(null),
   }
 }

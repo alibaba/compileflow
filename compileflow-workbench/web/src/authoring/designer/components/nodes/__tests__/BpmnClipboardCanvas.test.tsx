@@ -5,6 +5,11 @@ import { Provider } from 'react-redux'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
+import type {
+  BpmnConnection,
+  BpmnNode,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { DesignerProvider } from '../../../context'
@@ -13,11 +18,6 @@ import { clearDesignerClipboard } from '../../../hooks/clipboardStorage'
 import { useCanvasSync, type UseCanvasSyncOptions } from '../../../hooks/useCanvasSync'
 import { useClipboard } from '../../../hooks/useClipboard'
 import { loadOperateProcess } from '../../../store/editorSlice'
-import type {
-  BpmnConnection,
-  BpmnNode,
-  UnifiedProcessDefinition,
-} from '../../../types/flowDefinition'
 import BpmnCanvas from '../../BpmnCanvas'
 import { CallActivityNode } from '../CallActivityNode'
 import { ReceiveTaskNode } from '../ReceiveTaskNode'
