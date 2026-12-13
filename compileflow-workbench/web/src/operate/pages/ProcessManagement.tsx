@@ -3,6 +3,7 @@ import {
   CopyOutlined,
   DeleteOutlined,
   EditOutlined,
+  HistoryOutlined,
   MoreOutlined,
   PlusOutlined,
   RocketOutlined,
@@ -38,17 +39,16 @@ import { usePaginationItemRender } from '@/shared/hooks/usePaginationItemRender'
 import { formatDateTime } from '@/shared/i18n/dateTime'
 import { createUniqueId } from '@/shared/identifiers'
 import { createLogger } from '@/shared/logging/logger'
-import {
-  openDesignerFromOperateProcessCode,
-  openNewDesigner,
-} from '@/shared/navigation/designerNavigation'
+import { openDesignerFromOperateProcessCode } from '@/shared/navigation/designerNavigation'
 import {
   createOperateDeployWizardPath,
   createOperateExecutionPath,
 } from '@/shared/navigation/routes'
 import { DEFAULT_BPMN_WITH_EVENTS_XML } from '@/shared/processes/bpmnTemplates'
 import { withProcessXmlIdentity } from '@/shared/processes/processXmlIdentity'
-import { DEFAULT_TBBPM_XML } from '@/shared/processes/tbbpmTemplates'
+import { DEFAULT_TBBPM_XML, TBBPM_STARTER_XML } from '@/shared/processes/tbbpmTemplates'
+
+import { PublicationHistory, latestPublicationVersion } from './PublicationHistory'
 
 const { Option } = Select
 const { Search } = Input
@@ -109,6 +109,12 @@ function publicationMessages(
   const detail: unknown = Reflect.get(body, 'detail')
   return [typeof detail === 'string' && detail.trim() ? detail : fallback, ...nextSteps]
 }
+
+interface Review {
+  code: string
+  version?: string
+}
+type ReviewPublication = (review: Review) => void
 
 interface ProcessManagementState {
   publicationFailure: PublicationFailure | null
@@ -296,7 +302,11 @@ function useProcessImport(
   )
 }
 
-export function useProcessManagementData(t: TFunction, navigate: Navigate): ProcessManagementState {
+export function useProcessManagementData(
+  t: TFunction,
+  navigate: Navigate,
+  onReview?: ReviewPublication
+): ProcessManagementState {
   const { message } = App.useApp()
   const filters = useProcessFilters()
   const { processes, loading, loadError, total, loadProcesses, activeReload } =
@@ -352,10 +362,6 @@ export function useProcessManagementData(t: TFunction, navigate: Navigate): Proc
   )
   const handleCreateProcess = useCallback(
     async (type: ProcessModelType) => {
-      if (isOperateMockMode()) {
-        openNewDesigner(navigate, { modelType: type.toLowerCase() })
-        return
-      }
       if (!beginMutation()) return
       const code = `process-${createUniqueId()}`
       try {
@@ -365,7 +371,11 @@ export function useProcessManagementData(t: TFunction, navigate: Navigate): Proc
           name,
           type,
           xml: withProcessXmlIdentity(
-            type === 'TBBPM' ? DEFAULT_TBBPM_XML : DEFAULT_BPMN_WITH_EVENTS_XML,
+            type === 'TBBPM'
+              ? isOperateMockMode()
+                ? TBBPM_STARTER_XML
+                : DEFAULT_TBBPM_XML
+              : DEFAULT_BPMN_WITH_EVENTS_XML,
             type,
             code,
             name
@@ -396,10 +406,11 @@ export function useProcessManagementData(t: TFunction, navigate: Navigate): Proc
       publicationIntents.current.set(intent, idempotencyKey)
       setPublicationFailure(null)
       try {
-        await publishProcess(code, revision, idempotencyKey)
+        const release = await publishProcess(code, revision, idempotencyKey)
         publicationIntents.current.delete(intent)
         if (!activeReload.current) return
         message.success(t('process.publishSuccess'))
+        if (isOperateMockMode()) onReview?.({ code, version: release.version })
         void activeReload.current()
       } catch (error) {
         if (!activeReload.current) return
@@ -417,7 +428,7 @@ export function useProcessManagementData(t: TFunction, navigate: Navigate): Proc
         endMutation()
       }
     },
-    [beginMutation, endMutation, message, t]
+    [beginMutation, endMutation, message, t, onReview]
   )
 
   return {
@@ -532,6 +543,7 @@ function ProcessRowActions({
   onDelete,
   onDuplicate,
   onPublish,
+  onReview,
   t,
 }: {
   process: ProcessSummary
@@ -539,16 +551,22 @@ function ProcessRowActions({
   onDelete: (code: string, revision: string) => Promise<void>
   onDuplicate: (code: string, name: string) => Promise<void>
   onPublish: (code: string, revision: string) => Promise<void>
+  onReview: ReviewPublication
   t: TFunction
 }) {
   const { modal } = App.useApp()
   const deleteConfirmation = useRef<ReturnType<typeof modal.confirm> | null>(null)
   useEffect(() => () => deleteConfirmation.current?.destroy(), [])
+  const openPublished = (path: string) => {
+    if (isOperateMockMode() && !latestPublicationVersion(process.code))
+      onReview({ code: process.code })
+    else void navigate(path)
+  }
   const moreItems: MenuProps['items'] = [
     {
       key: 'execute',
       label: t('executions.submit'),
-      onClick: () => navigate(createOperateExecutionPath({ processCode: process.code })),
+      onClick: () => openPublished(createOperateExecutionPath({ processCode: process.code })),
     },
     {
       key: 'publish',
@@ -605,7 +623,7 @@ function ProcessRowActions({
         type="link"
         size="small"
         icon={<RocketOutlined />}
-        onClick={() => navigate(createOperateDeployWizardPath({ processCode: process.code }))}
+        onClick={() => openPublished(createOperateDeployWizardPath({ processCode: process.code }))}
       >
         {t('deployment.deploy')}
       </Button>
@@ -626,12 +644,14 @@ function createProcessColumns({
   onDelete,
   onDuplicate,
   onPublish,
+  onReview,
   t,
 }: {
   navigate: Navigate
   onDelete: (code: string, revision: string) => Promise<void>
   onDuplicate: (code: string, name: string) => Promise<void>
   onPublish: (code: string, revision: string) => Promise<void>
+  onReview: ReviewPublication
   t: TFunction
 }): TableColumnsType<ProcessSummary> {
   return [
@@ -651,6 +671,26 @@ function createProcessColumns({
       responsive: ['md'],
       render: (type: string) => <SemanticTag kind={modelTypeToTagKind(type)}>{type}</SemanticTag>,
     },
+    ...(isOperateMockMode()
+      ? [
+          {
+            title: t('process.history'),
+            key: 'history',
+            width: 156,
+            render: (_: unknown, process: ProcessSummary) => (
+              <Button
+                type="link"
+                size="small"
+                icon={<HistoryOutlined />}
+                aria-label={t('process.history') + ' · ' + process.code}
+                onClick={() => onReview({ code: process.code })}
+              >
+                {latestPublicationVersion(process.code) ?? t('process.unpublished')}
+              </Button>
+            ),
+          },
+        ]
+      : []),
     {
       title: t('process.createdBy'),
       dataIndex: 'createdBy',
@@ -678,6 +718,7 @@ function createProcessColumns({
           onDelete={onDelete}
           onDuplicate={onDuplicate}
           onPublish={onPublish}
+          onReview={onReview}
           t={t}
         />
       ),
@@ -690,7 +731,9 @@ function ProcessManagement() {
   const navigate = useNavigate()
   const { t } = useTranslation()
   const paginationItemRender = usePaginationItemRender()
-  const state = useProcessManagementData(t, navigate)
+  const [review, setReview] = useState<Review>()
+  const state = useProcessManagementData(t, navigate, setReview)
+  const reviewed = review && state.processes.find((process) => process.code === review.code)
   const columns = useMemo(
     () =>
       createProcessColumns({
@@ -698,6 +741,7 @@ function ProcessManagement() {
         onDelete: state.handleDelete,
         onDuplicate: state.handleDuplicate,
         onPublish: state.handlePublish,
+        onReview: setReview,
         t,
       }),
     [navigate, state.handleDelete, state.handleDuplicate, state.handlePublish, t]
@@ -718,6 +762,15 @@ function ProcessManagement() {
       }
       filters={<ProcessFilters state={state} t={t} />}
     >
+      {reviewed && (
+        <PublicationHistory
+          key={review?.version ?? reviewed.code}
+          process={reviewed}
+          onClose={() => setReview(undefined)}
+          loading={state.loading}
+          onPublish={state.handlePublish}
+        />
+      )}
       {state.loadError && <LoadErrorAlert onRetry={state.reload} />}
       {state.publicationFailure && (
         <Alert

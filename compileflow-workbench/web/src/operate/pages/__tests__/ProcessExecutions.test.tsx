@@ -163,6 +163,27 @@ describe('published execution workflow', () => {
     expect(submitAsyncInvocation).toHaveBeenCalledOnce()
   })
 
+  it('prefills an Alias link and preserves the route for the next execution', async () => {
+    renderPage('?processCode=payment.approve&alias=production')
+    expect(screen.getByRole('radio', { name: 'Alias' })).toBeChecked()
+    expect(screen.getByLabelText('durable.target')).toHaveValue('production')
+    expect(submitAsyncInvocation).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'executions.submit' }))
+    await screen.findByText('executions.observed')
+    expect(vi.mocked(submitAsyncInvocation).mock.calls[0][1].routing).toEqual({
+      alias: 'production',
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'executions.new' }))
+    expect(screen.getByRole('radio', { name: 'Alias' })).toBeChecked()
+    expect(screen.getByLabelText('durable.target')).toHaveValue('production')
+  })
+
+  it('keeps an explicit version pinned when the URL also contains an Alias', () => {
+    renderPage('?processCode=payment.approve&version=v1&alias=production')
+    expect(screen.getByRole('radio', { name: 'durable.version' })).toBeChecked()
+    expect(screen.getByLabelText('durable.target')).toHaveValue('v1')
+  })
+
   it('submits the explicitly selected Alias without a Version or fallback', async () => {
     renderPage()
     fireEvent.click(screen.getByRole('radio', { name: 'Alias' }))
@@ -198,7 +219,7 @@ describe('published execution workflow', () => {
     expect(crypto.randomUUID).not.toHaveBeenCalled()
     expect(screen.getByRole('link', { name: 'executions.ledger' })).toHaveAttribute(
       'href',
-      '/operate/monitoring'
+      '/operate/monitoring?invocationId=' + id + '#monitoring-invocations'
     )
   })
   it('requires an explicit new execution action before returning to the submission form', async () => {
@@ -224,21 +245,42 @@ describe('published execution workflow', () => {
     }
   )
 
+  it('uses a valid UUID and submits exactly once on ordinary HTTP', async () => {
+    const original = globalThis.crypto
+    vi.stubGlobal('crypto', { getRandomValues: original.getRandomValues.bind(original) })
+    try {
+      renderPage()
+      fireEvent.click(screen.getByRole('button', { name: 'executions.submit' }))
+      await waitFor(() => expect(submitAsyncInvocation).toHaveBeenCalledOnce())
+      const generated = vi.mocked(submitAsyncInvocation).mock.calls[0][1].invocationId
+      expect(generated).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      )
+      await waitFor(() =>
+        expect(screen.getByLabelText('location')).toHaveTextContent('invocationId=' + generated)
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('never guesses a target after capability discovery fails', () => {
     host.capabilities = null
     host.error = new Error('capability discovery failed')
     renderPage()
-    expect(screen.getByRole('button', { name: 'executions.submit' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'executions.submit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'executions.ledger' })).not.toBeInTheDocument()
     expect(submitAsyncInvocation).not.toHaveBeenCalled()
   })
 
   it('uses a Durable entry link for a Durable host and does not submit a Process invocation', () => {
     host.capabilities = { target: 'DURABLE', admissionEnabled: true }
     renderPage()
-    expect(screen.getByRole('button', { name: 'executions.submit' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'executions.submit' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'executions.ledger' })).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'durable.title' })).toHaveAttribute(
       'href',
-      '/operate/durable-runs'
+      '/operate/durable-runs?code=payment.approve&version=v1'
     )
     expect(submitAsyncInvocation).not.toHaveBeenCalled()
   })

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mockIsOperateMockMode = vi.fn(() => true)
 
 vi.mock('@/shared/config/buildConfig', () => ({
+  isStandaloneMode: () => false,
   isOperateMockMode: () => mockIsOperateMockMode(),
 }))
 

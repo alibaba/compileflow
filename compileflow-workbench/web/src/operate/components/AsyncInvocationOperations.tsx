@@ -1,13 +1,12 @@
 import { App } from 'antd'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 
 import { requeueAsyncInvocation } from '@/shared/api/processes'
 import type { AsyncInvocationRequeueTarget } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
 import { createLogger } from '@/shared/logging/logger'
-import { ROUTES } from '@/shared/navigation/routes'
 
 import { AsyncInvocationDetailDrawer } from './AsyncInvocationDetailDrawer'
 import { AsyncInvocationLedger } from './AsyncInvocationLedger'
@@ -29,10 +28,20 @@ export function AsyncInvocationOperations({
   const { message } = App.useApp()
   const ledger = useAsyncInvocationLedger(refreshToken)
   const detail = useAsyncInvocationDetail()
+  const { inspectInvocation, closeDetail } = detail
+  const { pathname, search, hash } = useLocation()
+  const navigate = useNavigate()
+  const requested = new URLSearchParams(search).get('invocationId')
   const [requeueing, setRequeueing] = useState(false)
   const [requeueTarget, setRequeueTarget] = useState<AsyncInvocationRequeueTarget | null>(null)
   const requeueInFlight = useRef(false)
   const mounted = useRef(true)
+
+  useEffect(() => {
+    if (requested) inspectInvocation(requested)
+    else closeDetail()
+    setRequeueTarget(null)
+  }, [requested, inspectInvocation, closeDetail])
 
   useEffect(() => {
     mounted.current = true
@@ -84,7 +93,6 @@ export function AsyncInvocationOperations({
 
   return (
     <>
-      <Link to={ROUTES.OPERATE_EXECUTIONS}>{t('executions.new')}</Link>
       <AsyncInvocationLedger ledger={ledger} onInspect={detail.inspectInvocation} />
       <AsyncInvocationDetailDrawer
         detail={detail}
@@ -109,6 +117,11 @@ export function AsyncInvocationOperations({
         onClose={() => {
           setRequeueTarget(null)
           detail.closeDetail()
+          if (requested) {
+            const next = new URLSearchParams(search)
+            next.delete('invocationId')
+            void navigate({ pathname, search: next.toString(), hash }, { replace: true })
+          }
         }}
       />
     </>

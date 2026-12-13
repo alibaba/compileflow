@@ -417,7 +417,14 @@ test.describe('Deep Operate flows / monitoring / logs', () => {
       ),
       publish.click(),
     ])
+    const history = page.getByRole('dialog', { name: /发布记录|Version history/ })
+    await expect(history).toBeVisible()
+    await expect(
+      history.getByRole('button', { name: /执行已发布流程|Execute published workflow/i })
+    ).toBeEnabled()
     await shot(page, '55-flow-publish')
+    await page.keyboard.press('Escape')
+    await expect(history).toBeHidden()
 
     await more.click()
     const duplicate = page.getByRole('menuitem', { name: /复制|Duplicate/i })
@@ -547,8 +554,9 @@ test.describe('Deep Operate flows / monitoring / logs', () => {
     await expect(purgeDialog).toBeVisible()
     await purgeDialog.getByRole('button', { name: /确认清理|Purge logs/i }).click()
     await expect(purgeDialog).not.toBeVisible()
-    await expect(page.getByText(/已清理 20 条执行日志|Purged 20 execution logs/i)).toBeVisible()
-    await expect(page.getByText(/暂无执行日志|No execution logs/i)).toBeVisible()
+    // One archived sample predates the default 30-day cutoff. Current evidence must survive.
+    await expect(page.getByText(/已清理 1 条执行日志|Purged 1 execution logs/i)).toBeVisible()
+    await expect(page.locator('tbody tr.ant-table-row').first()).toBeVisible()
 
     // Range picker should be interactive (controlled).
     const range = page.locator('.ant-picker-range')

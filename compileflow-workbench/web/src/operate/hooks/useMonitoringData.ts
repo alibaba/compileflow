@@ -12,6 +12,7 @@ import {
 import { resolveTrendInterval } from '@/operate/monitoring/trendInterval'
 import type { ExecutionCapabilities } from '@/shared/api/execution'
 import { getAsyncInvocationHealth } from '@/shared/api/processes'
+import { isOperateMockMode } from '@/shared/config/buildConfig'
 import { TIMEOUTS } from '@/shared/constants'
 import type {
   AsyncInvocationHealth,
@@ -266,7 +267,7 @@ export function useMonitoringData(
   )
 
   const reloadOpsData = useCallback(async () => {
-    const failures = await refreshSources(OPS_SOURCES)
+    const failures = await refreshSources(isOperateMockMode() ? ALL_SOURCES : OPS_SOURCES)
     if (failures.length > 0) {
       throw new Error(
         `Failed to refresh monitoring sources: ${failures.map(({ source }) => source).join(', ')}`

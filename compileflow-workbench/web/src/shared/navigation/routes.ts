@@ -77,14 +77,26 @@ export function createOperateProcessPath(processCode: string): string {
 export function createOperateDeployWizardPath(
   params: {
     processCode?: string
+    version?: string
     source?: string
   } = {}
 ): string {
   return appendQuery(ROUTES.OPERATE_DEPLOY_WIZARD, params)
 }
 
+export const MONITORING_SECTIONS = {
+  queues: 'monitoring-queues',
+  invocations: 'monitoring-invocations',
+  runtime: 'monitoring-runtime',
+  trends: 'monitoring-trends',
+} as const
+
+export function createOperateMonitoringPath(section: keyof typeof MONITORING_SECTIONS): string {
+  return `${ROUTES.OPERATE_MONITORING}#${MONITORING_SECTIONS[section]}`
+}
+
 export function createOperateExecutionPath(
-  params: { processCode?: string; version?: string; invocationId?: string } = {}
+  params: { processCode?: string; version?: string; alias?: string; invocationId?: string } = {}
 ): string {
   return appendQuery(ROUTES.OPERATE_EXECUTIONS, params)
 }

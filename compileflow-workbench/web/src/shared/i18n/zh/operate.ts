@@ -1,4 +1,30 @@
 const zhOperate = {
+  'executions.browse': '选择',
+  'executions.chooseProcess': '选择已发布流程',
+  'executions.chooseVersion': '选择已发布版本',
+  'executions.publishedOnly': '仅显示已发布的流程，包括草稿已删除的流程。',
+  'executions.catalogSearch': '按前缀搜索',
+  'executions.catalogUnavailable': '无法加载已发布的流程或版本。可以重试，或手动输入准确的标识。',
+  'executions.catalogEmpty': '没有匹配的已发布流程或版本。',
+  'executions.moreChoices': '加载更多',
+  'monitoring.sectionNavigation': '监控页内导航',
+  'monitoring.runtimeListRange': '第 {{start}}–{{end}} 项，共 {{total}} 项',
+  'executions.simulateTimeout': '模拟首次执行超时（可在调用账本重试）',
+  'executions.simulated': '已记录本次模拟执行',
+  'executions.simulationHint': '选择已发布的版本或别名，模拟执行结果会同步到监控和日志。',
+  'process.history': '发布记录',
+  'process.unpublished': '未发布',
+  'process.snapshot': '已发布的流程定义',
+  'process.publishFirst': '发布当前草稿后，即可选择版本部署或运行。',
+  'process.publishDraft': '发布当前草稿',
+  'deployment.needStable': '灰度发布前，请先为该别名全量部署一个稳定版本。',
+  'deployment.activeCanary': '此别名已有灰度版本，请先推广或中止。',
+  'deployment.sameCanary': '灰度版本与稳定版本相同，请选择另一个版本。',
+  'deployment.health.reason.insufficient': '灰度执行次数尚未达到样本阈值。',
+  'deployment.health.reason.errorRate': '灰度错误率已超过阈值。',
+  'deployment.health.reason.latency': '灰度 P95 耗时已超过阈值。',
+  'executions.byAlias': '按别名执行',
+  'executions.byVersion': '按版本执行',
   'executions.title': '已发布流程执行',
   'executions.description': '执行不可变 Version 或明确指定的 Alias，并查看持久化调用记录。',
   'executions.namespace': 'Workbench 命名空间：default',
@@ -14,7 +40,7 @@ const zhOperate = {
   'executions.query': '查询此调用',
   'executions.new': '另建一次执行',
   'executions.response': '查看精确执行响应',
-  'executions.durable': '当前 Server 使用 Durable，请前往 Durable Runs 创建持久化 Run。',
+  'executions.durable': '当前 Server 使用 Durable，请前往持久化运行创建实例。',
 
   'durable.loadingList': '正在加载…',
   'durable.refreshingList': '正在刷新…',
@@ -44,7 +70,7 @@ const zhOperate = {
   'studio.runStatus.FAILED': '失败',
   'studio.runStatus.CANCELLED': '已取消',
 
-  'durable.title': 'Durable Runs',
+  'durable.title': '持久化运行',
   'durable.run': 'Run ID',
   'durable.refresh': '刷新',
   'durable.start': '创建 Run',
@@ -845,6 +871,9 @@ const zhOperate = {
 
   // 运维概览
 
+  'operate.hourly': '执行 {{total}} · 失败 {{failed}}',
+  'operate.noSamples': '暂无执行数据',
+  'operate.canaryShare': '灰度 {{share}}%',
   'operate.title': '运维',
 
   'operate.subtitle': '管理流程版本与发布，监控执行状态，并查看运行日志。',

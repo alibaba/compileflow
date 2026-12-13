@@ -1,6 +1,7 @@
 import {
   AppstoreOutlined,
   BookOutlined,
+  BranchesOutlined,
   CloudServerOutlined,
   DatabaseOutlined,
   MenuFoldOutlined,
@@ -14,6 +15,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { LEARN_CATEGORIES } from '@/shared/constants'
 import { useSidebar } from '@/shared/contexts/SidebarContext'
 import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
@@ -69,7 +71,8 @@ const buildLearnMenuItems = (t: TFunction): MenuItems => [
 ]
 
 const buildOperateMenuItems = (t: TFunction, target?: ExecutionTarget): MenuItems => {
-  const path = executionPath(target)
+  const local = isStandaloneMode()
+  const path = local ? ROUTES.OPERATE_EXECUTIONS : executionPath(target)
   return [
     {
       key: ROUTES.OPERATE,
@@ -81,7 +84,16 @@ const buildOperateMenuItems = (t: TFunction, target?: ExecutionTarget): MenuItem
           {
             key: path,
             icon: <CloudServerOutlined />,
-            label: menuLink(path, t('studio.execution')),
+            label: menuLink(path, t(local ? 'standalone.execution' : 'studio.execution')),
+          },
+        ]
+      : []),
+    ...(local
+      ? [
+          {
+            key: ROUTES.OPERATE_DURABLE_RUNS,
+            icon: <BranchesOutlined />,
+            label: menuLink(ROUTES.OPERATE_DURABLE_RUNS, t('standalone.runs')),
           },
         ]
       : []),
@@ -95,7 +107,7 @@ const buildOperateMenuItems = (t: TFunction, target?: ExecutionTarget): MenuItem
       icon: <CloudServerOutlined />,
       label: menuLink(ROUTES.OPERATE_DEPLOYMENTS, t('nav.ops.deployment')),
     },
-    ...(hasProcessObservability(target)
+    ...(local || hasProcessObservability(target)
       ? [
           {
             key: ROUTES.OPERATE_MONITORING,
@@ -193,6 +205,7 @@ function ContextualSidebarComponent({ domain }: { domain: SidebarDomain }) {
           aria-label={t('navigation.openSidebar')}
           aria-expanded={isMobileOpen}
           aria-haspopup="dialog"
+          data-domain={domain}
           className={styles.mobileOpenButton}
         />
         <Drawer

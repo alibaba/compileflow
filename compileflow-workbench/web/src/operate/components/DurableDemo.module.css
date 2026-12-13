@@ -1,0 +1,143 @@
+.route {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(130px, 1fr));
+  gap: 0 12px;
+}
+.link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.link small {
+  font: 11px var(--font-family-code);
+  color: var(--text-secondary);
+}
+.panel {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.intro,
+.node {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+.intro {
+  justify-content: space-between;
+}
+.diagram {
+  overflow: auto;
+  border-radius: 12px;
+}
+.diagram > div {
+  height: clamp(148px, 20vh, 232px);
+  min-width: 800px;
+  padding: 12px;
+  border-radius: 0;
+}
+.node {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.node strong {
+  color: var(--text-primary);
+}
+@media (max-width: 768px) {
+  .route {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .records .link > small[title] {
+    font-size: 11px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    direction: rtl;
+  }
+}
+.detail {
+  padding: clamp(12px, 2vw, 24px);
+  overflow-wrap: anywhere;
+}
+.detail > :global(.ant-space-item) {
+  min-width: 0;
+}
+.detail :global(h3.ant-typography) {
+  margin: 0;
+}
+.detail :global(h4.ant-typography) {
+  margin: 12px 0 6px;
+}
+.heading,
+.identity > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.heading {
+  justify-content: space-between;
+}
+.identity h2 {
+  margin: 0;
+  font-size: clamp(18px, 1.55vw, 23px);
+  line-height: 1.4;
+}
+.identity > span {
+  display: inline-block;
+  margin-top: 5px;
+  font: 12px var(--font-family-code);
+}
+.tabs {
+  padding: 0 clamp(12px, 2vw, 24px) 22px;
+}
+.intro {
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--primary-500) 7%, var(--bg-primary));
+}
+@media (max-width: 768px) {
+  .detail :global(.ant-descriptions) :global(.ant-descriptions-item-label) {
+    min-width: 88px;
+    max-width: 116px;
+  }
+  .identity > span {
+    font-size: 11px;
+  }
+  .intro {
+    padding: 12px;
+  }
+}
+
+.compact {
+  display: none;
+}
+@media (max-width: 991px) {
+  .compact {
+    display: block;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+  .records :global(.ant-table) table {
+    table-layout: fixed;
+  }
+  .records :global(.ant-table) :is(td, th) {
+    padding: 10px 6px;
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .filters > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .filters :global(.ant-select) {
+    width: 100%;
+  }
+}

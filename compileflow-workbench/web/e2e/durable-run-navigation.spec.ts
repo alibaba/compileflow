@@ -101,7 +101,7 @@ test('opening a newly admitted Run starts at its heading and refreshing preserve
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200)
   await create.click()
   await expect(page.getByRole('cell', { name: 'RUN_CREATED', exact: true })).toBeVisible()
-  const heading = page.getByRole('heading', { name: 'Durable Runs', exact: true })
+  const heading = page.getByRole('heading', { name: '持久化运行', exact: true })
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
   const headingTop = await heading.evaluate((element) => element.getBoundingClientRect().top)
   const breadcrumbBottom = await page

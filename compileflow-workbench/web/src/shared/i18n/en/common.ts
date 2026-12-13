@@ -4,11 +4,27 @@ const enCommon = {
   // Standalone-only text is not needed in the connected production bundle.
   ...(typeof __COMPILEFLOW_STANDALONE__ !== 'boolean' || __COMPILEFLOW_STANDALONE__
     ? {
-        'standalone.serverRequired': 'Workbench Server required',
-        'standalone.serverDescription':
-          'Version management, execution and operational records require a self-hosted Workbench Server. The standalone Workbench runs locally in your browser.',
-        'standalone.backToBuild': 'Open local workspace',
-        'standalone.deploy': 'Deployment guide',
+        'standalone.exploreOperations': 'Explore operations',
+        'standalone.execution': 'Process executions',
+        'standalone.runs': 'Durable runs',
+        'standalone.runsDesc': 'Inspect pending work, simulate callbacks, and resume runs.',
+        'standalone.scenarios': 'Guided scenarios',
+        'standalone.canary': 'Roll out a payment update',
+        'standalone.canaryHint':
+          'Check candidate health, change the traffic split or abort the canary.',
+        'standalone.agent': 'Resume an AI research workflow',
+        'standalone.agentHint':
+          'Inspect a paused run, simulate approval and follow the resumed work.',
+        'standalone.timeout': 'Retry a timed-out order',
+        'standalone.timeoutHint': 'Simulate a timeout, retry in the ledger and verify the logs.',
+        'standalone.demoIntro':
+          'Publish workflow versions, split traffic and trace each execution.',
+        'standalone.sandbox': 'Operations sandbox',
+        'standalone.sandboxDetail': 'Simulated data resets on reload.',
+        'standalone.reset': 'Reset demo',
+        'standalone.resetConfirm': 'Restore the sample data?',
+        'standalone.resetDetail':
+          'This clears changes in the sandbox. Saved workspace drafts are kept.',
         'standalone.title': 'Design and simulate Java workflows',
         'standalone.subtitle':
           'Define business tasks and control flow in BPMN or TBBPM. Design, validate, and simulate supported paths in your browser without deploying a Server.',
@@ -19,7 +35,7 @@ const enCommon = {
           'Work with a visual canvas and XML, validate definitions, and simulate supported execution paths.',
         'standalone.workbenchMode': 'Workbench mode',
         'standalone.localData':
-          'Standalone · Flows are stored in this browser. Export a workspace backup to keep a copy. Java execution and Operate require a Server.',
+          'Drafts are saved in this browser. Export backups regularly. Operations use simulated data.',
         'standalone.simulationTitle': 'Browser simulation',
         'standalone.tryRouting': 'Try browser simulation',
         'standalone.simulationDescription':
@@ -243,7 +259,8 @@ const enCommon = {
   // Home Page
 
   'landing.title': 'Workflows that evolve with your business',
-  'landing.subtitle': 'Orchestrate business services and AI agents on one canvas.',
+  'landing.engineLabel': 'High-performance Java workflow engine',
+  'landing.subtitle': 'From real-time transactions to AI agents that run for days.',
   'landing.openStudio': 'Start designing',
   'landing.openLearn': 'Explore examples',
   'landing.openOperate': 'Releases & execution',
@@ -277,7 +294,7 @@ const enCommon = {
   'landing.durableDescription':
     'Persist progress while waiting for approval or an AI agent’s response. Resume after a restart.',
   'landing.localBoundary':
-    'Standalone mode supports design, validation, and simulation of supported paths. Connect to Workbench Server to run the engine, deploy versions, or inspect executions.',
+    'Drafts stay in this browser. Operations use simulated data. Connect to Workbench Server for live releases and execution.',
   'landing.connectedBoundary':
     'Connected mode. Available execution, release, and operational actions depend on server configuration and access permissions.',
 

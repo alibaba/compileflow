@@ -1,16 +1,30 @@
 import { DeleteOutlined, DownloadOutlined, EyeOutlined, SearchOutlined } from '@ant-design/icons'
 import type { TableColumnsType } from 'antd'
-import { Alert, App, Button, DatePicker, Descriptions, Input, Select, Space, Table } from 'antd'
+import {
+  Alert,
+  App,
+  Button,
+  DatePicker,
+  Descriptions,
+  Input,
+  Select,
+  Space,
+  Table,
+  Tag,
+} from 'antd'
 import type { MessageInstance } from 'antd/es/message/interface'
 import dayjs, { type Dayjs } from 'dayjs'
 import type { TFunction } from 'i18next'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 
 import { exportLogs, getLogById, listLogs, purgeLogs } from '@/operate/api/logs'
+import { invocationLedgerPath } from '@/operate/components/executionLinks'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
 import { DataPageShell, FilterBar, SemanticTag, statusToTagKind } from '@/shared/components/page'
+import { isOperateMockMode } from '@/shared/config/buildConfig'
 import type { ExecutionLog, ExecutionStatus } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
 import { useDebounce } from '@/shared/hooks/useDebounce'
@@ -36,6 +50,9 @@ type LogStatusFilter = ExecutionStatus
 interface LogFilterState {
   keyword: string
   traceId: string
+  invocationId: string
+  processCode: string
+  effectiveVersion: string
   status: LogStatusFilter | ''
   startTime: string
   endTime: string
@@ -45,6 +62,9 @@ interface LogFilterState {
 const LOG_FILTER_DEFAULTS: LogFilterState = {
   keyword: '',
   traceId: '',
+  invocationId: '',
+  processCode: '',
+  effectiveVersion: '',
   status: '',
   startTime: '',
   endTime: '',
@@ -87,6 +107,18 @@ interface LogPageState {
   setSelectedLog: (log: ExecutionLog | null) => void
   total: number
   updateFilter: FilterUpdater<LogFilterState>
+}
+
+function exactFilters({
+  invocationId,
+  processCode,
+  effectiveVersion,
+}: Pick<LogFilterState, 'invocationId' | 'processCode' | 'effectiveVersion'>) {
+  return {
+    ...(invocationId && { invocationId }),
+    ...(processCode && { processCode }),
+    ...(effectiveVersion && { effectiveVersion }),
+  }
 }
 
 function downloadBlob(blob: Blob, fileName: string): void {
@@ -152,6 +184,7 @@ function useLogMaintenance(
       const blob = await exportLogs({
         keyword: filterState.keyword || undefined,
         traceId: filterState.traceId || undefined,
+        ...exactFilters(filterState),
         status: filterState.status || undefined,
         startTime: hasCompleteDateRange ? filterState.startTime : undefined,
         endTime: hasCompleteDateRange ? filterState.endTime : undefined,
@@ -214,8 +247,22 @@ function canRecoverLogPage(
     current.startTime === requested.startTime &&
     current.endTime === requested.endTime &&
     current.keyword === requested.keyword &&
-    current.traceId === requested.traceId
+    current.traceId === requested.traceId &&
+    current.invocationId === requested.invocationId &&
+    current.processCode === requested.processCode &&
+    current.effectiveVersion === requested.effectiveVersion
   )
+}
+
+function useDebouncedLogFilters(filterState: LogFilterState) {
+  const textFilters = useMemo(
+    () => ({
+      keyword: filterState.keyword,
+      traceId: filterState.traceId,
+    }),
+    [filterState.keyword, filterState.traceId]
+  )
+  return useDebounce(textFilters, 300)
 }
 
 export function useLogsPageState(t: TFunction): LogPageState {
@@ -227,19 +274,13 @@ export function useLogsPageState(t: TFunction): LogPageState {
   const [detailVisible, setDetailVisible] = useState(false)
   const [selectedLog, setSelectedLog] = useState<ExecutionLog | null>(null)
   const [filterState, , , updateFilters] = useFilterState(LOG_FILTER_DEFAULTS, LOG_FILTER_PARSERS)
-  const textFilters = useMemo(
-    () => ({
-      keyword: filterState.keyword,
-      traceId: filterState.traceId,
-    }),
-    [filterState.keyword, filterState.traceId]
-  )
-  const debouncedTextFilters = useDebounce(textFilters, 300)
+  const debouncedTextFilters = useDebouncedLogFilters(filterState)
   const listGeneration = useRef(0)
   const detailGeneration = useRef(0)
   const currentFilters = useRef({ state: filterState, update: updateFilters })
   currentFilters.current = { state: filterState, update: updateFilters }
 
+  const { invocationId, processCode, effectiveVersion } = filterState
   const loadLogs = useCallback(async () => {
     const generation = ++listGeneration.current
     const hasCompleteDateRange = Boolean(filterState.startTime && filterState.endTime)
@@ -251,6 +292,7 @@ export function useLogsPageState(t: TFunction): LogPageState {
         pageSize: PAGE_SIZE,
         keyword: debouncedTextFilters.keyword || undefined,
         traceId: debouncedTextFilters.traceId || undefined,
+        ...exactFilters({ invocationId, processCode, effectiveVersion }),
         status: filterState.status || undefined,
         startTime: hasCompleteDateRange ? filterState.startTime : undefined,
         endTime: hasCompleteDateRange ? filterState.endTime : undefined,
@@ -267,6 +309,9 @@ export function useLogsPageState(t: TFunction): LogPageState {
             canRecoverLogPage(
               current.state,
               {
+                invocationId,
+                processCode,
+                effectiveVersion,
                 page: filterState.page,
                 status: filterState.status,
                 startTime: filterState.startTime,
@@ -291,6 +336,9 @@ export function useLogsPageState(t: TFunction): LogPageState {
       if (generation === listGeneration.current) setLoading(false)
     }
   }, [
+    invocationId,
+    processCode,
+    effectiveVersion,
     filterState.endTime,
     filterState.page,
     filterState.startTime,
@@ -381,6 +429,18 @@ function LogFilters({ state, t }: { state: LogPageState; t: TFunction }) {
 
   return (
     <FilterBar>
+      {(['invocationId', 'processCode', 'effectiveVersion'] as const).map((field) =>
+        state.filterState[field] ? (
+          <Tag
+            key={field}
+            closable
+            className={styles.filterTag}
+            onClose={() => state.updateFilter(field, '')}
+          >
+            {t(`logs.${field}`)} · {state.filterState[field]}
+          </Tag>
+        ) : null
+      )}
       <Input
         placeholder={t('logs.searchPlaceholder')}
         aria-label={t('logs.searchPlaceholder')}
@@ -430,7 +490,13 @@ function createLogColumns(
 ): TableColumnsType<ExecutionLog> {
   return [
     { title: t('logs.processCode'), dataIndex: 'processCode', key: 'processCode', width: 180 },
-    { title: t('logs.invocationId'), dataIndex: 'invocationId', key: 'invocationId', width: 200 },
+    {
+      title: t('logs.invocationId'),
+      dataIndex: 'invocationId',
+      key: 'invocationId',
+      width: 200,
+      ellipsis: true,
+    },
     {
       title: t('logs.status'),
       dataIndex: 'status',
@@ -465,7 +531,8 @@ function createLogColumns(
     {
       title: t('common.actions'),
       key: 'actions',
-      width: 120,
+      fixed: 'right',
+      width: 106,
       render: (_: unknown, record: ExecutionLog) => (
         <Button
           type="link"
@@ -498,7 +565,20 @@ function LogDetailModal({ state, t }: { state: LogPageState; t: TFunction }) {
       destroyOnHidden
     >
       {selectedLog && (
-        <div>
+        <div className={styles.detail}>
+          {selectedLog.errorCode && (
+            <Alert
+              showIcon
+              type="error"
+              title={selectedLog.errorCode}
+              description={selectedLog.errorMessage}
+            />
+          )}
+          {isOperateMockMode() && (
+            <Link to={invocationLedgerPath(selectedLog.invocationId)}>
+              {t('executions.ledger')}
+            </Link>
+          )}
           <Descriptions bordered column={1} size="small">
             <Descriptions.Item label={t('logs.invocationId')}>
               {selectedLog.invocationId}
@@ -541,12 +621,7 @@ function LogDetailModal({ state, t }: { state: LogPageState; t: TFunction }) {
             </Descriptions.Item>
           </Descriptions>
 
-          {selectedLog.errorCode && (
-            <div className={styles.errorBlock}>
-              <strong>{t('logs.errorCode')}:</strong> {selectedLog.errorCode}
-            </div>
-          )}
-          {selectedLog.errorMessage && (
+          {!selectedLog.errorCode && selectedLog.errorMessage && (
             <div className={styles.errorBlock}>
               <strong>{t('logs.errorMessage')}:</strong>
               <pre className={styles.errorPre}>{selectedLog.errorMessage}</pre>
@@ -644,6 +719,7 @@ function Logs() {
           columns={columns}
           dataSource={state.logs}
           rowKey="id"
+          scroll={{ x: 1040 }}
           loading={state.loading}
           locale={{ emptyText: t('logs.noData') }}
           pagination={{

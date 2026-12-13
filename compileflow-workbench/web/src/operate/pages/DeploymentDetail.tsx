@@ -2,6 +2,7 @@ import {
   ArrowLeftOutlined,
   ExperimentOutlined,
   HistoryOutlined,
+  PlayCircleOutlined,
   RiseOutlined,
   RollbackOutlined,
 } from '@ant-design/icons'
@@ -21,6 +22,7 @@ import {
   SemanticTag,
   SurfacePanel,
 } from '@/shared/components/page'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { getDeploymentAliasPreset } from '@/shared/constants'
 import type {
   CanaryHealthEvaluationResponse,
@@ -31,7 +33,12 @@ import type {
 import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { formatDateTime } from '@/shared/i18n/dateTime'
-import { buildDeploymentDetailPath, ROUTES } from '@/shared/navigation/routes'
+import {
+  buildDeploymentDetailPath,
+  createDurableRunPath,
+  createOperateExecutionPath,
+  ROUTES,
+} from '@/shared/navigation/routes'
 
 import styles from './DeploymentDetail.module.css'
 
@@ -101,6 +108,21 @@ function DeploymentSummary({ deployment, t }: { deployment: Deployment; t: TFunc
   )
 }
 
+function healthReason(reason: string, t: TFunction) {
+  switch (reason) {
+    case 'Canary metrics are within configured thresholds.':
+      return t('deployment.health.reason.withinThresholds')
+    case 'Canary sample count is below minCanarySamples.':
+      return t('deployment.health.reason.insufficient')
+    case 'Canary error rate breached maxCanaryErrorRate.':
+      return t('deployment.health.reason.errorRate')
+    case 'Canary p95 latency breached maxCanaryP95Ms.':
+      return t('deployment.health.reason.latency')
+    default:
+      return reason
+  }
+}
+
 function CanaryHealth({ health, t }: { health: CanaryHealthEvaluationResponse; t: TFunction }) {
   const alertType =
     health.decision === 'healthy'
@@ -114,11 +136,7 @@ function CanaryHealth({ health, t }: { health: CanaryHealthEvaluationResponse; t
         type={alertType}
         showIcon
         title={t(`deployment.health.${health.decision}`)}
-        description={
-          health.reason === 'Canary metrics are within configured thresholds.'
-            ? t('deployment.health.reason.withinThresholds')
-            : health.reason
-        }
+        description={healthReason(health.reason, t)}
       />
       <Descriptions bordered column={2} size="small">
         <Descriptions.Item label={t('deployment.health.metricsScope')}>
@@ -412,7 +430,13 @@ function DeploymentDetail() {
       accent="operate"
       eyebrow={t('nav.operate')}
       subtitle={id}
-      actions={<ExecutionActions capabilities={capabilities} deployment={detail.deployment} />}
+      actions={
+        <ExecutionActions
+          capabilities={capabilities}
+          deployment={detail.deployment}
+          route={detail.route}
+        />
+      }
     >
       <ExecutionNotice capabilities={capabilities} />
       <Spin spinning={detail.loading}>
@@ -482,23 +506,24 @@ export default DeploymentDetail
 function ExecutionActions({
   capabilities,
   deployment,
+  route,
 }: {
+  route: DeploymentRoute | undefined
   capabilities: ExecutionCapabilities | null
   deployment: Deployment | null
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const processCode = deployment?.processCode
   const version = deployment?.version
+  const demo = isStandaloneMode()
   return (
-    <Space>
-      {capabilities?.target === 'DURABLE' && deployment && version && (
-        <Button
-          onClick={() =>
-            navigate(
-              `${ROUTES.OPERATE_DURABLE_RUNS}?code=${encodeURIComponent(deployment.processCode)}&version=${encodeURIComponent(version)}`
-            )
-          }
-        >
+    <Space wrap>
+      {(demo || capabilities?.target === 'PROCESS') && deployment && version && (
+        <ProcessExecutionButtons deployment={deployment} route={route} version={version} />
+      )}
+      {(demo || capabilities?.target === 'DURABLE') && processCode && version && (
+        <Button onClick={() => navigate(createDurableRunPath({ code: processCode, version }))}>
           {t('durable.start')}
         </Button>
       )}
@@ -506,6 +531,56 @@ function ExecutionActions({
         {t('common.back')}
       </Button>
     </Space>
+  )
+}
+
+function ProcessExecutionButtons({
+  deployment,
+  route,
+  version,
+}: {
+  deployment: Deployment
+  route: DeploymentRoute | undefined
+  version: string
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const { processCode } = deployment
+  const alias =
+    isDeploymentRouteOwned(deployment, route) &&
+    route?.stableVersion &&
+    deployment.status !== 'aborted'
+      ? route.alias
+      : undefined
+  const preferAlias = Boolean(alias && deployment.status === 'in_progress')
+  const byVersion = (
+    <Button
+      type={preferAlias ? 'default' : 'primary'}
+      icon={!preferAlias && <PlayCircleOutlined aria-hidden="true" />}
+      onClick={() => navigate(createOperateExecutionPath({ processCode, version }))}
+    >
+      {t('executions.byVersion')}
+    </Button>
+  )
+  const byAlias = alias && (
+    <Button
+      type={preferAlias ? 'primary' : 'default'}
+      icon={preferAlias && <PlayCircleOutlined aria-hidden="true" />}
+      onClick={() => navigate(createOperateExecutionPath({ processCode, alias }))}
+    >
+      {t('executions.byAlias')}
+    </Button>
+  )
+  return preferAlias ? (
+    <>
+      {byAlias}
+      {byVersion}
+    </>
+  ) : (
+    <>
+      {byVersion}
+      {byAlias}
+    </>
   )
 }
 

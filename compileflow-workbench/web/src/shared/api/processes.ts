@@ -1,7 +1,6 @@
 import apiClient from '@/shared/api/client'
 import { isOperateMockMode } from '@/shared/config/buildConfig'
 import type {
-  AsyncInvocationAttempt,
   AsyncInvocationAttemptListParams,
   AsyncInvocationAttemptListResponse,
   AsyncInvocationDeadLetterRequeueRequest,
@@ -12,7 +11,6 @@ import type {
   AsyncInvocationRequest,
   AsyncInvocationResponse,
   AsyncInvocationSummary,
-  ExecutionRoutingResult,
   PublishedProcessListParams,
   PublishedProcessListResponse,
   ProcessCreateRequest,
@@ -35,58 +33,6 @@ import {
   type AsyncInvocationDocument,
 } from './asyncInvocationDocument'
 import { executionJsonBody, executionJsonResponse, requireObjectJson } from './executionJson'
-import { prepareMockAsyncInvocation } from './mockAsyncInvocationIdentity'
-
-const mockAsyncInvocations = new Map<string, AsyncInvocationResponse>()
-const mockAsyncInvocationRequests = new Map<string, { paramsJson: string; identity: string }>()
-const mockAsyncInvocationAttempts = new Map<string, AsyncInvocationAttempt[]>()
-let mockAsyncSeeded = false
-
-function ensureMockAsyncSeed(): void {
-  if (mockAsyncSeeded) return
-  mockAsyncSeeded = true
-  const createdAt = '2026-08-02T00:00:00.000Z'
-  const startedAt = '2026-08-02T00:00:10.000Z'
-  const deadLetterAt = '2026-08-02T00:01:00.000Z'
-  const deadLetter: AsyncInvocationResponse = {
-    invocationId: 'order-async-42',
-    processCode: 'order-approval-bpmn',
-    status: 'dead_letter',
-    currentAttemptCount: 1,
-    totalAttemptCount: 1,
-    redriveCount: 0,
-    maxAttempts: 1,
-    retryDelayMs: 1000,
-    createdAt,
-    updatedAt: deadLetterAt,
-    startedAt,
-    completedAt: deadLetterAt,
-    errorCode: 'LEASE_EXPIRED',
-    error: 'Async invocation lease expired',
-    routing: {
-      namespace: 'default',
-      requestedAlias: 'PROD',
-      effectiveVersion: '1.2.0',
-    },
-  }
-  mockAsyncInvocations.set(deadLetter.invocationId, deadLetter)
-  mockAsyncInvocationAttempts.set(deadLetter.invocationId, [
-    {
-      attemptId: 'att-order-async-42-1',
-      invocationId: deadLetter.invocationId,
-      sequence: '1',
-      redriveCount: 0,
-      attemptNumber: 1,
-      workerId: 'mock-worker',
-      outcome: 'failed',
-      disposition: 'dead_lettered',
-      startedAt,
-      finishedAt: deadLetterAt,
-      error: deadLetter.error,
-      errorCode: deadLetter.errorCode,
-    },
-  ])
-}
 
 export async function listProcesses(params: ProcessListParams = {}): Promise<ProcessListResponse> {
   if (isOperateMockMode()) {
@@ -189,28 +135,18 @@ export async function submitAsyncInvocation(
   request: Omit<AsyncInvocationRequest, 'params' | 'invocationId'> & {
     invocationId: string
     paramsJson?: string
-  }
+  },
+  simulation?: { timeout: boolean }
 ): Promise<AsyncInvocationDocument> {
   const { paramsJson, ...metadata } = request
   if (isOperateMockMode()) {
     const originalParams = requireObjectJson(paramsJson ?? '{}')
-    const prepared = prepareMockAsyncInvocation(code, metadata, originalParams)
-    ensureMockAsyncSeed()
-    if (mockAsyncInvocations.has(metadata.invocationId)) {
-      if (mockAsyncInvocationRequests.get(metadata.invocationId)?.identity !== prepared.identity) {
-        throw new Error(
-          `invocationId is already bound to a different async request: ${metadata.invocationId}`
-        )
-      }
-      return getAsyncInvocationDocument(metadata.invocationId)
-    }
-    const accepted = createMockAsyncInvocation(code, prepared.request)
-    mockAsyncInvocationRequests.set(metadata.invocationId, {
-      paramsJson: originalParams,
-      identity: prepared.identity,
-    })
+    const { admitMockInvocation } = await import('./mockAsyncLedger')
+    const accepted = await admitMockInvocation(code, metadata, originalParams, simulation?.timeout)
+    if (!accepted) return getAsyncInvocationDocument(metadata.invocationId)
     return readAsyncInvocationDocument(JSON.stringify(accepted), metadata.invocationId, code)
   }
+  if (simulation) throw new Error('Simulation unavailable')
   const body = executionJsonBody(metadata, 'params', paramsJson)
   const response = await apiClient.post(
     `/api/processes/${encodeURIComponent(code)}/async-invocations`,
@@ -227,6 +163,7 @@ export async function getAsyncInvocationDocument(
   let json: unknown
   if (isOperateMockMode()) {
     const invocation = await getAsyncInvocation(invocationId)
+    const { mockAsyncInvocationRequests } = await import('./mockAsyncLedger')
     const paramsJson = mockAsyncInvocationRequests.get(invocationId)?.paramsJson
     if (invocation.response?.success && paramsJson !== undefined) {
       const { response, ...metadata } = invocation
@@ -251,7 +188,7 @@ export async function getAsyncInvocationDocument(
 
 export async function getAsyncInvocation(invocationId: string): Promise<AsyncInvocationResponse> {
   if (isOperateMockMode()) {
-    ensureMockAsyncSeed()
+    const { mockAsyncInvocations } = await import('./mockAsyncLedger')
     const invocation = mockAsyncInvocations.get(invocationId)
     if (!invocation) throw new Error(`Async invocation not found: ${invocationId}`)
     return Promise.resolve(invocation)
@@ -267,7 +204,7 @@ export async function listAsyncInvocationAttempts(
   params: AsyncInvocationAttemptListParams = {}
 ): Promise<AsyncInvocationAttemptListResponse> {
   if (isOperateMockMode()) {
-    return Promise.resolve(listMockAsyncInvocationAttempts(invocationId, params))
+    return listMockAsyncInvocationAttempts(invocationId, params)
   }
   const page = await apiClient.get<AsyncInvocationAttemptListResponse>(
     `/api/async-invocations/${invocationId}/attempts`,
@@ -280,7 +217,7 @@ export async function listAsyncInvocationAttempts(
 export async function listAsyncInvocations(
   params: AsyncInvocationListParams = {}
 ): Promise<AsyncInvocationListResponse> {
-  if (isOperateMockMode()) return Promise.resolve(listMockAsyncInvocations(params))
+  if (isOperateMockMode()) return listMockAsyncInvocations(params)
   return apiClient.get<AsyncInvocationListResponse>('/api/async-invocations', { params })
 }
 
@@ -290,53 +227,13 @@ export async function requeueAsyncInvocation(
 ): Promise<AsyncInvocationResponse> {
   requireExpectedRedriveCount(expectedRedriveCount)
   if (isOperateMockMode()) {
-    ensureMockAsyncSeed()
+    const { mockAsyncInvocations, redriveMockInvocation } = await import('./mockAsyncLedger')
     const invocation = mockAsyncInvocations.get(invocationId)
     if (!invocation) throw new Error(`Async invocation not found: ${invocationId}`)
     if (invocation.status !== 'dead_letter' || invocation.redriveCount !== expectedRedriveCount) {
       throw new Error(`Async invocation redrive conflict: ${invocationId}`)
     }
-    const now = new Date().toISOString()
-    const accepted: AsyncInvocationResponse = {
-      ...invocation,
-      status: 'queued',
-      currentAttemptCount: 0,
-      redriveCount: invocation.redriveCount + 1,
-      error: undefined,
-      errorCode: undefined,
-      updatedAt: now,
-      nextAttemptAt: now,
-      startedAt: undefined,
-      completedAt: undefined,
-      traceId: undefined,
-      leaseUntil: undefined,
-      durationMs: undefined,
-      response: undefined,
-    }
-    const completed: AsyncInvocationResponse = {
-      ...accepted,
-      status: 'succeeded',
-      currentAttemptCount: 1,
-      totalAttemptCount: accepted.totalAttemptCount + 1,
-      nextAttemptAt: undefined,
-      startedAt: now,
-      completedAt: now,
-      traceId: invocation.traceId ?? `trace-${invocationId}`,
-      durationMs: invocation.durationMs ?? 0,
-      response: {
-        success: true,
-        message: 'Mock async invocation requeued and completed',
-        traceId: invocation.traceId ?? `trace-${invocationId}`,
-        invocationId,
-        processCode: invocation.processCode,
-        durationMs: invocation.durationMs ?? 0,
-        routing: invocation.routing ?? { namespace: 'default' },
-        result: { requeued: true },
-      },
-    }
-    appendMockSucceededAttempt(completed, now)
-    mockAsyncInvocations.set(invocationId, completed)
-    return Promise.resolve(accepted)
+    return redriveMockInvocation(invocation)
   }
   return requireInvocationIdentity(
     await apiClient.post<AsyncInvocationResponse>(
@@ -350,7 +247,7 @@ export async function requeueAsyncInvocation(
 }
 
 export async function getAsyncInvocationHealth(): Promise<AsyncInvocationHealth> {
-  if (isOperateMockMode()) return Promise.resolve(mockAsyncInvocationHealth())
+  if (isOperateMockMode()) return mockAsyncInvocationHealth()
   return apiClient.get<AsyncInvocationHealth>('/api/monitoring/async-invocations')
 }
 
@@ -372,7 +269,7 @@ export async function requeueAsyncInvocationDeadLetters(
     }
     seen.add(target.invocationId)
   }
-  if (isOperateMockMode()) return Promise.resolve(mockRequeueAsyncInvocationDeadLetters(request))
+  if (isOperateMockMode()) return mockRequeueAsyncInvocationDeadLetters(request)
   const response = await apiClient.post<AsyncInvocationDeadLetterRequeueResponse>(
     '/api/async-invocations/requeue-dead-letters',
     request
@@ -499,8 +396,10 @@ function requiredXmlAttribute(element: Element, name: string): string {
   return value
 }
 
-function listMockAsyncInvocations(params: AsyncInvocationListParams): AsyncInvocationListResponse {
-  ensureMockAsyncSeed()
+async function listMockAsyncInvocations(
+  params: AsyncInvocationListParams
+): Promise<AsyncInvocationListResponse> {
+  const { mockAsyncInvocations } = await import('./mockAsyncLedger')
   const page = params.page ?? 1
   const pageSize = params.pageSize ?? 20
   if (!Number.isInteger(page) || page < 1) {
@@ -513,6 +412,7 @@ function listMockAsyncInvocations(params: AsyncInvocationListParams): AsyncInvoc
     if (params.status && invocation.status !== params.status) return false
     return !(params.processCode && invocation.processCode !== params.processCode)
   })
+  filtered.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
   const start = (page - 1) * pageSize
   return {
     data: filtered.slice(start, start + pageSize).map(toMockAsyncInvocationSummary),
@@ -530,11 +430,11 @@ function toMockAsyncInvocationSummary(invocation: AsyncInvocationResponse): Asyn
   return summary
 }
 
-function listMockAsyncInvocationAttempts(
+async function listMockAsyncInvocationAttempts(
   invocationId: string,
   params: AsyncInvocationAttemptListParams
-): AsyncInvocationAttemptListResponse {
-  ensureMockAsyncSeed()
+): Promise<AsyncInvocationAttemptListResponse> {
+  const { mockAsyncInvocations, mockAsyncInvocationAttempts } = await import('./mockAsyncLedger')
   if (!mockAsyncInvocations.has(invocationId)) {
     throw new Error(`Async invocation not found: ${invocationId}`)
   }
@@ -555,8 +455,8 @@ function listMockAsyncInvocationAttempts(
   }
 }
 
-function mockAsyncInvocationHealth(): AsyncInvocationHealth {
-  ensureMockAsyncSeed()
+async function mockAsyncInvocationHealth(): Promise<AsyncInvocationHealth> {
+  const { mockAsyncInvocations } = await import('./mockAsyncLedger')
   const invocations = Array.from(mockAsyncInvocations.values())
   const now = Date.now()
   const queuedInvocations = invocations.filter((invocation) => invocation.status === 'queued')
@@ -596,11 +496,10 @@ function mockAsyncInvocationHealth(): AsyncInvocationHealth {
   }
 }
 
-function mockRequeueAsyncInvocationDeadLetters(
+async function mockRequeueAsyncInvocationDeadLetters(
   request: AsyncInvocationDeadLetterRequeueRequest
-): AsyncInvocationDeadLetterRequeueResponse {
-  ensureMockAsyncSeed()
-  const now = new Date().toISOString()
+): Promise<AsyncInvocationDeadLetterRequeueResponse> {
+  const { mockAsyncInvocations, redriveMockInvocation } = await import('./mockAsyncLedger')
   const requeuedInvocationIds: string[] = []
   const conflictedInvocationIds: string[] = []
   for (const target of request.invocations) {
@@ -614,100 +513,9 @@ function mockRequeueAsyncInvocationDeadLetters(
       continue
     }
     requeuedInvocationIds.push(invocation.invocationId)
-    mockAsyncInvocations.set(invocation.invocationId, {
-      ...invocation,
-      status: 'queued',
-      currentAttemptCount: 0,
-      redriveCount: invocation.redriveCount + 1,
-      error: undefined,
-      errorCode: undefined,
-      traceId: undefined,
-      leaseUntil: undefined,
-      nextAttemptAt: now,
-      durationMs: undefined,
-      startedAt: undefined,
-      completedAt: undefined,
-      updatedAt: now,
-      response: undefined,
-    })
+    redriveMockInvocation(invocation)
   }
   return { requeuedInvocationIds, conflictedInvocationIds }
-}
-
-function createMockAsyncInvocation(
-  code: string,
-  request: AsyncInvocationRequest
-): AsyncInvocationResponse {
-  const now = new Date().toISOString()
-  const invocationId =
-    request.invocationId || `inv-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`
-  const routing: ExecutionRoutingResult = {
-    namespace: 'default',
-    requestedVersion: request.routing.version,
-    requestedAlias: request.routing.alias,
-    effectiveVersion: request.routing.version,
-    alias: request.routing.alias,
-  }
-  const maxAttempts = request.maxAttempts ?? 1
-  const retryDelayMs = request.retryDelayMs ?? 1000
-  const accepted: AsyncInvocationResponse = {
-    invocationId,
-    processCode: code,
-    status: 'queued',
-    currentAttemptCount: 0,
-    totalAttemptCount: 0,
-    redriveCount: 0,
-    maxAttempts,
-    retryDelayMs,
-    createdAt: now,
-    updatedAt: now,
-    nextAttemptAt: now,
-    routing,
-  }
-  const completed: AsyncInvocationResponse = {
-    ...accepted,
-    status: 'succeeded',
-    currentAttemptCount: 1,
-    totalAttemptCount: 1,
-    nextAttemptAt: undefined,
-    startedAt: now,
-    completedAt: now,
-    traceId: `trace-${invocationId}`,
-    durationMs: 12,
-    routing,
-    response: {
-      success: true,
-      message: 'Mock async invocation completed',
-      traceId: `trace-${invocationId}`,
-      invocationId,
-      processCode: code,
-      durationMs: 12,
-      routing,
-      result: { async: true, params: request.params ?? {} },
-    },
-  }
-  appendMockSucceededAttempt(completed, now)
-  mockAsyncInvocations.set(invocationId, completed)
-  return accepted
-}
-
-function appendMockSucceededAttempt(invocation: AsyncInvocationResponse, timestamp: string): void {
-  const attempt: AsyncInvocationAttempt = {
-    attemptId: `att-${invocation.invocationId}-${invocation.totalAttemptCount}`,
-    invocationId: invocation.invocationId,
-    sequence: String(invocation.totalAttemptCount),
-    redriveCount: invocation.redriveCount,
-    attemptNumber: invocation.currentAttemptCount,
-    workerId: 'mock-worker',
-    outcome: 'succeeded',
-    disposition: 'succeeded',
-    startedAt: invocation.startedAt ?? timestamp,
-    finishedAt: invocation.completedAt ?? timestamp,
-    traceId: invocation.traceId,
-    durationMs: invocation.durationMs,
-  }
-  const attempts = mockAsyncInvocationAttempts.get(invocation.invocationId) ?? []
-  mockAsyncInvocationAttempts.set(invocation.invocationId, [...attempts, attempt])
 }
 
 function requireDraftSnapshot(

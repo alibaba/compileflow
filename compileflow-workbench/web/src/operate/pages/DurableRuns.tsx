@@ -1,17 +1,28 @@
 import { Alert, Button, Form, Input, Select, Space, Table, Tabs, Tag, Typography } from 'antd'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router-dom'
 
+import {
+  DemoRouteFields,
+  DemoRunLink,
+  DemoControl,
+  DemoStatus,
+  useDemoText,
+} from '@/operate/components/DurableDemo'
+import styles from '@/operate/components/DurableDemo.module.css'
 import { DurableOutboxPanel } from '@/operate/components/DurableOutboxPanel'
 import { DurableRunDetails } from '@/operate/components/DurableRunDetails'
 import { listDurableRuns, startDurableRun, type DurableRun } from '@/shared/api/durable'
 import type { ExecutionCapabilities } from '@/shared/api/execution'
 import { requireObjectJson } from '@/shared/api/executionJson'
 import { DataPageShell } from '@/shared/components/page'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { toError } from '@/shared/errors'
 import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
+import { formatDateTime } from '@/shared/i18n/dateTime'
+import { createRandomUuid } from '@/shared/identifiers'
 import { ROUTES } from '@/shared/navigation/routes'
 
 type StartValues = {
@@ -37,37 +48,43 @@ function StartForm({
   const { t } = useTranslation()
   return (
     <>
-      <Typography.Title level={3}>{t('durable.start')}</Typography.Title>
+      {!isStandaloneMode() && <Typography.Title level={3}>{t('durable.start')}</Typography.Title>}
       <Form<StartValues>
         layout="vertical"
         initialValues={{ processCode: code, selector: 'version', target: version, params: '{}' }}
         onFinish={(values) => void onStart(values)}
       >
-        <Form.Item
-          name="processCode"
-          label={t('durable.code')}
-          rules={[{ required: true, whitespace: true }]}
-        >
-          <Input />
-        </Form.Item>
-        <Space align="start">
-          <Form.Item name="selector" label={t('durable.selector')}>
-            <Select
-              options={[
-                { value: 'version', label: t('durable.version') },
-                { value: 'alias', label: 'Alias' },
-              ]}
-              style={{ width: 160 }}
-            />
-          </Form.Item>
-          <Form.Item
-            name="target"
-            label={t('durable.target')}
-            rules={[{ required: true, whitespace: true }]}
-          >
-            <Input />
-          </Form.Item>
-        </Space>
+        {isStandaloneMode() ? (
+          <DemoRouteFields />
+        ) : (
+          <>
+            <Form.Item
+              name="processCode"
+              label={t('durable.code')}
+              rules={[{ required: true, whitespace: true }]}
+            >
+              <Input />
+            </Form.Item>
+            <Space align="start">
+              <Form.Item name="selector" label={t('durable.selector')}>
+                <Select
+                  options={[
+                    { value: 'version', label: t('durable.version') },
+                    { value: 'alias', label: 'Alias' },
+                  ]}
+                  style={{ width: 160 }}
+                />
+              </Form.Item>
+              <Form.Item
+                name="target"
+                label={t('durable.target')}
+                rules={[{ required: true, whitespace: true }]}
+              >
+                <Input />
+              </Form.Item>
+            </Space>
+          </>
+        )}
         <Form.Item name="params" label={t('durable.params')}>
           <Input.TextArea rows={4} />
         </Form.Item>
@@ -77,6 +94,21 @@ function StartForm({
       </Form>
     </>
   )
+}
+
+function runSubtitle(
+  capabilities: ExecutionCapabilities | null,
+  detail: boolean,
+  text: ReturnType<typeof useDemoText>
+) {
+  if (isStandaloneMode())
+    return detail
+      ? undefined
+      : text(
+          '查看跨日任务，处理等待、定时与外部回执。',
+          'Track long-running tasks, callbacks, timers and external receipts.'
+        )
+  return capabilities ? `${capabilities.target} · ${capabilities.environment}` : undefined
 }
 
 function useRunNavigationScroll(runId: string | null) {
@@ -92,6 +124,7 @@ function useRunNavigationScroll(runId: string | null) {
 
 export default function DurableRuns() {
   const { t } = useTranslation()
+  const text = useDemoText()
   usePageTitle('durable.title')
   const { capabilities, error: capabilityError, refresh } = useExecutionCapabilities()
   const [search, setSearch] = useSearchParams()
@@ -151,12 +184,12 @@ export default function DurableRuns() {
       setError(toError(failure).message)
       return
     }
-    const id = crypto.randomUUID()
+    const id = createRandomUuid()
     admission.current = true
     setBusy(true)
     setError(null)
     // The URL retains the identity before the network request; refresh cannot accidentally create a second Run.
-    setSearch({ runId: id })
+    if (!isStandaloneMode()) setSearch({ runId: id })
     try {
       await startDurableRun({
         runId: id,
@@ -164,42 +197,44 @@ export default function DurableRuns() {
         routing: { [values.selector]: values.target },
         paramsJson,
       })
+      if (isStandaloneMode()) setSearch({ runId: id })
     } catch (failure) {
-      setError(`${toError(failure).message} · ${t('durable.ambiguous')}`)
+      const message = toError(failure).message
+      setError(isStandaloneMode() ? message : `${message} · ${t('durable.ambiguous')}`)
     } finally {
       admission.current = false
       setBusy(false)
     }
   }
   const runs = (
-    <Space orientation="vertical" style={{ width: '100%' }}>
-      <RunList
-        code={code}
-        status={status}
-        setCode={setCode}
-        setStatus={setStatus}
-        items={items}
-        cursor={cursor}
-        load={load}
-        pending={pending}
-        loaded={loaded}
-        error={listError}
-      />
-      <StartForm
-        code={search.get('code') ?? ''}
-        version={search.get('version') ?? ''}
-        busy={busy}
-        enabled={capabilities?.admissionEnabled === true}
-        onStart={start}
-      />
-    </Space>
+    <RunList
+      code={code}
+      status={status}
+      setCode={setCode}
+      setStatus={setStatus}
+      items={items}
+      cursor={cursor}
+      load={load}
+      pending={pending}
+      loaded={loaded}
+      error={listError}
+    />
+  )
+  const startForm = (
+    <StartForm
+      code={search.get('code') ?? (isStandaloneMode() ? 'agent-research-tbbpm' : '')}
+      version={search.get('version') ?? ''}
+      busy={busy}
+      enabled={capabilities?.admissionEnabled === true}
+      onStart={start}
+    />
   )
   return (
     <DataPageShell
       title={t('durable.title')}
       accent="operate"
       eyebrow={t('nav.operate')}
-      subtitle={capabilities ? `${capabilities.target} · ${capabilities.environment}` : undefined}
+      subtitle={runSubtitle(capabilities, !!runId, text)}
       actions={
         runId ? (
           <Button
@@ -224,18 +259,52 @@ export default function DurableRuns() {
         (runId ? (
           <RunSelection runId={runId} capabilities={capabilities} busy={busy} />
         ) : (
-          <Tabs
-            items={[
-              { key: 'runs', label: t('durable.title'), children: runs },
-              {
-                key: 'outbox',
-                label: 'Outbox',
-                children: <DurableOutboxPanel operatorEnabled={capabilities.operatorEnabled} />,
-              },
-            ]}
+          <RunTabs
+            runs={runs}
+            startForm={startForm}
+            operatorEnabled={capabilities.operatorEnabled}
           />
         ))}
     </DataPageShell>
+  )
+}
+
+function RunTabs({
+  runs,
+  startForm,
+  operatorEnabled,
+}: {
+  runs: ReactNode
+  startForm: ReactNode
+  operatorEnabled: boolean
+}) {
+  const { t } = useTranslation()
+  const text = useDemoText()
+  const demo = isStandaloneMode()
+  return (
+    <Tabs
+      className={demo ? styles.tabs : undefined}
+      items={[
+        {
+          key: 'runs',
+          label: demo ? t('studio.recentRuns') : t('durable.title'),
+          children: (
+            <Space orientation="vertical" size={demo ? 16 : undefined} style={{ width: '100%' }}>
+              {runs}
+              {!demo && startForm}
+            </Space>
+          ),
+        },
+        ...(demo
+          ? [{ key: 'create', label: text('创建运行', 'Start run'), children: startForm }]
+          : []),
+        {
+          key: 'outbox',
+          label: demo ? text('事件投递', 'Outbox') : 'Outbox',
+          children: <DurableOutboxPanel operatorEnabled={operatorEnabled} />,
+        },
+      ]}
+    />
   )
 }
 
@@ -277,11 +346,14 @@ function RunList({
   load: (cursor?: string) => Promise<void>
 }) {
   const { t } = useTranslation()
+  const desktop = isStandaloneMode() ? ['lg' as const] : undefined
   return (
     <>
       {error && <Alert type="error" title={error} />}
-      <Alert type="info" title={t('durable.authority')} description={t('durable.retention')} />
-      <Space wrap>
+      {!isStandaloneMode() && (
+        <Alert type="info" title={t('durable.authority')} description={t('durable.retention')} />
+      )}
+      <Space wrap className={isStandaloneMode() ? styles.filters : undefined}>
         <Input
           aria-label={t('durable.code')}
           placeholder={t('durable.code')}
@@ -296,7 +368,10 @@ function RunList({
           onChange={setStatus}
           style={{ minWidth: 160 }}
           options={['RUNNABLE', 'RUNNING', 'WAITING', 'SUCCEEDED', 'FAILED', 'CANCELLED'].map(
-            (value) => ({ value, label: value })
+            (value) => ({
+              value,
+              label: isStandaloneMode() ? t(`studio.runStatus.${value}`) : value,
+            })
           )}
         />
         <Button loading={pending} onClick={() => void load()}>
@@ -320,23 +395,39 @@ function RunList({
                 : 'durable.noResults'
           ),
         }}
+        className={isStandaloneMode() ? styles.records : undefined}
         rowKey="runId"
         dataSource={items}
         pagination={false}
         columns={[
           {
-            title: t('durable.run'),
+            title: isStandaloneMode() ? t('studio.recentRun') : t('durable.run'),
             render: (_, row) => (
               <Link to={`${ROUTES.OPERATE_DURABLE_RUNS}?runId=${encodeURIComponent(row.runId)}`}>
-                {row.runId}
+                {isStandaloneMode() ? <DemoRunLink run={row} /> : row.runId}
               </Link>
             ),
           },
-          { title: t('durable.code'), dataIndex: 'processCode' },
-          { title: t('durable.version'), dataIndex: 'version' },
-          { title: t('durable.status'), render: (_, row) => <Tag>{row.status}</Tag> },
-          { title: t('durable.control'), render: (_, row) => row.control.state },
-          { title: t('durable.created'), dataIndex: 'createdAt' },
+          { title: t('durable.code'), responsive: desktop, dataIndex: 'processCode' },
+          { title: t('durable.version'), responsive: desktop, dataIndex: 'version' },
+          {
+            title: t('durable.status'),
+            width: isStandaloneMode() ? 106 : undefined,
+            render: (_, row) =>
+              isStandaloneMode() ? <DemoStatus run={row} /> : <Tag>{row.status}</Tag>,
+          },
+          {
+            title: t('durable.control'),
+            responsive: desktop,
+            render: (_, row) =>
+              isStandaloneMode() ? <DemoControl run={row} /> : row.control.state,
+          },
+          {
+            title: t('durable.created'),
+            responsive: desktop,
+            dataIndex: 'createdAt',
+            render: isStandaloneMode() ? formatDateTime : undefined,
+          },
         ]}
       />
       {cursor && (

@@ -1,4 +1,6 @@
 import type {
+  Deployment,
+  DeploymentRoute,
   PublishedProcessListParams,
   PublishedProcessListResponse,
   ProcessCreateRequest,
@@ -16,169 +18,82 @@ import { DEFAULT_BPMN_WITH_EVENTS_XML } from '@/shared/processes/bpmnTemplates'
 import { withProcessXmlIdentity } from '@/shared/processes/processXmlIdentity'
 import { DEFAULT_TBBPM_WITH_NODES_XML } from '@/shared/processes/tbbpmTemplates'
 
-function resolveMockProcessXml(flow: ProcessDefinition): string {
-  if (flow.xml && !flow.xml.endsWith('...')) {
-    return flow.xml
-  }
-  return withProcessXmlIdentity(
-    flow.type === 'TBBPM' ? DEFAULT_TBBPM_WITH_NODES_XML : DEFAULT_BPMN_WITH_EVENTS_XML,
-    flow.type,
-    flow.code,
-    flow.name
-  )
-}
+import { requireMockProcessCode } from './mockAsyncInvocationIdentity'
+import { mockDeployments, processSeeds, seededDefinition } from './mockProcessSeeds'
 
-const initialMockProcesses: Array<Omit<ProcessDefinition, 'revision'>> = [
-  {
-    code: 'order-approval-bpmn',
-    name: '订单审批流程',
-    type: 'BPMN',
-    description: '基于BPMN的订单审批流程，支持多级审批和条件判断',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-15T10:00:00Z',
-    updatedAt: '2026-02-08T14:30:00Z',
-    createdBy: 'admin',
-  },
-  {
-    code: 'payment-process-tbbpm',
-    name: '支付处理流程',
-    type: 'TBBPM',
-    description: '支付业务流程，包含支付验证、扣款、回调处理',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-20T09:00:00Z',
-    updatedAt: '2026-02-09T16:45:00Z',
-    createdBy: 'yusu',
-  },
-  {
-    code: 'user-registration-bpmn',
-    name: '用户注册流程',
-    type: 'BPMN',
-    description: '新用户注册流程，包含邮箱验证和欢迎通知',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-10T15:20:00Z',
-    updatedAt: '2026-02-01T11:00:00Z',
-    createdBy: 'yusu',
-  },
-  {
-    code: 'refund-workflow-tbbpm',
-    name: '退款工作流',
-    type: 'TBBPM',
-    description: '订单退款流程，支持部分退款和全额退款',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-25T13:40:00Z',
-    updatedAt: '2026-02-05T10:15:00Z',
-    createdBy: 'admin',
-  },
-  {
-    code: 'inventory-check-bpmn',
-    name: '库存检查流程',
-    type: 'BPMN',
-    description: '商品库存检查和预留流程',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-08T08:00:00Z',
-    updatedAt: '2026-02-07T14:00:00Z',
-    createdBy: 'yusu',
-  },
-  {
-    code: 'notification-flow-tbbpm',
-    name: '消息通知流程',
-    type: 'TBBPM',
-    description: '多渠道消息推送流程（邮件/短信/推送）',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-18T11:30:00Z',
-    updatedAt: '2026-02-09T09:20:00Z',
-    createdBy: 'yusu',
-  },
-  {
-    code: 'product-launch-bpmn',
-    name: '商品上架流程',
-    type: 'BPMN',
-    description: '新商品上架审核流程',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-02-08T16:00:00Z',
-    updatedAt: '2026-02-09T10:30:00Z',
-    createdBy: 'admin',
-  },
-  {
-    code: 'coupon-distribute-tbbpm',
-    name: '优惠券发放流程',
-    type: 'TBBPM',
-    description: '营销活动优惠券批量发放流程',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-12T14:00:00Z',
-    updatedAt: '2026-02-06T15:45:00Z',
-    createdBy: 'yusu',
-  },
-  {
-    code: 'order-cancel-bpmn',
-    name: '订单取消流程',
-    type: 'BPMN',
-    description: '订单取消和退款处理流程',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2026-01-22T09:30:00Z',
-    updatedAt: '2026-02-04T13:20:00Z',
-    createdBy: 'yusu',
-  },
-  {
-    code: 'customer-feedback-tbbpm',
-    name: '客户反馈处理流程',
-    type: 'TBBPM',
-    description: '客户意见和建议收集处理流程',
-    xml: '<?xml version="1.0" encoding="UTF-8"?>...',
-    tags: [],
-    createdAt: '2025-12-20T10:00:00Z',
-    updatedAt: '2026-01-15T16:00:00Z',
-    createdBy: 'admin',
-  },
-]
+const mockProcesses = processSeeds.map((seed) => seededDefinition(seed, createRandomUuid()))
 
-const mockProcesses: ProcessDefinition[] = initialMockProcesses.map((flow) => ({
-  ...flow,
-  revision: createRandomUuid(),
-}))
-
-const INITIAL_PUBLISHED_VERSIONS: Readonly<Record<string, string>> = {
-  'order-approval-bpmn': '1.2.0',
-  'payment-process-tbbpm': '2.0.1',
-  'user-registration-bpmn': '1.0.5',
-  'refund-workflow-tbbpm': '1.1.0',
-  'inventory-check-bpmn': '1.3.2',
-  'notification-flow-tbbpm': '2.1.0',
-  'coupon-distribute-tbbpm': '1.2.1',
-  'order-cancel-bpmn': '1.1.3',
-  'customer-feedback-tbbpm': '1.0.2',
-}
-
-const mockProcessVersions = new Map<string, ProcessVersion[]>(
-  mockProcesses.flatMap((flow) => {
-    const version = INITIAL_PUBLISHED_VERSIONS[flow.code]
-    if (!version) return []
-    return [
-      [
-        flow.code,
-        [
-          {
-            processCode: flow.code,
-            version,
-            modelType: flow.type,
-            changelog: 'Initial mock publication',
-            createdAt: flow.updatedAt,
-            publishedBy: flow.createdBy ?? 'mock-user',
-          },
-        ],
-      ],
-    ]
+// A publication keeps the exact draft that was released, even if the draft is later deleted.
+type Publication = { metadata: ProcessVersion; definition: ProcessDefinition }
+const mockProcessVersions = new Map<string, Publication[]>()
+for (const seed of processSeeds) {
+  const versions = seed.versions.map((version) => {
+    const definition = seededDefinition(seed, createRandomUuid(), version)
+    const metadata = {
+      processCode: seed.code,
+      version,
+      modelType: definition.type,
+      changelog: '',
+      createdAt: definition.updatedAt,
+      publishedBy: seed.createdBy,
+    }
+    return { metadata, definition }
   })
-)
+  if (versions.length) mockProcessVersions.set(seed.code, versions)
+}
+
+function copyProcess(flow: ProcessDefinition): ProcessDefinition {
+  return { ...flow, tags: [...flow.tags] }
+}
+
+export function getMockPublishedProcess(code: string, version: string): ProcessDefinition {
+  const publication = mockProcessVersions
+    .get(code)
+    ?.find((entry) => entry.metadata.version === version)
+  if (!publication) throw new Error('Published process not found: ' + code + '@' + version)
+  return copyProcess(publication.definition)
+}
+
+function routeSnapshot(latest: Deployment): DeploymentRoute {
+  return {
+    processCode: latest.processCode,
+    alias: latest.alias,
+    stableVersion:
+      latest.status === 'in_progress' || latest.status === 'aborted'
+        ? (latest.baselineVersion ?? latest.version)
+        : latest.version,
+    candidateVersion: latest.status === 'in_progress' ? latest.version : undefined,
+    candidateWeightBps: latest.status === 'in_progress' ? latest.canaryWeightBps : undefined,
+    revision: latest.routeRevision,
+    updatedBy: latest.strategy === 'canary' && latest.deployedAt ? 'mock-user' : latest.createdBy,
+    updatedAt: Date.parse(latest.deployedAt ?? latest.createdAt),
+  }
+}
+
+export function getMockDeploymentRoute(
+  processCode: string,
+  alias: string
+): DeploymentRoute | undefined {
+  let latest: Deployment | undefined
+  for (const deployment of mockDeployments) {
+    if (deployment.processCode !== processCode || deployment.alias !== alias) continue
+    if (!latest || BigInt(deployment.routeRevision) > BigInt(latest.routeRevision))
+      latest = deployment
+  }
+  return latest && routeSnapshot(latest)
+}
+
+export function listMockDeploymentRoutes(): DeploymentRoute[] {
+  const latest = new Map<string, Deployment>()
+  for (const deployment of mockDeployments) {
+    const key = JSON.stringify([deployment.processCode, deployment.alias])
+    const current = latest.get(key)
+    if (!current || BigInt(deployment.routeRevision) > BigInt(current.routeRevision))
+      latest.set(key, deployment)
+  }
+  return Array.from(latest.values(), routeSnapshot).filter((route) => route.stableVersion)
+}
+
 const mockPublicationIntents = new Map<string, { fingerprint: string; version: ProcessVersion }>()
 
 function toProcessSummary(flow: ProcessDefinition): ProcessSummary {
@@ -190,7 +105,7 @@ function toProcessSummary(flow: ProcessDefinition): ProcessSummary {
     updatedAt: flow.updatedAt,
     revision: flow.revision,
     description: flow.description,
-    tags: flow.tags,
+    tags: [...flow.tags],
     createdBy: flow.createdBy,
   }
 }
@@ -233,24 +148,32 @@ export function listMockProcesses(params: ProcessListParams = {}): ProcessListRe
 export function getMockProcessByCode(code: string): ProcessDefinition {
   const flow = mockProcesses.find((f) => f.code === code)
   if (!flow) throw new Error(`Process not found: ${code}`)
-  return { ...flow, xml: resolveMockProcessXml(flow) }
+  return copyProcess(flow)
 }
 
 export function createMockProcess(flow: ProcessCreateRequest): ProcessDefinition {
+  requireMockProcessCode(flow.code)
   if (mockProcesses.some((candidate) => candidate.code === flow.code))
     throw new Error('Process code already exists')
   const now = new Date().toISOString()
   const newProcess: ProcessDefinition = {
     ...flow,
-    xml: flow.xml ?? '',
+    xml:
+      flow.xml ||
+      withProcessXmlIdentity(
+        flow.type === 'TBBPM' ? DEFAULT_TBBPM_WITH_NODES_XML : DEFAULT_BPMN_WITH_EVENTS_XML,
+        flow.type,
+        flow.code,
+        flow.name
+      ),
     createdBy: 'mock-user',
     createdAt: now,
     updatedAt: now,
     revision: createRandomUuid(),
-    tags: flow.tags ?? [],
+    tags: [...(flow.tags ?? [])],
   }
   mockProcesses.push(newProcess)
-  return newProcess
+  return copyProcess(newProcess)
 }
 
 export function updateMockProcess(code: string, updates: ProcessUpdateRequest): ProcessDefinition {
@@ -267,11 +190,11 @@ function applyMockProcessUpdate(code: string, updates: ProcessUpdateRequest): Pr
     name: updates.name,
     xml: updates.xml,
     description: updates.description,
-    tags: updates.tags,
+    tags: [...updates.tags],
     revision: createRandomUuid(),
     updatedAt: new Date().toISOString(),
   }
-  return mockProcesses[idx]
+  return copyProcess(mockProcesses[idx])
 }
 
 export function deleteMockProcess(code: string, expectedRevision: string): void {
@@ -287,6 +210,7 @@ export function publishMockProcess(
   idempotencyKey: string,
   changelog?: string
 ): ProcessVersion {
+  requireMockProcessCode(code)
   const normalizedKey = idempotencyKey.trim()
   if (!normalizedKey || normalizedKey !== idempotencyKey || normalizedKey.length > 128) {
     throw new Error('Idempotency key must contain between 1 and 128 characters')
@@ -297,7 +221,7 @@ export function publishMockProcess(
   if (existing) {
     if (existing.fingerprint !== fingerprint)
       throw new Error('Idempotency key was reused for a different publication request')
-    return existing.version
+    return { ...existing.version }
   }
   const flow = getMockProcessByCode(code)
   requireRevision(flow, expectedRevision)
@@ -309,9 +233,12 @@ export function publishMockProcess(
     createdAt: new Date().toISOString(),
     publishedBy: 'mock-user',
   }
-  mockProcessVersions.set(code, [version, ...(mockProcessVersions.get(code) ?? [])])
+  mockProcessVersions.set(code, [
+    { metadata: version, definition: flow },
+    ...(mockProcessVersions.get(code) ?? []),
+  ])
   mockPublicationIntents.set(intentKey, { fingerprint, version })
-  return version
+  return { ...version }
 }
 
 export function listMockProcessVersions(
@@ -324,12 +251,14 @@ export function listMockProcessVersions(
   }
   const normalizedPrefix = versionPrefix?.trim()
   const filtered = (mockProcessVersions.get(code) ?? []).filter(
-    (version) => !normalizedPrefix || version.version.startsWith(normalizedPrefix)
+    ({ metadata }) => !normalizedPrefix || metadata.version.startsWith(normalizedPrefix)
   )
-  const cursorIndex = cursor ? filtered.findIndex((version) => version.version === cursor) : -1
+  const cursorIndex = cursor
+    ? filtered.findIndex(({ metadata }) => metadata.version === cursor)
+    : -1
   if (cursor && cursorIndex < 0) throw new Error('Invalid process version cursor')
   const start = cursorIndex + 1
-  const data = filtered.slice(start, start + limit).map((version) => ({ ...version }))
+  const data = filtered.slice(start, start + limit).map(({ metadata }) => ({ ...metadata }))
   const hasMore = start + data.length < filtered.length
   return {
     data,

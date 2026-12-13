@@ -4,16 +4,52 @@
   gap: var(--spacing-6);
 }
 
+.sectionNav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.sectionNav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  text-decoration: none;
+}
+.sectionNav a:hover,
+.sectionNav a:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--primary-400);
+}
+.anchorSection {
+  scroll-margin-top: calc(var(--header-height, 64px) + 16px);
+  min-width: 0;
+}
+.trends {
+  margin-top: var(--spacing-5);
+}
+.anchorSection:focus {
+  outline: none;
+}
+
 .loadError {
   margin-bottom: 0;
 }
 
 .chartPanel {
   margin-bottom: var(--spacing-6);
-  background: var(--bg-panel);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-xl);
   overflow: hidden;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--text-primary) 3%, transparent);
 }
 
 .chartPanelHeader {
@@ -182,23 +218,29 @@
 
 .runtimeListItem {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: var(--spacing-2);
   padding: var(--spacing-2) 0;
   border-top: 1px solid var(--border-subtle);
 }
 
+.runtimeListItem span,
+.runtimeListItem strong,
+.runtimeListItem small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .runtimeListItem span {
-  overflow: hidden;
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .runtimeListItem strong {
   color: var(--text-primary);
   font-size: var(--font-size-xs);
+  text-align: right;
 }
 
 .runtimeListItem small {
@@ -215,6 +257,7 @@
 
 .errorListContainer {
   max-height: 300px;
+  overflow-wrap: anywhere;
   overflow-y: auto;
   margin: 0;
   padding: 0;
@@ -222,16 +265,38 @@
 }
 
 .errorItem {
-  padding: var(--spacing-3) var(--spacing-4);
-  margin-bottom: var(--spacing-2);
-  background: color-mix(in srgb, var(--error-main) 5%, var(--bg-canvas));
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--error-main) 15%, var(--border-color));
+  padding: 6px 0 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.errorItem:last-child {
+  border-bottom: none;
 }
 
 .errorFlowCode {
   font-weight: var(--font-weight-semibold);
-  color: var(--error-main);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.errorFlowCode::before {
+  content: '';
+  flex: 0 0 7px;
+  height: 7px;
+  background: var(--error-main);
+  border-radius: 50%;
+}
+.errorFlowCode:hover,
+.errorFlowCode:focus-visible {
+  color: var(--primary-500);
+}
+.errorFlowCode span {
+  margin-left: auto;
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
 }
 
 .errorMessage {

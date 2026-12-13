@@ -1,19 +1,19 @@
 # Learn, Build, and Operate
 
-Workbench has three areas: Learn to try examples, Build to edit flows, and Operate to publish and manage them. Standalone mode provides Learn and Build without a Server; connected mode also provides Server-backed preview and Operate.
+Workbench has three areas: Learn to try examples, Build to edit flows, and Operate to publish and manage them. Standalone includes a simulated Operate environment. Start at `#/operate` to explore deployment, execution, monitoring, logs and Durable runs. It uses in-memory data and never contacts a Workbench Server or invokes an external service. Refresh the page or select **Reset demo** to restore the samples.
 
 | Area        | What you can do                                                                                          | Where data comes from or is saved                                                             |
 | ----------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | **Learn**   | Examples, concepts, and guided draft preview                                                             | Bundled catalog in standalone and mock mode; Server catalog by default in connected real mode |
-| **Build**   | BPMN/TBBPM authoring, local workspaces, validation, and draft preview                                    | IndexedDB for local drafts; Server for drafts opened from Operate                             |
-| **Operate** | Server drafts, immutable versions, aliases, rollouts, published execution, logs, and runtime diagnostics | `compileflow-workbench-server` and its configured database                                    |
+| **Build**   | BPMN/TBBPM authoring, local workspaces, validation, and draft preview                                    | IndexedDB for local drafts; Operate drafts use the sandbox or connected Server                |
+| **Operate** | Server drafts, immutable versions, aliases, rollouts, published execution, logs, and runtime diagnostics | In-memory sandbox or connected Server and its database                                        |
 
 Standalone stores local drafts in the browser and uses the existing simulator for supported operations. It does not execute Java actions or create Server lifecycle records. Export a workspace backup before clearing browser data or moving to a different origin.
 
 In connected mode, draft preview executes the supplied XML without creating a published version. Operate execution selects an immutable
 version directly or through an alias.
 
-If you open a draft from Operate, Save updates that draft on the Server. Both saving and deleting a draft require the revision you opened, so a stale revision cannot overwrite or delete a newer draft. Saving does not create a local workspace copy or publish a Version. Deleting a draft does not delete its published Versions.
+In connected mode, opening a draft from Operate and choosing Save updates that draft on the Server. Both saving and deleting a draft require the revision you opened, so a stale revision cannot overwrite or delete a newer draft. Saving does not create a local workspace copy or publish a Version. Deleting a draft does not delete its published Versions.
 
 ## Execution Targets
 

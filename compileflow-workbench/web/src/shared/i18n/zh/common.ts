@@ -4,11 +4,23 @@ const zhCommon = {
   // Standalone-only text is not needed in the connected production bundle.
   ...(typeof __COMPILEFLOW_STANDALONE__ !== 'boolean' || __COMPILEFLOW_STANDALONE__
     ? {
-        'standalone.serverRequired': '此功能需要 Workbench Server',
-        'standalone.serverDescription':
-          '版本管理、真实执行及运行记录需要自部署 Workbench Server。独立工作台在当前浏览器运行。',
-        'standalone.backToBuild': '打开本地工作空间',
-        'standalone.deploy': '部署指南',
+        'standalone.exploreOperations': '体验运维',
+        'standalone.execution': '即时执行',
+        'standalone.runs': '持久化运行',
+        'standalone.runsDesc': '查看等待中的任务，模拟回调与恢复。',
+        'standalone.scenarios': '场景演练',
+        'standalone.canary': '支付流程灰度发布',
+        'standalone.canaryHint': '检查候选版本的健康状态，调整流量或中止灰度。',
+        'standalone.agent': 'AI 研究简报跨日审批',
+        'standalone.agentHint': '查看暂停的任务，模拟审批回调，追踪恢复后的执行。',
+        'standalone.timeout': '订单审批超时重试',
+        'standalone.timeoutHint': '模拟首次执行超时，在调用账本重试并核对日志。',
+        'standalone.demoIntro': '发布流程版本，分配线上流量，追踪每一次执行。',
+        'standalone.sandbox': '运维沙盒',
+        'standalone.sandboxDetail': '模拟数据仅在当前页面有效，刷新后复原。',
+        'standalone.reset': '重置演示',
+        'standalone.resetConfirm': '恢复初始模拟数据？',
+        'standalone.resetDetail': '本次演示的所有运维更改将丢失。设计工作空间里的草稿会保留。',
         'standalone.title': '设计与模拟 Java 流程',
         'standalone.subtitle':
           '以 BPMN 或 TBBPM 定义业务任务与控制流。在浏览器中设计、校验并模拟支持的流程路径，无需部署 Server。',
@@ -18,8 +30,7 @@ const zhCommon = {
         'standalone.buildDescription':
           '在可视化画布与 XML 之间切换，校验流程定义，模拟受支持的执行路径。',
         'standalone.workbenchMode': '工作台模式',
-        'standalone.localData':
-          '独立工作台 · 流程保存在当前浏览器，请定期导出工作空间备份。Java 执行和运维需要 Server。',
+        'standalone.localData': '设计草稿保存在当前浏览器，请定期导出备份。运维沙盒使用模拟数据。',
         'standalone.simulationTitle': '浏览器模拟',
         'standalone.tryRouting': '体验浏览器模拟',
         'standalone.simulationDescription':
@@ -240,7 +251,8 @@ const zhCommon = {
   // 首页
 
   'landing.title': '流程随业务而变',
-  'landing.subtitle': '在同一张画布上编排业务服务与 AI Agent',
+  'landing.engineLabel': '高性能 Java 流程引擎',
+  'landing.subtitle': '从实时交易到跨天运行的 AI Agent',
   'landing.openStudio': '开始设计',
   'landing.openLearn': '浏览示例',
   'landing.openOperate': '发布与运行',
@@ -273,7 +285,7 @@ const zhCommon = {
   'landing.durableDescription':
     '持久化保存执行进度。等待人工审批或 AI Agent 返回结果时，服务重启后仍可恢复执行。',
   'landing.localBoundary':
-    '当前为独立版。可在浏览器中设计、校验流程，并模拟支持的路径；真实执行、发布和运维需要连接服务器。',
+    '设计草稿保存在当前浏览器。运维沙盒使用模拟数据，真实发布与执行需连接 Workbench Server。',
   'landing.connectedBoundary':
     '当前为连接版。可用的执行、发布和运维操作取决于服务器配置与访问权限。',
 

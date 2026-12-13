@@ -57,6 +57,11 @@ function buildContentSecurityPolicy(connectSrc: string, isProd: boolean): string
 
 function manualChunks(id: string): string | undefined {
   const normalized = id.split(path.sep).join('/')
+  // The operations pages share table and panel styles. Compress them together and
+  // load the sheet once, on the first visit to an operations route.
+  if (normalized.includes('/src/operate/') && normalized.endsWith('.module.css')) {
+    return 'operations-styles'
+  }
   if (!normalized.includes('/node_modules/')) return undefined
 
   if (
@@ -123,8 +128,7 @@ export default defineConfig(({ mode }) => {
         })
       ),
     ],
-    // Recharts is exclusive to the connected Operate routes.
-    buildConfig.workbenchMode === 'standalone' ? ['victory-vendor@37.3.6'] : []
+    []
   )
 
   return {

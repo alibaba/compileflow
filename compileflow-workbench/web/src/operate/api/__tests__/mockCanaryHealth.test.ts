@@ -1,6 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('@/shared/config/buildConfig', () => ({ isOperateMockMode: () => true }))
+vi.mock('@/shared/config/buildConfig', () => ({
+  isStandaloneMode: () => false,
+  isOperateMockMode: () => true,
+}))
 
 beforeEach(() => vi.resetModules())
 

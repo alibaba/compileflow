@@ -3,6 +3,7 @@ import { z } from 'zod'
 import apiClient from '@/shared/api/client'
 import { handleApiError } from '@/shared/api/errorHandler'
 import { executionJsonBody, executionJsonResponse } from '@/shared/api/executionJson'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import type { ProcessModelType } from '@/shared/contracts'
 import { decimalLongSchema } from '@/shared/contracts/decimalLong'
 
@@ -171,28 +172,83 @@ async function readForRun<T extends z.ZodType<{ runId: string }>>(
   return requireRunIdentity(await read(schema, request), id)
 }
 
+// Choose the transport before constructing a request. Both destinations pass
+// through the same response schemas and identity checks.
+function requestDurable(
+  local: (demo: typeof import('./durableDemo')) => unknown,
+  connected: () => Promise<unknown>
+): Promise<unknown> {
+  return isStandaloneMode() ? import('./durableDemo').then(local) : connected()
+}
+
 const runPath = (id: string) => `/api/durable/runs/${encodeURIComponent(id)}`
 export const listDurableRuns = (params: {
   code?: string
   statuses?: string
   cursor?: string
   limit?: number
-}) => read(page(durableRunSchema), apiClient.get('/api/durable/runs', { params }))
+}) =>
+  read(
+    page(durableRunSchema),
+    requestDurable(
+      (demo) => demo.list(params),
+      () => apiClient.get('/api/durable/runs', { params })
+    )
+  )
 export const getDurableRun = (id: string) =>
-  readForRun(durableRunSchema, id, apiClient.get(runPath(id)))
+  readForRun(
+    durableRunSchema,
+    id,
+    requestDurable(
+      (demo) => demo.get(id),
+      () => apiClient.get(runPath(id))
+    )
+  )
 export const getDurableDefinition = (id: string) =>
-  readForRun(definitionSchema, id, apiClient.get(`${runPath(id)}/definition`))
+  readForRun(
+    definitionSchema,
+    id,
+    requestDurable(
+      (demo) => demo.definition(id),
+      () => apiClient.get(`${runPath(id)}/definition`)
+    )
+  )
 export async function getDurableResult(id: string): Promise<DurableResultDocument> {
-  const json = await read(z.string(), apiClient.get(`${runPath(id)}/result`, executionJsonResponse))
+  const json = await read(
+    z.string(),
+    requestDurable(
+      (demo) => demo.result(id),
+      () => apiClient.get(`${runPath(id)}/result`, executionJsonResponse)
+    )
+  )
   const result = requireRunIdentity(resultSchema.parse(JSON.parse(json)), id)
   return { outcome: result.outcome, json }
 }
 export const listDurableTimelineEvents = (id: string, cursor?: string) =>
-  readForRun(timelineSchema, id, apiClient.get(`${runPath(id)}/timeline`, { params: { cursor } }))
+  readForRun(
+    timelineSchema,
+    id,
+    requestDurable(
+      (demo) => demo.timeline(id, cursor),
+      () => apiClient.get(`${runPath(id)}/timeline`, { params: { cursor } })
+    )
+  )
 export const listDurableActiveWork = (id: string, cursor?: string) =>
-  read(page(workSchema), apiClient.get(`${runPath(id)}/active-work`, { params: { cursor } }))
+  read(
+    page(workSchema),
+    requestDurable(
+      (demo) => demo.activeWork(id, cursor),
+      () => apiClient.get(`${runPath(id)}/active-work`, { params: { cursor } })
+    )
+  )
 export const listDurableOutboxEvents = (code?: string, cursor?: string) =>
-  read(page(outboxSchema), apiClient.get('/api/durable/outbox', { params: { code, cursor } }))
+  read(
+    page(outboxSchema),
+    requestDurable(
+      (demo) => demo.outbox(code, cursor),
+      () => apiClient.get('/api/durable/outbox', { params: { code, cursor } })
+    )
+  )
 // Mutations are never automatically retried. The caller allocates and retains the Run ID before submission.
 export const startDurableRun = (request: {
   runId: string
@@ -204,10 +260,14 @@ export const startDurableRun = (request: {
   return readForRun(
     durableRunSchema,
     runId,
-    apiClient.post(
-      '/api/durable/runs',
-      executionJsonBody({ runId, processCode, routing }, 'params', paramsJson),
-      { headers: { 'Content-Type': 'application/json' } }
+    requestDurable(
+      (demo) => demo.start(request),
+      () =>
+        apiClient.post(
+          '/api/durable/runs',
+          executionJsonBody({ runId, processCode, routing }, 'params', paramsJson),
+          { headers: { 'Content-Type': 'application/json' } }
+        )
     )
   )
 }
@@ -222,10 +282,14 @@ export const startDurablePreview = (request: {
   return readForRun(
     durableRunSchema,
     runId,
-    apiClient.post(
-      '/api/durable/preview-runs',
-      executionJsonBody({ runId, code, modelType, xml }, 'params', paramsJson),
-      { headers: { 'Content-Type': 'application/json' } }
+    requestDurable(
+      (demo) => demo.preview(request),
+      () =>
+        apiClient.post(
+          '/api/durable/preview-runs',
+          executionJsonBody({ runId, code, modelType, xml }, 'params', paramsJson),
+          { headers: { 'Content-Type': 'application/json' } }
+        )
     )
   )
 }
@@ -238,9 +302,13 @@ export const controlDurableRun = (
   readForRun(
     durableRunSchema,
     id,
-    apiClient.post(
-      `${runPath(id)}/${operation}`,
-      operation === 'cancel' ? undefined : { expectedControlRevision: revision, reason }
+    requestDurable(
+      (demo) => demo.control(id, operation, revision, reason),
+      () =>
+        apiClient.post(
+          `${runPath(id)}/${operation}`,
+          operation === 'cancel' ? undefined : { expectedControlRevision: revision, reason }
+        )
     )
   )
 export const resolveDurableEffect = (
@@ -257,10 +325,14 @@ export const resolveDurableEffect = (
   return readForRun(
     durableRunSchema,
     id,
-    apiClient.post(
-      `${runPath(id)}/effects/${encodeURIComponent(effectId)}/resolve`,
-      executionJsonBody({ expectedReviewRevision, decision, reason }, 'result', resultJson),
-      { headers: { 'Content-Type': 'application/json' } }
+    requestDurable(
+      (demo) => demo.resolveEffect(id, effectId, request),
+      () =>
+        apiClient.post(
+          `${runPath(id)}/effects/${encodeURIComponent(effectId)}/resolve`,
+          executionJsonBody({ expectedReviewRevision, decision, reason }, 'result', resultJson),
+          { headers: { 'Content-Type': 'application/json' } }
+        )
     )
   )
 }
@@ -272,7 +344,10 @@ export const resolveDurableOutbox = async (
   const response = await readForRun(
     outboxSchema,
     id,
-    apiClient.post(`${runPath(id)}/outbox/${encodeURIComponent(eventId)}/resolve`, request)
+    requestDurable(
+      (demo) => demo.resolveOutbox(id, eventId, request),
+      () => apiClient.post(`${runPath(id)}/outbox/${encodeURIComponent(eventId)}/resolve`, request)
+    )
   )
   if (response.eventId !== eventId)
     throw new Error('Outbox response identity did not match the request')

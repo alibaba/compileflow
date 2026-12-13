@@ -49,6 +49,26 @@ describe('async invocation detail ownership', () => {
     vi.mocked(listAsyncInvocationAttempts).mockResolvedValue({ data: [], hasMore: false })
   })
 
+  it('retries a failed deep link by ID even before a summary has loaded', async () => {
+    vi.mocked(getAsyncInvocation).mockRejectedValueOnce(new Error('Unavailable'))
+    const { result } = renderHook(useAsyncInvocationDetail)
+    await act(async () => result.current.inspectInvocation(first.invocationId))
+    expect(result.current.selected).toBeNull()
+    expect(result.current.detailError).not.toBeNull()
+
+    await act(async () => {
+      result.current.retryDetail()
+      result.current.retryDetail()
+    })
+    expect(getAsyncInvocation).toHaveBeenCalledTimes(2)
+    expect(getAsyncInvocation).toHaveBeenLastCalledWith(first.invocationId)
+    expect(result.current.detailError).toBeNull()
+    expect(result.current.selected).toEqual(first)
+    act(() => result.current.closeDetail())
+    act(() => result.current.retryDetail())
+    expect(getAsyncInvocation).toHaveBeenCalledTimes(2)
+  })
+
   it('ignores a detail response arriving after a newer selection', async () => {
     let finish!: (value: AsyncInvocationResponse) => void
     vi.mocked(getAsyncInvocation).mockReturnValueOnce(

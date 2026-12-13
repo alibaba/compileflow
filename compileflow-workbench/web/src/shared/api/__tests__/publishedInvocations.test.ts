@@ -7,7 +7,10 @@ import apiClient from '../client'
 import { getAsyncInvocationDocument, submitAsyncInvocation } from '../processes'
 
 vi.mock('../client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
-vi.mock('@/shared/config/buildConfig', () => ({ isOperateMockMode: vi.fn(() => false) }))
+vi.mock('@/shared/config/buildConfig', () => ({
+  isOperateMockMode: vi.fn(() => false),
+  isStandaloneMode: () => false,
+}))
 
 const metadata = {
   invocationId: 'inv-exact',

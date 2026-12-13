@@ -117,3 +117,7 @@
     transition: none;
   }
 }
+
+.mobileOpenButton[data-domain='operate'] {
+  position: absolute !important;
+}

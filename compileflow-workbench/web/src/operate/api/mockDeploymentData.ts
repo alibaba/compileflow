@@ -1,73 +1,7 @@
-import type { Deployment, DeploymentListParams, DeploymentListResponse } from '@/shared/contracts'
+import { mockDeployments } from '@/shared/api/mockProcessSeeds'
+import type { DeploymentListParams, DeploymentListResponse } from '@/shared/contracts'
 
-export const mockDeployments: Deployment[] = [
-  {
-    id: 'deploy-001',
-    processCode: 'order-approval-bpmn',
-    version: '1.2.0',
-    alias: 'production',
-    operation: 'deploy',
-    status: 'completed',
-    strategy: 'all_at_once',
-    revision: '2',
-    baseRouteRevision: '0',
-    routeRevision: '1',
-    deployedAt: '2026-02-08T14:30:00Z',
-    createdAt: '2026-02-08T14:25:00Z',
-    createdBy: 'admin',
-    notes: 'Initial production route',
-  },
-  {
-    id: 'deploy-002',
-    processCode: 'payment-process-tbbpm',
-    version: '2.0.1',
-    baselineVersion: '2.0.0',
-    alias: 'production',
-    operation: 'deploy',
-    status: 'in_progress',
-    strategy: 'canary',
-    canaryWeightBps: 2_000,
-    revision: '2',
-    baseRouteRevision: '7',
-    routeRevision: '8',
-    createdAt: '2026-02-09T16:40:00Z',
-    createdBy: 'operator',
-    notes: '20 percent canary',
-  },
-  {
-    id: 'deploy-003',
-    processCode: 'user-registration-bpmn',
-    version: '1.0.5',
-    baselineVersion: '1.0.4',
-    alias: 'staging',
-    operation: 'deploy',
-    status: 'completed',
-    strategy: 'all_at_once',
-    revision: '2',
-    baseRouteRevision: '3',
-    routeRevision: '4',
-    deployedAt: '2026-02-01T11:00:00Z',
-    createdAt: '2026-02-01T10:55:00Z',
-    createdBy: 'operator',
-  },
-  {
-    id: 'deploy-004',
-    processCode: 'refund-workflow-tbbpm',
-    version: '1.0.9',
-    baselineVersion: '1.1.0',
-    alias: 'production',
-    operation: 'rollback',
-    status: 'completed',
-    strategy: 'all_at_once',
-    revision: '2',
-    baseRouteRevision: '12',
-    routeRevision: '13',
-    deployedAt: '2026-02-10T16:00:00Z',
-    createdAt: '2026-02-10T15:59:00Z',
-    createdBy: 'operator',
-    notes: 'Rollback of deploy-previous',
-  },
-]
+export { mockDeployments }
 
 export function listMockDeployments(params?: DeploymentListParams): DeploymentListResponse {
   const { processCode, keyword, alias, status, cursor, limit = 20 } = params ?? {}
@@ -92,7 +26,7 @@ export function listMockDeployments(params?: DeploymentListParams): DeploymentLi
   const cursorIndex = cursor ? filtered.findIndex((item) => item.id === cursor) : -1
   if (cursor && cursorIndex < 0) throw new Error('Invalid deployment cursor')
   const start = cursorIndex + 1
-  const deployments = filtered.slice(start, start + limit)
+  const deployments = filtered.slice(start, start + limit).map((item) => ({ ...item }))
   const hasMore = start + deployments.length < filtered.length
   return {
     deployments,

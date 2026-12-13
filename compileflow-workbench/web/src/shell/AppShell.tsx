@@ -62,7 +62,7 @@ function AppShellContent({ loadExamples, loadProcesses }: AppBarProps) {
 
   const isDesignerPage = matchesRoute(location.pathname, ROUTES.BUILD_DESIGNER)
   const isHubRoot = isHubRootPath(location.pathname)
-  const sidebarDomain = getSidebarDomain(location.pathname, isStandaloneMode())
+  const sidebarDomain = getSidebarDomain(location.pathname)
 
   return (
     <Layout
@@ -79,7 +79,7 @@ function AppShellContent({ loadExamples, loadProcesses }: AppBarProps) {
         {t('common.skipToContent')}
       </a>
       <AppBar loadExamples={loadExamples} loadProcesses={loadProcesses} />
-      <StandaloneNotice visible={isHubRoot} />
+      <StandaloneNotice visible={isHubRoot && sidebarDomain !== 'operate'} />
       <Layout className={styles.innerLayout}>
         {sidebarDomain && (
           <Suspense fallback={null}>

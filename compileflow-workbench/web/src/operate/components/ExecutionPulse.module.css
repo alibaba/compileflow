@@ -1,0 +1,95 @@
+.pulse {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 145px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 500;
+}
+.heading a {
+  color: var(--ops-accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.heading a:hover {
+  text-decoration: underline;
+}
+.plot {
+  position: relative;
+  height: 100px;
+  color: var(--primary-500);
+  margin-inline: 5px;
+}
+:global([data-theme='dark']) .plot {
+  color: #a699ff;
+}
+.plot svg,
+.plot input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.plot svg {
+  overflow: visible;
+}
+.plot input {
+  opacity: 0;
+  cursor: crosshair;
+}
+.plot:has(input:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 6px;
+}
+.plot i {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 2px solid var(--bg-elevated);
+  box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 20%, transparent);
+  transform: translate(-50%, -50%);
+}
+.axis {
+  position: relative;
+  height: 18px;
+  font-size: 11px;
+}
+.axis span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.axis span:first-child {
+  transform: none;
+}
+.axis span:last-child {
+  transform: translateX(-100%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .trace {
+    stroke-dasharray: 1;
+    animation: draw 0.85s ease-out;
+  }
+  @keyframes draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+}

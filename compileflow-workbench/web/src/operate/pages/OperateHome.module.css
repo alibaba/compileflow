@@ -2,8 +2,8 @@
   min-width: 0;
 }
 .stage {
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 0.96fr);
-  gap: clamp(20px, 4vw, 46px);
+  grid-template-columns: minmax(300px, 0.83fr) minmax(0, 1.17fr);
+  gap: 24px clamp(24px, 3vw, 42px);
   align-items: center;
   min-height: 0;
 }
@@ -216,21 +216,21 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--spacing-4);
 }
-.dashboardGrid[data-durable] {
+.dashboardGrid[data-split] {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .deployMeta {
   color: var(--text-tertiary);
   font-size: var(--font-size-xs);
 }
-@media (max-width: 1100px) {
+@media (max-width: 1023px) {
   .stage {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
 }
-@media (max-width: 800px) {
-  .dashboardGrid[data-durable] {
+@media (max-width: 960px) {
+  .dashboardGrid[data-split] {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -243,5 +243,80 @@
   }
   .signalMetric strong {
     font-size: 24px;
+  }
+}
+
+.page {
+  gap: 18px;
+}
+.page .stage {
+  border-color: var(--ops-line);
+  border-radius: 18px;
+  box-shadow: 0 4px 16px #312d5810;
+}
+.page .stage::after {
+  background:
+    radial-gradient(ellipse at 100% 0%, #37d7ff24, transparent 43%),
+    radial-gradient(ellipse at 75% 42%, #8772ff22, transparent 55%);
+}
+.metricStrip {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--ops-line);
+  padding-top: 20px;
+}
+.metricStrip .signalMetrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.metricStrip .signalMetric {
+  padding: 0 clamp(10px, 2vw, 32px);
+  border: 0;
+  border-left: 1px solid var(--ops-line);
+}
+.metricStrip .signalMetric:first-child {
+  padding-left: 0;
+  border: 0;
+}
+.metricStrip .signalMetric strong {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.dashboardGrid > div > section {
+  border-color: var(--ops-line);
+  border-radius: var(--radius-xl);
+  height: 100%;
+}
+.deployedVersion {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+}
+.deployedVersion small {
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--ops-accent);
+}
+@media (max-width: 1023px) {
+  .metricStrip .signalMetrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 20px;
+  }
+  .metricStrip .signalMetric:nth-child(odd) {
+    padding-left: 0;
+    border: 0;
+  }
+}
+@media (max-width: 575px) {
+  .page .stage {
+    padding: 16px;
+    gap: 18px;
+  }
+  .stageActions :global(.ant-btn-lg) {
+    font-size: 14px;
+    padding-inline: 10px;
+  }
+  .metricStrip .signalMetric {
+    padding-inline: 10px 0;
   }
 }

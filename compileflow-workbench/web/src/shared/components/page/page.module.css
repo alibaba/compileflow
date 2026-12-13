@@ -476,3 +476,46 @@
   background: var(--success-main);
   border-radius: inherit;
 }
+
+:global([data-operations]) .pageRoot {
+  gap: 18px;
+  min-width: 0;
+}
+:global([data-operations]) .pageHeader {
+  background: linear-gradient(
+    115deg,
+    var(--bg-elevated) 40%,
+    color-mix(in srgb, var(--ops-accent) 6%, var(--bg-elevated))
+  );
+  border: 1px solid var(--ops-line);
+  border-radius: var(--radius-xl);
+  padding: clamp(16px, 1.6vw, 24px);
+  flex-wrap: wrap;
+}
+:global([data-operations]) .pageHeaderContent {
+  flex: 1 1 auto;
+}
+:global([data-operations]) .pageHeaderEyebrow {
+  display: none;
+}
+:global([data-operations]) .pageHeaderTitle {
+  letter-spacing: -0.025em;
+  font-size: clamp(22px, 2vw, 28px);
+}
+:global([data-operations]) .pageHeaderSubtitle {
+  margin-top: 5px;
+  font-size: 14px;
+}
+:global([data-operations]) .pageHeaderActions > * {
+  max-width: 100%;
+}
+:global([data-operations]) .filterBar {
+  padding: 0;
+  border: 0;
+}
+:global([data-operations]) .metricGrid {
+  padding: 16px;
+  background: var(--bg-elevated);
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--ops-line);
+}

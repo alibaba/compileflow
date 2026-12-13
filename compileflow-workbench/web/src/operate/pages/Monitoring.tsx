@@ -1,8 +1,9 @@
-import { Alert, App, Button, Col, Empty, Row, Select, Space, Spin } from 'antd'
+import { Alert, App, Button, Col, Empty, Pagination, Row, Select, Space, Spin } from 'antd'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { Link, useLocation } from 'react-router-dom'
 import {
   Bar,
   BarChart,
@@ -40,6 +41,7 @@ import { type FilterParsers, useFilterState } from '@/shared/hooks/useFilterStat
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { formatDateTime } from '@/shared/i18n/dateTime'
 import { createLogger } from '@/shared/logging/logger'
+import { MONITORING_SECTIONS, ROUTES } from '@/shared/navigation/routes'
 
 import styles from './Monitoring.module.css'
 
@@ -681,8 +683,12 @@ function RuntimeLists({
   return (
     <Row gutter={[16, 16]}>
       <Col xs={24}>
-        <RuntimeList title={t('monitoring.runtimeAliases')} emptyText={t('monitoring.noData')}>
-          {deployRuntime.aliases.slice(0, 8).map((alias) => (
+        <RuntimeList
+          title={t('monitoring.runtimeAliases')}
+          emptyText={t('monitoring.noData')}
+          pageSize={8}
+        >
+          {deployRuntime.aliases.map((alias) => (
             <div
               key={`${alias.namespace}/${alias.code}@${alias.alias}`}
               className={styles.runtimeListItem}
@@ -704,7 +710,7 @@ function RuntimeLists({
       </Col>
       <Col xs={24} lg={8}>
         <RuntimeList title={t('monitoring.runtimeDemandedList')} emptyText={t('monitoring.noData')}>
-          {deployRuntime.demandedVersions.slice(0, 6).map((version) => (
+          {deployRuntime.demandedVersions.map((version) => (
             <div key={version.id} className={styles.runtimeListItem}>
               <span>{version.code}</span>
               <strong>{version.version}</strong>
@@ -717,7 +723,7 @@ function RuntimeLists({
           title={t('monitoring.runtimeBackedOffList')}
           emptyText={t('monitoring.noErrors')}
         >
-          {deployRuntime.backedOffVersions.slice(0, 6).map((version) => (
+          {deployRuntime.backedOffVersions.map((version) => (
             <div key={version.id} className={styles.runtimeListItem}>
               <span>
                 {version.code}@{version.version}
@@ -730,7 +736,7 @@ function RuntimeLists({
       </Col>
       <Col xs={24} lg={8}>
         <RuntimeList title={t('monitoring.runtimeDeployedList')} emptyText={t('monitoring.noData')}>
-          {deployRuntime.deployedVersions.slice(0, 6).map((process) => (
+          {deployRuntime.deployedVersions.map((process) => (
             <div key={`${process.namespace}/${process.code}`} className={styles.runtimeListItem}>
               <span>
                 {process.namespace}/{process.code}
@@ -748,18 +754,41 @@ function RuntimeList({
   title,
   emptyText,
   children,
+  pageSize = 6,
 }: {
   title: string
   emptyText: string
-  children: ReactNode
+  children: ReactNode[]
+  pageSize?: number
 }) {
-  const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children)
+  const { t } = useTranslation()
+  const [page, setPage] = useState(1)
+  const current = Math.min(page, Math.max(1, Math.ceil(children.length / pageSize)))
+  const visible = children.slice((current - 1) * pageSize, current * pageSize)
 
   return (
-    <div className={styles.runtimeList}>
+    <section className={styles.runtimeList} aria-label={title}>
       <div className={styles.runtimeListTitle}>{title}</div>
-      {hasChildren ? children : <div className={styles.runtimeEmpty}>{emptyText}</div>}
-    </div>
+      {children.length > 0 ? (
+        <>
+          {visible}
+          <Pagination
+            aria-label={title}
+            current={current}
+            pageSize={pageSize}
+            total={children.length}
+            onChange={setPage}
+            showSizeChanger={false}
+            size="small"
+            showTotal={(total, range) =>
+              t('monitoring.runtimeListRange', { start: range[0], end: range[1], total })
+            }
+          />
+        </>
+      ) : (
+        <div className={styles.runtimeEmpty}>{emptyText}</div>
+      )}
+    </section>
   )
 }
 
@@ -771,6 +800,14 @@ function ExecutionTrendsChart({
 }: ChartProps & { trends: ExecutionTrend[] }) {
   const axisTickProps = { fill: colors.axis, fontSize: 12 }
   const title = t('monitoring.executionTrends')
+  const formatter = new Intl.DateTimeFormat(
+    undefined,
+    trends.length > 1 && Date.parse(trends[1].time) - Date.parse(trends[0].time) >= 86400_000
+      ? { month: 'short', day: 'numeric' }
+      : { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }
+  )
+  const tick = (time: string) =>
+    Number.isNaN(Date.parse(time)) ? time : formatter.format(new Date(time))
   const chartLabel = [
     title,
     ...trends.map(
@@ -785,19 +822,34 @@ function ExecutionTrendsChart({
         <div role="img" aria-label={chartLabel}>
           <ResponsiveContainer width="100%" height={300}>
             <LineChart data={trends} accessibilityLayer={false}>
-              <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
-              <XAxis dataKey="time" stroke={colors.axis} tick={axisTickProps} />
-              <YAxis stroke={colors.axis} tick={axisTickProps} />
-              <Tooltip contentStyle={tooltipStyle(isDark)} />
+              <CartesianGrid strokeDasharray="3 4" vertical={false} stroke={colors.grid} />
+              <XAxis
+                dataKey="time"
+                tickFormatter={tick}
+                minTickGap={32}
+                stroke={colors.axis}
+                tick={axisTickProps}
+              />
+              <YAxis width={38} allowDecimals={false} stroke={colors.axis} tick={axisTickProps} />
+              <Tooltip
+                labelFormatter={(value) => formatDateTime(String(value))}
+                contentStyle={tooltipStyle(isDark)}
+              />
               <Legend />
               <Line
                 type="monotone"
+                dot={false}
+                strokeWidth={2.3}
+                isAnimationActive={false}
                 dataKey="success"
                 stroke="var(--success-main)"
                 name={t('monitoring.success')}
               />
               <Line
                 type="monotone"
+                dot={false}
+                strokeWidth={2.3}
+                isAnimationActive={false}
                 dataKey="failed"
                 stroke="var(--error-main)"
                 name={t('monitoring.failed')}
@@ -846,17 +898,29 @@ function VersionDistributionChart({
         <div role="img" aria-label={chartLabel}>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={chartData} accessibilityLayer={false}>
-              <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
+              <CartesianGrid strokeDasharray="3 4" vertical={false} stroke={colors.grid} />
               <XAxis dataKey="effectiveVersion" stroke={colors.axis} tick={axisTickProps} />
-              <YAxis stroke={colors.axis} tick={axisTickProps} />
+              <YAxis width={38} allowDecimals={false} stroke={colors.axis} tick={axisTickProps} />
               <Tooltip
                 contentStyle={tooltipStyle(isDark)}
                 labelFormatter={(_, payload) => payload[0]?.payload.routeLabel}
                 labelStyle={{ maxWidth: 320, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
               />
               <Legend />
-              <Bar dataKey="success" fill="var(--success-main)" name={t('monitoring.success')} />
-              <Bar dataKey="failed" fill="var(--error-main)" name={t('monitoring.failed')} />
+              <Bar
+                isAnimationActive={false}
+                maxBarSize={42}
+                dataKey="success"
+                fill="var(--success-main)"
+                name={t('monitoring.success')}
+              />
+              <Bar
+                isAnimationActive={false}
+                maxBarSize={42}
+                dataKey="failed"
+                fill="var(--error-main)"
+                name={t('monitoring.failed')}
+              />
             </BarChart>
           </ResponsiveContainer>
         </div>
@@ -867,13 +931,12 @@ function VersionDistributionChart({
   )
 }
 
-function TopProcessesAndErrorsPanel({
+function TopProcessesPanel({
   topProcesses,
-  errors,
   colors,
   isDark,
   t,
-}: ChartProps & { topProcesses: TopProcessStats[]; errors: ErrorSummary[] }) {
+}: ChartProps & { topProcesses: TopProcessStats[] }) {
   const axisTickProps = { fill: colors.axis, fontSize: 12 }
   const topProcessesTitle = t('monitoring.topProcesses')
   const topProcessesLabel = [
@@ -885,30 +948,43 @@ function TopProcessesAndErrorsPanel({
   ].join('. ')
 
   return (
-    <Row gutter={[24, 24]} className={styles.chartsRow}>
-      <Col xs={24} md={12}>
-        <ChartPanel title={topProcessesTitle}>
-          {topProcesses.length > 0 ? (
-            <div role="img" aria-label={topProcessesLabel}>
-              <ResponsiveContainer width="100%" height={300}>
-                <BarChart data={topProcesses} accessibilityLayer={false}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={colors.grid} />
-                  <XAxis dataKey="processCode" stroke={colors.axis} tick={axisTickProps} />
-                  <YAxis stroke={colors.axis} tick={axisTickProps} />
-                  <Tooltip contentStyle={tooltipStyle(isDark)} />
-                  <Bar dataKey="executionCount" fill="var(--primary-500)" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <Empty description={t('monitoring.noData')} />
-          )}
-        </ChartPanel>
-      </Col>
-      <Col xs={24} md={12}>
-        <RecentErrorsPanel errors={errors} t={t} />
-      </Col>
-    </Row>
+    <ChartPanel title={topProcessesTitle}>
+      {topProcesses.length > 0 ? (
+        <div role="img" aria-label={topProcessesLabel}>
+          <ResponsiveContainer width="100%" height={300}>
+            <BarChart layout="vertical" data={topProcesses} accessibilityLayer={false}>
+              <CartesianGrid strokeDasharray="3 4" vertical={false} stroke={colors.grid} />
+              <XAxis
+                type="number"
+                allowDecimals={false}
+                stroke={colors.axis}
+                tick={axisTickProps}
+              />
+              <YAxis
+                dataKey="processCode"
+                type="category"
+                width={140}
+                stroke={colors.axis}
+                tick={axisTickProps}
+                tickFormatter={(value: string) =>
+                  value.length > 21 ? value.slice(0, 19) + '…' : value
+                }
+              />
+              <Tooltip contentStyle={tooltipStyle(isDark)} />
+              <Bar
+                isAnimationActive={false}
+                maxBarSize={42}
+                dataKey="executionCount"
+                fill="var(--primary-500)"
+                radius={[0, 5, 5, 0]}
+              />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      ) : (
+        <Empty description={t('monitoring.noData')} />
+      )}
+    </ChartPanel>
   )
 }
 
@@ -919,7 +995,22 @@ function RecentErrorsPanel({ errors, t }: { errors: ErrorSummary[]; t: TFunction
         <ul className={styles.errorListContainer}>
           {errors.map((error, index) => (
             <li key={`${error.processCode}-${index}`} className={styles.errorItem}>
-              <div className={styles.errorFlowCode}>{error.processCode}</div>
+              <Link
+                className={styles.errorFlowCode}
+                to={
+                  ROUTES.OPERATE_LOGS +
+                  '?' +
+                  new URLSearchParams({
+                    processCode: error.processCode,
+                    ...(error.effectiveVersion && { effectiveVersion: error.effectiveVersion }),
+                    keyword: error.errorCode,
+                    status: 'failed',
+                  })
+                }
+              >
+                {error.processCode}
+                <span>{t('logs.title')} ↗</span>
+              </Link>
               <div className={styles.errorMessage}>{error.errorMessage}</div>
               <div className={styles.errorMeta}>{formatErrorMeta(error, t)}</div>
             </li>
@@ -937,6 +1028,60 @@ function formatErrorMeta(error: ErrorSummary, t: TFunction) {
     ? `${t('monitoring.version')}: ${error.effectiveVersion} | `
     : ''
   return `${error.errorCode} | ${version}${t('monitoring.errorCount')}: ${error.count} | ${t('monitoring.lastOccurred')}: ${formatDateTime(error.lastOccurred)}`
+}
+
+function MonitoringSections({
+  processRuntimeEnabled,
+  loading,
+}: {
+  processRuntimeEnabled: boolean
+  loading: boolean
+}) {
+  const { t } = useTranslation()
+  const { pathname, search, hash, key } = useLocation()
+  const lastLocatedNavigation = useRef<string | null>(null)
+  // A route may arrive before its lazy page and initial monitoring data are ready.
+  // Locate once per navigation, including repeated clicks on the same link; ordinary data refreshes must not move the user's viewport.
+  useEffect(() => {
+    if (!hash) {
+      lastLocatedNavigation.current = null
+      return
+    }
+    if (
+      loading ||
+      lastLocatedNavigation.current === key ||
+      new URLSearchParams(search).has('invocationId')
+    )
+      return
+    const section = Object.values(MONITORING_SECTIONS).find((id) => `#${id}` === hash)
+    if (!section) return
+    const element = document.getElementById(section)
+    if (!element) return
+    lastLocatedNavigation.current = key
+    element.focus({ preventScroll: true })
+    element.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }, [hash, key, loading, search])
+
+  return (
+    <nav className={styles.sectionNav} aria-label={t('monitoring.sectionNavigation')}>
+      <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.trends }}>
+        {t('monitoring.executionTrends')}
+      </Link>
+      {processRuntimeEnabled && (
+        <>
+          <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.queues }}>
+            {t('monitoring.opsControlPlane')}
+          </Link>
+          <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.invocations }}>
+            {t('monitoring.invocationLedger')}
+          </Link>
+          <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.runtime }}>
+            {t('monitoring.deployRuntime')}
+          </Link>
+        </>
+      )}
+    </nav>
+  )
 }
 
 const Monitoring: React.FC = () => {
@@ -965,7 +1110,7 @@ const Monitoring: React.FC = () => {
   )
 
   const isDark = theme === 'dark'
-  const chartColors = isDark ? CHART_COLORS_DARK : CHART_COLORS_LIGHT
+  const chartProps = { colors: isDark ? CHART_COLORS_DARK : CHART_COLORS_LIGHT, isDark, t }
   const failedSourceNames = failedSources.map((source) => t(`monitoring.source.${source}`))
 
   return (
@@ -1020,45 +1165,67 @@ const Monitoring: React.FC = () => {
           <Option value="7d">{t('monitoring.timeRange.7d')}</Option>
           <Option value="30d">{t('monitoring.timeRange.30d')}</Option>
         </Select>
+        <MonitoringSections processRuntimeEnabled={processRuntimeEnabled} loading={loading} />
       </FilterBar>
 
       <Spin spinning={loading && !capabilityError}>
         <MetricGrid metrics={metricItems(data.metrics, t)} columns={4} />
+        <div
+          id={MONITORING_SECTIONS.trends}
+          tabIndex={-1}
+          className={styles.anchorSection + ' ' + styles.trends}
+        >
+          <Row gutter={20}>
+            <Col xs={24} xl={15}>
+              <ExecutionTrendsChart trends={data.trends} {...chartProps} />
+            </Col>
+            <Col xs={24} xl={9}>
+              <RecentErrorsPanel errors={data.errors} t={t} />
+            </Col>
+          </Row>
+        </div>
         {processRuntimeEnabled && (
           <>
-            <OpsControlPlanePanel
-              routingOutboxControl={data.routingOutboxControl}
-              asyncHealth={data.asyncHealth}
-              staleSources={failedSources}
-              reloadOpsData={reloadOpsData}
-              onAsyncQueueChanged={refreshAsyncLedger}
-              t={t}
-            />
-            <AsyncInvocationOperations
-              onQueueChanged={reloadOpsData}
-              refreshToken={asyncLedgerRevision}
-            />
-            <DeploymentRuntimePanel
-              deployRuntime={data.deployRuntime}
-              stale={failedSources.includes('deployRuntime')}
-              t={t}
-            />
+            <div id={MONITORING_SECTIONS.queues} tabIndex={-1} className={styles.anchorSection}>
+              <OpsControlPlanePanel
+                routingOutboxControl={data.routingOutboxControl}
+                asyncHealth={data.asyncHealth}
+                staleSources={failedSources}
+                reloadOpsData={reloadOpsData}
+                onAsyncQueueChanged={refreshAsyncLedger}
+                t={t}
+              />
+            </div>
+            <div
+              id={MONITORING_SECTIONS.invocations}
+              tabIndex={-1}
+              className={styles.anchorSection}
+            >
+              <AsyncInvocationOperations
+                onQueueChanged={reloadOpsData}
+                refreshToken={asyncLedgerRevision}
+              />
+            </div>
+            <div id={MONITORING_SECTIONS.runtime} tabIndex={-1} className={styles.anchorSection}>
+              <DeploymentRuntimePanel
+                deployRuntime={data.deployRuntime}
+                stale={failedSources.includes('deployRuntime')}
+                t={t}
+              />
+            </div>
           </>
         )}
-        <ExecutionTrendsChart trends={data.trends} colors={chartColors} isDark={isDark} t={t} />
-        <VersionDistributionChart
-          versionDistribution={data.versionDistribution}
-          colors={chartColors}
-          isDark={isDark}
-          t={t}
-        />
-        <TopProcessesAndErrorsPanel
-          topProcesses={data.topProcesses}
-          errors={data.errors}
-          colors={chartColors}
-          isDark={isDark}
-          t={t}
-        />
+        <Row gutter={20} className={styles.chartsRow}>
+          <Col xs={24} xl={14}>
+            <VersionDistributionChart
+              versionDistribution={data.versionDistribution}
+              {...chartProps}
+            />
+          </Col>
+          <Col xs={24} xl={10}>
+            <TopProcessesPanel topProcesses={data.topProcesses} {...chartProps} />
+          </Col>
+        </Row>
       </Spin>
     </div>
   )
