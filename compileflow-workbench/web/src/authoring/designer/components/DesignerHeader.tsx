@@ -800,7 +800,13 @@ function HeaderRight({
       {compact ? (
         <CompactActionsButton groups={compactActions} />
       ) : (
-        <Dropdown menu={{ items: moreActions }} trigger={['click']} placement="bottomRight">
+        // Keep commands stationary between pointer down and up, even during a large import.
+        <Dropdown
+          menu={{ items: moreActions }}
+          trigger={['click']}
+          placement="bottomRight"
+          transitionName=""
+        >
           <Button
             type="text"
             size="small"
