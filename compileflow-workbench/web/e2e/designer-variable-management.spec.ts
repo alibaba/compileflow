@@ -1,5 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test'
 
+import { escapeXml } from '../src/shared/processes/serialization/xmlEscaping'
+
 import { assertNoPageErrors, exportDesignerXml, trackErrors } from './journey-helpers'
 
 const LONG_NAME = 'customerEligibilityAndRegionalMarketingPromotionSettlementReconciliationResult'
@@ -49,8 +51,8 @@ const LABELS = {
 function variableFixture(model: 'tbbpm' | 'bpmn') {
   const variables = NAMES.map(
     (name, index) =>
-      `<${model === 'bpmn' ? 'cf:' : ''}var name="${name}" dataType="${
-        index === 0 ? JAVA_TYPE.replace(/</g, '&lt;').replace(/>/g, '&gt;') : 'java.lang.String'
+      `<${model === 'bpmn' ? 'cf:' : ''}var name="${escapeXml(name)}" dataType="${
+        index === 0 ? escapeXml(JAVA_TYPE) : 'java.lang.String'
       }" inOutType="param"${index === 0 ? ' defaultValue="null" description="Business eligibility details"' : ''}/>`
   ).join('')
   return model === 'tbbpm'

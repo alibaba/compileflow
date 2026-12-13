@@ -90,6 +90,8 @@ for (const theme of ['light', 'dark'] as const) {
         await page.keyboard.press('Control+/')
         const modal = page.getByRole('dialog', { name: 'Keyboard shortcuts', exact: true })
         await expect(modal).toBeVisible()
+        // Opening focus can reset the list position if the test scrolls too early.
+        await expect.poll(() => modal.evaluate((el) => el.matches(':focus-within'))).toBe(true)
         await modal.evaluate((element) =>
           Promise.all(
             element.getAnimations().map((animation) => animation.finished.catch(() => undefined))
