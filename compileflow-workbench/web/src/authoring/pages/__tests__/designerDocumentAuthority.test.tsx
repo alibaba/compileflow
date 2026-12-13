@@ -163,6 +163,30 @@ function renderDesigner(
   return router
 }
 
+function applyProtectedDraft(draft: string) {
+  expect(screen.getByLabelText('XML')).toHaveValue(draft)
+  expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
+  const apply = screen.getByRole('button', { name: i18n.t('designer.xmlEditor.apply') })
+  expect(apply).toBeEnabled()
+  fireEvent.click(apply)
+  expect(apply).toBeDisabled()
+  expect(store.getState().editor.present.currentProcess?.nodes.map((node) => node.id)).toEqual([
+    'pending-start',
+  ])
+  return (screen.getByLabelText('XML') as HTMLTextAreaElement).value
+}
+
+function checkOriginalAfterReplacement(original: string, replaced: boolean) {
+  if (replaced)
+    act(() => {
+      store.dispatch(UndoActionCreators.undo())
+    })
+  expect(screen.getByLabelText('XML')).toHaveValue(original)
+  expect(store.getState().editor.present.currentProcess?.nodes.map((node) => node.id)).toEqual([
+    'pending-start',
+  ])
+}
+
 describe('designer document authority', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
@@ -552,20 +576,21 @@ describe('designer document authority', () => {
       const imported = valid
         ? '<bpm code="imported"><start id="imported-start"/></bpm>'
         : '<unfinished'
+      const read = vi.fn(async () => new TextEncoder().encode(imported).buffer)
       vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
         this: HTMLInputElement
       ) {
-        fireEvent.change(this, {
-          target: {
-            files: [{ arrayBuffer: async () => new TextEncoder().encode(imported).buffer }],
-          },
-        })
+        fireEvent.change(this, { target: { files: [{ arrayBuffer: read }] } })
       })
-
+      const importXml = screen.getByRole('button', { name: 'Import XML' })
+      fireEvent.click(importXml)
+      expect(read).not.toHaveBeenCalled()
+      const original = applyProtectedDraft(draft)
       await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Import XML' }))
+        fireEvent.click(importXml)
         await Promise.resolve()
       })
+      expect(read).toHaveBeenCalledOnce()
 
       if (valid) {
         expect(
@@ -578,9 +603,9 @@ describe('designer document authority', () => {
           'pending-start'
         )
       } else {
-        expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
-        expect(screen.getByLabelText('XML')).toHaveValue(draft)
+        expect(await screen.findByText(/^Import failed:/)).toBeInTheDocument()
       }
+      checkOriginalAfterReplacement(original, valid)
     }
   )
 
@@ -589,19 +614,21 @@ describe('designer document authority', () => {
     async (change) => {
       renderDesigner()
       fireEvent.click(screen.getByTestId('designer-tab-xml'))
-      fireEvent.change(screen.getByLabelText('XML'), {
-        target: { value: '<bpm code="draft"><start id="pending-start"/></bpm>' },
-      })
       let finishRead!: (bytes: ArrayBuffer) => void
       const reading = new Promise<ArrayBuffer>((resolve) => {
         finishRead = resolve
       })
+      const read = vi.fn(() => reading)
       vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
         this: HTMLInputElement
       ) {
-        fireEvent.change(this, { target: { files: [{ arrayBuffer: () => reading }] } })
+        fireEvent.change(this, { target: { files: [{ arrayBuffer: read }] } })
       })
       fireEvent.click(screen.getByRole('button', { name: 'Import XML' }))
+      expect(read).toHaveBeenCalledOnce()
+      fireEvent.change(screen.getByLabelText('XML'), {
+        target: { value: '<bpm code="draft"><start id="pending-start"/></bpm>' },
+      })
       const newerDraft = '<bpm code="draft"><start id="newer-start"/></bpm>'
       const applies = change !== 'edit'
       const expectedNode = change === 'apply' ? 'pending-start' : 'newer-start'
@@ -649,11 +676,18 @@ describe('designer document authority', () => {
       fireEvent.click(screen.getByTestId('designer-tab-xml'))
       const draft = '<bpm code="draft"><start id="pending-start"/></bpm>'
       fireEvent.change(screen.getByLabelText('XML'), { target: { value: draft } })
-      fireEvent.click(screen.getByRole('button', { name: 'Open local snapshots' }))
-      const restore = await screen.findByRole('button', {
-        name: i18n.t('designer.localSnapshots.restore'),
-      })
-      fireEvent.click(restore)
+      const restore = async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Open local snapshots' }))
+        fireEvent.click(
+          await screen.findByRole('button', {
+            name: i18n.t('designer.localSnapshots.restore'),
+          })
+        )
+      }
+      await restore()
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      const original = applyProtectedDraft(draft)
+      await restore()
 
       if (valid) {
         expect(
@@ -666,9 +700,9 @@ describe('designer document authority', () => {
           'pending-start'
         )
       } else {
-        expect(store.getState().editor.present.currentProcess?.nodes).toEqual([])
-        expect(screen.getByLabelText('XML')).toHaveValue(draft)
+        expect(await screen.findByText(/^Restore failed:/)).toBeInTheDocument()
       }
+      checkOriginalAfterReplacement(original, valid)
     }
   )
 
