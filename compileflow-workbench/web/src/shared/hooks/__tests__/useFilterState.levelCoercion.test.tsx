@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { MemoryRouter, useSearchParams } from 'react-router-dom'
+import { MemoryRouter, useLocation, useSearchParams } from 'react-router-dom'
 
 import { useExampleFilter } from '@/learn/hooks/useExampleFilter'
 import type { Example } from '@/shared/contracts'
@@ -142,6 +142,26 @@ describe('useFilterState level coercion (ExampleList regression)', () => {
 
     act(() => result.current.clearAll())
     expect(result.current.params.toString()).toBe('source=shared')
+  })
+
+  it('keeps the fragment while normalizing, changing and clearing filters', async () => {
+    const { result } = renderHook(
+      () => {
+        const [, set, clear] = useFilterState({ timeRange: '24h' })
+        return { set, clear, location: useLocation() }
+      },
+      { wrapper: wrapper('/operate/monitoring?timeRange=24h#monitoring-invocations') }
+    )
+    await waitFor(() =>
+      expect(result.current.location).toMatchObject({ search: '', hash: '#monitoring-invocations' })
+    )
+    act(() => result.current.set('timeRange', '6h'))
+    expect(result.current.location).toMatchObject({
+      search: '?timeRange=6h',
+      hash: '#monitoring-invocations',
+    })
+    act(() => result.current.clear())
+    expect(result.current.location).toMatchObject({ search: '', hash: '#monitoring-invocations' })
   })
 
   it('filters examples by level from URL state end-to-end', () => {

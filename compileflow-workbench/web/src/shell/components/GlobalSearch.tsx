@@ -387,13 +387,26 @@ function QuickLinks({
   const path = executionPath(capabilities?.target)
   const links = QUICK_LINKS.filter((link) => {
     if (!link.path.startsWith(ROUTES.OPERATE)) return true
-    if (isStandaloneMode()) return false
+    if (isStandaloneMode()) return true
     if (link.path === ROUTES.OPERATE_MONITORING || link.path === ROUTES.OPERATE_LOGS) {
       return hasProcessObservability(capabilities?.target)
     }
     return true
   })
-  if (!isStandaloneMode() && path) {
+  if (isStandaloneMode()) {
+    links.push(
+      {
+        labelKey: 'standalone.execution',
+        path: ROUTES.OPERATE_EXECUTIONS,
+        descKey: 'search.quickLink.executionDesc',
+      },
+      {
+        labelKey: 'standalone.runs',
+        path: ROUTES.OPERATE_DURABLE_RUNS,
+        descKey: 'standalone.runsDesc',
+      }
+    )
+  } else if (path) {
     links.push({ labelKey: 'studio.execution', path, descKey: 'search.quickLink.executionDesc' })
   }
   if (!show) return null

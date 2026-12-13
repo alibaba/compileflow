@@ -3,10 +3,12 @@ import type { TableColumnsType } from 'antd'
 import { Alert, Button, Empty, Input, Select, Table } from 'antd'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router-dom'
 
 import { SemanticTag } from '@/shared/components/page'
 import type { AsyncInvocationSummary, AsyncInvocationStatus } from '@/shared/contracts'
 import { usePaginationItemRender } from '@/shared/hooks/usePaginationItemRender'
+import { ROUTES } from '@/shared/navigation/routes'
 
 import styles from './AsyncInvocationOperations.module.css'
 import { formatTimestamp, routeLabel, statusTagKind } from './asyncInvocationView'
@@ -96,13 +98,16 @@ export function AsyncInvocationLedger({ ledger, onInspect }: AsyncInvocationLedg
           <h2>{t('monitoring.invocationLedger')}</h2>
           <p>{t('monitoring.invocationLedgerDescription')}</p>
         </div>
-        <Button
-          icon={<ReloadOutlined />}
-          loading={ledger.loading}
-          onClick={() => void ledger.loadInvocations()}
-        >
-          {t('common.refresh')}
-        </Button>
+        <div className={styles.actions}>
+          <Link to={ROUTES.OPERATE_EXECUTIONS}>{t('executions.new')}</Link>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={ledger.loading}
+            onClick={() => void ledger.loadInvocations()}
+          >
+            {t('common.refresh')}
+          </Button>
+        </div>
       </header>
 
       <div className={styles.filters}>

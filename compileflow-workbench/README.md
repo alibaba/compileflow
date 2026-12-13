@@ -6,7 +6,7 @@ Use CompileFlow Workbench to design and manage flows in a browser:
 - **Build** lets you draw a flow, edit its properties, check it, and preview a draft.
 - **Operate** saves Server drafts, publishes versions, changes routing, and shows execution and deployment records.
 
-The [online Workbench](https://compileflow.github.io/workbench/) runs in **standalone mode**. It offers Learn, Build, local drafts, XML export and browser simulation without a Server or database. Use connected mode when you need Java execution, Server drafts, version management or Operate.
+The [online Workbench](https://compileflow.github.io/workbench/) runs in **standalone mode**. Design flows, save drafts locally, and use the [operations sandbox](https://compileflow.github.io/workbench/#/operate) to try a canary rollout, retry a failed invocation, or resume a waiting AI workflow. Sandbox records live in page memory. Reloading resets them and keeps saved workspace drafts. Connect to Workbench Server for Java execution, shared records and actual deployments.
 
 Workbench consists of the React application in [`web/`](web/) and the Spring Boot service in [`server/`](server/). Their shared build and deployment configuration is in this directory.
 

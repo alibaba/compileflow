@@ -24,6 +24,7 @@ import {
 } from '@/shared/api/processes'
 import { ThemeProvider } from '@/shared/contexts/ThemeContext'
 import type { AsyncInvocationResponse } from '@/shared/contracts'
+import i18n from '@/shared/i18n'
 
 import Monitoring from '../Monitoring'
 
@@ -123,10 +124,10 @@ const queuedRedrive: AsyncInvocationResponse = {
   error: undefined,
 }
 
-function monitoringPage() {
+function monitoringPage(initialEntry = '/operate/monitoring') {
   return (
     <ConfigProvider theme={{ token: { motion: false } }}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <ThemeProvider>
           <Monitoring />
         </ThemeProvider>
@@ -222,6 +223,113 @@ describe('Monitoring operations control plane', () => {
       requeuedInvocationIds: ['order-async-42'],
       conflictedInvocationIds: [],
     })
+  })
+
+  it('preserves a default-filter fragment, refocuses on repeated navigation and ignores refreshes', async () => {
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+    const scroll = vi.fn()
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scroll,
+    })
+    try {
+      render(monitoringPage('/operate/monitoring?timeRange=24h#monitoring-invocations'))
+      const link = await screen.findByRole('link', { name: i18n.t('monitoring.invocationLedger') })
+      await waitFor(() =>
+        expect(link).toHaveAttribute('href', '/operate/monitoring#monitoring-invocations')
+      )
+      const section = document.getElementById('monitoring-invocations')
+      await waitFor(() => expect(section).toHaveFocus())
+      link.focus()
+      fireEvent.click(link)
+      await waitFor(() => expect(section).toHaveFocus())
+      const count = scroll.mock.calls.length
+      link.focus()
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /刷新/ }))
+      })
+      expect(link).toHaveFocus()
+      expect(scroll).toHaveBeenCalledTimes(count)
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original)
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    }
+  })
+
+  it('keeps every runtime diagnostic reachable beyond the first page', async () => {
+    vi.mocked(getDeploymentRuntimeDiagnostics).mockResolvedValue({
+      available: true,
+      started: true,
+      topology: 'embedded',
+      inflightCount: 0,
+      inflightCapacity: 10,
+      inflightAvailablePermits: 10,
+      failureBackoffMs: 300_000,
+      retainedRuntimeCount: 7,
+      desiredAliasCount: 9,
+      localReadyAliasCount: 8,
+      pendingAliasCount: 0,
+      failedAliasCount: 1,
+      aliases: Array.from({ length: 9 }, (_, index) => ({
+        namespace: 'default',
+        code: `flow-${index}`,
+        alias: 'production',
+        desiredRevision: '2',
+        localReadyRevision: index === 8 ? '1' : '2',
+        desiredDeleted: false,
+        localReadyDeleted: false,
+        state: index === 8 ? 'failed' : 'local_ready',
+        failureReason: index === 8 ? 'Only failure on the last page' : undefined,
+      })),
+      demandedVersions: Array.from({ length: 7 }, (_, index) => ({
+        id: `required-${index}`,
+        namespace: 'default',
+        code: `required-${index}`,
+        version: 'v1',
+      })),
+      backedOffVersions: Array.from({ length: 7 }, (_, index) => ({
+        id: `retry-${index}`,
+        namespace: 'default',
+        code: `retry-${index}`,
+        version: 'v1',
+        blockedUntil: '2026-08-02T00:01:00Z',
+        remainingMs: 10_000,
+        reason: `retry reason ${index}`,
+      })),
+      deployedVersions: Array.from({ length: 7 }, (_, index) => ({
+        namespace: 'default',
+        code: `installed-${index}`,
+        versions: ['v1'],
+      })),
+      inflightVersions: [],
+      pendingReleaseVersions: [],
+      timestamp: '2026-08-02T00:00:00Z',
+    })
+    renderMonitoring()
+    const aliases = await screen.findByRole('region', { name: i18n.t('monitoring.runtimeAliases') })
+    expect(
+      within(aliases).getByText(
+        i18n.t('monitoring.runtimeListRange', { start: 1, end: 8, total: 9 })
+      )
+    ).toBeVisible()
+    fireEvent.click(within(aliases).getByTitle('2'))
+    expect(within(aliases).getByText('flow-8@production')).toBeVisible()
+    expect(within(aliases).getByText(/Only failure on the last page/)).toBeVisible()
+
+    for (const [key, finalItem] of [
+      ['monitoring.runtimeDemandedList', 'required-6'],
+      ['monitoring.runtimeBackedOffList', 'retry-6@v1'],
+      ['monitoring.runtimeDeployedList', 'default/installed-6'],
+    ]) {
+      const region = screen.getByRole('region', { name: i18n.t(key) })
+      expect(
+        within(region).getByText(
+          i18n.t('monitoring.runtimeListRange', { start: 1, end: 6, total: 7 })
+        )
+      ).toBeVisible()
+      fireEvent.click(within(region).getByTitle('2'))
+      expect(within(region).getByText(finalItem)).toBeVisible()
+    }
   })
 
   it('distinguishes version distribution groups by process, namespace, alias and routing source', async () => {

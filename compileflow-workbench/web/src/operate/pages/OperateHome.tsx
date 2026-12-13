@@ -15,6 +15,8 @@ import { useNavigate } from 'react-router-dom'
 
 import { listDeployments } from '@/operate/api/deployments'
 import { getMetrics } from '@/operate/api/monitoring'
+import ExecutionPulse from '@/operate/components/ExecutionPulse'
+import OperationsScenarios from '@/operate/components/OperationsScenarios'
 import { listDurableRuns, type DurableRun } from '@/shared/api/durable'
 import type { ExecutionCapabilities } from '@/shared/api/execution'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
@@ -33,6 +35,7 @@ import {
   statusToTagKind,
 } from '@/shared/components/page'
 import { StudioStage } from '@/shared/components/page/StudioStage'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import type { Deployment } from '@/shared/contracts'
 import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
@@ -138,6 +141,7 @@ export function useOperateDashboardData(target: ExecutionTarget | null) {
     runPage: current?.target === 'DURABLE' ? current.page : null,
     recentDeployments,
     recentDeploymentsFailed,
+    refreshToken,
     retry,
   }
 }
@@ -246,23 +250,27 @@ function OperateStage({
 }) {
   const { t } = useTranslation()
   const path = executionPath(capabilities?.target)
+  const process = capabilities?.target === 'PROCESS'
+  const local = isStandaloneMode()
   return (
     <StudioStage className={styles.stage} variant="workspace">
       <div className={styles.stageCopy}>
         <h1>{t('studio.runCenter')}</h1>
         <p>
           {t(
-            capabilities?.target === 'DURABLE'
-              ? 'studio.durableIntro'
-              : capabilities
-                ? 'studio.processIntro'
-                : 'studio.connectionDescription'
+            local
+              ? 'standalone.demoIntro'
+              : capabilities?.target === 'DURABLE'
+                ? 'studio.durableIntro'
+                : capabilities
+                  ? 'studio.processIntro'
+                  : 'studio.connectionDescription'
           )}
         </p>
         <div className={styles.stageActions}>
           {path && (
             <Button type="primary" size="large" onClick={() => navigate(path)}>
-              {t('studio.execution')} <ArrowRightOutlined />
+              {t(local ? 'standalone.execution' : 'studio.execution')} <ArrowRightOutlined />
             </Button>
           )}
           <Button
@@ -278,7 +286,7 @@ function OperateStage({
             onClick={refresh}
           />
         </div>
-        {capabilities && (
+        {capabilities && !local && (
           <div className={styles.hostLabel}>
             {t('studio.runtime')}{' '}
             <span>
@@ -288,7 +296,8 @@ function OperateStage({
           </div>
         )}
       </div>
-      <div className={styles.signalFrame}>
+      {process && <ExecutionPulse key={data.refreshToken} />}
+      <div className={process ? styles.metricStrip : styles.signalFrame}>
         <RuntimeSignal capabilities={capabilities} data={data} navigate={navigate} />
       </div>
     </StudioStage>
@@ -451,10 +460,18 @@ function RecentDeploymentsPanel({
                   onActivate={() => navigate(buildDeploymentDetailPath(item.id))}
                 >
                   <SemanticListMeta
-                    title={item.processCode}
+                    title={
+                      <span className={styles.deployedVersion}>
+                        {item.processCode} <small>v{item.version}</small>
+                      </span>
+                    }
                     description={
                       <span className={styles.deployMeta}>
-                        {item.alias} · {formatDateTime(item.deployedAt ?? item.createdAt)}
+                        {item.alias}{' '}
+                        {item.strategy === 'canary' && item.canaryWeightBps != null && (
+                          <>· {t('operate.canaryShare', { share: item.canaryWeightBps / 100 })} </>
+                        )}
+                        · {formatDateTime(item.deployedAt ?? item.createdAt)}
                       </span>
                     }
                   />
@@ -484,8 +501,9 @@ function OperateHome() {
       {(data.loadFailed || error) && <LoadErrorAlert onRetry={retry} />}
       <div
         className={styles.dashboardGrid}
-        data-durable={capabilities?.target === 'DURABLE' || undefined}
+        data-split={isStandaloneMode() || capabilities?.target === 'DURABLE' || undefined}
       >
+        {isStandaloneMode() && <OperationsScenarios />}
         {capabilities?.target === 'DURABLE' && (
           <HubPanel>
             <RecentRunsPanel page={data.runPage} failed={data.metricsFailed} navigate={navigate} />
@@ -499,7 +517,7 @@ function OperateHome() {
           />
         </HubPanel>
       </div>
-      <ExploreSection navigate={navigate} target={capabilities?.target} />
+      {!isStandaloneMode() && <ExploreSection navigate={navigate} target={capabilities?.target} />}
     </HubSurface>
   )
 }

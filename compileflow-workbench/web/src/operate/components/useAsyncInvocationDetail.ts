@@ -25,8 +25,9 @@ export interface AsyncInvocationDetailState {
   selected: AsyncInvocationSummary | null
   attemptPage: AttemptPage
   loadingMore: boolean
-  inspectInvocation: (invocation: AsyncInvocationSummary) => void
+  inspectInvocation: (invocation: AsyncInvocationSummary | string) => void
   closeDetail: () => void
+  retryDetail: () => void
   loadDetail: (invocationId: string) => Promise<boolean>
   loadMoreAttempts: () => Promise<void>
   replaceSelected: (invocation: AsyncInvocationSummary) => void
@@ -94,15 +95,21 @@ export function useAsyncInvocationDetail(): AsyncInvocationDetailState {
   )
 
   const inspectInvocation = useCallback(
-    (invocation: AsyncInvocationSummary) => {
-      selectedInvocationId.current = invocation.invocationId
+    (invocation: AsyncInvocationSummary | string) => {
+      const id = typeof invocation === 'string' ? invocation : invocation.invocationId
+      selectedInvocationId.current = id
       setDetailOpen(true)
-      setSelected(invocation)
+      setSelected(typeof invocation === 'string' ? null : invocation)
       setAttemptPage(EMPTY_ATTEMPT_PAGE)
-      void loadDetail(invocation.invocationId)
+      void loadDetail(id)
     },
     [loadDetail]
   )
+
+  const retryDetail = useCallback(() => {
+    const id = selectedInvocationId.current
+    if (id && !detailPendingRef.current) void loadDetail(id)
+  }, [loadDetail])
 
   const closeDetail = useCallback(() => {
     selectedInvocationId.current = null
@@ -168,6 +175,7 @@ export function useAsyncInvocationDetail(): AsyncInvocationDetailState {
     loadingMore,
     inspectInvocation,
     closeDetail,
+    retryDetail,
     loadDetail,
     loadMoreAttempts,
     replaceSelected,

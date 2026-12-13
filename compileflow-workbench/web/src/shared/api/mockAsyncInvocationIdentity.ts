@@ -11,7 +11,7 @@ export function prepareMockAsyncInvocation(
   request: MockRequest,
   paramsJson: string
 ): { request: MockRequest; identity: string } {
-  requireIdentifier(code, 'processCode', 128)
+  requireMockProcessCode(code)
   requireIdentifier(request.invocationId, 'invocationId', 128, true)
   const { version, alias, routingKey, attributes } = normalizeRoute(
     request.routing,
@@ -43,6 +43,10 @@ export function prepareMockAsyncInvocation(
     )
   )
   return { request: normalized, identity }
+}
+
+export function requireMockProcessCode(code: string): void {
+  requireIdentifier(code, 'processCode', 128)
 }
 
 function normalizeRoute(routing: MockRequest['routing'], invocationId: string) {

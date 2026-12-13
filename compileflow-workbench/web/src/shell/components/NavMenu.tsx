@@ -4,7 +4,6 @@ import { Menu } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 
-import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { useTheme } from '@/shared/contexts/ThemeContext'
 import { isHubRootPath } from '@/shared/navigation/hubRoots'
 import { isRouteWithin, MODULE_META, ROUTES } from '@/shared/navigation/routes'
@@ -77,9 +76,7 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
       theme={theme === 'dark' ? 'dark' : 'light'}
       mode={mode}
       selectedKeys={activeKey ? [activeKey] : []}
-      items={
-        isStandaloneMode() ? menuItems.filter((item) => item?.key !== ROUTES.OPERATE) : menuItems
-      }
+      items={menuItems}
       onClick={onNavigate}
       className={`navMenu ${styles.navMenu} ${modeClass} ${isHub ? styles.navMenuHub : ''}`}
     />

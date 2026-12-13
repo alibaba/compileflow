@@ -40,14 +40,12 @@ describe('AppShell sidebar layout', () => {
 })
 
 describe('sidebar route ownership', () => {
-  it('keeps the connected operate navigation stable from its overview through detail pages', () => {
-    for (const standalone of [false, true]) {
-      for (const path of ['/', '/learn', '/build', '/build/designer', '/settings']) {
-        expect(getSidebarDomain(path, standalone)).toBeNull()
-      }
-      expect(getSidebarDomain('/operate', standalone)).toBe(standalone ? null : 'operate')
-      expect(getSidebarDomain('/learn/examples', standalone)).toBe('learn')
-      expect(getSidebarDomain('/operate/processes', standalone)).toBe(standalone ? null : 'operate')
+  it('keeps the operate navigation stable from its overview through detail pages', () => {
+    for (const path of ['/', '/learn', '/build', '/build/designer', '/settings']) {
+      expect(getSidebarDomain(path)).toBeNull()
     }
+    expect(getSidebarDomain('/operate')).toBe('operate')
+    expect(getSidebarDomain('/learn/examples')).toBe('learn')
+    expect(getSidebarDomain('/operate/processes')).toBe('operate')
   })
 })

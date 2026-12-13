@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 
 type FilterValue = string | number | undefined
 
@@ -44,7 +44,16 @@ export function useFilterState<T extends { [K in keyof T]: FilterValue }>(
   defaults: T,
   parsers?: FilterParsers<T>
 ): [T, FilterUpdater<T>, () => void, FilterBatchUpdater<T>] {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
+  const { pathname, hash, state } = useLocation()
+  const navigate = useNavigate()
+  // A search-only navigation otherwise erases a deep link's fragment.
+  const replaceSearch = useCallback(
+    (params: URLSearchParams) => {
+      void navigate({ pathname, search: params.toString(), hash }, { replace: true, state })
+    },
+    [navigate, pathname, hash, state]
+  )
 
   const filterState = useMemo((): T => {
     const state = { ...defaults }
@@ -72,59 +81,36 @@ export function useFilterState<T extends { [K in keyof T]: FilterValue }>(
       if (canonical === null) normalized.delete(param)
       else normalized.set(param, canonical)
     }
-    if (changed) setSearchParams(normalized, { replace: true })
-  }, [defaults, filterState, searchParams, setSearchParams])
-
-  const updateFilter = useCallback(
-    <K extends keyof T>(key: K, value: T[K]) => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          const defaultVal = defaults[key]
-          const isDefault = value === defaultVal || value === undefined || value === ''
-          if (isDefault) {
-            next.delete(String(key))
-          } else {
-            next.set(String(key), String(value))
-          }
-          return next
-        },
-        { replace: true }
-      )
-    },
-    [setSearchParams, defaults]
-  )
-
-  const clearAll = useCallback(() => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev)
-        for (const key of Object.keys(defaults)) next.delete(key)
-        return next
-      },
-      { replace: true }
-    )
-  }, [defaults, setSearchParams])
+    if (changed) replaceSearch(normalized)
+  }, [defaults, filterState, searchParams, replaceSearch])
 
   const updateFilters = useCallback(
     (values: Partial<T>) => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          for (const key of Object.keys(values) as Array<keyof T>) {
-            const value = values[key]
-            const defaultVal = defaults[key]
-            const isDefault = value === defaultVal || value === undefined || value === ''
-            if (isDefault) next.delete(String(key))
-            else next.set(String(key), String(value))
-          }
-          return next
-        },
-        { replace: true }
-      )
+      const next = new URLSearchParams(searchParams)
+      for (const key of Object.keys(values) as Array<keyof T>) {
+        const value = values[key]
+        if (value === defaults[key] || value === undefined || value === '') next.delete(String(key))
+        else next.set(String(key), String(value))
+      }
+      replaceSearch(next)
     },
-    [defaults, setSearchParams]
+    [defaults, searchParams, replaceSearch]
   )
+
+  const updateFilter = useCallback(
+    <K extends keyof T>(key: K, value: T[K]) => {
+      const change: Partial<T> = {}
+      change[key] = value
+      updateFilters(change)
+    },
+    [updateFilters]
+  )
+
+  const clearAll = useCallback(() => {
+    const next = new URLSearchParams(searchParams)
+    for (const key of Object.keys(defaults)) next.delete(key)
+    replaceSearch(next)
+  }, [defaults, searchParams, replaceSearch])
 
   return [filterState, updateFilter, clearAll, updateFilters]
 }

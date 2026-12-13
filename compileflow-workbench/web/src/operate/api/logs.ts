@@ -9,15 +9,17 @@ import type {
   LogPurgeResult,
 } from '@/shared/contracts'
 
-import { listMockLogs, mockLogs } from './mockLogData'
-
 export async function listLogs(params: LogFilterParams = {}): Promise<LogListResponse> {
-  if (isOperateMockMode()) return Promise.resolve(listMockLogs(params))
+  if (isOperateMockMode()) {
+    const { listMockLogs } = await import('./mockLogData')
+    return listMockLogs(params)
+  }
   return apiClient.get<LogListResponse>('/api/execution-logs', { params })
 }
 
 export async function getLogById(id: string): Promise<ExecutionLog> {
   if (isOperateMockMode()) {
+    const { mockLogs } = await import('./mockLogData')
     const found = mockLogs.find((log) => log.id === id)
     if (found) return Promise.resolve(found)
     return Promise.reject(new Error(`Mock: log ${id} not found`))
@@ -29,6 +31,7 @@ export async function getLogById(id: string): Promise<ExecutionLog> {
 
 export async function exportLogs(params: LogExportParams): Promise<Blob> {
   if (isOperateMockMode()) {
+    const { listMockLogs, mockLogs } = await import('./mockLogData')
     const { data } = listMockLogs({ ...params, page: 1, pageSize: mockLogs.length })
     const header =
       'id,processCode,invocationId,traceId,status,startTime,endTime,durationMs,' +
@@ -78,6 +81,7 @@ function escapeCsvCell(value: unknown): string {
 
 export async function purgeLogs(params: LogPurgeParams): Promise<LogPurgeResult> {
   if (isOperateMockMode()) {
+    const { mockLogs } = await import('./mockLogData')
     const cutoff = Date.parse(params.before)
     if (!Number.isFinite(cutoff)) throw new Error('Mock: invalid log purge cutoff')
     let deletedCount = 0

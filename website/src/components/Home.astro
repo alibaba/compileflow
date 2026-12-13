@@ -9,12 +9,12 @@ const features = zh ? [
   ['Process Engine', '在 Java 应用内直接编排与执行 TBBPM、BPMN 流程。', '/docs/quick-start/'],
   ['Deploy', '不可变版本、别名与灰度路由。', '/docs/hot-deploy/'],
   ['Durable', '持久化执行进度，支持等待、恢复与长时间运行。', '/docs/durable-process/'],
-  ['Workbench', '学习、可视化设计、校验与浏览器模拟。', '/workbench/'],
+  ['Workbench', '可视化设计与校验，在运维沙盒中演练发布、监控与恢复。', '/workbench/'],
 ] : [
   ['Process Engine', 'Model and execute TBBPM and BPMN workflows inside your Java application.', '/docs/quick-start/'],
   ['Deploy', 'Immutable versions, aliases, and canary routing.', '/docs/hot-deploy/'],
   ['Durable', 'Persist progress, wait, resume, and recover long-running work.', '/docs/durable-process/'],
-  ['Workbench', 'Learn, design, validate, and simulate workflows in your browser.', '/workbench/'],
+  ['Workbench', 'Design and validate workflows. Try a rollout, monitoring and recovery in the sandbox.', '/workbench/'],
 ]
 const title = zh ? '轻量、高性能、可嵌入的 Java 流程引擎' : 'Process execution, built for Java.'
 const description = zh ? '在应用中编排并执行流程，按需接入版本发布与持久化执行。' : 'A high-performance, embeddable process engine with versioned deployment and durable execution.'
@@ -24,7 +24,7 @@ const description = zh ? '在应用中编排并执行流程，按需接入版本
     <div>
       <p class="eyebrow">OPEN SOURCE / JAVA / APACHE 2.0</p>
       <h1>{title}</h1><p class="lead">{description}</p>
-      <div class="actions"><a class="button primary" href={prefix + '/docs/quick-start/'}>{zh ? '快速开始' : 'Get started'} →</a><a class="button" href="/workbench/">{zh ? '在线体验' : 'Try online'} ↗</a></div>
+      <div class="actions"><a class="button primary" href={prefix + '/docs/quick-start/'}>{zh ? '快速开始' : 'Get started'} →</a><a class="button" href="/workbench/">{zh ? '在线体验' : 'Try online'} ↗</a><a class="button" href="/workbench/#/operate">{zh ? '运维沙盒' : 'Operations sandbox'} ↗</a></div>
       <p class="muted">JDK 17 · 21 · 25 · {release.version}</p>
       {release.channel === 'preview' && <p class="preview">{zh ? '开发预览 · 与所选源码版本对应' : 'Development preview · built from the selected source revision'}</p>}
     </div>

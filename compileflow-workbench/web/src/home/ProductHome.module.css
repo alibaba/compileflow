@@ -115,6 +115,36 @@
   max-width: 27em;
   text-wrap: balance;
 }
+:global(html[lang^='en']) .eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  text-wrap: balance;
+}
+.highlights {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1vw, 14px);
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: clamp(13px, 1.05vw, 15px);
+  font-weight: 500;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+.highlights li + li {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
+.highlights li + li::before {
+  content: '';
+  flex: 0 0 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .actions {
   flex-wrap: wrap;
   gap: 12px;
@@ -397,6 +427,7 @@
     margin: 16px auto 27px;
   }
   .eyebrow,
+  .highlights,
   .actions,
   .foundation {
     justify-content: center;

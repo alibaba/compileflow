@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import {
   openDesignerFromOperateProcessCode,
   openDesignerFromWorkspaceProcess,
@@ -37,6 +38,7 @@ export function DocumentSessionBar({ dirty }: { dirty: boolean }) {
   const sessions = useAppSelector((state) => state.editor.sessions)
   const order = useAppSelector((state) => state.editor.documentOrder)
   const active = identifyDocument(present)
+  const remoteOwner = isStandaloneMode() ? 'standalone.sandbox' : 'studio.remoteDocument'
   const activeKey = active?.key
   const stripRef = useRef<HTMLDivElement>(null)
   const libraryRef = useRef<HTMLButtonElement>(null)
@@ -139,7 +141,7 @@ export function DocumentSessionBar({ dirty }: { dirty: boolean }) {
                   />
                 )}
                 <span className="document-session-owner">
-                  {t(active.owner === 'local' ? 'studio.localDocument' : 'studio.remoteDocument')}
+                  {t(active.owner === 'local' ? 'studio.localDocument' : remoteOwner)}
                 </span>
               </div>
             ) : (
@@ -151,15 +153,13 @@ export function DocumentSessionBar({ dirty }: { dirty: boolean }) {
                   title={item.name}
                   aria-label={t('studio.switchDocument', {
                     name: item.name,
-                    owner: t(
-                      item.owner === 'local' ? 'studio.localDocument' : 'studio.remoteDocument'
-                    ),
+                    owner: t(item.owner === 'local' ? 'studio.localDocument' : remoteOwner),
                   })}
                 >
                   <FileOutlined aria-hidden="true" />
                   <span className="document-session-name">{item.name}</span>
                   <span className="document-session-owner">
-                    {t(item.owner === 'local' ? 'studio.localDocument' : 'studio.remoteDocument')}
+                    {t(item.owner === 'local' ? 'studio.localDocument' : remoteOwner)}
                   </span>
                 </button>
                 <button

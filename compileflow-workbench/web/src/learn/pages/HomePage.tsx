@@ -155,23 +155,21 @@ const HomePage = () => {
 
       <HubSection title={t('home.features')}>
         <HubActionGrid>
-          {workspaces
-            .filter((item) => !standalone || item.key !== 'operate')
-            .map((item) => (
-              <HubAction
-                key={item.key}
-                icon={item.icon}
-                accent={item.accent}
-                title={t(item.titleKey)}
-                description={t(item.descKey)}
-                action={
-                  <>
-                    {t(item.actionKey)} <ArrowRightOutlined />
-                  </>
-                }
-                onClick={item.onClick}
-              />
-            ))}
+          {workspaces.map((item) => (
+            <HubAction
+              key={item.key}
+              icon={item.icon}
+              accent={item.accent}
+              title={t(item.titleKey)}
+              description={t(item.descKey)}
+              action={
+                <>
+                  {t(item.actionKey)} <ArrowRightOutlined />
+                </>
+              }
+              onClick={item.onClick}
+            />
+          ))}
         </HubActionGrid>
       </HubSection>
     </HubSurface>

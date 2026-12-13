@@ -31,6 +31,8 @@ VITE_COMPILEFLOW_WORKBENCH_MODE=standalone pnpm build:web
 
 Serve `web/dist/` with a static HTTP server. To host at `/workbench/`, set `VITE_COMPILEFLOW_BASE_PATH=/workbench/` at build time and serve the same directory at that path. Standalone uses hash routes and the bundled example catalog; do not configure `VITE_COMPILEFLOW_OPERATE_MODE` for this build. Local drafts are stored per browser origin, so export a workspace backup before changing the hosting origin.
 
+The **Operate** sandbox keeps simulated versions, routing, run history, monitoring and logs in page memory. Reloading or resetting the demo discards these changes, including edits to drafts opened from Operate. Drafts saved in the local Build workspace remain in the browser. Use HTTPS or localhost so the browser can compute the SHA-256 digests used for canary routing and Durable definitions. The sandbox demonstrates state transitions with sample inputs. It does not run Java, scripts, external effects or AI services.
+
 The following sections describe **connected** deployments, which require a Server.
 
 ## Prerequisites

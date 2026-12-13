@@ -20,7 +20,7 @@ export function isStandaloneMode(): boolean {
 }
 
 export function isOperateMockMode(): boolean {
-  return APP_BUILD_CONFIG.operateMode === 'mock'
+  return isStandaloneMode() || APP_BUILD_CONFIG.operateMode === 'mock'
 }
 
 export function devLog(message: string, ...args: unknown[]): void {

@@ -60,25 +60,38 @@ function BrandLink({ isMobile }: { isMobile: boolean }) {
   )
 }
 
+function useLocalRuntime() {
+  const { pathname, search } = useLocation()
+  const demo =
+    matchesRoute(pathname, ROUTES.BUILD_DESIGNER) &&
+    new URLSearchParams(search).get('source') === 'operateProcessCode'
+  return demo
+    ? { label: 'standalone.sandbox', description: 'standalone.sandboxDetail' }
+    : { label: 'studio.local', description: 'studio.localDescription' }
+}
+
 function RuntimeContext({ compact = false }: { compact?: boolean }) {
   const { t } = useTranslation()
   const { capabilities, error, refresh } = useExecutionCapabilities()
   const standalone = isStandaloneMode()
+  const local = useLocalRuntime()
   const label = standalone
-    ? t('studio.local')
+    ? t(local.label)
     : capabilities
       ? t(capabilities.target === 'DURABLE' ? 'studio.durable' : 'studio.process')
       : t(error ? 'studio.unknown' : 'studio.connecting')
-  const detail = capabilities
-    ? t(capabilities.environment === 'PREVIEW' ? 'studio.preview' : 'studio.production')
-    : t(standalone ? 'studio.localDescription' : 'studio.connectionDescription')
+  const detail = standalone
+    ? t(local.description)
+    : capabilities
+      ? t(capabilities.environment === 'PREVIEW' ? 'studio.preview' : 'studio.production')
+      : t('studio.connectionDescription')
   return (
     <button
       type="button"
       className={styles.runtimeContext}
       data-compact={compact || undefined}
       data-runtime={standalone ? 'local' : (capabilities?.target ?? 'unknown')}
-      title={`${detail} · ${t('studio.refreshConnection')}`}
+      title={standalone ? detail : `${detail} · ${t('studio.refreshConnection')}`}
       aria-label={`${t('studio.runtime')}: ${label}, ${detail}`}
       onClick={() => void refresh()}
       disabled={standalone}

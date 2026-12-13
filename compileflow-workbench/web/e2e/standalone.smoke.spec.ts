@@ -125,17 +125,6 @@ test('all Learn examples can be inspected without requesting a Server', async ({
     await page.getByTestId('designer-tab-xml').click()
     await expect(page.locator('.monaco-editor').first()).toBeVisible()
   }
-  for (const path of [
-    '/workbench/#/operate/processes',
-    '/workbench/#/operate/durable-runs',
-    '/workbench/#/build/designer?modelType=bpmn&source=operateProcessCode&processCode=example',
-  ]) {
-    await page.goto(path)
-    await expect(page.getByText('此功能需要 Workbench Server', { exact: true })).toBeVisible()
-    await expect(page.getByRole('button', { name: '打开本地工作空间' })).toBeVisible()
-  }
-  await page.getByRole('button', { name: '打开本地工作空间' }).click()
-  await expect(page).toHaveURL(/#\/build$/)
   expect(apiRequests).toEqual([])
   expect(errors).toEqual([])
 })
@@ -367,7 +356,10 @@ test('successful language switching commits the locale and survives a reload', a
   await expect(page.getByRole('main')).not.toContainText(/QLExpress/i)
   await expect(page.getByText('并行分支与汇聚', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: '开始设计' })).toBeVisible()
-  await expect(page.getByRole('link', { name: '发布与运行', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '体验运维', exact: true })).toHaveAttribute(
+    'href',
+    /#\/operate$/
+  )
   await expect(page.locator('[data-flow-preview="ready"]')).toBeVisible()
 })
 

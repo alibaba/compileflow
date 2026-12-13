@@ -6,7 +6,7 @@ const remoteBase = process.env.COMPILEFLOW_E2E_STATIC_URL
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: 'standalone.smoke.spec.ts',
+  testMatch: 'standalone.*.spec.ts',
   timeout: 120_000,
   expect: { timeout: 15_000 },
   workers: 1,

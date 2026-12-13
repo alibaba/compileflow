@@ -11,6 +11,7 @@ import {
   type DurableRun,
   type DurableTimeline,
 } from '@/shared/api/durable'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { toError } from '@/shared/errors'
 
 type WorkPage = Awaited<ReturnType<typeof listDurableActiveWork>>
@@ -53,7 +54,10 @@ export function useDurableRunData(runId: string) {
       ])
       if (current !== generation.current) return
       const [next, source, events, active] = reads
-      setRun(available<DurableRun | null>(next, null))
+      const nextRun = available<DurableRun | null>(next, null)
+      setRun(nextRun)
+      if (isStandaloneMode() && nextRun?.completedAt)
+        setResult((current) => (current?.outcome === 'NOT_COMPLETED' ? null : current))
       setDefinition(available<DurableDefinition | null>(source, null))
       setTimeline(available<DurableTimeline | null>(events, null))
       setWork(available<WorkPage | null>(active, null))

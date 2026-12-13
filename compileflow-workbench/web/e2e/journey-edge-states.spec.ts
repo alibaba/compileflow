@@ -336,17 +336,17 @@ test.describe('Workbench semantic and edge-state journeys', () => {
     await expect(page.locator('main')).toContainText(/全量切换|灰度发布|All at once|Canary release/)
     await search.fill('PAYMENT')
 
-    await expect(deploymentRows).toHaveCount(1, { timeout: TIMEOUT })
-    await expect(deploymentRows).toContainText('deploy-002')
+    await expect(deploymentRows).toHaveCount(2, { timeout: TIMEOUT })
+    await expect(deploymentRows).toContainText(['deploy-002', 'deploy-006'])
     await expect(page).toHaveURL(/searchText=PAYMENT/)
 
     await page.reload()
     await expect(search).toHaveValue('PAYMENT')
-    await expect(deploymentRows).toHaveCount(1, { timeout: TIMEOUT })
+    await expect(deploymentRows).toHaveCount(2, { timeout: TIMEOUT })
 
     await search.fill('')
     await expect(page).not.toHaveURL(/searchText=/)
-    await expect(deploymentRows).toHaveCount(4, { timeout: TIMEOUT })
+    await expect(deploymentRows).toHaveCount(9, { timeout: TIMEOUT })
     const alias = page.getByRole('combobox', {
       name: /选择别名|Select alias/i,
     })
@@ -355,8 +355,8 @@ test.describe('Workbench semantic and edge-state journeys', () => {
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
 
-    await expect(deploymentRows).toHaveCount(1, { timeout: TIMEOUT })
-    await expect(deploymentRows).toContainText('deploy-003')
+    await expect(deploymentRows).toHaveCount(2, { timeout: TIMEOUT })
+    await expect(deploymentRows).toContainText(['deploy-003', 'deploy-007'])
     await expect(page).toHaveURL(/aliasFilter=staging/)
   })
 
@@ -463,10 +463,11 @@ test.describe('Workbench semantic and edge-state journeys', () => {
         new RegExp(`/build/designer\\?modelType=${template.type}.*source=workspaceProcess`),
         { timeout: TIMEOUT }
       )
-      await expect(page.getByText(`${template.nodes} 节点`, { exact: true })).toBeVisible({
+      await expect(page.locator('.x6-graph').first()).toBeVisible({ timeout: TIMEOUT })
+      await expect(page.locator('.x6-graph .x6-node')).toHaveCount(template.nodes, {
         timeout: TIMEOUT,
       })
-      await expect(page.getByText(`${template.edges} 连线`, { exact: true })).toBeVisible()
+      await expect(page.locator('.x6-graph .x6-edge')).toHaveCount(template.edges)
       if (template.title === 'TBBPM greeting') {
         const [taskBox, endBox] = await Promise.all([
           page.locator('.x6-node[data-cell-id="buildGreeting"]').boundingBox(),

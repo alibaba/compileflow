@@ -18,6 +18,7 @@ vi.mock('@/shared/api/client', () => ({
 
 vi.mock('@/shared/config/buildConfig', () => ({
   isOperateMockMode: mockIsOperateMockMode,
+  isStandaloneMode: () => false,
 }))
 
 function fileForImport(content: string | Uint8Array, name = 'import.xml'): File {
@@ -781,8 +782,9 @@ describe('operate api truth strategy', () => {
     expect(diagnostics.available).toBe(true)
     if (!diagnostics.available) throw new Error('expected available diagnostics')
     expect(diagnostics.demandedVersions.length).toBeGreaterThan(0)
-    expect(diagnostics.backedOffVersions[0].reason).toBeTruthy()
-    expect(diagnostics.aliases.some((alias) => alias.state === 'failed')).toBe(true)
+    expect(diagnostics.backedOffVersions).toEqual([])
+    expect(diagnostics.localReadyAliasCount).toBe(diagnostics.aliases.length)
+    expect(diagnostics.aliases.every((alias) => alias.state === 'local_ready')).toBe(true)
     expect(mockApiClient.get).not.toHaveBeenCalled()
   })
 
@@ -797,6 +799,7 @@ describe('operate api truth strategy', () => {
       requeueAsyncInvocationDeadLetters,
     } = await import('@/shared/api/processes')
 
+    const before = await listAsyncInvocations({ processCode: 'payment-process-tbbpm' })
     const submitted = await submitAsyncInvocation('payment-process-tbbpm', {
       invocationId: 'inv-mock-async-1',
       routing: { version: '2.0.1' },
@@ -824,7 +827,7 @@ describe('operate api truth strategy', () => {
       listAsyncInvocationAttempts('inv-mock-async-1', { afterSequence: '-1' })
     ).rejects.toThrow(/canonical/)
     const listed = await listAsyncInvocations({ processCode: 'payment-process-tbbpm' })
-    expect(listed).toMatchObject({ total: 1, page: 1, pageSize: 20 })
+    expect(listed).toMatchObject({ total: before.total + 1, page: 1, pageSize: 20 })
     expect(listed.data[0]).not.toHaveProperty('response')
     expect(listed.data[0].routing).toEqual(fetched.routing)
     expect((await getAsyncInvocation('inv-mock-async-1')).response).toEqual(fetched.response)

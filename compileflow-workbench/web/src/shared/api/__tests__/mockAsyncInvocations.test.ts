@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
-vi.mock('@/shared/config/buildConfig', () => ({ isOperateMockMode: () => true }))
+vi.mock('@/shared/config/buildConfig', () => ({
+  isOperateMockMode: () => true,
+  isStandaloneMode: () => false,
+}))
 
 const exact = '{"amount":1.00,"large":9007199254740993,"zero":-0.0}'
 const request = {

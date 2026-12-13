@@ -57,6 +57,11 @@ export function useAsyncInvocationLedger(refreshToken: number): AsyncInvocationL
     if (!mounted.current) return true
     const { page, status, processCode } = query.current
     const generation = ++listGeneration.current
+    const isCurrent = () =>
+      generation === listGeneration.current &&
+      page === query.current.page &&
+      status === query.current.status &&
+      processCode === query.current.processCode
     if (!background) {
       foregroundGeneration.current = generation
       setLoading(true)
@@ -68,12 +73,23 @@ export function useAsyncInvocationLedger(refreshToken: number): AsyncInvocationL
         status,
         processCode,
       })
-      if (generation !== listGeneration.current) return true
+      if (!isCurrent()) return true
+      if (
+        response.data.length === 0 &&
+        Number.isSafeInteger(response.total) &&
+        response.total >= 0
+      ) {
+        const lastPage = Math.max(1, Math.ceil(response.total / INVOCATION_PAGE_SIZE))
+        if (page > lastPage) {
+          setPage(lastPage)
+          return true
+        }
+      }
       setInvocations({ data: response.data, total: response.total })
       setStale(false)
       return true
     } catch (error) {
-      if (generation !== listGeneration.current) return true
+      if (!isCurrent()) return true
       logger.warn('Failed to load async invocations', {
         error: toError(error).message,
         page,

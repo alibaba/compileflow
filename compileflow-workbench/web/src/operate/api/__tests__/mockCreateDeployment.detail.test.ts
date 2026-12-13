@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/shared/config/buildConfig', () => ({
+  isStandaloneMode: () => true,
   isOperateMockMode: () => true,
 }))
 

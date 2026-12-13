@@ -1,7 +1,8 @@
 import axios from 'axios'
 
 import apiClient from '@/shared/api/client'
-import { isOperateMockMode } from '@/shared/config/buildConfig'
+import { getMockDeploymentRoute, getMockPublishedProcess } from '@/shared/api/mockProcessData'
+import { isOperateMockMode, isStandaloneMode } from '@/shared/config/buildConfig'
 import type {
   CanaryHealthEvaluationRequest,
   CanaryHealthEvaluationResponse,
@@ -64,19 +65,12 @@ function mockDeploymentFingerprint(request: DeploymentRequest): string {
   ])
 }
 
-function latestMockDeployment(processCode: string, alias: string): Deployment | undefined {
-  return mockDeployments
-    .filter((item) => item.processCode === processCode && item.alias === alias)
-    .sort((left, right) => {
-      const difference = BigInt(right.routeRevision) - BigInt(left.routeRevision)
-      return difference > 0n ? 1 : difference < 0n ? -1 : 0
-    })[0]
-}
-
 function requireMockRouteRevision(processCode: string, alias: string, expectedRevision: string) {
-  const revision = latestMockDeployment(processCode, alias)?.routeRevision ?? '0'
+  const route = getMockDeploymentRoute(processCode, alias)
+  const revision = route?.revision ?? '0'
   if (revision !== expectedRevision)
     throw new Error(`Route revision mismatch: expected=${expectedRevision}, current=${revision}`)
+  return route
 }
 
 function replayMockIntent(key: string, fingerprint: string): Deployment | undefined {
@@ -85,6 +79,12 @@ function replayMockIntent(key: string, fingerprint: string): Deployment | undefi
   if (existing.fingerprint !== fingerprint)
     throw new Error('Idempotency key reused with different content')
   return { ...existing.deployment }
+}
+
+function canaryWeight(weight: number) {
+  if (!Number.isInteger(weight) || weight <= 0 || weight >= 10000)
+    throw new Error('Canary weight must be between 1 and 9999 basis points')
+  return weight
 }
 
 function requireMockCanary(id: string, expectedRevision: string): Deployment {
@@ -108,7 +108,7 @@ export async function getDeployment(id: string): Promise<Deployment> {
   if (isOperateMockMode()) {
     const found = mockDeployments.find((d) => d.id === id)
     return found
-      ? Promise.resolve(found)
+      ? Promise.resolve({ ...found })
       : Promise.reject(new Error(`Deployment ${id} not found in mock data`))
   }
   return requireDeploymentIdentity(await apiClient.get<Deployment>(`/api/deployments/${id}`), id)
@@ -118,23 +118,7 @@ export async function getDeploymentRoute(
   processCode: string,
   alias: Deployment['alias']
 ): Promise<DeploymentRoute | undefined> {
-  if (isOperateMockMode()) {
-    const latest = latestMockDeployment(processCode, alias)
-    if (!latest) return undefined
-    return {
-      processCode,
-      alias,
-      stableVersion:
-        latest.status === 'in_progress' || latest.status === 'aborted'
-          ? (latest.baselineVersion ?? latest.version)
-          : latest.version,
-      candidateVersion: latest.status === 'in_progress' ? latest.version : undefined,
-      candidateWeightBps: latest.status === 'in_progress' ? latest.canaryWeightBps : undefined,
-      revision: latest.routeRevision,
-      updatedBy: latest.createdBy,
-      updatedAt: Date.parse(latest.deployedAt ?? latest.createdAt),
-    }
-  }
+  if (isOperateMockMode()) return getMockDeploymentRoute(processCode, alias)
   try {
     return requireRouteIdentity(
       await apiClient.get<DeploymentRoute>('/api/deployment-routes', {
@@ -161,11 +145,17 @@ export async function createDeployment(request: DeploymentRequest): Promise<Depl
     const fingerprint = mockDeploymentFingerprint(request)
     const replay = replayMockIntent(intentKey, fingerprint)
     if (replay) return replay
-    requireMockRouteRevision(request.processCode, request.alias, request.expectedRouteRevision)
-    const prior = latestMockDeployment(request.processCode, request.alias)
+    const prior = requireMockRouteRevision(
+      request.processCode,
+      request.alias,
+      request.expectedRouteRevision
+    )
+    if (isStandaloneMode()) getMockPublishedProcess(request.processCode, request.version)
     const isCanary = request.strategy === 'canary'
-    if (prior?.status === 'in_progress') throw new Error('An active canary already owns this Alias')
-    const baselineVersion = prior?.status === 'aborted' ? prior.baselineVersion : prior?.version
+    if (prior?.candidateVersion) throw new Error('An active canary already owns this Alias')
+    const baselineVersion = prior?.stableVersion
+    if (isCanary && baselineVersion === request.version)
+      throw new Error('Canary version must differ from the baseline')
     if (isCanary && !baselineVersion) {
       return Promise.reject(
         new Error(
@@ -182,7 +172,7 @@ export async function createDeployment(request: DeploymentRequest): Promise<Depl
       operation: 'deploy',
       status: isCanary ? 'in_progress' : 'completed',
       strategy,
-      canaryWeightBps: isCanary ? (request.canaryWeightBps ?? 1_000) : undefined,
+      canaryWeightBps: isCanary ? canaryWeight(request.canaryWeightBps ?? 1_000) : undefined,
       createdAt: new Date().toISOString(),
       deployedAt: new Date().toISOString(),
       createdBy: 'mock-user',
@@ -219,10 +209,9 @@ export async function retireDeploymentAlias(
     const fingerprint = JSON.stringify([expectedRouteRevision, reason])
     const replay = replayMockIntent(intentKey, fingerprint)
     if (replay) return replay
-    requireMockRouteRevision(processCode, alias, expectedRouteRevision)
-    const prior = latestMockDeployment(processCode, alias)
-    const stableVersion = prior?.status === 'aborted' ? prior.baselineVersion : prior?.version
-    if (!prior || !stableVersion || prior.status === 'in_progress') {
+    const prior = requireMockRouteRevision(processCode, alias, expectedRouteRevision)
+    const stableVersion = prior?.stableVersion
+    if (!stableVersion || prior.candidateVersion) {
       throw new Error('Retirement requires a live stable Alias without an active canary')
     }
     const now = new Date().toISOString()
@@ -271,6 +260,8 @@ export async function rollbackDeployment(
     const replay = replayMockIntent(intentKey, fingerprint)
     if (replay) return replay
     requireMockRouteRevision(found.processCode, found.alias, expectedRouteRevision)
+    if (found.routeRevision !== expectedRouteRevision || found.status !== 'completed')
+      throw new Error('Only the current completed deployment can be rolled back')
     if (!found.baselineVersion) {
       return Promise.reject(new Error(`Deployment ${id} has no rollback baseline`))
     }
@@ -289,6 +280,7 @@ export async function rollbackDeployment(
       routeRevision: nextMockRevision(expectedRouteRevision),
       createdAt: now,
       deployedAt: now,
+      createdBy: 'mock-user',
       notes: `Rollback of ${id}`,
     }
     // Persist so subsequent route/list reads stay consistent with detail mutations.
@@ -339,9 +331,10 @@ export async function updateCanaryWeightBps(
     const found = requireMockCanary(id, expectedRevision)
     const revision = nextMockRevision(found.revision)
     const routeRevision = nextMockRevision(found.routeRevision)
-    found.canaryWeightBps = weightBps
+    found.canaryWeightBps = canaryWeight(weightBps)
     found.revision = revision
     found.routeRevision = routeRevision
+    found.deployedAt = new Date().toISOString()
     appendMockDeploymentEvent(found, 'CANARY_WEIGHT_UPDATED', 'in_progress')
     return Promise.resolve({ ...found })
   }
@@ -363,6 +356,7 @@ export async function promoteCanary(id: string, expectedRevision: string): Promi
     found.canaryWeightBps = undefined
     found.revision = revision
     found.routeRevision = routeRevision
+    found.deployedAt = new Date().toISOString()
     appendMockDeploymentEvent(found, 'PROMOTED', 'in_progress')
     return Promise.resolve({ ...found })
   }
@@ -379,37 +373,8 @@ export async function evaluateCanaryHealth(
   if (isOperateMockMode()) {
     const found = mockDeployments.find((d) => d.id === id)
     if (!found) return Promise.reject(new Error(`Deployment ${id} not found`))
-    if (found.strategy !== 'canary' || found.status !== 'in_progress' || !found.version) {
-      throw new Error('Canary health evaluation requires an active canary')
-    }
-    const thresholds = {
-      lookbackMs: request.lookbackMs ?? 600_000,
-      minCanarySamples: request.minCanarySamples ?? 20,
-      maxCanaryErrorRate: request.maxCanaryErrorRate ?? 0.05,
-      maxCanaryP95Ms: request.maxCanaryP95Ms ?? 0,
-    }
-    return Promise.resolve({
-      deployment: { ...found },
-      metricsScope: 'workbench_server',
-      metricsSource: 'execution_logs',
-      decision: 'healthy',
-      reason: 'Canary metrics are within configured thresholds.',
-      canary: {
-        version: found.version,
-        samples: Math.max(thresholds.minCanarySamples, 24),
-        failures: 0,
-        errorRate: 0,
-        p95DurationMs: 42,
-      },
-      baseline: {
-        version: found.baselineVersion ?? 'baseline',
-        samples: 120,
-        failures: 1,
-        errorRate: 1 / 120,
-        p95DurationMs: 48,
-      },
-      thresholds,
-    })
+    const { evaluateMockCanaryHealth } = await import('./mockDeploymentHealth')
+    return evaluateMockCanaryHealth(found, request)
   }
   const response = await apiClient.post<CanaryHealthEvaluationResponse>(
     `/api/deployments/${id}/canary/evaluate`,

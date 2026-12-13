@@ -32,5 +32,5 @@ To run the production Workbench smoke test after building the site:
 
     pnpm --dir compileflow-workbench/web exec playwright test --config playwright.standalone.config.ts
 
-The standalone mode intentionally excludes all server-backed Operate routes.
+Open `/workbench/#/operate` for the operations sandbox. It simulates releases, execution, recovery, monitoring and logs in page memory. A reload restores the samples without clearing saved workspace drafts. No Workbench Server requests are made.
 Connected mode continues to use the existing Workbench Server and APIs.

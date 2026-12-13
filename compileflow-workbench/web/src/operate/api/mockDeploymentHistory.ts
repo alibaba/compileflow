@@ -35,7 +35,7 @@ export function appendMockDeploymentEvent(
     fromPhase,
     toPhase,
     targetWeightBps,
-    actor: deployment.createdBy,
+    actor: fromPhase === null ? deployment.createdBy : 'mock-user',
     reason,
     timestamp,
   })

@@ -16,7 +16,18 @@ import { useTranslation } from 'react-i18next'
 
 import type { DurableDefinition, DurableRun, DurableWork } from '@/shared/api/durable'
 import type { ExecutionCapabilities } from '@/shared/api/execution'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
+import { formatDateTime } from '@/shared/i18n/dateTime'
 
+import {
+  DemoDecision,
+  DemoEvent,
+  DemoRunPanel,
+  DemoRunHeader,
+  DemoStatus,
+  DemoControl,
+} from './DurableDemo'
+import styles from './DurableDemo.module.css'
 import { useDurableRunData } from './useDurableRunData'
 import { useDurableRunOperations } from './useDurableRunOperations'
 
@@ -129,7 +140,7 @@ function RunSummary({ run }: { run: DurableRun }) {
     <>
       <Descriptions
         bordered
-        column={2}
+        column={isStandaloneMode() ? { xs: 1, sm: 1, md: 2, lg: 2, xl: 2, xxl: 2 } : 2}
         size="small"
         items={[
           { key: 'code', label: t('durable.code'), children: run.processCode },
@@ -138,11 +149,19 @@ function RunSummary({ run }: { run: DurableRun }) {
             label: t('durable.version'),
             children: run.version ?? t('durable.inline'),
           },
-          { key: 'status', label: t('durable.status'), children: <Tag>{run.status}</Tag> },
+          {
+            key: 'status',
+            label: t('durable.status'),
+            children: isStandaloneMode() ? <DemoStatus run={run} /> : <Tag>{run.status}</Tag>,
+          },
           {
             key: 'control',
             label: t('durable.control'),
-            children: `${run.control.state} · ${run.control.revision}`,
+            children: isStandaloneMode() ? (
+              <DemoControl run={run} />
+            ) : (
+              `${run.control.state} · ${run.control.revision}`
+            ),
           },
           ...terminationItems,
           {
@@ -155,7 +174,11 @@ function RunSummary({ run }: { run: DurableRun }) {
             label: t('durable.unknownEffects'),
             children: run.activeWork.unknownEffects,
           },
-          { key: 'created', label: t('durable.created'), children: run.createdAt },
+          {
+            key: 'created',
+            label: t('durable.created'),
+            children: isStandaloneMode() ? formatDateTime(run.createdAt) : run.createdAt,
+          },
         ]}
       />
       {run.retry && <RunRetryDiagnostic retry={run.retry} />}
@@ -195,6 +218,7 @@ function ActiveWork({
   setOperation: (effect: DurableWork['effect']) => void
 }) {
   const { t } = useTranslation()
+  if (isStandaloneMode() && !error && work && !work.items.length) return null
   return (
     <section aria-label={t('durable.active')}>
       <Typography.Title level={4}>{t('durable.active')}</Typography.Title>
@@ -382,7 +406,10 @@ function OperationDialog({
             <Form.Item name="decision" label={t('durable.decision')} rules={[{ required: true }]}>
               <Select
                 options={['CONFIRM_SUCCEEDED', 'CONFIRM_NOT_EXECUTED_RETRY', 'FAIL_RUN'].map(
-                  (value) => ({ value, label: value })
+                  (value) => ({
+                    value,
+                    label: isStandaloneMode() ? <DemoDecision decision={value} /> : value,
+                  })
                 )}
               />
             </Form.Item>
@@ -415,20 +442,33 @@ export function DurableRunDetails({
   const { t } = useTranslation()
   const detail = useDurableRunData(runId)
   const operations = useDurableRunOperations(runId, detail)
-  const { run, definition, timeline, work, pageErrors, result, error, loading, retry, more } =
-    detail
+  const { run, definition, work, pageErrors, result, error, loading, retry, more } = detail
   const { setOperation } = operations
   return (
-    <Space orientation="vertical" style={{ width: '100%' }}>
-      <Typography.Title level={3}>
-        {t('durable.run')} <Typography.Text copyable>{runId}</Typography.Text>
-      </Typography.Title>
-      <Alert type="info" title={t('durable.ambiguous')} description={t('durable.retention')} />
+    <Space
+      size={isStandaloneMode() ? 18 : undefined}
+      className={isStandaloneMode() ? styles.detail : undefined}
+      orientation="vertical"
+      style={{ width: '100%' }}
+    >
+      <RunHeading
+        detail={detail}
+        operations={operations}
+        capabilities={capabilities}
+        runId={runId}
+      />
       {error && <Alert type="error" title={error} />}
-      <RunActions detail={detail} operations={operations} capabilities={capabilities} />
+      {isStandaloneMode() && (
+        <DemoRunPanel
+          detail={detail}
+          enabled={capabilities.operatorEnabled}
+          review={setOperation}
+        />
+      )}
       {run && <RunSummary run={run} />}
       {result && (
         <Collapse
+          defaultActiveKey={isStandaloneMode() ? ['result'] : undefined}
           items={[
             {
               key: 'result',
@@ -451,55 +491,100 @@ export function DurableRunDetails({
         operatorEnabled={capabilities.operatorEnabled}
         setOperation={setOperation}
       />
-      <section aria-label={t('durable.timeline')}>
-        <Typography.Title level={4}>{t('durable.timeline')}</Typography.Title>
-        <Typography.Paragraph type="secondary">
-          {t('durable.timelineExplanation')}
-        </Typography.Paragraph>
-        {pageErrors.timeline !== null && (
-          <Alert
-            type="error"
-            showIcon
-            title={t('durable.timelineUnavailable')}
-            description={pageErrors.timeline}
-            action={
-              <Button loading={loading} onClick={() => void retry('timeline')}>
-                {t('common.retry')}
-              </Button>
-            }
-          />
-        )}
-        {pageErrors.timeline !== null && timeline && (
-          <Typography.Paragraph type="secondary">
-            {t('durable.lastSuccessfulPage')}
-          </Typography.Paragraph>
-        )}
-        {!timeline && loading && pageErrors.timeline === null && (
-          <Typography.Paragraph role="status">{t('durable.loadingList')}</Typography.Paragraph>
-        )}
-        {timeline && (
-          <Table
-            size="small"
-            pagination={false}
-            loading={loading}
-            dataSource={timeline.items}
-            rowKey="sequence"
-            columns={[
-              { title: '#', dataIndex: 'sequence' },
-              { title: t('durable.event'), dataIndex: 'eventCode' },
-              { title: t('durable.created'), dataIndex: 'recordedAt' },
-            ]}
-          />
-        )}
-        {timeline?.nextCursor && pageErrors.timeline === null && (
-          <Button disabled={loading} onClick={() => void more('timeline')}>
-            {t('durable.more')}
-          </Button>
-        )}
-      </section>
+      <RunTimeline detail={detail} />
       {definition && <DefinitionPanel definition={definition} />}
       <OperationDialog runId={runId} operations={operations} />
     </Space>
+  )
+}
+
+function RunHeading({
+  detail,
+  operations,
+  capabilities,
+  runId,
+}: Parameters<typeof RunActions>[0] & { runId: string }) {
+  const { t } = useTranslation()
+  const controls = (
+    <RunActions detail={detail} operations={operations} capabilities={capabilities} />
+  )
+  if (isStandaloneMode())
+    return (
+      <div className={styles.heading}>
+        {detail.run && <DemoRunHeader run={detail.run} />}
+        {controls}
+      </div>
+    )
+  return (
+    <>
+      <Typography.Title level={3}>
+        {t('durable.run')} <Typography.Text copyable>{runId}</Typography.Text>
+      </Typography.Title>
+      <Alert type="info" title={t('durable.ambiguous')} description={t('durable.retention')} />
+      {controls}
+    </>
+  )
+}
+
+function RunTimeline({ detail }: { detail: ReturnType<typeof useDurableRunData> }) {
+  const { t } = useTranslation()
+  const { timeline, loading, retry, more, pageErrors } = detail
+  return (
+    <section aria-label={t('durable.timeline')}>
+      <Typography.Title level={4}>{t('durable.timeline')}</Typography.Title>
+      <Typography.Paragraph type="secondary">
+        {t('durable.timelineExplanation')}
+      </Typography.Paragraph>
+      {pageErrors.timeline !== null && (
+        <Alert
+          type="error"
+          showIcon
+          title={t('durable.timelineUnavailable')}
+          description={pageErrors.timeline}
+          action={
+            <Button loading={loading} onClick={() => void retry('timeline')}>
+              {t('common.retry')}
+            </Button>
+          }
+        />
+      )}
+      {pageErrors.timeline !== null && timeline && (
+        <Typography.Paragraph type="secondary">
+          {t('durable.lastSuccessfulPage')}
+        </Typography.Paragraph>
+      )}
+      {!timeline && loading && pageErrors.timeline === null && (
+        <Typography.Paragraph role="status">{t('durable.loadingList')}</Typography.Paragraph>
+      )}
+      {timeline && (
+        <Table
+          size="small"
+          pagination={false}
+          loading={loading}
+          scroll={isStandaloneMode() ? { x: 510 } : undefined}
+          dataSource={timeline.items}
+          rowKey="sequence"
+          columns={[
+            { title: '#', dataIndex: 'sequence' },
+            {
+              title: t('durable.event'),
+              dataIndex: 'eventCode',
+              render: isStandaloneMode() ? (code: string) => <DemoEvent code={code} /> : undefined,
+            },
+            {
+              title: t('durable.created'),
+              dataIndex: 'recordedAt',
+              render: isStandaloneMode() ? formatDateTime : undefined,
+            },
+          ]}
+        />
+      )}
+      {timeline?.nextCursor && pageErrors.timeline === null && (
+        <Button disabled={loading} onClick={() => void more('timeline')}>
+          {t('durable.more')}
+        </Button>
+      )}
+    </section>
   )
 }
 
@@ -524,16 +609,21 @@ function RunActions({
       {capabilities.resultsEnabled && (
         <Button onClick={() => void readResult()}>{t('durable.readResult')}</Button>
       )}
-      {capabilities.operatorEnabled && run && !terminal && (
-        <>
-          <Button onClick={() => setOperation(run.control.state === 'ACTIVE' ? 'pause' : 'resume')}>
-            {t(run.control.state === 'ACTIVE' ? 'durable.pause' : 'durable.resume')}
-          </Button>
-          <Button danger onClick={() => setOperation('cancel')}>
-            {t('durable.cancel')}
-          </Button>
-        </>
-      )}
+      {capabilities.operatorEnabled &&
+        run &&
+        !terminal &&
+        (!isStandaloneMode() || !run.termination) && (
+          <>
+            <Button
+              onClick={() => setOperation(run.control.state === 'ACTIVE' ? 'pause' : 'resume')}
+            >
+              {t(run.control.state === 'ACTIVE' ? 'durable.pause' : 'durable.resume')}
+            </Button>
+            <Button danger onClick={() => setOperation('cancel')}>
+              {t('durable.cancel')}
+            </Button>
+          </>
+        )}
     </Space>
   )
 }

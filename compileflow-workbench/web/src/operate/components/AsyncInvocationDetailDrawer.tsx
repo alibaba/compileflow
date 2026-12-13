@@ -10,6 +10,7 @@ import { createOperateExecutionPath } from '@/shared/navigation/routes'
 
 import styles from './AsyncInvocationOperations.module.css'
 import { attemptTagKind, formatTimestamp, routeLabel, statusTagKind } from './asyncInvocationView'
+import { invocationLogsPath } from './executionLinks'
 import type { AsyncInvocationDetailState } from './useAsyncInvocationDetail'
 
 interface AsyncInvocationDetailDrawerProps {
@@ -150,18 +151,19 @@ export function AsyncInvocationDetailDrawer({
             title={t('monitoring.invocationDetailFailed')}
             description={detail.detailError}
             action={
-              selected?.invocationId ? (
-                <Button size="small" onClick={() => void detail.loadDetail(selected.invocationId)}>
-                  {t('common.retry')}
-                </Button>
-              ) : undefined
+              <Button size="small" onClick={detail.retryDetail}>
+                {t('common.retry')}
+              </Button>
             }
           />
         )}
         {selected && (
-          <Link to={createOperateExecutionPath({ invocationId: selected.invocationId })}>
-            {t('executions.response')}
-          </Link>
+          <Space wrap>
+            <Link to={createOperateExecutionPath({ invocationId: selected.invocationId })}>
+              {t('executions.response')}
+            </Link>
+            <Link to={invocationLogsPath(selected.invocationId)}>{t('logs.title')}</Link>
+          </Space>
         )}
         {selected && <InvocationDetail detail={detail} />}
         {!selected && !detail.detailError && (

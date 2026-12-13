@@ -1,4 +1,33 @@
 const enOperate = {
+  'executions.browse': 'Choose',
+  'executions.chooseProcess': 'Choose a published flow',
+  'executions.chooseVersion': 'Choose a published version',
+  'executions.publishedOnly':
+    'Only published flows are listed, including flows whose draft has been deleted.',
+  'executions.catalogSearch': 'Search by prefix',
+  'executions.catalogUnavailable':
+    'Could not load published flows or versions. Try again or enter the exact identifier.',
+  'executions.catalogEmpty': 'No matching published flows or versions.',
+  'executions.moreChoices': 'Load more',
+  'monitoring.sectionNavigation': 'Monitoring sections',
+  'monitoring.runtimeListRange': '{{start}}–{{end}} of {{total}}',
+  'executions.simulateTimeout': 'Simulate a timeout on the first attempt (retry in the ledger)',
+  'executions.simulated': 'Simulation recorded',
+  'executions.simulationHint':
+    'Choose a published version or alias. Simulated results appear in monitoring and logs.',
+  'process.history': 'Version history',
+  'process.unpublished': 'Unpublished',
+  'process.snapshot': 'Published definition',
+  'process.publishFirst': 'Publish this draft to deploy or run a version.',
+  'process.publishDraft': 'Publish draft',
+  'deployment.needStable': 'Deploy a stable version to this alias before starting a canary.',
+  'deployment.activeCanary': 'Promote or abort the active canary before deploying to this alias.',
+  'deployment.sameCanary': 'Select a version different from the stable one for the canary.',
+  'deployment.health.reason.insufficient': 'Canary sample count is below the configured minimum.',
+  'deployment.health.reason.errorRate': 'Canary error rate exceeds the threshold.',
+  'deployment.health.reason.latency': 'Canary P95 latency exceeds the threshold.',
+  'executions.byAlias': 'Execute by alias',
+  'executions.byVersion': 'Execute by version',
   'executions.title': 'Published executions',
   'executions.description':
     'Execute an immutable Version or an explicit Alias and inspect its persisted invocation.',
@@ -875,6 +904,9 @@ const enOperate = {
 
   // Operate overview
 
+  'operate.hourly': '{{total}} calls · {{failed}} failed',
+  'operate.noSamples': 'No execution data',
+  'operate.canaryShare': '{{share}}% canary',
   'operate.title': 'Operate',
 
   'operate.subtitle':

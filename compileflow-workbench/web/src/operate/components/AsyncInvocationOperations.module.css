@@ -13,13 +13,15 @@
   gap: var(--spacing-4);
   padding: var(--spacing-5);
   border-bottom: 1px solid var(--border-subtle);
-  background:
-    radial-gradient(
-      circle at 0 0,
-      color-mix(in srgb, var(--warning-main) 10%, transparent),
-      transparent 38%
-    ),
-    var(--bg-panel);
+  background: var(--bg-elevated);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  flex-wrap: wrap;
+  flex: none;
 }
 
 .panelHeader h2 {

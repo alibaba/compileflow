@@ -20,9 +20,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { createDeployment, getDeploymentRoute } from '@/operate/api/deployments'
 import { parseProblemDetail } from '@/shared/api/errorHandler'
+import { getMockDeploymentRoute } from '@/shared/api/mockProcessData'
 import { listPublishedProcesses, listProcessVersions } from '@/shared/api/processes'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
 import { PageHeader } from '@/shared/components/page'
+import { isOperateMockMode } from '@/shared/config/buildConfig'
 import { DEPLOYMENT_ALIAS_PRESETS, getDeploymentAliasPreset } from '@/shared/constants'
 import type {
   DeploymentRequest,
@@ -68,6 +70,8 @@ interface RouteRecovery {
 
 interface DeploymentWizardState {
   canAdvance: boolean
+  routeWarning?: string
+  stableVersion?: string
   createdDeploymentId: string | undefined
   current: number
   deployStatus: DeployStatus
@@ -137,14 +141,25 @@ function useInitialProcessSelection(
   }, [form, initialProcessCode])
 }
 
+function deploymentWarning(
+  route: DeploymentRoute | undefined,
+  strategy: DeploymentFormValues['strategy'],
+  version?: string
+) {
+  if (route?.candidateVersion) return 'deployment.activeCanary'
+  if (strategy !== 'canary') return
+  if (!route?.stableVersion) return 'deployment.needStable'
+  if (route.stableVersion === version) return 'deployment.sameCanary'
+}
+
 function useCanAdvance(
   form: DeploymentForm,
   current: number,
   selectedProcessCode: string | undefined,
-  selectedStrategy: DeploymentFormValues['strategy']
+  selectedStrategy: DeploymentFormValues['strategy'],
+  alias: string | undefined
 ): boolean {
   const version = Form.useWatch('version', form)
-  const alias = Form.useWatch('alias', form)
   const canaryWeight = Form.useWatch('canaryWeightBps', form)
 
   if (current === 0) return Boolean(selectedProcessCode && version)
@@ -225,7 +240,13 @@ function useProcessOptions(
   }
 }
 
-function useProcessVersions(form: DeploymentForm, selectedProcessCode: string | undefined) {
+function useProcessVersions(
+  form: DeploymentForm,
+  selectedProcessCode: string | undefined,
+  initialProcessCode?: string,
+  initialVersion?: string
+) {
+  const pendingSelection = useRef(initialVersion)
   const [processVersions, setProcessVersions] = useState<ProcessVersion[]>([])
   const [versionsLoading, setVersionsLoading] = useState(false)
   const [versionsError, setVersionsError] = useState(false)
@@ -250,7 +271,20 @@ function useProcessVersions(form: DeploymentForm, selectedProcessCode: string | 
       versionPrefix: versionPrefix || undefined,
     })
       .then((response) => {
-        if (active) setProcessVersions(response.data)
+        if (!active) return
+        setProcessVersions(response.data)
+        const requested = pendingSelection.current
+        pendingSelection.current = undefined
+        if (
+          requested &&
+          selectedProcessCode === initialProcessCode &&
+          !versionPrefix &&
+          response.data.some(
+            (item) => item.processCode === selectedProcessCode && item.version === requested
+          )
+        ) {
+          form.setFieldValue('version', requested)
+        }
       })
       .catch(() => {
         if (active) setVersionsError(true)
@@ -261,7 +295,7 @@ function useProcessVersions(form: DeploymentForm, selectedProcessCode: string | 
     return () => {
       active = false
     }
-  }, [selectedProcessCode, versionPrefix, versionRefresh])
+  }, [selectedProcessCode, versionPrefix, versionRefresh, initialProcessCode, form])
 
   return {
     processVersions,
@@ -387,6 +421,7 @@ function useDeploymentSubmission(formData: DeploymentFormValues, t: TFunction) {
 
 function useDeploymentWizardState(
   initialProcessCode: string | undefined,
+  initialVersion: string | undefined,
   onMissingInitialProcess: (code: string) => void,
   t: TFunction
 ): DeploymentWizardState {
@@ -397,7 +432,14 @@ function useDeploymentWizardState(
   const [form] = Form.useForm<DeploymentFormValues>()
   const selectedStrategy = Form.useWatch('strategy', form) ?? formData.strategy ?? 'all_at_once'
   const selectedProcessCode = Form.useWatch('processCode', form) ?? formData.processCode
-  const canAdvance = useCanAdvance(form, current, selectedProcessCode, selectedStrategy)
+  const alias = Form.useWatch('alias', form)
+  const inspectRoute = current === 1 && alias && selectedProcessCode && isOperateMockMode()
+  const route = inspectRoute ? getMockDeploymentRoute(selectedProcessCode, alias) : undefined
+  const routeWarning = inspectRoute
+    ? deploymentWarning(route, selectedStrategy, formData.version)
+    : undefined
+  const canAdvance =
+    useCanAdvance(form, current, selectedProcessCode, selectedStrategy, alias) && !routeWarning
   const clearMissingSelection = useCallback(
     (code: string) => {
       if (form.getFieldValue('processCode') === code) {
@@ -413,7 +455,12 @@ function useDeploymentWizardState(
     selectedProcessCode,
     clearMissingSelection
   )
-  const processVersions = useProcessVersions(form, selectedProcessCode)
+  const processVersions = useProcessVersions(
+    form,
+    selectedProcessCode,
+    initialProcessCode,
+    initialVersion
+  )
 
   useInitialProcessSelection(form, initialProcessCode)
 
@@ -449,6 +496,8 @@ function useDeploymentWizardState(
 
   return {
     canAdvance,
+    routeWarning,
+    stableVersion: route?.stableVersion,
     createdDeploymentId: deployment.createdDeploymentId,
     current,
     deployStatus: deployment.deployStatus,
@@ -560,20 +609,16 @@ function SelectProcessStep({
   )
 }
 
-function AliasStep({
-  form,
-  selectedStrategy,
-  t,
-}: {
-  form: DeploymentForm
-  selectedStrategy: DeploymentFormValues['strategy']
-  t: TFunction
-}) {
+function AliasStep({ state, t }: { state: DeploymentWizardState; t: TFunction }) {
+  const { form, selectedStrategy, routeWarning, stableVersion } = state
   return (
     <Form form={form} layout="vertical">
       <Form.Item
         label={t('deployment.alias')}
         name="alias"
+        extra={
+          stableVersion && [t('deployment.wizard.currentStableVersion'), stableVersion].join(' · ')
+        }
         rules={[
           { required: true, message: t('deployment.wizard.selectAliasRequired') },
           {
@@ -637,8 +682,8 @@ function AliasStep({
       )}
 
       <Alert
-        title={t('deployment.wizard.step2.warningTitle')}
-        description={t('deployment.wizard.step2.warningDesc')}
+        title={routeWarning ? t(routeWarning) : t('deployment.wizard.step2.warningTitle')}
+        description={routeWarning ? undefined : t('deployment.wizard.step2.warningDesc')}
         type="warning"
         showIcon
       />
@@ -780,7 +825,7 @@ function StepContent({ state, t }: { state: DeploymentWizardState; t: TFunction 
   }
 
   if (state.current === 1) {
-    return <AliasStep form={state.form} selectedStrategy={state.selectedStrategy} t={t} />
+    return <AliasStep state={state} t={t} />
   }
 
   return <ConfirmStep state={state} t={t} />
@@ -824,7 +869,13 @@ function WizardActions({
             onClick={() => {
               void state.handleDeploy()
             }}
-            icon={deploying ? <LoadingOutlined /> : <RocketOutlined />}
+            icon={
+              deploying ? (
+                <LoadingOutlined aria-hidden="true" />
+              ) : (
+                <RocketOutlined aria-hidden="true" />
+              )
+            }
             loading={deploying}
             disabled={deploying || readingRoute || !!routeNeedsReview}
           >
@@ -887,23 +938,42 @@ function SuccessResult({
 
 function DeploymentWizard() {
   usePageTitle('pageTitle.operate.deployWizard')
-  const navigate = useNavigate()
-  const { t } = useTranslation()
   const [searchParams, setSearchParams] = useSearchParams()
   const handleMissingInitialProcess = useCallback(
     (code: string) => {
       if (searchParams.get('processCode') !== code) return
       const next = new URLSearchParams(searchParams)
       next.delete('processCode')
+      next.delete('version')
       setSearchParams(next, { replace: true })
     },
     [searchParams, setSearchParams]
   )
-  const state = useDeploymentWizardState(
-    searchParams.get('processCode') ?? undefined,
-    handleMissingInitialProcess,
-    t
+  const processCode = searchParams.get('processCode') ?? undefined
+  const version = searchParams.get('version') ?? undefined
+  return (
+    <DeploymentSession
+      key={JSON.stringify([processCode, version])}
+      processCode={processCode}
+      version={version}
+      onMissingProcess={handleMissingInitialProcess}
+    />
   )
+}
+
+// A different link starts a new form and cannot reuse a previous deployment intent.
+function DeploymentSession({
+  processCode,
+  version,
+  onMissingProcess,
+}: {
+  processCode?: string
+  version?: string
+  onMissingProcess: (code: string) => void
+}) {
+  const navigate = useNavigate()
+  const { t } = useTranslation()
+  const state = useDeploymentWizardState(processCode, version, onMissingProcess, t)
   const steps = useMemo(() => createSteps(t), [t])
 
   if (state.deployStatus === 'success') {

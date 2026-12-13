@@ -374,7 +374,7 @@ function ProductHero() {
           >
             <path d="M1 9H6Q9 9 11 5T16 1H30M6 9Q9 9 11 13T16 17H30M16 9H30" />
           </svg>
-          JAVA WORKFLOW ENGINE
+          {t('landing.engineLabel')}
         </div>
         <h1>
           <span>
@@ -383,6 +383,11 @@ function ProductHero() {
           </span>
         </h1>
         <p>{t('landing.subtitle')}</p>
+        <ul className={styles.highlights}>
+          <li>{t('landing.deployTitle')}</li>
+          <li>{t('landing.durableTitle')}</li>
+          <li>{t('pageTitle.operate.monitoring')}</li>
+        </ul>
         <div className={styles.actions}>
           <Link to={ROUTES.BUILD}>
             {t('landing.openStudio')} <ArrowRightOutlined aria-hidden="true" />
@@ -391,11 +396,10 @@ function ProductHero() {
             <BookOutlined aria-hidden="true" />
             {t('landing.openLearn')}
           </Link>
-          {!isStandaloneMode() && (
-            <Link to={ROUTES.OPERATE}>
-              {t('landing.openOperate')} <ArrowRightOutlined aria-hidden="true" />
-            </Link>
-          )}
+          <Link to={ROUTES.OPERATE}>
+            {t(isStandaloneMode() ? 'standalone.exploreOperations' : 'landing.openOperate')}{' '}
+            <ArrowRightOutlined aria-hidden="true" />
+          </Link>
         </div>
         <div className={styles.foundation}>
           <span>Java</span>
