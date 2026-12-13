@@ -1,6 +1,8 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit'
 
-import type { DesignerViewMode } from '../types'
+import type { DesignerViewMode } from '../types/designerView'
+
+import type { GraphViewport, SavedDocumentPresentation } from './documentPresentation'
 
 export interface UiState {
   selectedNodeId: string | null
@@ -23,6 +25,10 @@ export interface UiState {
   }
 
   viewMode: DesignerViewMode
+  explorerView: 'nodes' | 'outline'
+  documentViewport: GraphViewport | null
+  savedDocumentPresentations: SavedDocumentPresentation[]
+  pendingFieldDrafts: Record<string, string>
 }
 
 interface UiRootState {
@@ -45,12 +51,28 @@ const initialState: UiState = {
     type: 'canvas',
   },
   viewMode: 'visual',
+  explorerView: 'nodes',
+  documentViewport: null,
+  savedDocumentPresentations: [],
+  pendingFieldDrafts: {},
 }
 
 const uiSlice = createSlice({
   name: 'ui',
   initialState,
   reducers: {
+    setPendingFieldDraft(
+      state,
+      action: PayloadAction<{ ownerId: string; documentRequestId: string; pending: boolean }>
+    ) {
+      const { ownerId, documentRequestId, pending } = action.payload
+      if (pending) {
+        state.pendingFieldDrafts[ownerId] = documentRequestId
+      } else if (state.pendingFieldDrafts[ownerId] === documentRequestId) {
+        delete state.pendingFieldDrafts[ownerId]
+      }
+    },
+
     selectNode(state, action: PayloadAction<string | null>) {
       state.selectedNodeId = action.payload
       state.selectedEdgeId = null
@@ -137,6 +159,10 @@ const uiSlice = createSlice({
       state.showGridlines = !state.showGridlines
     },
 
+    setExplorerView(state, action: PayloadAction<'nodes' | 'outline'>) {
+      state.explorerView = action.payload
+    },
+
     switchView(state, action: PayloadAction<DesignerViewMode>) {
       state.viewMode = action.payload
     },
@@ -144,6 +170,7 @@ const uiSlice = createSlice({
 })
 
 export const {
+  setPendingFieldDraft,
   selectNode,
   selectEdge,
   togglePanel,
@@ -153,12 +180,23 @@ export const {
   hideContextMenu,
   toggleGridlines,
   switchView,
+  setExplorerView,
   toggleLeftPanel,
   toggleRightPanel,
   setSidePanelsCollapsed,
 } = uiSlice.actions
 
 export default uiSlice.reducer
+
+export const selectHasPendingFieldDrafts = (
+  state: UiRootState & { editor: { present: { documentRequestId: string | null } } }
+) => {
+  const documentRequestId = state.editor.present.documentRequestId
+  return (
+    documentRequestId !== null &&
+    Object.values(state.ui.pendingFieldDrafts).includes(documentRequestId)
+  )
+}
 
 export const selectSelectedNodeId = (state: UiRootState) => state.ui.selectedNodeId
 export const selectSelectedEdgeId = (state: UiRootState) => state.ui.selectedEdgeId

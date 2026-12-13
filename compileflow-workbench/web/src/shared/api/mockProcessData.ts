@@ -11,7 +11,7 @@ import type {
   ProcessVersionListParams,
   ProcessVersionListResponse,
 } from '@/shared/contracts'
-import { createUniqueId } from '@/shared/identifiers'
+import { createRandomUuid, createUniqueId } from '@/shared/identifiers'
 import { DEFAULT_BPMN_WITH_EVENTS_XML } from '@/shared/processes/bpmnTemplates'
 import { withProcessXmlIdentity } from '@/shared/processes/processXmlIdentity'
 import { DEFAULT_TBBPM_WITH_NODES_XML } from '@/shared/processes/tbbpmTemplates'
@@ -143,7 +143,7 @@ const initialMockProcesses: Array<Omit<ProcessDefinition, 'revision'>> = [
 
 const mockProcesses: ProcessDefinition[] = initialMockProcesses.map((flow) => ({
   ...flow,
-  revision: crypto.randomUUID(),
+  revision: createRandomUuid(),
 }))
 
 const INITIAL_PUBLISHED_VERSIONS: Readonly<Record<string, string>> = {
@@ -246,7 +246,7 @@ export function createMockProcess(flow: ProcessCreateRequest): ProcessDefinition
     createdBy: 'mock-user',
     createdAt: now,
     updatedAt: now,
-    revision: crypto.randomUUID(),
+    revision: createRandomUuid(),
     tags: flow.tags ?? [],
   }
   mockProcesses.push(newProcess)
@@ -268,7 +268,7 @@ function applyMockProcessUpdate(code: string, updates: ProcessUpdateRequest): Pr
     xml: updates.xml,
     description: updates.description,
     tags: updates.tags,
-    revision: crypto.randomUUID(),
+    revision: createRandomUuid(),
     updatedAt: new Date().toISOString(),
   }
   return mockProcesses[idx]

@@ -10,10 +10,13 @@ const zhCommon = {
         'standalone.backToBuild': '打开本地工作空间',
         'standalone.deploy': '部署指南',
         'standalone.title': '设计与模拟 Java 流程',
-        'standalone.subtitle': '创建 BPMN 或 TBBPM 流程，校验定义，并将草稿保存到当前浏览器。',
-        'standalone.features': '学习与构建',
-        'standalone.featuresDesc': '无需 Server，浏览示例并构建自己的流程。',
-        'standalone.buildDescription': '可视化设计或编辑 XML，校验定义并模拟支持的流程路径。',
+        'standalone.subtitle':
+          '以 BPMN 或 TBBPM 定义业务任务与控制流。在浏览器中设计、校验并模拟支持的流程路径，无需部署 Server。',
+        'standalone.features': '从示例到流程定义',
+        'standalone.featuresDesc':
+          '无需连接 Server，即可阅读真实定义、验证建模方式，并将可复用的流程草稿保存在浏览器。',
+        'standalone.buildDescription':
+          '在可视化画布与 XML 之间切换，校验流程定义，模拟受支持的执行路径。',
         'standalone.workbenchMode': '工作台模式',
         'standalone.localData':
           '独立工作台 · 流程保存在当前浏览器，请定期导出工作空间备份。Java 执行和运维需要 Server。',
@@ -27,6 +30,7 @@ const zhCommon = {
   'common.loading': '加载中…',
   'common.skipToContent': '跳转到主要内容',
 
+  'common.languageLoadFailed': '无法加载所选语言，已保留当前语言。',
   'common.retry': '重试',
 
   'common.back': '返回',
@@ -111,7 +115,8 @@ const zhCommon = {
 
   // 页面标题（追加 “｜CompileFlow Workbench”）
 
-  'pageTitle.home': '学习',
+  'pageTitle.home': '首页',
+  'pageTitle.learnHome': '学习',
 
   'pageTitle.learn': '流程示例库',
 
@@ -144,6 +149,25 @@ const zhCommon = {
   // 应用壳层
 
   'navigation.main': '主导航',
+  'studio.overview': '运行概览',
+  'studio.workspaceTitle': '设计可编译的流程定义',
+  'studio.localLibrary': '本地流程库',
+  'studio.resume': '继续编辑',
+  'studio.libraryPending': '正在读取本地流程库，或暂时无法访问。',
+  'studio.workspaceEmpty': '创建 BPMN 或 TBBPM 定义，或从模板开始。草稿保存在当前浏览器。',
+  'studio.runIdentityHelp': '运行身份与读取说明',
+  'studio.execution': '执行与运行',
+  'studio.runtime': '执行环境',
+  'studio.local': '本地',
+  'studio.process': 'Process',
+  'studio.durable': 'Durable',
+  'studio.unknown': '连接不可用',
+  'studio.connecting': '连接中',
+  'studio.preview': '预览环境',
+  'studio.production': '执行主机',
+  'studio.localDescription': '浏览器工作空间',
+  'studio.connectionDescription': '读取执行能力',
+  'studio.refreshConnection': '刷新连接信息',
 
   'navigation.mainMenu': '主菜单',
 
@@ -189,7 +213,7 @@ const zhCommon = {
 
   'settings.title': '设置',
 
-  'settings.subtitle': '设置工作台偏好并查看构建信息',
+  'settings.subtitle': '管理语言与主题，查看工作台版本、构建模式和运行模式。',
 
   'settings.eyebrow': '偏好设置',
 
@@ -215,15 +239,69 @@ const zhCommon = {
 
   // 首页
 
-  'home.eyebrow': '面向 Java 应用的可视化流程编排',
+  'landing.title': '流程随业务而变',
+  'landing.subtitle': '在同一张画布上编排业务服务与 AI Agent',
+  'landing.openStudio': '开始设计',
+  'landing.openLearn': '浏览示例',
+  'landing.openOperate': '发布与运行',
+  'landing.showcase': '流程预览',
+  'landing.modelSwitch': '切换流程类型',
+  'landing.viewSwitch': '切换预览方式',
+  'landing.diagramView': '流程图',
+  'landing.sourceView': 'XML 源码',
+  'landing.parallel': '并行分支与汇聚',
+  'landing.branch': '条件路由与分支选择',
+  'landing.definitionPreview': '流程定义 · 非运行记录',
+  'landing.bundledPreview': '服务器示例暂不可用，显示内置定义',
+  'landing.inspectExample': '查看示例',
+  'landing.inspectNodeHint': '点选节点查看连线',
+  'landing.clearNode': '取消选中节点',
+  'landing.pause': '暂停流向演示',
+  'landing.animate': '播放流向演示',
+  'landing.editExample': '编辑示例',
+  'landing.editNode': '编辑此节点',
+  'landing.incoming': '入边',
+  'landing.outgoing': '出边',
+  'landing.engineTitle': '核心能力',
+  'landing.engineDescription': '从应用内调用到跨系统长流程',
+  'landing.processTitle': '应用内执行',
+  'landing.processDescription':
+    '将流程编译为可复用的 Java 代码，直接在应用内执行，也可按需解释执行。',
+  'landing.deployTitle': '独立发布',
+  'landing.deployDescription': '流程版本独立于应用发布，支持灰度放量与版本回滚。',
+  'landing.durableTitle': '持久化执行',
+  'landing.durableDescription':
+    '持久化保存执行进度。等待人工审批或 AI Agent 返回结果时，服务重启后仍可恢复执行。',
+  'landing.localBoundary':
+    '当前为独立版。可在浏览器中设计、校验流程，并模拟支持的路径；真实执行、发布和运维需要连接服务器。',
+  'landing.connectedBoundary':
+    '当前为连接版。可用的执行、发布和运维操作取决于服务器配置与访问权限。',
 
-  'home.title': '设计、运行和管理业务流程',
+  'home.eyebrow': '流程编排与执行',
 
-  'home.subtitle': '创建 BPMN 或 TBBPM 流程定义，发布版本，查看流程执行和恢复状态。',
+  'home.title': '设计、执行和管理流程',
+
+  'home.subtitle': '设计 BPMN 或 TBBPM 流程，发布版本并查看运行状态。',
 
   'home.start': '创建第一个流程',
 
   'home.docs': '浏览示例',
+
+  'home.starterEyebrow': '入门示例',
+
+  'home.starterTitle': '从一个流程开始',
+
+  'home.starterDescription':
+    '从问候流程入手，了解任务如何接收参数并返回结果。然后尝试条件分支和并行编排。',
+
+  'home.starterAction': '编辑问候流程',
+
+  'home.starterPreviewNote': '点选节点，看看问候语是怎么生成的。',
+  'home.starterInput': '流程接收输入变量 name，默认值为 World。',
+  'home.starterScript': '脚本把 “Hello, ” 和 name 拼成问候语，写入 message。',
+  'home.starterOutput': '流程结束时返回 message。使用默认输入时，结果为 “Hello, World”。',
+
+  'home.starterPreviewKind': '输入 / 输出映射',
 
   'home.status': '状态',
 
@@ -231,30 +309,28 @@ const zhCommon = {
 
   'home.version': 'v{{version}} · {{status}}',
 
-  'home.features': '学习、构建与运维',
-
-  'home.featuresDesc': '通过示例学习常用模式，构建自己的流程，并管理流程版本和运行状态。',
+  'home.features': '更多示例与工具',
 
   // 功能模块
 
-  'feature.learn.title': '学习',
+  'feature.learn.title': '执行语义与示例',
 
-  'feature.learn.desc': '通过示例学习变量映射、脚本编写、条件分支和并行执行。',
+  'feature.learn.desc': '从变量映射、条件路由到并行分支，结合源码理解每个节点的执行语义。',
 
   'feature.learn.action': '浏览示例',
 
-  'feature.workspace.title': '构建',
+  'feature.workspace.title': '设计与构建',
 
   'feature.workspace.desc':
-    '可视化设计流程或直接编辑源码，校验流程定义，并在启用预览执行时试运行草稿。',
+    '双向编辑画布与 XML，配置任务和变量，校验流程定义，并在启用预览执行时验证运行行为。',
 
   'feature.workspace.action': '打开工作区',
 
-  'feature.ops.title': '运维',
+  'feature.ops.title': '发布与运行',
 
-  'feature.ops.desc': '发布不可变版本、配置灰度流量，并查看已发布流程的执行版本和结果。',
+  'feature.ops.desc': '发布不可变版本，管理 Alias 与灰度路由，按主机能力查看调用记录或持久化运行。',
 
-  'feature.ops.action': '进入运维',
+  'feature.ops.action': '打开运行控制台',
 
   // 示例列表
 
@@ -442,6 +518,7 @@ const zhCommon = {
   'search.quickLink.monitoringDesc': '查看实时运行指标',
 
   'search.quickLink.logsDesc': '搜索执行日志',
+  'search.quickLink.executionDesc': '查看或执行已发布流程',
 
   // 流程管理提示
 } as const

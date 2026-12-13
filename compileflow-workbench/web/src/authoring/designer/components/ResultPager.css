@@ -1,0 +1,39 @@
+.designer-result-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-panel);
+  flex: 0 0 auto;
+}
+.designer-result-pager-actions {
+  display: flex;
+  gap: 4px;
+}
+.designer-result-pager button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  color: var(--text-primary);
+  background: transparent;
+  cursor: pointer;
+}
+.designer-result-pager button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.designer-result-pager button:not(:disabled):hover {
+  color: var(--color-primary);
+  background: var(--bg-hover);
+}
+.designer-result-pager button:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: 1px;
+}

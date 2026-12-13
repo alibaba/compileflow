@@ -85,7 +85,7 @@ for (const { modelType, nodeCount, visibleNodeCount } of [
     await expect(page.locator('.drag-palette-item')).toHaveCount(visibleNodeCount, {
       timeout: TIMEOUT,
     })
-    await expect(page.locator('.node-palette .ant-badge-count').first()).toHaveText(
+    await expect(page.locator('.palette-library-heading .palette-count')).toHaveText(
       String(nodeCount)
     )
     await expect(page.locator('body').first()).not.toContainText(

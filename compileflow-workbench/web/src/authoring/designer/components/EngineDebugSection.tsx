@@ -1,9 +1,8 @@
 import { CloudServerOutlined, PlayCircleOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Alert, App, Button, Card, Input, Space, Tag } from 'antd'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { executePreview } from '@/shared/api/execution'
 import { requireObjectJson } from '@/shared/api/executionJson'
 import { DurablePreviewSection } from '@/shared/components/DurablePreviewSection'
 import { isOperateMockMode } from '@/shared/config/buildConfig'
@@ -11,6 +10,7 @@ import type { PreviewExecutionDocument } from '@/shared/contracts/executionContr
 import type { ProcessModelType } from '@/shared/contracts/processContract'
 import { toError } from '@/shared/errors'
 import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
+import { useProcessPreview } from '@/shared/hooks/useProcessPreview'
 import { formatTime } from '@/shared/i18n/dateTime'
 
 import './EngineDebugSection.css'
@@ -105,7 +105,7 @@ function EngineDebugCard({
     <Card
       size="small"
       title={
-        <Space>
+        <Space wrap size={4} className="debugger-card-title">
           <CloudServerOutlined />
           <span>{t('designer.debug.engineTitle')}</span>
           <Tag color={previewEnabled ? 'processing' : 'default'}>
@@ -113,26 +113,6 @@ function EngineDebugCard({
               ? t('designer.debug.enginePreviewEnabled')
               : t('designer.debug.enginePreviewDisabled')}
           </Tag>
-        </Space>
-      }
-      extra={
-        <Space>
-          <Button size="small" onClick={onRefreshCapabilities}>
-            {t('designer.debug.engineRefreshCapabilities')}
-          </Button>
-          <Button
-            type="primary"
-            size="small"
-            icon={<PlayCircleOutlined />}
-            loading={executing}
-            disabled={!previewEnabled || !processCode || !modelType || !flowXml}
-            onClick={onExecute}
-          >
-            {t('designer.debug.engineRun')}
-          </Button>
-          <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
-            {t('designer.debug.engineReset')}
-          </Button>
         </Space>
       }
     >
@@ -146,6 +126,27 @@ function EngineDebugCard({
         />
       )}
 
+      {executing && <Alert type="info" showIcon title={t('exec.previewPending')} />}
+
+      <Space wrap size={4} className="debugger-action-bar">
+        <Button size="small" onClick={onRefreshCapabilities}>
+          {t('designer.debug.engineRefreshCapabilities')}
+        </Button>
+        <Button
+          type="primary"
+          size="small"
+          icon={<PlayCircleOutlined />}
+          loading={executing}
+          disabled={executing || !previewEnabled || !processCode || !modelType || !flowXml}
+          onClick={onExecute}
+        >
+          {t('designer.debug.engineRun')}
+        </Button>
+        <Button size="small" icon={<ReloadOutlined />} onClick={onReset}>
+          {t('designer.debug.engineReset')}
+        </Button>
+      </Space>
+
       <div className="engine-debug-code">
         <span className="engine-debug-code-label">{t('designer.debug.engineProcessCode')}</span>
         <code>{processCode ?? '—'}</code>
@@ -154,6 +155,7 @@ function EngineDebugCard({
       <div className="debugger-vars-section">
         <div className="debugger-vars-label">{t('designer.debug.engineParams')}</div>
         <TextArea
+          aria-label={t('designer.debug.engineParams')}
           value={paramsJson}
           onChange={(event) => onParamsJsonChange(event.target.value)}
           rows={4}
@@ -202,20 +204,17 @@ function ProcessEngineDebugSection({
   const { message } = App.useApp()
   const { t } = useTranslation()
   const mockPreview = isOperateMockMode()
-  const [executing, setExecuting] = useState(false)
+  const { executing, startPreview } = useProcessPreview()
   const [lastResult, setLastResult] = useState<PreviewExecutionDocument | null>(null)
   const [logs, setLogs] = useState<EngineLogEntry[]>([])
   const executionGeneration = useRef(0)
-  const executionInFlight = useRef(false)
 
   const appendLog = useCallback((level: EngineLogEntry['level'], text: string) => {
     setLogs((prev) => [...prev, createLogEntry(level, text, prev.length)])
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     executionGeneration.current += 1
-    executionInFlight.current = false
-    setExecuting(false)
     setLastResult(null)
     setLogs([])
     return () => {
@@ -224,8 +223,8 @@ function ProcessEngineDebugSection({
   }, [modelType, flowXml, processCode])
 
   const handleExecute = useCallback(async () => {
-    if (executionInFlight.current) return
-    if (!processCode?.trim()) {
+    if (!previewEnabled) return
+    if (!processCode?.trim() || !modelType || !flowXml?.trim()) {
       message.warning(t('designer.debug.engineMissingCode'))
       return
     }
@@ -238,23 +237,19 @@ function ProcessEngineDebugSection({
       return
     }
 
+    const request = startPreview({
+      code: processCode.trim(),
+      modelType,
+      xml: flowXml,
+      paramsJson: params,
+    })
+    if (!request) return
     const generation = ++executionGeneration.current
-    executionInFlight.current = true
-    setExecuting(true)
     setLastResult(null)
     appendLog('info', t('designer.debug.engineStart', { code: processCode }))
 
     try {
-      if (!modelType || !flowXml?.trim()) {
-        message.warning(t('designer.debug.engineMissingCode'))
-        return
-      }
-      const response = await executePreview({
-        code: processCode.trim(),
-        modelType: modelType,
-        xml: flowXml,
-        paramsJson: params,
-      })
+      const response = await request
       if (generation !== executionGeneration.current) return
       setLastResult(response)
       if (response.success) {
@@ -273,18 +268,20 @@ function ProcessEngineDebugSection({
       const msg = toError(error, t('designer.debug.engineFailed')).message
       appendLog('error', msg)
       message.error(msg)
-    } finally {
-      if (generation === executionGeneration.current) {
-        executionInFlight.current = false
-        setExecuting(false)
-      }
     }
-  }, [appendLog, processCode, modelType, flowXml, paramsJson, t])
+  }, [
+    appendLog,
+    flowXml,
+    message,
+    modelType,
+    paramsJson,
+    previewEnabled,
+    processCode,
+    startPreview,
+    t,
+  ])
 
   const handleReset = useCallback(() => {
-    executionGeneration.current += 1
-    executionInFlight.current = false
-    setExecuting(false)
     setLastResult(null)
     setLogs([])
   }, [])

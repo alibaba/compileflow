@@ -2,10 +2,12 @@ import {
   isJavaClassName,
   isJavaIdentifier,
   isReservedJavaIdentifier,
-} from '../../types/javaIdentifiers'
-import { isValidLoopIterationLimit } from '../../types/loopLimits'
-import type { TbbpmNode } from '../../types/tbbpm'
-import { findDirectJavaMutation } from '../javaConditionExpression'
+} from '@/shared/processes/types/javaIdentifiers'
+import { isValidLoopIterationLimit } from '@/shared/processes/types/loopLimits'
+import { nodeAncestors } from '@/shared/processes/types/nodeHierarchy'
+import { findEnclosingTbbpmLoop, type TbbpmNode } from '@/shared/processes/types/tbbpm'
+import { findDirectJavaMutation } from '@/shared/processes/validation/javaConditionExpression'
+
 import {
   BaseNodeValidator,
   type ValidationContext,
@@ -79,7 +81,9 @@ export class LoopNodeValidator extends BaseNodeValidator {
     if (
       node.properties.execution === 'parallel' &&
       ctx.nodes.some(
-        (candidate) => candidate.type === 'break' && nearestLoopId(candidate, ctx) === node.id
+        (candidate) =>
+          candidate.type === 'break' &&
+          findEnclosingTbbpmLoop(candidate, ctx.nodeById)?.id === node.id
       )
     ) {
       issues.push(this.issue(node.id, 'loop.parallelBreakUnsupported', 'error', 'structure'))
@@ -143,32 +147,13 @@ function text(value: unknown): string {
 
 function enclosingLoopVariables(node: TbbpmNode, ctx: ValidationContext): Set<string> {
   const variables = new Set<string>()
-  const visited = new Set<string>()
-  let parentId = node.parentId
-  while (parentId && !visited.has(parentId)) {
-    visited.add(parentId)
-    const parent = ctx.nodes.find((candidate) => candidate.id === parentId)
-    if (!parent) break
+  for (const parent of nodeAncestors(node, ctx.nodeById)) {
     if (parent.type === 'foreach') {
       if (text(parent.properties.item)) variables.add(text(parent.properties.item))
       if (text(parent.properties.index)) variables.add(text(parent.properties.index))
     } else if (parent.type === 'while' && text(parent.properties.index)) {
       variables.add(text(parent.properties.index))
     }
-    parentId = parent.parentId
   }
   return variables
-}
-
-function nearestLoopId(node: TbbpmNode, ctx: ValidationContext): string | undefined {
-  const visited = new Set<string>()
-  let parentId = node.parentId
-  while (parentId && !visited.has(parentId)) {
-    visited.add(parentId)
-    const parent = ctx.nodes.find((candidate) => candidate.id === parentId)
-    if (!parent) return undefined
-    if (parent.type === 'while' || parent.type === 'foreach') return parent.id
-    parentId = parent.parentId
-  }
-  return undefined
 }

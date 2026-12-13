@@ -6,10 +6,13 @@ import type {
   EffectPolicy,
   EffectRecovery,
   ReconcileActionDefinition,
-} from '../../types/action'
-import { hasStaticRecoverySettings, isRecoveryPlanVariable } from '../../types/effectPolicy'
-import { isPolicyObject } from '../../types/policyShape'
-import type { VisibleVariableTypes } from '../../types/visibleActionVariables'
+} from '@/shared/processes/types/action'
+import {
+  hasStaticRecoverySettings,
+  isRecoveryPlanVariable,
+} from '@/shared/processes/types/effectPolicy'
+import { isPolicyObject } from '@/shared/processes/types/policyShape'
+import type { VisibleVariableTypes } from '@/shared/processes/types/visibleActionVariables'
 
 import { ReconcileActionEditor } from './ActionEditor'
 

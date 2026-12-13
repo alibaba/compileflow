@@ -1,32 +1,37 @@
+import { ApartmentOutlined, CodeOutlined, SplitCellsOutlined } from '@ant-design/icons'
 import type { Graph } from '@antv/x6'
 import { Alert, App, Button, Result, Skeleton, Tabs } from 'antd'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useStore } from 'react-redux'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
-import { generateProcessXml } from '@/authoring/designer/serialization/flowXml'
-import { translateParseWarning } from '@/authoring/designer/serialization/xmlParseWarningI18n'
+import type { RootState } from '@/app/store'
 import {
   clearWarnings,
   replaceImportedProcess,
   selectCanRedo,
   selectCanUndo,
   selectCurrentProcess,
+  selectCurrentProcessXml,
   selectIsModified,
   selectIsSaving,
   selectOperateBinding,
   selectWarnings,
 } from '@/authoring/designer/store/editorSlice'
 import {
+  openRightPanelTab,
+  selectHasPendingFieldDrafts,
+  selectNode,
   selectSelectedNodeId,
   selectShowGridlines,
   selectViewMode,
   switchView,
 } from '@/authoring/designer/store/uiSlice'
-import { type DesignerViewMode, isDesignerViewMode } from '@/authoring/designer/types'
+import { type DesignerViewMode, isDesignerViewMode } from '@/authoring/designer/types/designerView'
 import { preloadMonacoEditor } from '@/shared/components/LazyMonacoEditor'
-import { toError } from '@/shared/errors'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { createLogger } from '@/shared/logging/logger'
 import {
@@ -34,10 +39,14 @@ import {
   parseDesignerEntryDescriptor,
 } from '@/shared/navigation/designerNavigation'
 import { ROUTES } from '@/shared/navigation/routes'
+import { translateParseWarning } from '@/shared/processes/serialization/xmlParseWarningI18n'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
+import { revealGraphCell } from '../designer/canvas/graphViewport'
 import BpmnDesigner from '../designer/components/BpmnDesigner'
 import DesignerHeader from '../designer/components/DesignerHeader'
 import DesignerStatusBar from '../designer/components/DesignerStatusBar'
+import { DocumentSessionBar } from '../designer/components/DocumentSessionBar'
 import LocalSnapshotsModal from '../designer/components/LocalSnapshotsModal'
 import { ProcessConflictAlert } from '../designer/components/ProcessConflictAlert'
 import TbbpmDesigner from '../designer/components/TbbpmDesigner'
@@ -49,9 +58,10 @@ import {
   createDesignerShortcuts,
   useKeyboardShortcuts,
 } from '../designer/hooks/useKeyboardShortcuts'
+import { usePendingFieldDraft } from '../designer/hooks/usePendingFieldDraft'
+import { useProcessXmlProjection } from '../designer/hooks/useProcessXmlProjection'
 import { useUnsavedChangesGuard } from '../designer/hooks/useUnsavedChangesGuard'
 import { useXmlDraft } from '../designer/hooks/useXmlDraft'
-import type { UnifiedProcessDefinition } from '../designer/types/flowDefinition'
 import { useProcessInitialization } from '../hooks/useProcessInitialization'
 
 import './UnifiedDesigner.css'
@@ -65,19 +75,16 @@ type ProcessVariablesDialogState = DesignerPageActionsResult['processVariablesDi
 type ProcessInitializationState = ReturnType<typeof useProcessInitialization>
 type ParseWarnings = ReturnType<typeof selectWarnings>
 
-function useCurrentXml(currentProcess: UnifiedProcessDefinition | null) {
-  return useMemo(() => {
-    if (!currentProcess) return { xml: '', error: null as string | null }
-
-    try {
-      const xml = generateProcessXml(currentProcess)
-      return { xml, error: null }
-    } catch (error) {
-      const normalizedError = toError(error)
-      log.error('XML generation failed', normalizedError)
-      return { xml: '', error: normalizedError.message }
-    }
-  }, [currentProcess])
+function useCurrentXml(
+  process: UnifiedProcessDefinition | null,
+  documentId: string | null,
+  eager: boolean
+) {
+  const { xml, error, exportXml } = useProcessXmlProjection(process, documentId, eager)
+  useEffect(() => {
+    if (error) log.error('XML generation failed', error)
+  }, [error])
+  return { xml, error: error?.message ?? null, exportXml }
 }
 
 function DesignerLoadingState({
@@ -101,7 +108,13 @@ function DesignerLoadingState({
               {t('designer.flowInit.retry')}
             </Button>,
             <Button key="back" onClick={onBack}>
-              {t('designer.flowInit.backToWorkspace')}
+              {t(
+                flowInit.exitRoute === ROUTES.LEARN_EXAMPLES
+                  ? 'designer.flowInit.backToExamples'
+                  : flowInit.exitRoute === ROUTES.OPERATE_PROCESSES
+                    ? 'designer.header.backToOperate'
+                    : 'designer.flowInit.backToWorkspace'
+              )}
             </Button>,
           ]}
         />
@@ -142,6 +155,9 @@ function DesignerHeaderBar({
   onShowLocalSnapshots: () => void
   showGridlines: boolean
 }) {
+  const documentRequestId = useAppSelector((state) => state.editor.present.documentRequestId)
+  const [pendingName, setPendingName] = useState(false)
+  usePendingFieldDraft(documentRequestId, pendingName)
   return (
     <DesignerHeader
       currentProcess={currentProcess}
@@ -156,6 +172,7 @@ function DesignerHeaderBar({
       onCopy={actions.onCopy}
       onPaste={actions.onPaste}
       onUpdateName={actions.onUpdateName}
+      onNameDraftChange={setPendingName}
       onExportXml={actions.onExportXml}
       onImportXml={actions.onImportXml}
       onExportImage={actions.onExportImage}
@@ -244,13 +261,16 @@ function DesignerViewTabs({
       }}
       data-testid="designer-view-tabs"
       aria-label={t('designer.view.tabsLabel')}
+      tabBarGutter={0}
       items={[
         {
           key: 'visual',
+          icon: <ApartmentOutlined aria-hidden="true" />,
           label: <span data-testid="designer-tab-visual">{t('designer.view.visual')}</span>,
         },
         {
           key: 'xml',
+          icon: <CodeOutlined aria-hidden="true" />,
           label: (
             <span data-testid="designer-tab-xml" onPointerDown={preloadMonacoEditor}>
               {t('designer.view.code')}
@@ -259,6 +279,7 @@ function DesignerViewTabs({
         },
         {
           key: 'split',
+          icon: <SplitCellsOutlined aria-hidden="true" />,
           label: (
             <span data-testid="designer-tab-split" onPointerDown={preloadMonacoEditor}>
               {t('designer.view.preview')}
@@ -266,9 +287,26 @@ function DesignerViewTabs({
           ),
         },
       ]}
-      styles={{ header: { marginBottom: 0, padding: '0 16px', background: 'var(--bg-secondary)' } }}
+      styles={{ header: { margin: 0 } }}
       size="small"
     />
+  )
+}
+
+function StudioDocumentChrome({
+  dirty,
+  viewMode,
+  onChange,
+}: {
+  dirty: boolean
+  viewMode: DesignerViewMode
+  onChange: (mode: DesignerViewMode) => void
+}) {
+  return (
+    <div className="studio-document-chrome">
+      <DocumentSessionBar dirty={dirty} />
+      <DesignerViewTabs viewMode={viewMode} onChange={onChange} />
+    </div>
   )
 }
 
@@ -281,27 +319,68 @@ function DesignerCanvas({
   onGraphReady: (graph: Graph | null) => void
   processVariablesDialog: ProcessVariablesDialogState
 }) {
+  const documentId = useAppSelector((state) => state.editor.present.documentRequestId)
   if (modelType === 'BPMN') {
     return (
-      <BpmnDesigner onGraphReady={onGraphReady} processVariablesDialog={processVariablesDialog} />
+      <BpmnDesigner
+        key={documentId}
+        onGraphReady={onGraphReady}
+        processVariablesDialog={processVariablesDialog}
+      />
     )
   }
 
   return (
-    <TbbpmDesigner onGraphReady={onGraphReady} processVariablesDialog={processVariablesDialog} />
+    <TbbpmDesigner
+      key={documentId}
+      onGraphReady={onGraphReady}
+      processVariablesDialog={processVariablesDialog}
+    />
   )
 }
 
 function DesignerBody({
+  graph,
+  process,
   children,
   xmlDraft,
   viewMode,
 }: {
+  graph: Graph | null
+  process: UnifiedProcessDefinition
   children: React.ReactNode
   xmlDraft: ReturnType<typeof useXmlDraft>
   viewMode: DesignerViewMode
 }) {
   const showXml = viewMode === 'xml' || viewMode === 'split'
+  const dispatch = useAppDispatch()
+  const selectedId = useAppSelector(selectSelectedNodeId)
+  const [pendingJump, setPendingJump] = useState<string | null>(null)
+  const locate = useCallback(
+    (id: string) => {
+      dispatch(switchView('split'))
+      dispatch(selectNode(id))
+      setPendingJump(id)
+    },
+    [dispatch]
+  )
+  useLayoutEffect(() => {
+    if (!pendingJump || !graph || viewMode !== 'split') return
+    // On a jump from Code, let the scroller measure its newly visible pane.
+    const frame = requestAnimationFrame(() => {
+      const cell = graph.getCellById(pendingJump)
+      if (cell?.isNode() && selectedId === pendingJump) {
+        graph.resetSelection(cell)
+        revealGraphCell(graph, cell)
+      }
+      setPendingJump(null)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [graph, pendingJump, viewMode, selectedId])
+  const [hasOpenedXml, setHasOpenedXml] = useState(showXml)
+  useEffect(() => {
+    if (showXml) setHasOpenedXml(true)
+  }, [showXml])
 
   return (
     <div
@@ -314,43 +393,95 @@ function DesignerBody({
         {children}
       </div>
 
-      {showXml && (
-        <div className="unified-designer-xml-pane">
-          <XmlCodeEditorPanel editor={xmlDraft} />
+      {(showXml || hasOpenedXml) && (
+        <div
+          className="unified-designer-xml-pane"
+          style={{ display: showXml ? undefined : 'none' }}
+          aria-hidden={!showXml}
+        >
+          <XmlCodeEditorPanel
+            editor={xmlDraft}
+            navigation={showXml ? { nodes: process.nodes, selectedId, locate } : undefined}
+          />
         </div>
       )}
     </div>
   )
 }
 
-function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryDescriptor }) {
+function useDocumentCommands({
+  actions,
+  canPersistDocument,
+  dispatch,
+  viewMode,
+  xmlDraft,
+}: {
+  actions: DesignerActions
+  canPersistDocument: boolean
+  dispatch: ReturnType<typeof useAppDispatch>
+  viewMode: DesignerViewMode
+  xmlDraft: ReturnType<typeof useXmlDraft>
+}) {
+  const revealXmlDraft = useCallback(() => dispatch(switchView('xml')), [dispatch])
+  const applyXmlDraft = useCallback(() => {
+    const applied = xmlDraft.handleApply()
+    if (!applied) revealXmlDraft()
+    return applied
+  }, [revealXmlDraft, xmlDraft.handleApply])
+  const saveDocument = useCallback(
+    async () => canPersistDocument && xmlDraft.save(actions.onSave, revealXmlDraft),
+    [canPersistDocument, revealXmlDraft, xmlDraft.save, actions.onSave]
+  )
+  const duplicateDocument = useCallback(async () => {
+    if (applyXmlDraft()) await actions.onDuplicate()
+  }, [actions.onDuplicate, applyXmlDraft])
+
+  const inspectDocument = useCallback(
+    (inspect: () => void) => {
+      if (!applyXmlDraft()) return
+      if (viewMode === 'xml') dispatch(switchView('split'))
+      inspect()
+    },
+    [applyXmlDraft, dispatch, viewMode]
+  )
+  const saveDocumentRef = useRef(saveDocument)
+  useLayoutEffect(() => {
+    saveDocumentRef.current = saveDocument
+  }, [saveDocument])
+  const saveFromKeyboard = useCallback(() => {
+    const focused = document.activeElement
+    const commitsOnBlur =
+      focused instanceof HTMLElement &&
+      focused.matches('input, textarea, select, [contenteditable]') &&
+      !focused.closest('.monaco-editor')
+    // Property fields may commit on blur. Flush that update before selecting the
+    // latest save command, including its XML/canvas conflict check.
+    if (commitsOnBlur) flushSync(() => focused.blur())
+    void saveDocumentRef.current()
+    if (commitsOnBlur && focused.isConnected) focused.focus({ preventScroll: true })
+  }, [])
+
+  return { applyXmlDraft, saveDocument, duplicateDocument, inspectDocument, saveFromKeyboard }
+}
+
+function useDesignerDocumentXml(
+  currentProcess: UnifiedProcessDefinition | null,
+  documentId: string | null,
+  viewMode: DesignerViewMode,
+  persistenceBlocked: boolean
+) {
   const { message } = App.useApp()
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const dispatch = useAppDispatch()
-  const flowInit = useProcessInitialization({ entryPayload })
-
-  const currentProcess = useAppSelector(selectCurrentProcess)
-  usePageTitle('pageTitle.build', currentProcess?.name)
-  const selectedNodeId = useAppSelector(selectSelectedNodeId)
-  const isModified = useAppSelector(selectIsModified)
-  const isSaving = useAppSelector(selectIsSaving)
-  const persistenceBlocked = useAppSelector(
-    (state) => Boolean(state.editor.present.conflict) || state.editor.present.isLoading
+  const {
+    xml: currentXml,
+    error: xmlGenerationError,
+    exportXml,
+  } = useCurrentXml(currentProcess, documentId, viewMode !== 'visual' || persistenceBlocked)
+  const readSourceXml = useCallback(
+    () => dispatch((_dispatch, getState) => selectCurrentProcessXml(getState()).xml),
+    [dispatch]
   )
-  const canUndo = useAppSelector(selectCanUndo)
-  const canRedo = useAppSelector(selectCanRedo)
-  const viewMode = useAppSelector(selectViewMode)
-  const showGridlines = useAppSelector(selectShowGridlines)
-  const operateBinding = useAppSelector(selectOperateBinding)
-  const warnings = useAppSelector(selectWarnings)
-  const documentId = useAppSelector((state) => state.editor.present.documentRequestId)
-
-  const { copyNodes, pasteNodes } = useClipboard()
-  const [graph, setGraph] = useState<Graph | null>(null)
-  const [localSnapshotsOpen, setLocalSnapshotsOpen] = useState(false)
-
-  const { xml: currentXml, error: xmlGenerationError } = useCurrentXml(currentProcess)
   const handleApplyXmlFromEditor = useCallback(
     (xml: string) => {
       if (!currentProcess) throw new Error('No flow to edit')
@@ -367,9 +498,155 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
   )
   const xmlDraft = useXmlDraft({
     sourceXml: currentXml,
+    readSourceXml,
     documentId,
     onApply: handleApplyXmlFromEditor,
   })
+  return { xmlDraft, xmlGenerationError, exportXml }
+}
+
+function useDocumentShortcuts(actions: DesignerActions, onSave: () => void) {
+  useKeyboardShortcuts(
+    createDesignerShortcuts({
+      onSave,
+      onUndo: actions.onUndo,
+      onRedo: actions.onRedo,
+      onCopy: actions.onCopy,
+      onPaste: actions.onPaste,
+    })
+  )
+}
+
+function useOwnedGraph(documentId: string | null) {
+  const [graphSession, setGraphSession] = useState<{
+    documentId: string | null
+    graph: Graph | null
+  } | null>(null)
+  const graph = graphSession?.documentId === documentId ? (graphSession?.graph ?? null) : null
+  const handleGraphReady = useCallback(
+    (nextGraph: Graph | null) => setGraphSession({ documentId, graph: nextGraph }),
+    [documentId]
+  )
+  return { graph, handleGraphReady }
+}
+
+function useDocumentPersistence({
+  documentId,
+  isModified,
+  isSaving,
+  canPersistDocument,
+  xmlGenerationError,
+  xmlDraftDirty,
+  saveDocument,
+}: {
+  documentId: string | null
+  isModified: boolean
+  isSaving: boolean
+  canPersistDocument: boolean
+  xmlGenerationError: string | null
+  xmlDraftDirty: boolean
+  saveDocument: () => Promise<boolean>
+}) {
+  const dispatch = useAppDispatch()
+  const hasPendingFieldDrafts = useAppSelector(selectHasPendingFieldDrafts)
+  const hasUnsavedChanges = isModified || xmlDraftDirty || hasPendingFieldDrafts
+  const { dialog: unsavedChangesDialog, navigationPending } = useUnsavedChangesGuard(
+    hasUnsavedChanges,
+    saveDocument
+  )
+  const { autoSavePending } = useAutoSave({
+    documentId,
+    isModified,
+    isSaving,
+    canSave:
+      canPersistDocument &&
+      !navigationPending &&
+      !xmlGenerationError &&
+      !xmlDraftDirty &&
+      !hasPendingFieldDrafts,
+    dispatch,
+  })
+  return { hasUnsavedChanges, unsavedChangesDialog, autoSavePending }
+}
+
+function useDesignerEntry(entryPayload: DesignerEntryDescriptor, graph: Graph | null) {
+  const dispatch = useAppDispatch()
+  const store = useStore<RootState>()
+  const origin = useLocation().state as { exampleId?: string; nodeId?: string } | null
+  const pendingExample = useRef<{ documentId: string; nodeId: string } | null>(null)
+  const flowInit = useProcessInitialization({
+    entryPayload,
+    onExampleCreated(exampleId, documentId) {
+      // The example URL is replaced with a workspace URL. Only the new copy may
+      // consume this selection, even if a different draft has the same node IDs.
+      if (origin?.exampleId === exampleId && typeof origin.nodeId === 'string') {
+        pendingExample.current = { documentId, nodeId: origin.nodeId }
+      }
+    },
+  })
+
+  useLayoutEffect(() => {
+    const target = pendingExample.current
+    if (!target || !graph || flowInit.status !== 'ready') return
+    pendingExample.current = null
+    const {
+      editor: { present },
+      ui,
+    } = store.getState()
+    if (
+      target.documentId !== present.documentRequestId ||
+      entryPayload.source !== 'workspaceProcess' ||
+      entryPayload.processId !== present.currentProcess?.id ||
+      present.operateBinding ||
+      ui.selectedNodeId ||
+      ui.selectedEdgeId ||
+      ui.viewMode !== 'visual'
+    )
+      return
+    const node = graph.getCellById(target.nodeId)
+    if (!node?.isNode()) return
+    dispatch(selectNode(node.id))
+    dispatch(
+      openRightPanelTab({
+        tab: 'properties',
+        collapseLeft: window.matchMedia('(max-width: 1200px)').matches,
+      })
+    )
+    revealGraphCell(graph, node)
+  }, [dispatch, entryPayload.processId, entryPayload.source, flowInit.status, graph, store])
+  return flowInit
+}
+
+function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryDescriptor }) {
+  const navigate = useNavigate()
+  const dispatch = useAppDispatch()
+  const currentProcess = useAppSelector(selectCurrentProcess)
+  usePageTitle('pageTitle.build', currentProcess?.name)
+  const selectedNodeId = useAppSelector(selectSelectedNodeId)
+  const isModified = useAppSelector(selectIsModified)
+  const isSaving = useAppSelector(selectIsSaving)
+  const persistenceBlocked = useAppSelector(
+    (state) => Boolean(state.editor.present.conflict) || state.editor.present.isLoading
+  )
+  const canUndo = useAppSelector(selectCanUndo)
+  const canRedo = useAppSelector(selectCanRedo)
+  const viewMode = useAppSelector(selectViewMode)
+  const showGridlines = useAppSelector(selectShowGridlines)
+  const operateBinding = useAppSelector(selectOperateBinding)
+  const warnings = useAppSelector(selectWarnings)
+  const documentId = useAppSelector((state) => state.editor.present.documentRequestId)
+
+  const { graph, handleGraphReady } = useOwnedGraph(documentId)
+  const flowInit = useDesignerEntry(entryPayload, graph)
+  const { copyNodes, pasteNodes } = useClipboard(graph)
+  const [localSnapshotsOpen, setLocalSnapshotsOpen] = useState(false)
+
+  const { xmlDraft, xmlGenerationError, exportXml } = useDesignerDocumentXml(
+    currentProcess,
+    documentId,
+    viewMode,
+    persistenceBlocked
+  )
   const { actions, processVariablesDialog } = useDesignerPageActions({
     currentProcess,
     graph,
@@ -381,45 +658,21 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
     entryPayload,
     operateBinding,
     beginXmlReplacement: xmlDraft.beginReplacement,
-    xmlForExport: xmlDraft.isDirty ? xmlDraft.draft : undefined,
+    xmlForExport: xmlDraft.isDirty ? xmlDraft.draft : exportXml,
   })
-  const revealXmlDraft = useCallback(() => dispatch(switchView('xml')), [dispatch])
-  const applyXmlDraft = useCallback(() => {
-    const applied = xmlDraft.handleApply()
-    if (!applied) revealXmlDraft()
-    return applied
-  }, [revealXmlDraft, xmlDraft.handleApply])
   const canPersistDocument =
     flowInit.status === 'ready' && Boolean(currentProcess) && !persistenceBlocked
-  const saveDocument = useCallback(
-    async () => canPersistDocument && xmlDraft.save(actions.onSave, revealXmlDraft),
-    [canPersistDocument, revealXmlDraft, xmlDraft.save, actions.onSave]
-  )
-  const duplicateDocument = useCallback(async () => {
-    if (applyXmlDraft()) await actions.onDuplicate()
-  }, [actions.onDuplicate, applyXmlDraft])
-  const hasUnsavedChanges = isModified || xmlDraft.isDirty
-
-  const shortcuts = createDesignerShortcuts({
-    onSave: saveDocument,
-    onUndo: actions.onUndo,
-    onRedo: actions.onRedo,
-    onCopy: actions.onCopy,
-    onPaste: actions.onPaste,
-  })
-
-  useKeyboardShortcuts(shortcuts)
-  const { dialog: unsavedChangesDialog, navigationPending } = useUnsavedChangesGuard(
-    hasUnsavedChanges,
-    saveDocument
-  )
-
-  const { autoSavePending } = useAutoSave({
+  const { applyXmlDraft, saveDocument, duplicateDocument, inspectDocument, saveFromKeyboard } =
+    useDocumentCommands({ actions, canPersistDocument, dispatch, viewMode, xmlDraft })
+  useDocumentShortcuts(actions, saveFromKeyboard)
+  const { hasUnsavedChanges, unsavedChangesDialog, autoSavePending } = useDocumentPersistence({
     documentId,
     isModified,
     isSaving,
-    canSave: canPersistDocument && !navigationPending && !xmlGenerationError && !xmlDraft.isDirty,
-    dispatch,
+    canPersistDocument,
+    xmlGenerationError,
+    xmlDraftDirty: xmlDraft.isDirty,
+    saveDocument,
   })
 
   const handleBackToWorkspace = useCallback(() => {
@@ -439,7 +692,13 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
     <div className="unified-designer-container" data-type={currentProcess.type.toLowerCase()}>
       <DesignerHeaderBar
         key={documentId}
-        actions={{ ...actions, onSave: saveDocument, onDuplicate: duplicateDocument }}
+        actions={{
+          ...actions,
+          onSave: saveDocument,
+          onDuplicate: duplicateDocument,
+          onValidate: () => inspectDocument(actions.onValidate),
+          onDebug: () => inspectDocument(actions.onDebug),
+        }}
         canRedo={canRedo}
         canUndo={canUndo}
         currentProcess={currentProcess}
@@ -455,14 +714,21 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
       />
       <DesignerWarnings warnings={warnings} onDismiss={() => dispatch(clearWarnings())} />
       <XmlGenerationErrorAlert error={xmlGenerationError} />
-      <DesignerViewTabs
+      <StudioDocumentChrome
+        dirty={hasUnsavedChanges}
         viewMode={viewMode}
         onChange={(nextViewMode) => dispatch(switchView(nextViewMode))}
       />
-      <DesignerBody xmlDraft={xmlDraft} viewMode={viewMode}>
+      <DesignerBody
+        key={`body:${documentId}`}
+        graph={graph}
+        process={currentProcess}
+        xmlDraft={xmlDraft}
+        viewMode={viewMode}
+      >
         <DesignerCanvas
           modelType={currentProcess.type}
-          onGraphReady={setGraph}
+          onGraphReady={handleGraphReady}
           processVariablesDialog={processVariablesDialog}
         />
       </DesignerBody>

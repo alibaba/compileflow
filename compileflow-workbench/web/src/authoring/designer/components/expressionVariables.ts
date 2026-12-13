@@ -1,4 +1,4 @@
-import type { ProcessVariable } from '../types/flowDefinition'
+import type { ProcessVariable } from '@/shared/processes/types/flowDefinition'
 
 export interface ExpressionVariable {
   name: string

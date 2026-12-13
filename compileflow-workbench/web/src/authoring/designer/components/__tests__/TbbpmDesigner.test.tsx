@@ -6,11 +6,11 @@ import { vi } from 'vitest'
 
 import { store } from '@/app/store'
 import i18n from '@/shared/i18n'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { addNode, createProcess } from '../../store/editorSlice'
 import { selectNode } from '../../store/uiSlice'
-import type { UnifiedProcessDefinition } from '../../types/flowDefinition'
 import TbbpmDesigner from '../TbbpmDesigner'
 
 const zoomGraph = vi.hoisted(() => vi.fn())

@@ -23,8 +23,8 @@ The designer is part of Build. Draft preview uses the loopback development mock 
 | Canvas adapter        | `web/src/authoring/designer/components/TbbpmCanvas.tsx`          |
 | Palette               | `web/src/authoring/designer/components/TbbpmNodePalette.tsx`     |
 | Property panel        | `web/src/authoring/designer/components/TbbpmPropertiesPanel.tsx` |
-| Node types            | `web/src/authoring/designer/types/tbbpm.ts`                      |
-| XML codec             | `web/src/authoring/designer/serialization/tbbpmXmlCodec.ts`      |
+| Node types            | `web/src/shared/processes/types/tbbpm.ts`                        |
+| XML codec             | `web/src/shared/processes/serialization/tbbpmXmlCodec.ts`        |
 | Validation entry      | `web/src/authoring/designer/validation/TbbpmValidator.ts`        |
 | Validation strategies | `web/src/authoring/designer/validation/strategies/`              |
 | Shared designer state | `web/src/authoring/designer/store/`                              |

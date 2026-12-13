@@ -1,4 +1,4 @@
-import type { TbbpmConnection, TbbpmNode } from '../types/tbbpm'
+import type { TbbpmConnection, TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 export interface ValidationContext {
   nodes: TbbpmNode[]

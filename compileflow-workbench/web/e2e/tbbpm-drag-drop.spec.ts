@@ -148,7 +148,7 @@ async function exerciseSpecificProperties(page: Page, label: string) {
       await expect(page.getByRole('combobox', { name: '内部节点' })).toBeVisible()
       break
     case 'BPM 调用':
-      await page.getByRole('textbox', { name: 'BPM 代码' }).fill('payment.flow')
+      await page.getByRole('textbox', { name: 'BPM 编码' }).fill('payment.flow')
       await selectOption(page, '目标类型', '精确版本')
       await page.getByRole('textbox', { name: '子流程固定版本' }).fill('2.0.0')
       await expect(page.getByRole('textbox', { name: '子流程固定版本' })).toHaveValue('2.0.0')

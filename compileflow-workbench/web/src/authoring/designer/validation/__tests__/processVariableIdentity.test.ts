@@ -3,10 +3,13 @@ import { describe, expect, it } from 'vitest'
 
 import enAuthoring from '@/shared/i18n/en/authoring'
 import zhAuthoring from '@/shared/i18n/zh/authoring'
+import { generateBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type {
+  ProcessVariable,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
 
-import { generateBpmnXml } from '../../serialization/bpmnXmlCodec'
-import { generateTbbpmXml } from '../../serialization/tbbpmXmlCodec'
-import type { ProcessVariable, UnifiedProcessDefinition } from '../../types/flowDefinition'
 import { validateDesignerProcess } from '../designerProcessValidation'
 import { translateValidationIssue } from '../topologyValidationI18n'
 

@@ -1,13 +1,41 @@
+.slot {
+  height: 278px;
+}
 .editor {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
   overflow: hidden;
   border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-md);
-  transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease;
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  color: var(--text-secondary);
 }
-
+.editor[popover] {
+  width: min(1120px, 96vw);
+  height: 86dvh;
+  padding: 0;
+  box-shadow: var(--shadow-lg);
+}
+.editor::backdrop {
+  background: var(--bg-modal);
+}
 .editor:focus-within {
-  border-color: var(--color-primary);
+  border-color: var(--primary-400);
   box-shadow: var(--shadow-focus);
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  font-size: 12px;
+}
+.language {
+  font-family: var(--font-family-code);
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }

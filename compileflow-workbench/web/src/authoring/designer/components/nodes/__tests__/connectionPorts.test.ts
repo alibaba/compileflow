@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { BPMN_NODE_TYPES } from '../../../types/bpmnNodeTypes'
-import { CONNECTION_PORTS } from '../../../types/graphTypes'
-import { TBBPM_NODE_TYPES } from '../../../types/tbbpm'
+import { BPMN_NODE_TYPES } from '@/shared/processes/types/bpmnNodeTypes'
+import { CONNECTION_PORTS } from '@/shared/processes/types/graphTypes'
+import { TBBPM_NODE_TYPES } from '@/shared/processes/types/tbbpm'
+
 import { getBpmnNodeConfig } from '../registerBpmnNodes'
 import { getTbbpmNodeConfig } from '../registerTbbpmNodes'
 

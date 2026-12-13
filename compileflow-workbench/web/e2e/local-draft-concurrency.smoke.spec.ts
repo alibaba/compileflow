@@ -37,11 +37,10 @@ test('leaving a renamed draft discards or saves the edit according to the chosen
   await expect(dialog).toBeVisible()
   await page.clock.fastForward(31_000)
   expect(await storedNameAndRevision(page, id)).toEqual(original)
-  await dialog.getByRole('button', { name: '直接离开' }).click()
+  await dialog.getByRole('button', { name: '不保存，直接离开' }).click()
 
   await expect(page).toHaveURL(/\/build$/)
-  const row = page.locator('li').filter({ hasText: original.name })
-  await row.getByRole('button', { name: '打开' }).click()
+  await page.getByRole('button', { name: `打开 ${original.name}`, exact: true }).click()
   await expect(title).toContainText(original.name)
   await page.clock.fastForward(31_000)
   expect(await storedNameAndRevision(page, id)).toEqual(original)
@@ -61,11 +60,7 @@ test('leaving a renamed draft discards or saves the edit according to the chosen
   const saved = await storedNameAndRevision(page, id)
   expect(saved.name).toBe('保存的名称')
   expect(saved.revision).not.toBe(original.revision)
-  await page
-    .locator('li')
-    .filter({ hasText: saved.name })
-    .getByRole('button', { name: '打开' })
-    .click()
+  await page.getByRole('button', { name: `打开 ${saved.name}`, exact: true }).click()
   await expect(title).toContainText(saved.name)
 })
 
@@ -176,9 +171,9 @@ test('a real editor preserves conflicting edits, exports/copies them and reloads
     .fill('My preserved edits')
   await second.getByRole('searchbox', { name: '重命名流程', exact: true }).press('Enter')
   await second.locator('.designer-header').getByRole('button', { name: /^保存/ }).click()
-  await expect(second.getByText('已保留当前编辑，保存已暂停')).toBeVisible()
+  await expect(second.getByText('保存已暂停，当前修改已保留')).toBeVisible()
   const download = second.waitForEvent('download')
-  await second.getByRole('button', { name: '导出当前编辑' }).click()
+  await second.getByRole('button', { name: '导出当前内容' }).click()
   expect((await download).suggestedFilename()).toContain('My preserved edits')
   await second.getByRole('button', { name: '另存本地副本' }).click()
   await expect(
@@ -197,11 +192,11 @@ test('a real editor preserves conflicting edits, exports/copies them and reloads
   await expect(second.locator('.modified-indicator')).toBeVisible()
   await second.getByRole('button', { name: '加载最新版本' }).click()
   const dialog = second.getByRole('dialog')
-  await expect(dialog).toContainText('这将替换当前所有编辑')
+  await expect(dialog).toContainText('会覆盖当前修改，包括尚未应用的 XML')
   await expect(dialog).not.toHaveClass(/ant-zoom-(appear|enter)/)
   await dialog.getByRole('button', { name: '加载最新版本' }).click()
   await expect(dialog).toBeHidden()
-  await expect(second.getByText('已保留当前编辑，保存已暂停')).toHaveCount(0)
+  await expect(second.getByText('保存已暂停，当前修改已保留')).toHaveCount(0)
   await expect(second.getByRole('button', { name: '重命名流程', exact: true })).toContainText(
     'Saved elsewhere'
   )

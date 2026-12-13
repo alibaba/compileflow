@@ -6,14 +6,14 @@ import undoable from 'redux-undo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { updateProcess } from '@/shared/api/processes'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import type { BpmnNode, BpmnProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 import { db } from '../../api/processDatabase'
 import { parseClipboardData } from '../../hooks/clipboardData'
 import { clearDesignerClipboard, writeDesignerClipboard } from '../../hooks/clipboardStorage'
 import { useClipboard } from '../../hooks/useClipboard'
-import { parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import { generateProcessXml } from '../../serialization/flowXml'
-import type { BpmnNode, BpmnProcessDefinition } from '../../types/flowDefinition'
 import editorReducer, { createProcess, loadOperateProcess, saveProcess } from '../editorSlice'
 
 vi.mock('@/shared/api/processes', () => ({

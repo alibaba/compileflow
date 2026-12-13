@@ -1,4 +1,4 @@
-import type { ProcessConnection, ProcessNode } from '../types/flowDefinition'
+import type { ProcessConnection, ProcessNode } from '@/shared/processes/types/flowDefinition'
 
 export interface ConnectionGraph {
   type: 'BPMN' | 'TBBPM'

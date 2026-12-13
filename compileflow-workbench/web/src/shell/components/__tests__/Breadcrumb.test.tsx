@@ -34,7 +34,7 @@ describe('Breadcrumb', () => {
 
     const trail = within(screen.getByRole('navigation', { name: 'common.breadcrumb' }))
     for (const label of labels) expect(trail.getByText(label)).toBeInTheDocument()
-    expect(trail.getByRole('link', { name: 'nav.home' })).toHaveAttribute('href', '/learn')
+    expect(trail.getByRole('link', { name: 'nav.home' })).toHaveAttribute('href', '/')
     expect(trail.queryAllByRole('link')).toHaveLength(labels.length)
     expect(trail.queryByRole('link', { name: labels[labels.length - 1] })).not.toBeInTheDocument()
   })

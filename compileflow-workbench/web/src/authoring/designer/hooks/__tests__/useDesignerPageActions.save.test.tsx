@@ -10,11 +10,13 @@ import {
   loadOperateProcess,
   updateProcessInfo,
 } from '@/authoring/designer/store/editorSlice'
-import type { UnifiedProcessDefinition } from '@/authoring/designer/types/flowDefinition'
+import { setPendingFieldDraft } from '@/authoring/designer/store/uiSlice'
 import i18n from '@/shared/i18n'
 import { ROUTES } from '@/shared/navigation/routes'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 import { useDesignerPageActions } from '../useDesignerPageActions'
+import { type BeginXmlReplacement, useXmlDraft } from '../useXmlDraft'
 
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),
@@ -71,11 +73,11 @@ function renderActions(callback: () => ReturnType<typeof useDesignerPageActions>
   })
 }
 
-function renderDeleteActions() {
+function renderDeleteActions(begin: BeginXmlReplacement = beginXmlReplacement) {
   const navigate = vi.fn()
   const hook = renderActions(() =>
     useDesignerPageActions({
-      beginXmlReplacement,
+      beginXmlReplacement: begin,
       currentProcess: store.getState().editor.present.currentProcess,
       operateBinding: store.getState().editor.present.operateBinding,
       dispatch: store.dispatch,
@@ -109,6 +111,13 @@ describe('designer save navigation result', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     load('initial')
+    store.dispatch(
+      setPendingFieldDraft({
+        ownerId: 'save-result-field',
+        documentRequestId: 'initial',
+        pending: false,
+      })
+    )
   })
 
   it('deletes the current confirmed target and navigates after success', async () => {
@@ -258,6 +267,24 @@ describe('designer save navigation result', () => {
     }
   })
 
+  it('reveals unapplied XML before import without starting a file read', () => {
+    const { result: xml } = renderHook(() =>
+      useXmlDraft({ sourceXml: '<canvas/>', documentId: 'initial', onApply: vi.fn() })
+    )
+    const { result } = renderDeleteActions(xml.current.beginReplacement)
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      act(() => xml.current.handleChange('<pending/>'))
+      act(() => result.current.actions.onImportXml())
+      expect(click).not.toHaveBeenCalled()
+      expect(xml.current).toMatchObject({ draft: '<pending/>', isDirty: true })
+      expect(store.getState().ui.viewMode).toBe('xml')
+      expect(mocks.warning).toHaveBeenCalledWith(i18n.t('designer.xmlEditor.discardMessage'))
+    } finally {
+      click.mockRestore()
+    }
+  })
+
   it('ignores a late file read error after document reload', async () => {
     let input!: HTMLInputElement
     const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
@@ -340,7 +367,7 @@ describe('designer save navigation result', () => {
     }
   })
 
-  it.each(['unchanged', 'canvas-edit'] as const)(
+  it.each(['unchanged', 'canvas-edit', 'field-edit'] as const)(
     'only replaces the captured draft content after an asynchronous file read: %s',
     async (change) => {
       let input!: HTMLInputElement
@@ -365,15 +392,29 @@ describe('designer save navigation result', () => {
             store.dispatch(updateProcessInfo({ name: 'Newer unsaved edit' }))
           })
         }
+        if (change === 'field-edit') {
+          await act(() => {
+            store.dispatch(
+              setPendingFieldDraft({
+                ownerId: 'save-result-field',
+                documentRequestId: 'initial',
+                pending: true,
+              })
+            )
+          })
+        }
         await act(async () => {
           finish(new TextEncoder().encode('<bpm code="imported" name="Imported"/>').buffer)
           await reading
         })
-        expect(store.getState().editor.present.currentProcess?.name).toBe(
-          change === 'canvas-edit' ? 'Newer unsaved edit' : 'Imported'
-        )
-        expect(store.getState().editor.present.isModified).toBe(true)
-        if (change === 'canvas-edit') {
+        const expectedName = {
+          unchanged: 'Imported',
+          'canvas-edit': 'Newer unsaved edit',
+          'field-edit': 'Draft',
+        }[change]
+        expect(store.getState().editor.present.currentProcess?.name).toBe(expectedName)
+        expect(store.getState().editor.present.isModified).toBe(change !== 'field-edit')
+        if (change !== 'unchanged') {
           expect(mocks.success).not.toHaveBeenCalled()
           expect(mocks.warning).toHaveBeenCalledOnce()
         } else {
@@ -489,7 +530,7 @@ describe('designer save navigation result', () => {
     expect(store.getState().editor.present.currentProcess?.name).toBe('Unsaved')
   })
 
-  it.each(['edit', 'reload', 'unchanged'] as const)(
+  it.each(['edit', 'field-edit', 'xml-edit', 'reload', 'unchanged'] as const)(
     'only permits leaving when the saved document is still clean: %s',
     async (change) => {
       let finish!: (value: unknown) => void
@@ -514,10 +555,19 @@ describe('designer save navigation result', () => {
       )
       let saving!: Promise<boolean>
       act(() => {
-        saving = result.current.actions.onSave()
+        saving = result.current.actions.onSave(() => change !== 'xml-edit')
       })
       await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce())
       if (change === 'edit') store.dispatch(updateProcessInfo({ name: 'Newer unsaved edit' }))
+      if (change === 'field-edit') {
+        store.dispatch(
+          setPendingFieldDraft({
+            ownerId: 'save-result-field',
+            documentRequestId: 'initial',
+            pending: true,
+          })
+        )
+      }
       if (change === 'reload') act(() => load('same-id-reload'))
       let canLeave: boolean | undefined
       await act(async () => {
@@ -528,8 +578,12 @@ describe('designer save navigation result', () => {
         canLeave = await saving
       })
       expect(canLeave).toBe(change === 'unchanged')
-      if (change === 'reload') expect(mocks.success).not.toHaveBeenCalled()
-      else expect(mocks.success).toHaveBeenCalledOnce()
+      expect(mocks.success).toHaveBeenCalledTimes(change === 'unchanged' ? 1 : 0)
+      if (change === 'edit' || change === 'field-edit' || change === 'xml-edit') {
+        expect(mocks.warning).toHaveBeenCalledExactlyOnceWith(i18n.t('designer.save.newerEdits'))
+      } else {
+        expect(mocks.warning).not.toHaveBeenCalled()
+      }
       if (change === 'edit') {
         expect(store.getState().editor.present.currentProcess?.name).toBe('Newer unsaved edit')
         expect(store.getState().editor.present.isModified).toBe(true)

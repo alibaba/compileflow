@@ -4,6 +4,7 @@ import { Provider } from 'react-redux'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { DESIGNER_CLIPBOARD_KEY, parseClipboardData } from '../../../hooks/clipboardData'
@@ -11,7 +12,6 @@ import { clearDesignerClipboard } from '../../../hooks/clipboardStorage'
 import { useClipboard } from '../../../hooks/useClipboard'
 import { loadOperateProcess } from '../../../store/editorSlice'
 import { selectNode } from '../../../store/uiSlice'
-import type { UnifiedProcessDefinition } from '../../../types/flowDefinition'
 import BpmnPropertiesPanel from '../../BpmnPropertiesPanel'
 import TbbpmPropertiesPanel from '../../TbbpmPropertiesPanel'
 

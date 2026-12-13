@@ -3,12 +3,12 @@ import undoable from 'redux-undo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { updateProcess } from '@/shared/api/processes'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import type { BpmnNode, UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 import { db } from '../../api/processDatabase'
 import { parseClipboardData } from '../../hooks/clipboardData'
-import { generateProcessXml } from '../../serialization/flowXml'
-import type { BpmnNode, UnifiedProcessDefinition } from '../../types/flowDefinition'
-import type { TbbpmNode } from '../../types/tbbpm'
 import editorReducer, {
   addGraph,
   createProcess,

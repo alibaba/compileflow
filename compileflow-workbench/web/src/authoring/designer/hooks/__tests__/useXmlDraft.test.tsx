@@ -33,7 +33,9 @@ describe('page-owned XML draft', () => {
     async (change) => {
       const order: string[] = []
       let finish!: (value: boolean) => void
-      const persist = vi.fn(() => {
+      let isCurrentDraft!: () => boolean
+      const persist = vi.fn((check: () => boolean) => {
+        isCurrentDraft = check
         order.push('save')
         return new Promise<boolean>((resolve) => {
           finish = resolve
@@ -57,8 +59,10 @@ describe('page-owned XML draft', () => {
         await Promise.resolve()
       })
       expect(order).toEqual(['new XML', 'save'])
+      expect(isCurrentDraft()).toBe(true)
       if (change === 'edit') act(() => result.current.handleChange('newer XML'))
       if (change === 'reload') rerender({ documentId: 'same-id-new-document' })
+      expect(isCurrentDraft()).toBe(change === 'unchanged')
       let canLeave: boolean | undefined
       await act(async () => {
         finish(true)
@@ -67,6 +71,28 @@ describe('page-owned XML draft', () => {
       expect(canLeave).toBe(change === 'unchanged')
     }
   )
+
+  it('checks the latest canvas before applying a hidden dirty XML draft', async () => {
+    let canonical = 'original'
+    const readSourceXml = () => canonical
+    const onApply = vi.fn()
+    const persist = vi.fn(async () => true)
+    const { result, rerender } = renderHook(
+      ({ sourceXml }) => useXmlDraft({ sourceXml, readSourceXml, documentId: 'document', onApply }),
+      { initialProps: { sourceXml: 'original' } }
+    )
+    act(() => result.current.handleChange('XML edit'))
+    canonical = 'new canvas edit'
+    // The visual XML projection has not caught up, but this command must fail closed.
+    await act(async () => expect(await result.current.save(persist)).toBe(false))
+    expect(onApply).not.toHaveBeenCalled()
+    expect(persist).not.toHaveBeenCalled()
+    rerender({ sourceXml: 'original' })
+    expect(result.current.isConflicted).toBe(true)
+    expect(result.current.draft).toBe('XML edit')
+    act(() => expect(result.current.handleOverwrite()).toBe(true))
+    expect(onApply).toHaveBeenCalledExactlyOnceWith('XML edit')
+  })
 
   it('preserves both edits and refuses applying or saving XML over newer canvas changes', async () => {
     const onApply = vi.fn()
@@ -134,6 +160,45 @@ describe('page-owned XML draft', () => {
     expect(onApply).not.toHaveBeenCalled()
   })
 
+  it('keeps malformed input and its diagnostic until explicitly reset before replacement', () => {
+    const { result } = renderHook(() =>
+      useXmlDraft({
+        sourceXml: '<original/>',
+        documentId: 'document',
+        onApply: () => {
+          throw new Error('invalid XML')
+        },
+      })
+    )
+    const replace = vi.fn()
+    act(() => {
+      result.current.handleChange('<unfinished')
+      expect(result.current.handleApply()).toBe(false)
+      result.current.beginReplacement()?.(replace)
+    })
+    expect(replace).not.toHaveBeenCalled()
+    expect(result.current).toMatchObject({
+      draft: '<unfinished',
+      error: 'invalid XML',
+      isDirty: true,
+    })
+    act(() => result.current.handleReset())
+    act(() => expect(result.current.beginReplacement()?.(replace)).toBe(true))
+    expect(replace).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a replacement if XML editing starts after the file chooser opens', () => {
+    const { result } = renderHook(() =>
+      useXmlDraft({ sourceXml: '<canvas/>', documentId: 'document', onApply: vi.fn() })
+    )
+    const replace = vi.fn()
+    const pending = result.current.beginReplacement()
+    act(() => result.current.handleChange('<editing/>'))
+    expect(pending?.(replace)).toBe(false)
+    expect(replace).not.toHaveBeenCalled()
+    expect(result.current).toMatchObject({ draft: '<editing/>', isDirty: true })
+  })
+
   it('ignores callbacks retained by a previous document', async () => {
     const onApply = vi.fn()
     const persist = vi.fn(async () => true)
@@ -148,8 +213,8 @@ describe('page-owned XML draft', () => {
     act(() => result.current.handleChange('new draft'))
     act(() => previous.handleChange('obsolete event'))
     const replacement = vi.fn()
-    expect(replaceOld(replacement)).toBe(false)
-    expect(previous.beginReplacement()(replacement)).toBe(false)
+    expect(replaceOld?.(replacement)).toBe(false)
+    expect(previous.beginReplacement()?.(replacement)).toBe(false)
     await act(async () => expect(await previous.save(persist, onApplyRejected)).toBe(false))
     expect(replacement).not.toHaveBeenCalled()
     expect(onApply).not.toHaveBeenCalled()

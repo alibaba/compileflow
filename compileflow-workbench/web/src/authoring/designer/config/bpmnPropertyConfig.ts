@@ -1,3 +1,5 @@
+import type { BpmnNodeType } from '@/shared/processes/types/flowDefinition'
+
 import CallActivityPropertiesTab from '../components/properties/CallActivityPropertiesTab'
 import ExclusiveGatewayPropertiesTab from '../components/properties/ExclusiveGatewayPropertiesTab'
 import InclusiveGatewayPropertiesTab from '../components/properties/InclusiveGatewayPropertiesTab'
@@ -6,7 +8,6 @@ import ReceiveTaskPropertiesTab from '../components/properties/ReceiveTaskProper
 import ScriptTaskPropertiesTab from '../components/properties/ScriptTaskPropertiesTab'
 import ServiceTaskPropertiesTab from '../components/properties/ServiceTaskPropertiesTab'
 import SubProcessPropertiesTab from '../components/properties/SubProcessPropertiesTab'
-import type { BpmnNodeType } from '../types/flowDefinition'
 import type { BpmnNodePropertyTabConfig } from '../types/propertyTabs'
 
 const BPMN_NODE_PROPERTY_CONFIGS: Record<BpmnNodeType, BpmnNodePropertyTabConfig | null> = {

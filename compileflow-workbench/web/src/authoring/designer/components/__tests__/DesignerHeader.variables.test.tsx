@@ -46,15 +46,12 @@ it.each([
       await userEvent.click(
         screen.getByRole('button', { name: 'designer.header.menu.moreActions' })
       )
-      await screen.findByRole('menu')
-      await userEvent.hover(
-        screen.getByRole('menuitem', { name: /designer.header.menu.toolsGroup/ })
-      )
-      await screen.findByRole('menuitem', { name: /designer.header.validate/ })
-      expect(screen.queryByRole('menuitem', { name: /designer.header.variables/ }) !== null).toBe(
+      await screen.findByRole('dialog', { name: 'designer.header.menu.moreActions' })
+      expect(screen.getByRole('button', { name: 'designer.header.validate' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'designer.header.variables' }) !== null).toBe(
         visible
       )
-      fireEvent.click(screen.getByRole('menuitem', { name: /designer.header.variables/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'designer.header.variables' }))
       expect(props.onShowVariables).toHaveBeenCalledOnce()
     } else {
       fireEvent.click(screen.getByRole('button', { name: 'designer.header.variables' }))

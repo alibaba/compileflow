@@ -1,20 +1,37 @@
-import { ArrowRightOutlined } from '@ant-design/icons'
+import {
+  ArrowRightOutlined,
+  BookOutlined,
+  BranchesOutlined,
+  DashboardOutlined,
+} from '@ant-design/icons'
+import { Button } from 'antd'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
-import { HeroBanner } from '@/shared/components/HeroBanner'
-import { HubFeature, HubFeatureRail, HubSection, HubSurface } from '@/shared/components/page'
+import { HubAction, HubActionGrid, HubSection, HubSurface } from '@/shared/components/page'
+import { StudioStage } from '@/shared/components/page/StudioStage'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
+import { openDesignerFromTemplate } from '@/shared/navigation/designerNavigation'
 import {
   createLearnExampleDetailPath,
   createLearnExamplesPath,
   ROUTES,
 } from '@/shared/navigation/routes'
+import { usePreviewGraph } from '@/shared/processes/presentation/FlowPreview'
+import { FlowScene } from '@/shared/processes/presentation/FlowScene'
+import { layoutScene } from '@/shared/processes/presentation/sceneLayout'
+import {
+  DEFAULT_TBBPM_WITH_NODES_XML,
+  TBBPM_GREETING_TEMPLATE_ID,
+} from '@/shared/processes/tbbpmTemplates'
+
+import styles from './HomePage.module.css'
 
 interface WorkspaceItem {
   key: string
-  index: string
+  icon: ReactNode
   accent: 'learn' | 'build' | 'operate'
   titleKey: string
   descKey: string
@@ -22,8 +39,48 @@ interface WorkspaceItem {
   onClick: () => void
 }
 
+const greetingNotes = new Map([
+  ['start', 'home.starterInput'],
+  ['scriptTask', 'home.starterScript'],
+  ['end', 'home.starterOutput'],
+])
+
+function GreetingPreview() {
+  const { t } = useTranslation()
+  const { graph, status } = usePreviewGraph(DEFAULT_TBBPM_WITH_NODES_XML, 'TBBPM')
+  const [selected, setSelected] = useState<string>()
+  const node = graph?.nodes.find((n) => n.id === selected)
+  const note = node && greetingNotes.get(node.type)
+  const title = t('workspace.template.tpl-2.name')
+  return (
+    <div className={styles.starterPreview}>
+      <div className={styles.previewTitle}>
+        <span>{title}</span>
+        <span>{t('home.starterPreviewKind')}</span>
+      </div>
+      <div className={styles.preview} data-flow-preview={status}>
+        {graph?.nodes.length ? (
+          <FlowScene
+            graph={graph}
+            scene={layoutScene(graph)}
+            label={title}
+            selectedId={selected}
+            onSelect={(id) => setSelected(id === selected ? undefined : id)}
+            playing={false}
+          />
+        ) : (
+          t(status === 'loading' ? 'workspace.previewLoading' : 'workspace.previewUnavailable')
+        )}
+      </div>
+      <div className={styles.previewFoot} role="status">
+        {t(note ?? 'home.starterPreviewNote')}
+      </div>
+    </div>
+  )
+}
+
 const HomePage = () => {
-  usePageTitle('pageTitle.home')
+  usePageTitle('pageTitle.learnHome')
   const navigate = useNavigate()
   const { t } = useTranslation()
   const standalone = isStandaloneMode()
@@ -31,7 +88,7 @@ const HomePage = () => {
   const workspaces: WorkspaceItem[] = [
     {
       key: 'learn',
-      index: '01',
+      icon: <BookOutlined />,
       accent: 'learn',
       titleKey: 'feature.learn.title',
       descKey: 'feature.learn.desc',
@@ -40,7 +97,7 @@ const HomePage = () => {
     },
     {
       key: 'build',
-      index: '02',
+      icon: <BranchesOutlined />,
       accent: 'build',
       titleKey: 'feature.workspace.title',
       descKey: standalone ? 'standalone.buildDescription' : 'feature.workspace.desc',
@@ -49,7 +106,7 @@ const HomePage = () => {
     },
     {
       key: 'operate',
-      index: '03',
+      icon: <DashboardOutlined />,
       accent: 'operate',
       titleKey: 'feature.ops.title',
       descKey: 'feature.ops.desc',
@@ -60,44 +117,50 @@ const HomePage = () => {
 
   return (
     <HubSurface className="fade-in">
-      <HeroBanner
-        variant="learn"
-        layout="split"
-        tone="cinematic"
-        eyebrow={t('home.eyebrow')}
-        title={t(standalone ? 'standalone.title' : 'home.title')}
-        subtitle={t(standalone ? 'standalone.subtitle' : 'home.subtitle')}
-        showSilhouette
-        primaryAction={{
-          labelKey: 'home.start',
-          label: t(standalone ? 'standalone.tryRouting' : 'home.start'),
-          onClick: () =>
-            navigate(
-              standalone
-                ? createLearnExampleDetailPath('learn.bpmn.branch-selection')
-                : ROUTES.BUILD
-            ),
-          type: 'primary',
-        }}
-        secondaryAction={{
-          labelKey: 'home.docs',
-          label: t('home.docs'),
-          onClick: () => navigate(createLearnExamplesPath()),
-          type: 'secondary',
-        }}
-      />
+      <StudioStage className={styles.starter} variant="workspace">
+        <div className={styles.starterCopy}>
+          <span className={styles.eyebrow}>{t('home.starterEyebrow')}</span>
+          <h1>{t('home.starterTitle')}</h1>
+          <p>{t('home.starterDescription')}</p>
+          <div className={styles.starterActions}>
+            <Button
+              type="primary"
+              size="large"
+              icon={<BranchesOutlined />}
+              onClick={() =>
+                openDesignerFromTemplate(navigate, {
+                  templateId: TBBPM_GREETING_TEMPLATE_ID,
+                  modelType: 'TBBPM',
+                })
+              }
+            >
+              {t('home.starterAction')} <ArrowRightOutlined />
+            </Button>
+            <Button size="large" onClick={() => navigate(createLearnExamplesPath())}>
+              {t('home.docs')}
+            </Button>
+            {standalone && (
+              <Button
+                onClick={() =>
+                  navigate(createLearnExampleDetailPath('learn.bpmn.branch-selection'))
+                }
+              >
+                {t('standalone.tryRouting')}
+              </Button>
+            )}
+          </div>
+        </div>
+        <GreetingPreview />
+      </StudioStage>
 
-      <HubSection
-        title={t(standalone ? 'standalone.features' : 'home.features')}
-        description={t(standalone ? 'standalone.featuresDesc' : 'home.featuresDesc')}
-      >
-        <HubFeatureRail>
+      <HubSection title={t('home.features')}>
+        <HubActionGrid>
           {workspaces
             .filter((item) => !standalone || item.key !== 'operate')
             .map((item) => (
-              <HubFeature
+              <HubAction
                 key={item.key}
-                index={item.index}
+                icon={item.icon}
                 accent={item.accent}
                 title={t(item.titleKey)}
                 description={t(item.descKey)}
@@ -109,7 +172,7 @@ const HomePage = () => {
                 onClick={item.onClick}
               />
             ))}
-        </HubFeatureRail>
+        </HubActionGrid>
       </HubSection>
     </HubSurface>
   )

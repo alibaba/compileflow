@@ -1,0 +1,90 @@
+.stage {
+  --preview-ink: var(--text-primary);
+  --preview-line: var(--text-secondary);
+  --preview-node: var(--bg-elevated);
+  --preview-outline: var(--primary-300);
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: clamp(16px, 3vw, 52px);
+  box-sizing: border-box;
+  border: 0;
+  color: var(--text-primary);
+  background: radial-gradient(ellipse at 50% 40%, var(--bg-selected), var(--bg-canvas) 66%);
+  overflow-wrap: anywhere;
+}
+.stage[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(180px, 1fr) auto auto;
+  gap: 16px;
+}
+.stage small {
+  display: block;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.screen {
+  min-width: 0;
+  min-height: 0;
+  width: min(100%, 1280px);
+  justify-self: center;
+}
+.stage footer {
+  display: grid;
+  width: min(100%, 1040px);
+  justify-self: center;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding: 18px;
+  box-sizing: border-box;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 22px;
+  box-shadow: var(--shadow-md);
+}
+.stage footer > * {
+  max-height: 24dvh;
+  overflow: auto;
+  text-align: center;
+}
+.stage footer strong {
+  font-size: clamp(18px, 2vw, 28px);
+}
+.stage nav button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 12px;
+  border: 0;
+  border-radius: 10px;
+  padding: 8px;
+  font: inherit;
+  color: var(--text-primary);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.stage nav button:is(:hover, :focus-visible) {
+  background: var(--bg-selected);
+  color: var(--color-primary);
+  outline-offset: -2px;
+}
+.stage nav button small {
+  text-align: inherit;
+}
+@media (max-width: 700px) {
+  .stage footer {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stage footer > div {
+    grid-area: 1/1/2/3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen * {
+    transition: none !important;
+  }
+}

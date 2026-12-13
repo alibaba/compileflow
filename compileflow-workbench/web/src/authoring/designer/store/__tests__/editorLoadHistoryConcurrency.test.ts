@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
-import type { UnifiedProcessDefinition } from '../../types/flowDefinition'
 import {
   createProcess,
   deleteProcess,

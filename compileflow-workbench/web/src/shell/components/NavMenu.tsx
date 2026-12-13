@@ -1,3 +1,4 @@
+import { BookOutlined, BranchesOutlined, DashboardOutlined, HomeOutlined } from '@ant-design/icons'
 import type { MenuProps } from 'antd'
 import { Menu } from 'antd'
 import { useTranslation } from 'react-i18next'
@@ -22,9 +23,19 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
   const isHub = isHubRootPath(location.pathname)
   const menuItems: MenuProps['items'] = [
     {
+      key: ROUTES.HOME,
+      label: (
+        <Link className={styles.navLink} to={ROUTES.HOME}>
+          <HomeOutlined aria-hidden="true" />
+          {t('nav.home')}
+        </Link>
+      ),
+    },
+    {
       key: ROUTES.LEARN,
       label: (
         <Link className={styles.navLink} to={ROUTES.LEARN}>
+          <BookOutlined aria-hidden="true" />
           {t(MODULE_META.learn.labelKey)}
         </Link>
       ),
@@ -33,6 +44,7 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
       key: ROUTES.BUILD,
       label: (
         <Link className={styles.navLink} to={ROUTES.BUILD}>
+          <BranchesOutlined aria-hidden="true" />
           {t(MODULE_META.build.labelKey)}
         </Link>
       ),
@@ -41,6 +53,7 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
       key: ROUTES.OPERATE,
       label: (
         <Link className={styles.navLink} to={ROUTES.OPERATE}>
+          <DashboardOutlined aria-hidden="true" />
           {t(MODULE_META.operate.labelKey)}
         </Link>
       ),
@@ -48,6 +61,7 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
   ]
 
   const getActiveKey = () => {
+    if (location.pathname === ROUTES.HOME) return ROUTES.HOME
     return [ROUTES.LEARN, ROUTES.BUILD, ROUTES.OPERATE].find((root) =>
       isRouteWithin(location.pathname, root)
     )
@@ -62,7 +76,6 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
       aria-label={t('navigation.mainMenu')}
       theme={theme === 'dark' ? 'dark' : 'light'}
       mode={mode}
-      disabledOverflow
       selectedKeys={activeKey ? [activeKey] : []}
       items={
         isStandaloneMode() ? menuItems.filter((item) => item?.key !== ROUTES.OPERATE) : menuItems

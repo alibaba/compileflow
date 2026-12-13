@@ -6,16 +6,16 @@ import undoable from 'redux-undo'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { updateProcess } from '@/shared/api/processes'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type { BpmnNode, UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 import { db } from '../../api/processDatabase'
 import { DESIGNER_CLIPBOARD_KEY, parseClipboardData } from '../../hooks/clipboardData'
 import { clearDesignerClipboard } from '../../hooks/clipboardStorage'
 import { useClipboard } from '../../hooks/useClipboard'
-import { parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import { generateProcessXml } from '../../serialization/flowXml'
-import { parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
-import type { BpmnNode, UnifiedProcessDefinition } from '../../types/flowDefinition'
-import type { TbbpmNode } from '../../types/tbbpm'
 import editorReducer, {
   addGraph,
   createProcess,

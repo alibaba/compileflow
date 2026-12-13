@@ -1,6 +1,12 @@
-import { XML_NC_NAME } from '../types/bpmnIdentifiers'
-import type { ProcessVariable, UnifiedProcessDefinition } from '../types/flowDefinition'
-import { isJavaIdentifier, isReservedJavaIdentifier } from '../types/javaIdentifiers'
+import { bpmnDocumentIds, XML_NC_NAME } from '@/shared/processes/types/bpmnIdentifiers'
+import type {
+  ProcessVariable,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
+import {
+  isJavaIdentifier,
+  isReservedJavaIdentifier,
+} from '@/shared/processes/types/javaIdentifiers'
 
 import { BpmnValidator } from './BpmnValidator'
 import { isValidProcessCode } from './processCallReference'
@@ -149,7 +155,8 @@ export function validateDesignerProcess(
           flowDef.nodes,
           flowDef.connections,
           flowDef.variables,
-          flowDef.messages
+          flowDef.messages,
+          bpmnDocumentIds(flowDef)
         ).validateNodeRules()
       : new TbbpmValidator(
           flowDef.nodes,

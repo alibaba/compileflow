@@ -1,9 +1,9 @@
 import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, test, vi } from 'vitest'
 
+import type { BpmnNode } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
-import type { BpmnNode } from '../../../types/flowDefinition'
 import { BpmnValidator } from '../../../validation/BpmnValidator'
 import ScriptTaskPropertiesTab from '../ScriptTaskPropertiesTab'
 
@@ -77,8 +77,10 @@ describe.each(policyEdits)('$field-only updates', (policy) => {
       fireEvent.click(policySwitch)
 
       expect(onUpdate).toHaveBeenCalledTimes(1)
-      const [updatedId, updatedProperties] = onUpdate.mock.calls[0]!
+      const [updatedId, patch] = onUpdate.mock.calls[0]!
       expect(updatedId).toBe(node.id)
+      expect(patch).not.toHaveProperty('loopCharacteristics')
+      const updatedProperties = { ...properties, ...patch }
       expect(updatedProperties).toStrictEqual({
         ...properties,
         scriptFormat: properties.scriptFormat,

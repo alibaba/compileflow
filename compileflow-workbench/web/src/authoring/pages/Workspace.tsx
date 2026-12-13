@@ -1,33 +1,21 @@
 import {
   ArrowRightOutlined,
+  BranchesOutlined,
   DownloadOutlined,
-  HistoryOutlined,
   PlusOutlined,
-  RocketOutlined,
   UploadOutlined,
+  SearchOutlined,
+  CloseOutlined,
 } from '@ant-design/icons'
-import { Alert, App, Button, Empty, Space, Spin } from 'antd'
+import { Alert, App, Button, Space, Spin } from 'antd'
 import type { ChangeEvent } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { NavigateFunction } from 'react-router-dom'
 import { useNavigate } from 'react-router-dom'
 
-import { HeroBanner } from '@/shared/components/HeroBanner'
-import {
-  HubMetrics,
-  HubPanel,
-  HubRow,
-  HubRowList,
-  HubSection,
-  HubSurface,
-  ListPanel,
-  MetricGrid,
-  SemanticList,
-  SemanticListItem,
-  SemanticListMeta,
-  type HubRowAccent,
-} from '@/shared/components/page'
+import { HubPanel, HubSurface } from '@/shared/components/page'
+import { StudioStage } from '@/shared/components/page/StudioStage'
 import type { ProcessModelType } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
 import { readUtf8File } from '@/shared/fileText'
@@ -40,6 +28,7 @@ import {
   openNewDesigner,
 } from '@/shared/navigation/designerNavigation'
 import { ROUTES } from '@/shared/navigation/routes'
+import { FlowPreview } from '@/shared/processes/presentation/FlowPreview'
 
 import { BUILT_IN_TEMPLATES, ensureBuiltInTemplates } from '../designer/api/builtInTemplates'
 import {
@@ -59,39 +48,19 @@ interface RecentProject {
   name: string
   type: ProcessModelType
   lastModified: number
-}
-
-interface WorkspaceStats {
-  myProcesses: number
-  templates: number
-  thisMonth: number
-}
-
-interface QuickStartItem {
-  key: string
-  accent: HubRowAccent
-  title: string
-  desc: string
-  onClick: () => void
+  definition: string
 }
 
 function toRecentProject(
-  process: Pick<StoredProcess, 'id' | 'name' | 'type' | 'updatedAt'>
+  process: Pick<StoredProcess, 'id' | 'name' | 'type' | 'updatedAt' | 'definition'>
 ): RecentProject {
   return {
     id: process.id,
     name: process.name,
     type: process.type,
     lastModified: process.updatedAt,
+    definition: process.definition,
   }
-}
-
-function countProcessesCreatedThisMonth(processes: Array<{ createdAt: number }>): number {
-  const now = new Date()
-  return processes.filter((process) => {
-    const createdAt = new Date(process.createdAt)
-    return createdAt.getMonth() === now.getMonth() && createdAt.getFullYear() === now.getFullYear()
-  }).length
 }
 
 function downloadWorkbenchData(data: WorkbenchDataExport): void {
@@ -107,36 +76,27 @@ function downloadWorkbenchData(data: WorkbenchDataExport): void {
 
 function useWorkspaceData() {
   const { t } = useTranslation()
-  const [recentProjects, setRecentProjects] = useState<RecentProject[]>([])
+  const [allProjects, setAllProjects] = useState<RecentProject[]>([])
   const [templates, setTemplates] = useState<ProcessTemplate[]>([])
   const [error, setError] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [stats, setStats] = useState<WorkspaceStats>({
-    myProcesses: 0,
-    templates: BUILT_IN_TEMPLATES.length,
-    thisMonth: 0,
-  })
   const requestGeneration = useRef(0)
 
-  const loadRecentProcesses = useCallback(async () => {
+  const loadWorkspace = useCallback(async () => {
     const generation = ++requestGeneration.current
     try {
       setLoading(true)
       setError(false)
-      const [recentProcesses, allProcesses, loadedTemplates] = await Promise.all([
-        processStorage.getRecentProcesses(10),
+      const [allProcesses, loadedTemplates] = await Promise.all([
         processStorage.listProcesses(),
         ensureBuiltInTemplates(),
       ])
 
       if (generation === requestGeneration.current) {
-        setRecentProjects(recentProcesses.map(toRecentProject))
+        setAllProjects(
+          allProcesses.map(toRecentProject).sort((a, b) => b.lastModified - a.lastModified)
+        )
         setTemplates(loadedTemplates)
-        setStats({
-          myProcesses: allProcesses.length,
-          templates: loadedTemplates.length,
-          thisMonth: countProcessesCreatedThisMonth(allProcesses),
-        })
       }
     } catch (error) {
       if (generation !== requestGeneration.current) return
@@ -148,19 +108,18 @@ function useWorkspaceData() {
   }, [])
 
   useEffect(() => {
-    void loadRecentProcesses()
+    void loadWorkspace()
     return () => {
       requestGeneration.current += 1
     }
-  }, [loadRecentProcesses])
+  }, [loadWorkspace])
 
   return {
     error,
     errorMessage: t('error.loadFailed'),
     loading,
-    recentProjects,
-    reload: loadRecentProcesses,
-    stats,
+    allProjects,
+    reload: loadWorkspace,
     templates,
   }
 }
@@ -224,12 +183,12 @@ function useWorkspaceActions(navigate: NavigateFunction, reload: () => Promise<v
       try {
         const data: unknown = JSON.parse(await readUtf8File(file))
         const result = await importData(data)
-        const summary = t('workspace.importSummary', {
-          success: result.success,
-          skipped: result.skipped,
-          failed: result.failed,
-        })
-        if (result.failed > 0) {
+        const summary = result.skippedAtCapacity
+          ? t('workspace.importHistoryFull', { ...result })
+          : t('workspace.importSummary', { ...result })
+        if (result.skippedAtCapacity) {
+          void message.warning(summary, 8)
+        } else if (result.failed > 0) {
           if (result.success > 0 || result.skipped > 0) void message.warning(summary)
           else void message.error(summary)
         } else if (result.success > 0) {
@@ -263,127 +222,144 @@ function useWorkspaceActions(navigate: NavigateFunction, reload: () => Promise<v
   }
 }
 
-function useWorkspaceViewModel(
-  stats: WorkspaceStats,
-  actions: ReturnType<typeof useWorkspaceActions>
-) {
-  const { t } = useTranslation()
-
-  const metrics = useMemo(
-    () => [
-      {
-        key: 'myProcesses',
-        label: t('workspace.myProcesses'),
-        value: stats.myProcesses,
-        accent: 'primary' as const,
-      },
-      {
-        key: 'templates',
-        label: t('workspace.availableTemplates'),
-        value: stats.templates,
-        accent: 'success' as const,
-      },
-      {
-        key: 'thisMonth',
-        label: t('workspace.thisMonth'),
-        value: stats.thisMonth,
-        accent: 'primary' as const,
-      },
-    ],
-    [stats.myProcesses, stats.templates, stats.thisMonth, t]
+function LibraryFolder() {
+  const id = useId()
+  return (
+    <svg className={styles.folder} viewBox="0 0 220 164" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id={`${id}-glass`} x2="0.85" y2="1">
+          <stop stopColor="#b9e3ff" />
+          <stop offset="0.38" stopColor="#9084ff" />
+          <stop offset="1" stopColor="#4a30dd" />
+        </linearGradient>
+        <linearGradient id={`${id}-paper`} x2="0.5" y2="1">
+          <stop stopColor="#fff" />
+          <stop offset="1" stopColor="#b5bfff" />
+        </linearGradient>
+        <radialGradient id={`${id}-shadow`}>
+          <stop stopColor="#5c48ef" stopOpacity=".36" />
+          <stop offset="1" stopColor="#6047fc" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <g stroke="#847ffc" strokeOpacity=".24">
+        <path d="M0 106l74-35m-66 58 105-49m-71 76 176-82m-121 85 112-52M43 60l157 74M7 76l172 81M0 102l129 61" />
+        <circle cx="38" cy="111" r="3" fill="#7263fe" />
+        <circle cx="187" cy="89" r="3" fill="#26cbbc" />
+      </g>
+      <ellipse
+        cx="111"
+        cy="120"
+        rx="82"
+        ry="22"
+        transform="rotate(-24 111 120)"
+        fill={`url(#${id}-shadow)`}
+      />
+      <g transform="translate(45 67) skewY(-25)" strokeLinejoin="round">
+        <path
+          d="M0 10Q0 0 10 0H34Q39 0 42 5L46 11H96Q105 11 105 20V90H22Q0 77 0 67Z"
+          fill={`url(#${id}-glass)`}
+          stroke="#a5adff"
+          strokeWidth="2"
+        />
+        <path d="M3 12Q3 3 12 3H34L45 15H99Q105 15 106 22V88H22Q3 76 3 65Z" fill="#4a34db" />
+        <g className={styles.files}>
+          <rect
+            x="11"
+            y="5"
+            width="90"
+            height="66"
+            rx="7"
+            fill="#82eee9"
+            stroke="#cdffff"
+            strokeWidth="2"
+          />
+          <rect
+            x="19"
+            y="14"
+            width="90"
+            height="67"
+            rx="7"
+            fill={`url(#${id}-paper)`}
+            stroke="#fff"
+            strokeWidth="2"
+          />
+          <path d="M30 26H54M30 34H84" stroke="#abb4ff" strokeWidth="4" strokeLinecap="round" />
+        </g>
+        <path
+          d="M18 78L26 38Q28 30 36 30H121Q132 30 130 41L121 83Q119 93 109 93H26Q15 93 18 78Z"
+          fill={`url(#${id}-glass)`}
+          fillOpacity=".94"
+          stroke="#d7dfff"
+          strokeWidth="2"
+        />
+        <path d="M21 81L30 40Q31 35 37 35H122" stroke="#fff" strokeOpacity=".65" />
+        <g transform="translate(62 51) skewX(-12)" stroke="#fff" strokeWidth="2.8">
+          <path d="M0 10H11V0H23M11 10V20H23" />
+          <circle cx="0" cy="10" r="4" fill="#bfffff" />
+          <circle cx="23" cy="0" r="4" fill="#fff" />
+          <circle cx="23" cy="20" r="4" fill="#fff" />
+        </g>
+      </g>
+    </svg>
   )
-
-  const quickStartItems: QuickStartItem[] = useMemo(
-    () => [
-      {
-        key: 'tbbpm',
-        accent: 'operate',
-        title: t('workspace.newTbbpmAction'),
-        desc: t('workspace.newTbbpmDesc'),
-        onClick: actions.handleNewTbbpm,
-      },
-      {
-        key: 'bpmn',
-        accent: 'build',
-        title: t('workspace.newBpmnAction'),
-        desc: t('workspace.newBpmnDesc'),
-        onClick: actions.handleNewBpmn,
-      },
-      {
-        key: 'examples',
-        accent: 'learn',
-        title: t('workspace.browseExamplesAction'),
-        desc: t('workspace.browseExamplesDesc'),
-        onClick: actions.handleBrowseExamples,
-      },
-    ],
-    [actions.handleBrowseExamples, actions.handleNewBpmn, actions.handleNewTbbpm, t]
-  )
-
-  return {
-    metrics,
-    quickStartItems,
-  }
 }
 
-function WorkspaceHero({
-  onNewBpmn,
-  onNewTbbpm,
+function WorkspaceHeader({
+  actions,
+  projects,
 }: {
-  onNewBpmn: () => void
-  onNewTbbpm: () => void
+  actions: ReturnType<typeof useWorkspaceActions>
+  projects: RecentProject[] | null
 }) {
   const { t } = useTranslation()
-
+  const recent = projects?.[0]
   return (
-    <HeroBanner
-      variant="build"
-      layout="simple"
-      eyebrow={t('nav.build')}
-      title={t('workspace.title')}
-      subtitle={t('workspace.subtitle')}
-      primaryAction={{
-        labelKey: 'workspace.newTbbpm',
-        label: t('workspace.newTbbpm'),
-        onClick: onNewTbbpm,
-        icon: <PlusOutlined />,
-        type: 'primary',
-      }}
-      secondaryAction={{
-        labelKey: 'workspace.newBpmn',
-        label: t('workspace.newBpmn'),
-        onClick: onNewBpmn,
-        icon: <PlusOutlined />,
-        type: 'secondary',
-      }}
-    />
-  )
-}
-
-function QuickStartSection({ items }: { items: QuickStartItem[] }) {
-  const { t } = useTranslation()
-
-  return (
-    <HubSection title={t('workspace.quickStart')}>
-      <HubRowList>
-        {items.map((item, index) => (
-          <HubRow
-            key={item.key}
-            index={String(index + 1).padStart(2, '0')}
-            accent={item.accent}
-            title={item.title}
-            description={item.desc}
-            action={
-              <>
-                {t('common.getStarted')} <ArrowRightOutlined />
-              </>
-            }
-            onClick={item.onClick}
-            ariaLabel={item.title}
-          />
-        ))}
-      </HubRowList>
-    </HubSection>
+    <StudioStage className={styles.workspaceStage} variant="workspace">
+      <div className={styles.stageCopy}>
+        <h1>{t('studio.workspaceTitle')}</h1>
+        <p>{t('workspace.subtitle')}</p>
+        <div className={styles.stageActions}>
+          <Button
+            type="primary"
+            size="large"
+            icon={<PlusOutlined />}
+            onClick={actions.handleNewTbbpm}
+          >
+            {t('workspace.newTbbpm')}
+          </Button>
+          <Button size="large" icon={<PlusOutlined />} onClick={actions.handleNewBpmn}>
+            {t('workspace.newBpmn')}
+          </Button>
+          <Button type="text" size="large" onClick={actions.handleBrowseExamples}>
+            {t('workspace.browseExamplesAction')} <ArrowRightOutlined aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+      <div className={styles.workspaceSignal}>
+        <LibraryFolder />
+        <div className={styles.workspaceSignalHead}>
+          <span>{t('studio.localLibrary')}</span>
+          {projects !== null && <strong>{projects.length}</strong>}
+        </div>
+        {recent ? (
+          <button
+            className={styles.resumeDocument}
+            onClick={() => actions.handleOpenRecent(recent)}
+          >
+            <span className={styles.resumeCopy}>
+              <span>{t('studio.resume')}</span>
+              <strong>{recent.name}</strong>
+              <span>
+                {recent.type} · {formatDate(recent.lastModified)}
+              </span>
+            </span>
+            <ArrowRightOutlined aria-hidden="true" />
+          </button>
+        ) : (
+          <div>{t(projects === null ? 'studio.libraryPending' : 'studio.workspaceEmpty')}</div>
+        )}
+      </div>
+    </StudioStage>
   )
 }
 
@@ -399,23 +375,11 @@ function WorkspaceSectionHeader({
   return (
     <div className={styles.sectionHeader}>
       <h2 className={styles.sectionTitle}>{t('workspace.myWork')}</h2>
-      <Space size="small" className={styles.sectionActions}>
-        <Button
-          type="text"
-          size="small"
-          icon={<DownloadOutlined />}
-          onClick={onExportAll}
-          className={styles.subtleAction}
-        >
+      <Space size="small">
+        <Button type="text" icon={<DownloadOutlined />} onClick={onExportAll}>
           {t('workspace.exportAll')}
         </Button>
-        <Button
-          type="text"
-          size="small"
-          icon={<UploadOutlined />}
-          onClick={onImportData}
-          className={styles.subtleAction}
-        >
+        <Button icon={<UploadOutlined />} onClick={onImportData}>
           {t('workspace.importData')}
         </Button>
       </Space>
@@ -423,48 +387,220 @@ function WorkspaceSectionHeader({
   )
 }
 
+function FlowDocumentCard({
+  xml,
+  modelType,
+  title,
+  description,
+  action,
+  activateLabel,
+  onOpen,
+  builtIn,
+}: {
+  xml: string
+  modelType: ProcessModelType
+  title: string
+  description?: string
+  action: string
+  activateLabel: string
+  onOpen: () => void
+  builtIn?: boolean
+}) {
+  return (
+    <li data-model={modelType}>
+      <button
+        type="button"
+        className={styles.documentCard}
+        onClick={onOpen}
+        aria-label={activateLabel}
+      >
+        <span className={styles.thumbnail} data-built-in={builtIn || undefined}>
+          <FlowPreview xml={xml} modelType={modelType} />
+          <span className={styles.modelBadge}>{modelType}</span>
+        </span>
+        <span className={styles.cardCopy}>
+          <span className={styles.cardTitle}>{title}</span>
+          {description && <span>{description}</span>}
+          <span className={styles.cardAction}>
+            {action} <ArrowRightOutlined />
+          </span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
+function FlowSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { t } = useTranslation()
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  return (
+    <div className={styles.documentSearch}>
+      <SearchOutlined aria-hidden="true" />
+      <input
+        ref={inputRef}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={t('studio.findFlow')}
+        aria-label={t('studio.findFlow')}
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label={t('common.clear')}
+          title={t('common.clear')}
+          onClick={() => {
+            onChange('')
+            inputRef.current?.focus()
+          }}
+        >
+          <CloseOutlined aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  )
+}
+
 function RecentProjectsPanel({
-  projects,
+  allProjects,
   onOpenRecent,
 }: {
-  projects: RecentProject[]
+  allProjects: RecentProject[]
   onOpenRecent: (project: RecentProject) => void
 }) {
   const { t } = useTranslation()
-
+  const [view, setView] = useState<'list' | 'grid'>('list')
+  const [showAll, setShowAll] = useState(false)
+  const [query, setQuery] = useState('')
+  const [limit, setLimit] = useState(30)
+  const term = query.trim().toLocaleLowerCase()
+  const recent = allProjects.slice(0, 10)
+  const filtered = (showAll ? allProjects : recent).filter(
+    (project) =>
+      !term ||
+      [project.name, project.id, project.type].some((value) =>
+        value.toLocaleLowerCase().includes(term)
+      )
+  )
   return (
-    <ListPanel title={t('workspace.recentProjects')} icon={<HistoryOutlined />} tall interactive>
-      {projects.length === 0 ? (
-        <Empty
-          className={styles.workspaceEmpty}
-          description={t('workspace.noRecentProjects')}
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-        />
+    <section>
+      <div className={styles.libraryHeading}>
+        <h3>{t('workspace.myProcesses')}</h3>
+        <span>{t('studio.localDrafts')}</span>
+      </div>
+      {allProjects.length === 0 ? (
+        <div className={styles.emptyShelf}>
+          <span className={styles.documentGlyph} aria-hidden="true">
+            <BranchesOutlined />
+          </span>
+          <div>
+            <strong>{t('workspace.noRecentProjects')}</strong>
+            <p>{t('workspace.emptyShelfHint')}</p>
+          </div>
+        </div>
       ) : (
-        <SemanticList>
-          {projects.map((project) => (
-            <SemanticListItem
-              key={project.id}
-              actions={
-                <Button type="link" size="small" onClick={() => onOpenRecent(project)}>
-                  {t('workspace.open')}
-                </Button>
-              }
+        <>
+          <div className={styles.documentToolbar}>
+            <FlowSearch
+              value={query}
+              onChange={(next) => {
+                // Start a new search across the library; an explicit filter choice remains authoritative.
+                if (!term && next.trim()) setShowAll(true)
+                setQuery(next)
+                setLimit(30)
+              }}
+            />
+            <div
+              className={styles.documentFilters}
+              role="group"
+              aria-label={t('studio.documentFilter')}
             >
-              <SemanticListMeta
-                title={project.name}
-                description={
-                  <Space>
-                    <span>{project.type}</span>
-                    <span className={styles.dateText}>{formatDate(project.lastModified)}</span>
-                  </Space>
-                }
-              />
-            </SemanticListItem>
-          ))}
-        </SemanticList>
+              <button
+                type="button"
+                aria-pressed={!showAll}
+                onClick={() => {
+                  setShowAll(false)
+                  setLimit(30)
+                }}
+              >
+                {t('workspace.recentProjects')} <small>{recent.length}</small>
+              </button>
+              <button
+                type="button"
+                aria-pressed={showAll}
+                onClick={() => {
+                  setShowAll(true)
+                  setLimit(30)
+                }}
+              >
+                {t('studio.allFlows')} <small>{allProjects.length}</small>
+              </button>
+            </div>
+            <div
+              className={styles.documentFilters}
+              role="group"
+              aria-label={t('studio.documentView')}
+            >
+              <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>
+                {t('studio.listView')}
+              </button>
+              <button type="button" aria-pressed={view === 'grid'} onClick={() => setView('grid')}>
+                {t('studio.gridView')}
+              </button>
+            </div>
+          </div>
+          <p className={styles.documentResultCount} role="status">
+            {filtered.length
+              ? t('studio.flowResults', {
+                  shown: Math.min(filtered.length, limit),
+                  total: filtered.length,
+                })
+              : t('studio.noFlows')}
+          </p>
+          <ul
+            className={view === 'grid' ? styles.documentGrid : styles.documentList}
+            hidden={!filtered.length}
+          >
+            {filtered.slice(0, limit).map((project) =>
+              view === 'grid' ? (
+                <FlowDocumentCard
+                  key={project.id}
+                  xml={project.definition}
+                  modelType={project.type}
+                  title={project.name}
+                  description={formatDate(project.lastModified)}
+                  action={t('workspace.open')}
+                  activateLabel={`${t('workspace.open')} ${project.name}`}
+                  onOpen={() => onOpenRecent(project)}
+                />
+              ) : (
+                <li key={project.id} data-model={project.type}>
+                  <button
+                    type="button"
+                    className={styles.documentRow}
+                    aria-label={`${t('workspace.open')} ${project.name}`}
+                    onClick={() => onOpenRecent(project)}
+                  >
+                    <span className={styles.documentGlyph} aria-hidden="true">
+                      <BranchesOutlined />
+                    </span>
+                    <strong>{project.name}</strong>
+                    <span className={styles.rowModel}>{project.type}</span>
+                    <span className={styles.rowDate}>{formatDate(project.lastModified)}</span>
+                    <ArrowRightOutlined aria-hidden="true" />
+                  </button>
+                </li>
+              )
+            )}
+          </ul>
+          {filtered.length > limit && (
+            <Button onClick={() => setLimit((value) => value + 30)}>
+              {t('studio.moreElements', { count: filtered.length - limit })}
+            </Button>
+          )}
+        </>
       )}
-    </ListPanel>
+    </section>
   )
 }
 
@@ -476,67 +612,54 @@ function TemplatesPanel({
   templates: ProcessTemplate[]
 }) {
   const { t } = useTranslation()
-
-  const presentTemplate = (template: ProcessTemplate) => {
-    const nameKey = `workspace.template.${template.id}.name`
-    const descriptionKey = `workspace.template.${template.id}.description`
-    const translatedName = t(nameKey)
-    const translatedDescription = t(descriptionKey)
-    return {
-      description:
-        translatedDescription === descriptionKey ? template.description : translatedDescription,
-      name: translatedName === nameKey ? template.name : translatedName,
-    }
-  }
-
   return (
-    <ListPanel title={t('workspace.quickTemplates')} icon={<RocketOutlined />} tall interactive>
-      <SemanticList>
+    <section>
+      <div className={styles.libraryHeading}>
+        <h3>{t('workspace.quickTemplates')}</h3>
+        <span>{t('workspace.templateGalleryHint')}</span>
+      </div>
+      <ul className={styles.documentGrid}>
         {templates.map((template) => {
-          const presentation = presentTemplate(template)
+          const nameKey = `workspace.template.${template.id}.name`
+          const descriptionKey = `workspace.template.${template.id}.description`
+          const translatedName = t(nameKey)
+          const translatedDescription = t(descriptionKey)
+          const name = translatedName === nameKey ? template.name : translatedName
+          const description =
+            translatedDescription === descriptionKey ? template.description : translatedDescription
           return (
-            <SemanticListItem
+            <FlowDocumentCard
               key={template.id}
-              onActivate={() => onUseTemplate(template)}
-              activateLabel={`${t('workspace.use')} ${presentation.name} ${template.type}`}
-              actions={
-                <span className={styles.templateAction} aria-hidden="true">
-                  {t('workspace.use')}
-                  <ArrowRightOutlined />
-                </span>
-              }
-            >
-              <SemanticListMeta
-                title={presentation.name}
-                description={
-                  <Space>
-                    <span>{template.type}</span>
-                    <span className={styles.dateText}>{presentation.description}</span>
-                  </Space>
-                }
-              />
-            </SemanticListItem>
+              builtIn={BUILT_IN_TEMPLATES.includes(template)}
+              xml={template.content}
+              modelType={template.type}
+              title={name}
+              description={description}
+              action={t('workspace.use')}
+              activateLabel={`${t('workspace.use')} ${name} ${template.type}`}
+              onOpen={() => onUseTemplate(template)}
+            />
           )
         })}
-      </SemanticList>
-    </ListPanel>
+      </ul>
+    </section>
   )
 }
 
 function WorkspaceLists({
   onOpenRecent,
   onUseTemplate,
-  recentProjects,
+  allProjects,
   templates,
 }: {
   onOpenRecent: (project: RecentProject) => void
   onUseTemplate: (template: ProcessTemplate) => void
-  recentProjects: RecentProject[]
+  allProjects: RecentProject[]
   templates: ProcessTemplate[]
 }) {
   return (
-    <div className={styles.listSection}>
-      <RecentProjectsPanel projects={recentProjects} onOpenRecent={onOpenRecent} />
+    <div className={styles.library}>
+      <RecentProjectsPanel allProjects={allProjects} onOpenRecent={onOpenRecent} />
       <TemplatesPanel templates={templates} onUseTemplate={onUseTemplate} />
     </div>
   )
@@ -546,10 +669,8 @@ function Workspace() {
   usePageTitle('pageTitle.build.workspace')
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const { error, errorMessage, loading, recentProjects, reload, stats, templates } =
-    useWorkspaceData()
+  const { error, errorMessage, loading, allProjects, reload, templates } = useWorkspaceData()
   const actions = useWorkspaceActions(navigate, reload)
-  const { metrics, quickStartItems } = useWorkspaceViewModel(stats, actions)
 
   return (
     <HubSurface className={`${styles.workspaceContainer} stagger-1`}>
@@ -562,7 +683,7 @@ function Workspace() {
         onChange={actions.handleFileChange}
       />
 
-      <WorkspaceHero onNewBpmn={actions.handleNewBpmn} onNewTbbpm={actions.handleNewTbbpm} />
+      <WorkspaceHeader actions={actions} projects={loading || error ? null : allProjects} />
       {error && (
         <Alert
           type="error"
@@ -578,12 +699,7 @@ function Workspace() {
             <span>{t('common.loading')}</span>
           </Space>
         </div>
-      ) : !error ? (
-        <HubMetrics>
-          <MetricGrid metrics={metrics} columns={3} />
-        </HubMetrics>
       ) : null}
-      <QuickStartSection items={quickStartItems} />
       {!loading && !error && (
         <HubPanel>
           <WorkspaceSectionHeader
@@ -591,7 +707,7 @@ function Workspace() {
             onImportData={actions.handleImportData}
           />
           <WorkspaceLists
-            recentProjects={recentProjects}
+            allProjects={allProjects}
             templates={templates}
             onOpenRecent={actions.handleOpenRecent}
             onUseTemplate={actions.handleUseTemplate}

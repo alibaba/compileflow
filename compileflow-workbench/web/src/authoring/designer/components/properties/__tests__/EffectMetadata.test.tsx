@@ -2,20 +2,23 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 
-import { renderWithAntd } from '@/test/renderWithAntd'
-
-import { parseClipboardData } from '../../../hooks/clipboardData'
-import { safeParseTbbpmNode } from '../../../schemas/tbbpmSchemas'
-import { BPMN_ACTION_XML, generateActionElementXml } from '../../../serialization/actionXml'
-import { parseBpmnXml } from '../../../serialization/bpmnXmlCodec'
-import { generateProcessXml } from '../../../serialization/flowXml'
-import { parseTbbpmXml } from '../../../serialization/tbbpmXmlCodec'
+import { safeParseTbbpmNode } from '@/shared/processes/schemas/tbbpmSchemas'
+import {
+  BPMN_ACTION_XML,
+  generateActionElementXml,
+} from '@/shared/processes/serialization/actionXml'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 import {
   type ActionDefinition,
   type ReconcileActionDefinition,
   persistedEffectRequestFields,
-} from '../../../types/action'
-import { isTbbpmNode } from '../../../types/typeGuards'
+} from '@/shared/processes/types/action'
+import { isTbbpmNode } from '@/shared/processes/types/typeGuards'
+import { renderWithAntd } from '@/test/renderWithAntd'
+
+import { parseClipboardData } from '../../../hooks/clipboardData'
 import { actionFindings } from '../../../validation/actionValidation'
 import { mappingFindings } from '../../../validation/mappingValidation'
 import { ActionEditor, ReconcileActionEditor } from '../ActionEditor'

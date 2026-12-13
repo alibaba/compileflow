@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom'
 import 'fake-indexeddb/auto'
 import { cleanup } from '@testing-library/react'
-import { afterEach, beforeAll, vi } from 'vitest'
+import { afterEach, vi } from 'vitest'
 
 import i18n, { i18nReady } from '../shared/i18n'
 
@@ -31,10 +31,11 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: testLocalStorage,
 })
 
-beforeAll(async () => {
-  await i18nReady
-  await i18n.changeLanguage('zh')
-})
+// Finish async catalog imports during setup, before Vitest evaluates a suite's
+// mocked modules. Loading a catalog concurrently with test collection can race
+// module mocking/initialization.
+await i18nReady
+await i18n.changeLanguage('zh')
 
 // Cleanup after each test case
 afterEach(async () => {

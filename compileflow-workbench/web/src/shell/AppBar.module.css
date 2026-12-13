@@ -1,8 +1,7 @@
-/* Header — frosted IDE chrome, thin and quiet */
+/* Shared application chrome */
 .header {
-  background: var(--bg-header);
-  backdrop-filter: blur(16px) saturate(1.2);
-  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  backdrop-filter: blur(18px);
   border-bottom: 1px solid var(--border-subtle);
   padding: 0;
   position: sticky;
@@ -10,11 +9,6 @@
   z-index: 999;
   height: auto;
   line-height: normal;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.55) inset;
-}
-
-:global([data-theme='dark']) .header {
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
 }
 
 .navbarRow {
@@ -39,7 +33,7 @@
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: var(--spacing-3);
+  gap: 9px;
   user-select: none;
   transition: opacity var(--transition-fast);
   flex-shrink: 0;
@@ -66,28 +60,11 @@
 }
 
 .logoIcon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--appbar-brand-gradient);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.22) inset,
-    0 1px 2px rgba(11, 18, 32, 0.18),
-    0 6px 14px rgba(27, 111, 212, 0.22);
+  width: 32px;
+  height: 32px;
 }
-
-.headerHub .logoIcon {
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.08),
-    0 6px 16px rgba(27, 111, 212, 0.25);
-}
-
 .brandText {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: var(--font-weight-bold);
   font-family: var(--font-family-display);
   color: var(--text-primary);
@@ -98,104 +75,19 @@
 .brandSuffix {
   color: var(--text-tertiary);
   font-weight: var(--font-weight-medium);
-  margin-left: 5px;
+  margin-left: 7px;
+  font-size: 14px;
   letter-spacing: -0.01em;
 }
 
-.headerHub .brandSuffix {
-  display: none;
+.headerHub .navbarRowDesktop {
+  height: 64px;
 }
-
-/* Hub chrome — frosted glass */
-.headerHub {
-  background: rgba(238, 242, 248, 0.78);
-  border-bottom-color: rgba(15, 23, 42, 0.08);
-  color: #0f172a;
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.7) inset,
-    0 10px 28px rgba(15, 23, 42, 0.05);
-  backdrop-filter: blur(18px) saturate(1.35);
-  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+@media (min-width: 1200px) {
+  .headerHub .navbarRowDesktop {
+    padding-inline: 3vw;
+  }
 }
-
-.headerHub .brandText,
-.headerHub .mobileBrand {
-  color: #0f172a;
-}
-
-.headerHub .iconButton {
-  color: rgba(51, 65, 85, 0.78) !important;
-}
-
-.headerHub .iconButton:hover {
-  color: #0f172a !important;
-  background: rgba(15, 23, 42, 0.05) !important;
-}
-
-.headerHub .headerDivider {
-  background: rgba(15, 23, 42, 0.1);
-}
-
-.headerHub :global(.ant-menu) {
-  background: transparent !important;
-  color: rgba(51, 65, 85, 0.78) !important;
-}
-
-.headerHub :global(.ant-menu-item) {
-  color: rgba(51, 65, 85, 0.78) !important;
-}
-
-.headerHub :global(.ant-menu-item-selected) {
-  color: #0f172a !important;
-}
-
-.headerHub :global(.ant-menu-item-selected::after) {
-  border-bottom-color: var(--primary-500) !important;
-}
-
-:global([data-theme='dark']) .headerHub {
-  background: rgba(7, 11, 20, 0.72);
-  border-bottom-color: rgba(148, 163, 184, 0.12);
-  color: #f8fafc;
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.06) inset,
-    0 12px 32px rgba(0, 0, 0, 0.28);
-}
-
-:global([data-theme='dark']) .headerHub .brandText,
-:global([data-theme='dark']) .headerHub .mobileBrand {
-  color: #f8fafc;
-}
-
-:global([data-theme='dark']) .headerHub .iconButton {
-  color: rgba(226, 232, 240, 0.72) !important;
-}
-
-:global([data-theme='dark']) .headerHub .iconButton:hover {
-  color: #fff !important;
-  background: rgba(255, 255, 255, 0.06) !important;
-}
-
-:global([data-theme='dark']) .headerHub .headerDivider {
-  background: rgba(148, 163, 184, 0.18);
-}
-
-:global([data-theme='dark']) .headerHub :global(.ant-menu) {
-  color: rgba(226, 232, 240, 0.72) !important;
-}
-
-:global([data-theme='dark']) .headerHub :global(.ant-menu-item) {
-  color: rgba(226, 232, 240, 0.72) !important;
-}
-
-:global([data-theme='dark']) .headerHub :global(.ant-menu-item-selected) {
-  color: #fff !important;
-}
-
-:global([data-theme='dark']) .headerHub :global(.ant-menu-item-selected::after) {
-  border-bottom-color: #9b8cff !important;
-}
-
 .mobileBrand {
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-bold);
@@ -204,33 +96,11 @@
   letter-spacing: -0.03em;
 }
 
-.moduleBadge {
-  display: flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  font-weight: var(--font-weight-semibold);
-  margin-right: var(--spacing-4);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  flex-shrink: 0;
-}
-
 .rightArea {
   display: flex;
   align-items: center;
   gap: var(--spacing-1);
   flex-shrink: 0;
-}
-
-.rightAreaDesktop {
-  margin-left: 0;
-}
-
-.rightAreaMobile {
-  margin-left: 0;
 }
 
 .iconButton {
@@ -268,16 +138,6 @@
   gap: 8px;
 }
 
-.drawerLogoIcon {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  background: var(--appbar-brand-gradient);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .drawerSection {
   margin-top: var(--spacing-4);
   border-top: 1px solid var(--border-color);
@@ -291,4 +151,118 @@
 
 .drawerGithubButton {
   justify-content: flex-start;
+}
+
+/* Execution identity stays visible as users cross product surfaces. */
+.runtimeContext {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 9px;
+  margin: 0 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.runtimeContext:disabled {
+  cursor: default;
+}
+.runtimeContext:not(:disabled):hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.runtimeContext:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: 2px;
+}
+.runtimeDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8794a9;
+}
+.runtimeContext[data-runtime='PROCESS'] .runtimeDot {
+  background: #26b8e2;
+  box-shadow: 0 0 0 3px #26b8e21b;
+}
+.runtimeContext[data-runtime='DURABLE'] .runtimeDot {
+  background: #9c81ff;
+  box-shadow: 0 0 0 3px #9c81ff1b;
+}
+.runtimeContext[data-compact] {
+  margin: 0 5px;
+  padding: 4px 6px;
+}
+@media (max-width: 370px) {
+  .navbarRowMobile {
+    padding-inline: 8px;
+  }
+  .logoButtonMobile {
+    gap: 5px;
+  }
+  .mobileBrand {
+    font-size: 13px;
+  }
+  .logoIcon {
+    width: 26px;
+    height: 26px;
+  }
+  .runtimeContext[data-compact] {
+    margin: 0 2px;
+    padding: 2px 4px;
+    font-size: 10px;
+    gap: 4px;
+  }
+  .runtimeContext[data-compact] .runtimeDot {
+    width: 5px;
+    height: 5px;
+  }
+}
+
+/* The desktop header yields space to navigation before the canvas does.
+   Preserve the accessible search name and all utility actions on tablets. */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .navbarRowDesktop {
+    padding-inline: 12px;
+  }
+  .brandText {
+    font-size: 15px;
+  }
+  .logoButtonDesktop {
+    gap: 8px;
+    margin-right: 12px;
+  }
+  .brandSuffix {
+    display: none;
+  }
+  .runtimeContext {
+    margin-inline: 6px;
+  }
+  .headerDivider {
+    margin-inline: 4px;
+  }
+  .rightArea {
+    gap: 2px;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .navbarRowDesktop :global(.global-search-trigger) {
+    width: 34px;
+    min-width: 34px;
+    padding: 0;
+    margin-right: 6px;
+    justify-content: center;
+  }
+  .navbarRowDesktop :global(.global-search-label),
+  .navbarRowDesktop :global(.global-search-kbd) {
+    display: none;
+  }
 }

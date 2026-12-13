@@ -1,52 +1,21 @@
-import { Alert, type AlertProps, Form } from 'antd'
-import React, { ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Form } from 'antd'
+import type { ReactNode } from 'react'
 
 import './PropertiesTabLayout.css'
 
-export interface PropertiesTabLayoutProps {
+interface PropertiesTabLayoutProps {
   title: string
-  description: string
-  alertType?: AlertProps['type']
-  icon?: ReactNode
+  description?: string
   children: ReactNode
-  example?: {
-    title?: string
-    content: ReactNode
-  }
-  style?: React.CSSProperties
 }
 
-export const PropertiesTabLayout = React.memo(function PropertiesTabLayout({
-  title,
-  description,
-  alertType = 'info',
-  icon,
-  children,
-  example,
-  style,
-}: PropertiesTabLayoutProps) {
-  const { t } = useTranslation()
-
+export function PropertiesTabLayout({ title, description, children }: PropertiesTabLayoutProps) {
   return (
-    <div className="properties-tab-layout" style={style}>
+    <section className="properties-tab-layout" aria-label={title}>
       <Form layout="vertical">
-        <Alert title={title} description={description} type={alertType} showIcon icon={icon} />
-
+        {description && <p className="properties-tab-intro">{description}</p>}
         {children}
-
-        {example && (
-          <Alert
-            className="properties-tab-example"
-            title={example.title || t('designer.props.exampleTitle')}
-            description={example.content}
-            type="success"
-            showIcon
-          />
-        )}
       </Form>
-    </div>
+    </section>
   )
-})
-
-PropertiesTabLayout.displayName = 'PropertiesTabLayout'
+}

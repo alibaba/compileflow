@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+
 import { createSimulationEngine, ExecutionState } from '../ProcessSimulationEngine'
 import {
   evaluateSafeExpression,

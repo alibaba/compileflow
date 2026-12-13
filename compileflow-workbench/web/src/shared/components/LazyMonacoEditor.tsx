@@ -2,16 +2,20 @@ import type { EditorProps, OnMount } from '@monaco-editor/react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { useTheme } from '@/shared/contexts/ThemeContext'
 import { getLoadedMonacoEditor, loadMonacoEditor } from '@/shared/monaco/loadMonacoEditor'
 
 import styles from './LazyMonacoEditor.module.css'
 
 export { preloadMonacoEditor } from '@/shared/monaco/loadMonacoEditor'
 
-type MonacoEditorProps = Pick<EditorProps, 'height' | 'language' | 'options'> & {
-  value: string
-  onChange: (value: string) => void
-}
+type MonacoEditorProps = Pick<
+  EditorProps,
+  'height' | 'language' | 'options' | 'onMount' | 'theme'
+> &
+  ({ value: string; defaultValue?: never } | { value?: never; defaultValue: string }) & {
+    onChange: (value: string) => void
+  }
 
 type TextSelection = {
   start: number
@@ -24,7 +28,17 @@ type TextSelection = {
  * drafts. Once a user focuses the plain editor, switching is explicit so a
  * late download cannot interrupt typing, selection, IME, or native undo.
  */
-export function MonacoEditor({ height, language, options, value, onChange }: MonacoEditorProps) {
+export function MonacoEditor({
+  height,
+  language,
+  options,
+  value,
+  defaultValue,
+  onChange,
+  onMount,
+  theme,
+}: MonacoEditorProps) {
+  const { theme: appTheme } = useTheme()
   const { t } = useTranslation()
   const [Editor, setEditor] = useState(getLoadedMonacoEditor)
   const [failed, setFailed] = useState(false)
@@ -49,8 +63,10 @@ export function MonacoEditor({ height, language, options, value, onChange }: Mon
   }, [Editor, failed])
 
   const handleMount: OnMount = (editor, monaco) => {
+    // Script editors synchronize document history before the old selection is restored.
+    onMount?.(editor, monaco)
     const saved = selection.current
-    const model = editor.getModel()
+    const model = saved && editor.getModel()
     if (saved && model) {
       const start = model.getPositionAt(saved.start)
       const end = model.getPositionAt(saved.end)
@@ -70,7 +86,9 @@ export function MonacoEditor({ height, language, options, value, onChange }: Mon
         height={height}
         language={language}
         options={options}
+        theme={theme ?? (appTheme === 'dark' ? 'vs-dark' : 'light')}
         value={value}
+        defaultValue={defaultValue}
         onChange={(nextValue) => onChange(nextValue ?? '')}
         onMount={handleMount}
       />
@@ -118,7 +136,7 @@ export function MonacoEditor({ height, language, options, value, onChange }: Mon
         autoCorrect="off"
         wrap={options?.wordWrap === 'on' ? 'soft' : 'off'}
         readOnly={options?.readOnly}
-        value={value}
+        value={value ?? defaultValue}
         onPointerDown={() => setKeepPlainEditor(true)}
         onFocus={() => setKeepPlainEditor(true)}
         onChange={(event) => {

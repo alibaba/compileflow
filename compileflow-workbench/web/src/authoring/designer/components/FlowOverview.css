@@ -1,0 +1,197 @@
+/* The inspector is useful at document level, then becomes an element inspector on selection. */
+.studio-flow-overview {
+  display: grid;
+  padding: 13px 12px 32px;
+  gap: 20px;
+  color: var(--text-primary);
+}
+.studio-flow-overview-card {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  padding: 15px;
+  background:
+    radial-gradient(ellipse at 95% 0, #54ceef21, transparent 60%),
+    linear-gradient(125deg, var(--primary-bg), transparent), var(--bg-canvas);
+}
+.studio-flow-overview-kicker {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  color: var(--studio-accent);
+  font-weight: 600;
+  font-size: 12px;
+}
+.studio-flow-overview-kicker > :first-child {
+  font-size: 15px;
+}
+.studio-flow-overview-model {
+  margin-left: auto;
+  font-family: var(--font-family-code);
+  font-size: 11px;
+}
+.studio-flow-overview-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+.studio-flow-overview-scope {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.studio-flow-overview-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin: 5px 0 0;
+  padding-top: 13px;
+  border-top: 1px solid var(--border-color);
+}
+.studio-flow-overview-metrics div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 6px;
+}
+.studio-flow-overview-metrics dt {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.studio-flow-overview-metrics dd {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.studio-flow-overview-section {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.studio-flow-overview-section h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+}
+.studio-flow-overview-section p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+.studio-flow-entry-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.studio-flow-entry-list li > button:first-child,
+.studio-flow-overview-actions button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 9px;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  cursor: pointer;
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+.studio-flow-entry-list li > button:first-child:hover,
+.studio-flow-overview-actions button:hover {
+  background: var(--bg-hover);
+  border-color: var(--primary-400);
+}
+.studio-flow-entry-list li > button:first-child:focus-visible,
+.studio-flow-overview-actions button:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: 1px;
+}
+.studio-flow-entry-symbol {
+  width: 27px;
+  height: 27px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--success-main);
+  background: color-mix(in srgb, var(--success-main) 9%, var(--bg-elevated));
+  border-radius: 8px;
+  font-weight: 650;
+  font-size: 18px;
+}
+.studio-flow-entry-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.studio-flow-entry-copy strong,
+.studio-flow-entry-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-flow-entry-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.studio-flow-entry-copy small {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.studio-flow-entry-list li > button:first-child > :last-child,
+.studio-flow-overview-actions button > :last-child {
+  color: var(--text-secondary);
+  flex: none;
+  font-size: 11px;
+}
+.studio-flow-overview-actions {
+  display: grid;
+  gap: 6px;
+}
+.studio-flow-overview-actions button > :first-child {
+  color: var(--studio-accent);
+  font-size: 15px;
+}
+.studio-flow-overview-actions button > span:not(.anticon) {
+  flex: 1;
+  min-width: 0;
+}
+.studio-flow-overview-note {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 13px 0 0;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.studio-flow-overview-note strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}

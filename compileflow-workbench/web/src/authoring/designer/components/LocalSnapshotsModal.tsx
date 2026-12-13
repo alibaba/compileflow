@@ -11,10 +11,12 @@ import { useEscapeToClose } from '@/shared/hooks/useEscapeToClose'
 import { formatDateTime } from '@/shared/i18n/dateTime'
 
 import type { ProcessSnapshot } from '../api/processStorageTypes'
+import type { BeginXmlReplacement } from '../hooks/useXmlDraft'
 import { replaceImportedProcess, selectCurrentProcess } from '../store/editorSlice'
+import { switchView } from '../store/uiSlice'
 
 interface LocalSnapshotsModalProps {
-  beginXmlReplacement: () => (apply: () => void) => boolean
+  beginXmlReplacement: BeginXmlReplacement
   open: boolean
   onClose: () => void
 }
@@ -85,6 +87,12 @@ function LocalSnapshotsModal({ open, onClose, beginXmlReplacement }: LocalSnapsh
     if (!ownsDocument) return
     try {
       const replaceXml = beginXmlReplacement()
+      if (!replaceXml) {
+        onClose()
+        message.warning(t('designer.xmlEditor.discardMessage'))
+        dispatch(switchView('xml'))
+        return
+      }
       if (
         !replaceXml(() => {
           dispatch(

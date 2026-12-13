@@ -21,6 +21,8 @@ export interface ShortcutConfig {
   description: string
   /** 是否禁用 */
   disabled?: boolean
+  /** Allow document commands while editing text; dialogs and menus remain isolated. */
+  allowInEditable?: boolean
   /** 作用域（可选，用于在特定组件内生效） */
   scope?: string
 }
@@ -58,13 +60,21 @@ function detectConflicts(shortcuts: ShortcutConfig[]): Map<string, ShortcutConfi
   return conflicts
 }
 
-function shouldIgnoreShortcutTarget(target: EventTarget | null): boolean {
+function shouldIgnoreShortcutTarget(
+  target: EventTarget | null,
+  allowInEditable: boolean = false
+): boolean {
   if (!(target instanceof Element)) return false
+  if (
+    target.closest('dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')
+  )
+    return true
   return (
-    target.matches('input, textarea, select') ||
-    Boolean(target.closest('dialog, [role="dialog"], [role="alertdialog"]')) ||
-    Boolean(target.closest('[contenteditable]:not([contenteditable="false"])')) ||
-    Boolean(target.closest('.monaco-editor, .ant-input, .ant-select, .ant-input-number'))
+    !allowInEditable &&
+    (target.matches('input, textarea, select') ||
+      Boolean(target.closest('[role="combobox"]')) ||
+      Boolean(target.closest('[contenteditable]:not([contenteditable="false"])')) ||
+      Boolean(target.closest('.monaco-editor, .ant-input, .ant-select, .ant-input-number')))
   )
 }
 
@@ -115,13 +125,14 @@ export function useKeyboardShortcuts(
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      if (event.isComposing || shouldIgnoreShortcutTarget(event.target)) return
+      if (event.defaultPrevented || event.isComposing) return
 
       const currentShortcuts = shortcutsRef.current
 
       for (const shortcut of currentShortcuts) {
         if (shortcut.disabled) continue
         if (!isShortcutInScope(shortcut, options?.scope)) continue
+        if (shouldIgnoreShortcutTarget(event.target, shortcut.allowInEditable)) continue
 
         if (matchesShortcut(event, shortcut)) {
           event.preventDefault()
@@ -154,6 +165,7 @@ export const createDesignerShortcuts = (handlers: {
       id: 'save',
       key: 's',
       ctrl: true,
+      allowInEditable: true,
       handler: handlers.onSave,
       description: t('designer.shortcuts.item.save'),
     },

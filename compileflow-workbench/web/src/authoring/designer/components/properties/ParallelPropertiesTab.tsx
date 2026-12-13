@@ -1,4 +1,4 @@
-import { Alert } from 'antd'
+import { CheckCircleOutlined } from '@ant-design/icons'
 import { useTranslation } from 'react-i18next'
 
 import type { TbbpmNodePropertyTabProps } from '../../types/propertyTabs'
@@ -13,7 +13,9 @@ export function ParallelPropertiesTab(_: TbbpmNodePropertyTabProps) {
       title={t('designer.props.node.parallel.title')}
       description={t('designer.props.node.parallel.desc')}
     >
-      <Alert title={t('designer.props.node.parallel.noConfig')} type="info" showIcon />
+      <span className="studio-ready">
+        <CheckCircleOutlined aria-hidden="true" /> {t('designer.props.node.parallel.noConfig')}
+      </span>
     </PropertiesTabLayout>
   )
 }

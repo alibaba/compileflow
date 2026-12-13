@@ -17,7 +17,7 @@ describe('AppShell sidebar layout', () => {
         <SidebarProvider>
           <Link to="/build/designer">Open designer</Link>
           <Link to="/operate/processes">Open processes</Link>
-          <Link to="/learn">Open home</Link>
+          <Link to="/">Open home</Link>
           <Link to="/learn/examples">Open examples</Link>
           <AppShell
             loadExamples={() => Promise.resolve([])}
@@ -40,11 +40,12 @@ describe('AppShell sidebar layout', () => {
 })
 
 describe('sidebar route ownership', () => {
-  it('keeps the hubs and designer free of sidebars in both distributions', () => {
+  it('keeps the connected operate navigation stable from its overview through detail pages', () => {
     for (const standalone of [false, true]) {
-      for (const path of ['/learn', '/build', '/operate', '/build/designer', '/settings']) {
+      for (const path of ['/', '/learn', '/build', '/build/designer', '/settings']) {
         expect(getSidebarDomain(path, standalone)).toBeNull()
       }
+      expect(getSidebarDomain('/operate', standalone)).toBe(standalone ? null : 'operate')
       expect(getSidebarDomain('/learn/examples', standalone)).toBe('learn')
       expect(getSidebarDomain('/operate/processes', standalone)).toBe(standalone ? null : 'operate')
     }

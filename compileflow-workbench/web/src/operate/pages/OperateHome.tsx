@@ -1,29 +1,30 @@
 import {
   ArrowRightOutlined,
+  ApartmentOutlined,
+  FileTextOutlined,
   ClockCircleOutlined,
   DashboardOutlined,
   RocketOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons'
 import { Alert, Button, Empty, Spin } from 'antd'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { NavigateFunction } from 'react-router-dom'
 import { useNavigate } from 'react-router-dom'
 
 import { listDeployments } from '@/operate/api/deployments'
 import { getMetrics } from '@/operate/api/monitoring'
-import { HeroBanner } from '@/shared/components/HeroBanner'
+import { listDurableRuns, type DurableRun } from '@/shared/api/durable'
+import type { ExecutionCapabilities } from '@/shared/api/execution'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
 import {
-  HubMetrics,
   HubPanel,
-  HubRow,
-  type HubRowAccent,
-  HubRowList,
+  HubAction,
+  HubActionGrid,
   HubSection,
   HubSurface,
   ListPanel,
-  MetricGrid,
   type MetricItem,
   SemanticList,
   SemanticListItem,
@@ -31,11 +32,16 @@ import {
   SemanticTag,
   statusToTagKind,
 } from '@/shared/components/page'
+import { StudioStage } from '@/shared/components/page/StudioStage'
 import type { Deployment } from '@/shared/contracts'
-import { toError } from '@/shared/errors'
+import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { formatDateTime } from '@/shared/i18n/dateTime'
-import { createLogger } from '@/shared/logging/logger'
+import {
+  executionPath,
+  hasProcessObservability,
+  type ExecutionTarget,
+} from '@/shared/navigation/executionNavigation'
 import {
   buildDeploymentDetailPath,
   createOperateDeployWizardPath,
@@ -44,75 +50,44 @@ import {
 
 import styles from './OperateHome.module.css'
 
-interface FeatureItem {
-  accent: HubRowAccent
-  titleKey: string
-  descKey: string
-  path: string
-}
+type Translate = ReturnType<typeof useTranslation>['t']
+type RunPage = Awaited<ReturnType<typeof listDurableRuns>>
+type RuntimeSnapshot =
+  { target: 'PROCESS'; metrics: MetricItem[] } | { target: 'DURABLE'; page: RunPage }
 
-interface OperateDashboardState {
-  loadFailed: boolean
-  loading: boolean
-  metrics: MetricItem[]
-  recentDeployments: Deployment[] | null
-  recentDeploymentsFailed: boolean
-  retry: () => void
-}
-
-const logger = createLogger('OperateHome')
-
-function buildFeatureItems(): FeatureItem[] {
+function processMetrics(data: Awaited<ReturnType<typeof getMetrics>>, t: Translate): MetricItem[] {
+  const rate =
+    data.totalExecutions > 0
+      ? ((data.successExecutions / data.totalExecutions) * 100).toFixed(1)
+      : '—'
   return [
+    { key: 'aliased', label: t('operate.processesWithAliases'), value: data.processesWithAliases },
+    { key: 'executions', label: t('operate.processExecutions'), value: data.totalExecutions },
     {
-      accent: 'operate',
-      titleKey: 'operate.processMgmt',
-      descKey: 'operate.processMgmtDesc',
-      path: ROUTES.OPERATE_PROCESSES,
+      key: 'success',
+      label: t('operate.successRate'),
+      value: rate,
+      suffix: rate === '—' ? undefined : '%',
     },
-    {
-      accent: 'success',
-      titleKey: 'operate.deployMgmt',
-      descKey: 'operate.deployMgmtDesc',
-      path: ROUTES.OPERATE_DEPLOYMENTS,
-    },
-    {
-      accent: 'warning',
-      titleKey: 'executions.title',
-      descKey: 'executions.description',
-      path: ROUTES.OPERATE_EXECUTIONS,
-    },
-    {
-      accent: 'warning',
-      titleKey: 'operate.realtimeMonitor',
-      descKey: 'operate.realtimeMonitorDesc',
-      path: ROUTES.OPERATE_MONITORING,
-    },
-    {
-      accent: 'primary',
-      titleKey: 'operate.logQuery',
-      descKey: 'operate.logQueryDesc',
-      path: ROUTES.OPERATE_LOGS,
-    },
+    { key: 'failed', label: t('operate.failedExecutions'), value: data.failedExecutions },
   ]
 }
 
-function unavailableMetrics(t: ReturnType<typeof useTranslation>['t']): MetricItem[] {
-  return [
-    { key: 'aliased', label: t('operate.processesWithAliases'), value: '-', accent: 'success' },
-    { key: 'executions', label: t('operate.processExecutions'), value: '-', accent: 'primary' },
-    { key: 'success', label: t('operate.successRate'), value: '-', accent: 'warning' },
-    { key: 'failed', label: t('operate.failedExecutions'), value: '-', accent: 'error' },
-  ]
+async function readRuntimeSnapshot(
+  target: ExecutionTarget,
+  t: Translate
+): Promise<RuntimeSnapshot> {
+  if (target === 'DURABLE') return { target, page: await listDurableRuns({ limit: 6 }) }
+  return { target, metrics: processMetrics(await getMetrics(), t) }
 }
 
-export function useOperateDashboardData(): OperateDashboardState {
+export function useOperateDashboardData(target: ExecutionTarget | null) {
   const { t } = useTranslation()
   const [recentDeployments, setRecentDeployments] = useState<Deployment[] | null>(null)
   const [recentDeploymentsFailed, setRecentDeploymentsFailed] = useState(false)
+  const [snapshot, setSnapshot] = useState<RuntimeSnapshot | null>(null)
   const [metricsFailed, setMetricsFailed] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [metrics, setMetrics] = useState<MetricItem[]>([])
   const [refreshToken, setRefreshToken] = useState(0)
   const retry = useCallback(() => setRefreshToken((token) => token + 1), [])
 
@@ -122,16 +97,10 @@ export function useOperateDashboardData(): OperateDashboardState {
     setRecentDeploymentsFailed(false)
     listDeployments({ limit: 4 })
       .then((response) => {
-        if (cancelled) return
-        setRecentDeployments(response.deployments)
-        setRecentDeploymentsFailed(false)
+        if (!cancelled) setRecentDeployments(response.deployments)
       })
-      .catch((error) => {
-        if (cancelled) return
-        logger.warn('Failed to load recent deployments for operate home', {
-          error: toError(error).message,
-        })
-        setRecentDeploymentsFailed(true)
+      .catch(() => {
+        if (!cancelled) setRecentDeploymentsFailed(true)
       })
     return () => {
       cancelled = true
@@ -140,119 +109,240 @@ export function useOperateDashboardData(): OperateDashboardState {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
+    setSnapshot(null)
     setMetricsFailed(false)
-
-    getMetrics()
-      .then((dashboardMetrics) => {
-        if (cancelled) return
-
-        const successRate =
-          dashboardMetrics.totalExecutions > 0
-            ? (
-                (dashboardMetrics.successExecutions / dashboardMetrics.totalExecutions) *
-                100
-              ).toFixed(1)
-            : '-'
-
-        setMetrics([
-          {
-            key: 'aliased',
-            label: t('operate.processesWithAliases'),
-            value: dashboardMetrics.processesWithAliases,
-            suffix: t('operate.unit.process'),
-            accent: 'success',
-          },
-          {
-            key: 'executions',
-            label: t('operate.processExecutions'),
-            value: dashboardMetrics.totalExecutions,
-            suffix: t('operate.unit.times'),
-            accent: 'primary',
-          },
-          {
-            key: 'success',
-            label: t('operate.successRate'),
-            value: successRate,
-            suffix: successRate === '-' ? undefined : '%',
-            accent: 'warning',
-          },
-          {
-            key: 'failed',
-            label: t('operate.failedExecutions'),
-            value: dashboardMetrics.failedExecutions,
-            suffix: t('operate.unit.items'),
-            accent: 'error',
-          },
-        ])
-      })
-      .catch((error) => {
-        if (cancelled) return
-        logger.warn('Failed to load operate home metrics', { error: toError(error).message })
-        setMetricsFailed(true)
-        setMetrics(unavailableMetrics(t))
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
+    setLoading(Boolean(target))
+    if (target) {
+      readRuntimeSnapshot(target, t)
+        .then((value) => {
+          if (!cancelled) setSnapshot(value)
+        })
+        .catch(() => {
+          if (!cancelled) setMetricsFailed(true)
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false)
+        })
+    }
     return () => {
       cancelled = true
     }
-  }, [refreshToken, t])
+  }, [target, refreshToken, t])
 
+  const current = snapshot?.target === target ? snapshot : null
   return {
     loadFailed: metricsFailed || recentDeploymentsFailed,
+    metricsFailed,
     loading,
-    metrics,
+    metrics: current?.target === 'PROCESS' ? current.metrics : [],
+    runPage: current?.target === 'DURABLE' ? current.page : null,
     recentDeployments,
     recentDeploymentsFailed,
     retry,
   }
 }
 
-function OperateHero({ navigate }: { navigate: NavigateFunction }) {
-  const { t } = useTranslation()
+type DashboardData = ReturnType<typeof useOperateDashboardData>
 
+function runStatusLabel(run: DurableRun, t: Translate) {
+  return t(`studio.runStatus.${run.status}`)
+}
+
+function RunState({ run }: { run: DurableRun }) {
+  const { t } = useTranslation()
   return (
-    <HeroBanner
-      variant="operate"
-      layout="simple"
-      eyebrow={t('nav.operate')}
-      title={t('operate.title')}
-      subtitle={t('operate.subtitle')}
-      primaryAction={{
-        labelKey: 'operate.deploy',
-        label: t('operate.deploy'),
-        onClick: () => navigate(createOperateDeployWizardPath({ source: 'operate-home' })),
-        icon: <RocketOutlined />,
-        type: 'primary',
-      }}
-      secondaryAction={{
-        labelKey: 'operate.monitor',
-        label: t('operate.monitor'),
-        onClick: () => navigate(ROUTES.OPERATE_MONITORING),
-        icon: <DashboardOutlined />,
-        type: 'secondary',
-      }}
-    />
+    <span className={styles.runState} data-state={run.status}>
+      {runStatusLabel(run, t)}
+    </span>
   )
 }
 
-function ExploreSection({ navigate }: { navigate: NavigateFunction }) {
+function RunSpotlight({ page, navigate }: { page: RunPage; navigate: NavigateFunction }) {
   const { t } = useTranslation()
-  const featureItems = useMemo(() => buildFeatureItems(), [])
+  const run = page.items[0]
+  if (!run) return <div className={styles.signalEmpty}>{t('studio.noRuns')}</div>
+  return (
+    <button
+      className={styles.spotlight}
+      onClick={() =>
+        navigate(`${ROUTES.OPERATE_DURABLE_RUNS}?runId=${encodeURIComponent(run.runId)}`)
+      }
+    >
+      <div className={styles.spotlightHead}>
+        <span className={styles.signalLabel}>{t('studio.recentRun')}</span>
+        <RunState run={run} />
+      </div>
+      <strong className={styles.spotlightName}>{run.processCode}</strong>
+      <div className={styles.workSignal}>
+        {[
+          { label: t('studio.waits'), value: run.activeWork.waits },
+          { label: t('studio.timers'), value: run.activeWork.timers },
+          { label: t('studio.effects'), value: run.activeWork.effects },
+        ].map((item) => (
+          <span key={item.label}>
+            <b>{item.value}</b>
+            {item.label}
+          </span>
+        ))}
+      </div>
+      <div className={styles.spotlightFoot}>
+        {t('studio.inspectRun')} <ArrowRightOutlined />
+      </div>
+    </button>
+  )
+}
 
+function RuntimeSignal({
+  capabilities,
+  data,
+  navigate,
+}: {
+  capabilities: ExecutionCapabilities | null
+  data: DashboardData
+  navigate: NavigateFunction
+}) {
+  const { t } = useTranslation()
+  if (!capabilities)
+    return <div className={styles.signalEmpty}>{t('studio.connectionDescription')}</div>
+  if (data.loading)
+    return (
+      <div role="status" className={styles.signalEmpty}>
+        <Spin size="small" /> {t('common.loading')}
+      </div>
+    )
+  if (data.metricsFailed)
+    return (
+      <div role="status" className={styles.signalEmpty}>
+        {t('studio.signalUnavailable')}
+      </div>
+    )
+  if (capabilities.target === 'DURABLE' && data.runPage)
+    return <RunSpotlight page={data.runPage} navigate={navigate} />
+  return (
+    <div className={styles.signalMetrics}>
+      {data.metrics.map((metric) => (
+        <div key={metric.key} className={styles.signalMetric} data-metric={metric.key}>
+          <span>{metric.label}</span>
+          <strong>
+            {metric.value}
+            <small>{metric.suffix}</small>
+          </strong>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function OperateStage({
+  capabilities,
+  data,
+  navigate,
+  refresh,
+}: {
+  capabilities: ExecutionCapabilities | null
+  data: DashboardData
+  navigate: NavigateFunction
+  refresh: () => void
+}) {
+  const { t } = useTranslation()
+  const path = executionPath(capabilities?.target)
+  return (
+    <StudioStage className={styles.stage} variant="workspace">
+      <div className={styles.stageCopy}>
+        <h1>{t('studio.runCenter')}</h1>
+        <p>
+          {t(
+            capabilities?.target === 'DURABLE'
+              ? 'studio.durableIntro'
+              : capabilities
+                ? 'studio.processIntro'
+                : 'studio.connectionDescription'
+          )}
+        </p>
+        <div className={styles.stageActions}>
+          {path && (
+            <Button type="primary" size="large" onClick={() => navigate(path)}>
+              {t('studio.execution')} <ArrowRightOutlined />
+            </Button>
+          )}
+          <Button
+            size="large"
+            onClick={() => navigate(createOperateDeployWizardPath({ source: 'operate-home' }))}
+            icon={<RocketOutlined />}
+          >
+            {t('operate.deploy')}
+          </Button>
+          <Button
+            icon={<ReloadOutlined />}
+            aria-label={t('studio.refreshConnection')}
+            onClick={refresh}
+          />
+        </div>
+        {capabilities && (
+          <div className={styles.hostLabel}>
+            {t('studio.runtime')}{' '}
+            <span>
+              {capabilities.target === 'DURABLE' ? 'Durable' : 'Process'} ·{' '}
+              {t(capabilities.environment === 'PREVIEW' ? 'studio.preview' : 'studio.production')}
+            </span>
+          </div>
+        )}
+      </div>
+      <div className={styles.signalFrame}>
+        <RuntimeSignal capabilities={capabilities} data={data} navigate={navigate} />
+      </div>
+    </StudioStage>
+  )
+}
+
+function ExploreSection({
+  navigate,
+  target,
+}: {
+  navigate: NavigateFunction
+  target?: ExecutionTarget
+}) {
+  const { t } = useTranslation()
+  const items: { icon: ReactNode; title: string; desc: string; path: string }[] = [
+    {
+      icon: <ApartmentOutlined />,
+      title: 'operate.processMgmt',
+      desc: 'operate.processMgmtDesc',
+      path: ROUTES.OPERATE_PROCESSES,
+    },
+    {
+      icon: <RocketOutlined />,
+      title: 'operate.deployMgmt',
+      desc: 'operate.deployMgmtDesc',
+      path: ROUTES.OPERATE_DEPLOYMENTS,
+    },
+    ...(hasProcessObservability(target)
+      ? [
+          {
+            icon: <DashboardOutlined />,
+            title: 'operate.realtimeMonitor',
+            desc: 'operate.realtimeMonitorDesc',
+            path: ROUTES.OPERATE_MONITORING,
+          },
+          {
+            icon: <FileTextOutlined />,
+            title: 'operate.logQuery',
+            desc: 'operate.logQueryDesc',
+            path: ROUTES.OPERATE_LOGS,
+          },
+        ]
+      : []),
+  ]
   return (
     <HubSection title={t('operate.explore')}>
-      <HubRowList>
-        {featureItems.map((item, index) => (
-          <HubRow
-            key={item.titleKey}
-            index={String(index + 1).padStart(2, '0')}
-            accent={item.accent}
-            title={t(item.titleKey)}
-            description={t(item.descKey)}
+      <HubActionGrid>
+        {items.map((item) => (
+          <HubAction
+            key={item.path}
+            icon={item.icon}
+            accent="primary"
+            title={t(item.title)}
+            description={t(item.desc)}
             action={
               <>
                 {t('common.open')} <ArrowRightOutlined />
@@ -261,8 +351,60 @@ function ExploreSection({ navigate }: { navigate: NavigateFunction }) {
             onClick={() => navigate(item.path)}
           />
         ))}
-      </HubRowList>
+      </HubActionGrid>
     </HubSection>
+  )
+}
+
+function RecentRunsPanel({
+  page,
+  failed,
+  navigate,
+}: {
+  page: RunPage | null
+  failed: boolean
+  navigate: NavigateFunction
+}) {
+  const { t } = useTranslation()
+  return (
+    <ListPanel
+      title={t('studio.recentRuns')}
+      icon={<ClockCircleOutlined />}
+      action={
+        <Button type="link" size="small" onClick={() => navigate(ROUTES.OPERATE_DURABLE_RUNS)}>
+          {t('operate.viewAll')}
+        </Button>
+      }
+    >
+      {failed ? (
+        <Alert type="warning" title={t('studio.signalUnavailable')} />
+      ) : (
+        <Spin spinning={page === null}>
+          {page?.items.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('studio.noRuns')} />
+          ) : (
+            <SemanticList>
+              {(page?.items ?? []).map((run) => (
+                <SemanticListItem
+                  key={run.runId}
+                  onActivate={() =>
+                    navigate(
+                      `${ROUTES.OPERATE_DURABLE_RUNS}?runId=${encodeURIComponent(run.runId)}`
+                    )
+                  }
+                  actions={<RunState run={run} />}
+                >
+                  <SemanticListMeta
+                    title={run.processCode}
+                    description={formatDateTime(run.createdAt)}
+                  />
+                </SemanticListItem>
+              ))}
+            </SemanticList>
+          )}
+        </Spin>
+      )}
+    </ListPanel>
   )
 }
 
@@ -329,26 +471,35 @@ function RecentDeploymentsPanel({
 function OperateHome() {
   usePageTitle('pageTitle.operate')
   const navigate = useNavigate()
-  const { loadFailed, loading, metrics, recentDeployments, recentDeploymentsFailed, retry } =
-    useOperateDashboardData()
+  const { capabilities, error, refresh } = useExecutionCapabilities()
+  const data = useOperateDashboardData(capabilities?.target ?? null)
+  const retry = () => {
+    void refresh()
+    data.retry()
+  }
 
   return (
     <HubSurface className={styles.page}>
-      <OperateHero navigate={navigate} />
-      {loadFailed && <LoadErrorAlert onRetry={retry} />}
-      <HubMetrics>
-        <Spin spinning={loading}>
-          <MetricGrid metrics={metrics} columns={4} />
-        </Spin>
-      </HubMetrics>
-      <ExploreSection navigate={navigate} />
-      <HubPanel>
-        <RecentDeploymentsPanel
-          deployments={recentDeployments}
-          failed={recentDeploymentsFailed}
-          navigate={navigate}
-        />
-      </HubPanel>
+      <OperateStage capabilities={capabilities} data={data} navigate={navigate} refresh={retry} />
+      {(data.loadFailed || error) && <LoadErrorAlert onRetry={retry} />}
+      <div
+        className={styles.dashboardGrid}
+        data-durable={capabilities?.target === 'DURABLE' || undefined}
+      >
+        {capabilities?.target === 'DURABLE' && (
+          <HubPanel>
+            <RecentRunsPanel page={data.runPage} failed={data.metricsFailed} navigate={navigate} />
+          </HubPanel>
+        )}
+        <HubPanel>
+          <RecentDeploymentsPanel
+            deployments={data.recentDeployments}
+            failed={data.recentDeploymentsFailed}
+            navigate={navigate}
+          />
+        </HubPanel>
+      </div>
+      <ExploreSection navigate={navigate} target={capabilities?.target} />
     </HubSurface>
   )
 }

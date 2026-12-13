@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import { generateBpmnXml, parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateTbbpmXml, parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type { InputMapping, VariableMapping } from '@/shared/processes/types/action'
+
 import { parseClipboardData } from '../../hooks/clipboardData'
-import { generateBpmnXml, parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import { generateTbbpmXml, parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
-import type { InputMapping, VariableMapping } from '../../types/action'
 import { validateDesignerProcess } from '../designerProcessValidation'
 
 function definition(

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { App } from 'antd'
 import { Provider } from 'react-redux'
 import { createMemoryRouter, RouterProvider, useNavigate, useSearchParams } from 'react-router-dom'
@@ -131,9 +131,10 @@ describe('designer persistence source ownership', () => {
     expect(store.getState().editor.present.operateBinding?.processCode).toBe(remote.code)
     fireEvent.click(screen.getByRole('button', { name: 'Open workspace' }))
 
-    const localRow = (await screen.findByText(local.name)).closest('li')
-    expect(localRow).not.toBeNull()
-    fireEvent.click(within(localRow!).getByRole('button', { name: 'workspace.open' }))
+    // The recent-work shortcut also displays this name. Select the library row by its action.
+    const localRow = await screen.findByRole('button', { name: `workspace.open ${local.name}` })
+    expect(localRow.closest('li')).not.toBeNull()
+    fireEvent.click(localRow)
     await waitFor(() => expect(screen.getByTestId('editor-status')).toHaveTextContent('ready'))
     const selected = store.getState().editor.present
 

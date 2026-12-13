@@ -68,10 +68,9 @@
   --bg-selected: #ece8ff;
   --bg-elevated: #ffffff;
   --bg-inset: #e8ecf1;
-  --bg-hero: #0b0a14;
   /* X6 graph paper — separate from page chrome so dark mode can keep a soft slate board */
-  --graph-paper: #f4f6f9;
-  --graph-grid: #d7dde6;
+  --graph-paper: #f8f9fd;
+  --graph-grid: #c7d0e1;
   --graph-node-fill: #ffffff;
   --graph-node-fill-start: #f3faf4;
   --graph-node-fill-end: #fff5f5;
@@ -91,16 +90,10 @@
   --interactive-active: rgba(0, 0, 0, 0.06);
 
   /* Layered shadows — cool ink tint, restrained depth */
-  --shadow-none: none;
   --shadow-xs: 0 1px 2px rgba(11, 18, 32, 0.04), 0 1px 3px rgba(11, 18, 32, 0.03);
   --shadow-sm: 0 1px 3px rgba(11, 18, 32, 0.05), 0 4px 12px rgba(11, 18, 32, 0.04);
   --shadow-md: 0 2px 6px rgba(11, 18, 32, 0.05), 0 10px 24px rgba(11, 18, 32, 0.07);
   --shadow-lg: 0 4px 10px rgba(11, 18, 32, 0.05), 0 16px 40px rgba(11, 18, 32, 0.1);
-  --shadow-xl: 0 8px 20px rgba(11, 18, 32, 0.07), 0 28px 56px rgba(11, 18, 32, 0.12);
-  --shadow-inner: inset 0 2px 4px rgba(0, 0, 0, 0.06);
-  --shadow-node-default: 0 2px 8px rgba(0, 0, 0, 0.1);
-  --shadow-node-hover: 0 4px 12px rgba(0, 0, 0, 0.15);
-  --shadow-node-selected: 0 8px 24px rgba(107, 87, 255, 0.28);
 
   /* Sora is shared by headings and body text, with Noto Sans SC and system
        fonts providing CJK coverage and fallback. */
@@ -172,43 +165,8 @@
 
   /* === ExampleDetail 专属语义色 — reuse module / functional tokens === */
   --color-rating-star: var(--warning-main);
-  --color-concept-icon: var(--color-learn);
-  --color-concept-bg: color-mix(in srgb, var(--color-learn) 8%, transparent);
-  --color-concept-border: color-mix(in srgb, var(--color-learn) 18%, transparent);
-  --color-keyconcept-icon: var(--color-build);
-  --color-keyconcept-bg: color-mix(in srgb, var(--color-build) 8%, transparent);
-  --color-keyconcept-border: color-mix(in srgb, var(--color-build) 18%, transparent);
-  --gradient-exec-success: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--success-main) 10%, transparent) 0%,
-    color-mix(in srgb, var(--success-main) 4%, transparent) 100%
-  );
-  --gradient-exec-error: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--error-main) 10%, transparent) 0%,
-    color-mix(in srgb, var(--error-main) 4%, transparent) 100%
-  );
-  --border-exec-success: color-mix(in srgb, var(--success-main) 28%, transparent);
-  --border-exec-error: color-mix(in srgb, var(--error-main) 28%, transparent);
 
   /* === 渐变定义 — primary-led, secondary stops from brand triad === */
-  --gradient-title: linear-gradient(135deg, var(--primary-500) 0%, var(--color-build) 100%);
-  --gradient-learn-card: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-learn) 4%, transparent) 0%,
-    transparent 100%
-  );
-  --gradient-build-card: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-build) 4%, transparent) 0%,
-    transparent 100%
-  );
-  --gradient-operate-card: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-operate) 4%, transparent) 0%,
-    transparent 100%
-  );
-  --gradient-hero-banner: linear-gradient(135deg, var(--primary-500) 0%, var(--primary-700) 100%);
 
   /* === 语义化标签色 === */
   --tag-rate-color: var(--warning-main);
@@ -233,119 +191,21 @@
   --z-index-popover: 60;
   --z-index-tooltip: 70;
 
-  /* === AppBar brand accent — solid ink mark, not candy gradient === */
-  --appbar-brand-gradient: linear-gradient(160deg, var(--ink-800) 0%, var(--primary-500) 120%);
-
   /* === Sidebar module accent colors (left rail) === */
   --sidebar-learn-accent: var(--color-learn);
   --sidebar-build-accent: var(--color-build);
-  --sidebar-operate-accent: var(--color-operate);
-
-  /* === Hero surfaces — ink stage + cool wash === */
-  --gradient-learn-banner: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--ink-900) 4%, var(--bg-canvas)) 0%,
-    var(--bg-canvas) 55%,
-    color-mix(in srgb, var(--color-learn) 5%, var(--bg-canvas)) 100%
-  );
-  --gradient-build-banner: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--ink-900) 4%, var(--bg-canvas)) 0%,
-    var(--bg-canvas) 55%,
-    color-mix(in srgb, var(--color-build) 5%, var(--bg-canvas)) 100%
-  );
-  --gradient-operate-banner: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--ink-900) 4%, var(--bg-canvas)) 0%,
-    var(--bg-canvas) 55%,
-    color-mix(in srgb, var(--color-operate) 5%, var(--bg-canvas)) 100%
-  );
-  --border-learn-banner: var(--border-subtle);
-  --border-build-banner: var(--border-subtle);
-  --border-operate-banner: var(--border-subtle);
-  --shadow-hero-learn: none;
-  --shadow-hero-build: none;
-  --shadow-hero-operate: none;
-  --hero-silhouette-bg: linear-gradient(160deg, #121a2b 0%, #1a2740 48%, #152033 100%);
-  --hero-silhouette-glow: radial-gradient(
-    ellipse 60% 50% at 70% 40%,
-    color-mix(in srgb, var(--primary-400) 28%, transparent),
-    transparent 70%
-  );
-  --hero-silhouette-node: #2a3d5c;
-  --hero-silhouette-node-accent: var(--primary-400);
-  --hero-silhouette-edge: color-mix(in srgb, var(--primary-300) 55%, transparent);
-  --hero-silhouette-label: rgba(226, 232, 240, 0.55);
-
-  /* === Page header / card tinted surfaces === */
-  --gradient-page-header: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-operate) 5%, transparent) 0%,
-    color-mix(in srgb, var(--tag-learn-highlight) 5%, transparent) 100%
-  );
-  --border-page-header: color-mix(in srgb, var(--color-operate) 10%, transparent);
-  --shadow-page-header: var(--shadow-sm);
-  --shadow-page-header-inset: 0 1px 0 color-mix(in srgb, #fff 60%, transparent) inset;
-
-  --bg-learn-subtle: color-mix(in srgb, var(--color-learn) 10%, transparent);
-  --bg-learn-muted: color-mix(in srgb, var(--color-learn) 8%, transparent);
-  --bg-learn-faint: color-mix(in srgb, var(--color-learn) 4%, transparent);
-  --bg-build-subtle: color-mix(in srgb, var(--color-build) 10%, transparent);
-  --bg-build-muted: color-mix(in srgb, var(--color-build) 8%, transparent);
-  --bg-build-faint: color-mix(in srgb, var(--color-build) 4%, transparent);
-  --bg-operate-subtle: color-mix(in srgb, var(--color-operate) 10%, transparent);
-  --bg-operate-muted: color-mix(in srgb, var(--color-operate) 8%, transparent);
-  --bg-operate-faint: color-mix(in srgb, var(--color-operate) 4%, transparent);
-  --bg-primary-subtle: color-mix(in srgb, var(--primary-500) 4%, transparent);
-  --bg-primary-muted: color-mix(in srgb, var(--primary-500) 7%, transparent);
-
-  --border-learn-subtle: color-mix(in srgb, var(--color-learn) 18%, transparent);
-  --border-build-subtle: color-mix(in srgb, var(--color-build) 15%, transparent);
-  --border-operate-subtle: color-mix(in srgb, var(--color-operate) 15%, transparent);
-  --border-primary-subtle: color-mix(in srgb, var(--primary-500) 12%, transparent);
-  --border-primary-muted: color-mix(in srgb, var(--primary-500) 10%, transparent);
-
-  --shadow-learn-icon: 0 8px 28px color-mix(in srgb, var(--color-learn) 25%, transparent);
-  --shadow-build-icon: 0 8px 28px color-mix(in srgb, var(--color-build) 25%, transparent);
-  --shadow-operate-icon: 0 8px 28px color-mix(in srgb, var(--color-operate) 25%, transparent);
-  --shadow-primary-icon: 0 6px 20px color-mix(in srgb, var(--primary-500) 25%, transparent);
-  --shadow-success-icon: 0 6px 20px color-mix(in srgb, var(--success-main) 25%, transparent);
-  --shadow-warning-icon: 0 6px 20px color-mix(in srgb, var(--warning-main) 25%, transparent);
-  --shadow-subprocess-icon: 0 6px 20px
-    color-mix(in srgb, var(--node-subprocess-main) 25%, transparent);
-  --shadow-muted-icon: 0 6px 20px color-mix(in srgb, var(--gray-900) 10%, transparent);
-
-  --shadow-concept-hover: 0 2px 12px color-mix(in srgb, var(--color-learn) 8%, transparent);
-  --shadow-keyconcept-hover: 0 2px 12px color-mix(in srgb, var(--color-build) 8%, transparent);
-  --shadow-filter-focus:
-    0 0 0 3px color-mix(in srgb, var(--primary-500) 6%, transparent), var(--shadow-sm);
-
-  --bg-exec-success-pre: color-mix(in srgb, var(--tag-learn-highlight) 5%, transparent);
-  --bg-exec-error-pre: color-mix(in srgb, var(--error-main) 5%, transparent);
-  --bg-error-subtle: color-mix(in srgb, var(--error-main) 8%, transparent);
-  --border-error-subtle: color-mix(in srgb, var(--error-main) 20%, transparent);
+  --sidebar-operate-accent: var(--primary-500);
 
   --bg-search-highlight: color-mix(in srgb, var(--warning-main) 25%, transparent);
-  --bg-hero-glow: color-mix(in srgb, var(--color-operate) 5%, transparent);
-  --bg-hero-icon-wrap: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-operate) 10%, transparent) 0%,
-    color-mix(in srgb, var(--tag-learn-highlight) 10%, transparent) 100%
-  );
-  --shadow-hero-icon-wrap: 0 8px 32px color-mix(in srgb, var(--color-operate) 12%, transparent);
 
   --text-on-accent: #ffffff;
   --text-on-accent-muted: rgba(255, 255, 255, 0.85);
-  --icon-drop-shadow: 0 2px 6px color-mix(in srgb, var(--gray-900) 20%, transparent);
-  --icon-overlay-gradient: linear-gradient(
-    135deg,
-    transparent 0%,
-    color-mix(in srgb, #fff 15%, transparent) 100%
-  );
   --nav-elevation-shadow: 0 -2px 8px color-mix(in srgb, var(--gray-900) 8%, transparent);
 
   /* === Designer header === */
   --designer-header-height: 56px;
+  --designer-palette-width: 232px;
+  --designer-inspector-width: 328px;
 
   /* === Stat card accent (reuse primary for default) === */
   --stat-card-accent: var(--primary-500);
@@ -374,7 +234,7 @@
   /* Designer: semantic text colors (WCAG AA optimized) */
   --color-text-primary: rgba(0, 0, 0, 0.88);
   --color-text-secondary: rgba(0, 0, 0, 0.65);
-  --color-text-tertiary: rgba(0, 0, 0, 0.45);
+  --color-text-tertiary: #656d7b;
   --color-text-disabled: rgba(0, 0, 0, 0.25);
   --color-text-inverse: #ffffff;
 
@@ -452,10 +312,7 @@
   --icon-xl: 48px;
 
   /* Designer: semantic shadows (aliases) */
-  --shadow-hover: var(--shadow-md);
   --shadow-focus: 0 0 0 2px var(--color-primary-bg);
-  --shadow-active: var(--shadow-sm);
-  --shadow-elevated: var(--shadow-lg);
 
   /* Designer: Z-index (high range for canvas overlays) */
   --z-base: 0;
@@ -497,9 +354,8 @@
   --bg-modal: rgba(0, 0, 0, 0.72);
   --bg-elevated: #1a2030;
   --bg-inset: #080a0e;
-  --bg-hero: #080a0e;
-  --graph-paper: #141a24;
-  --graph-grid: #2a3344;
+  --graph-paper: #151b2b;
+  --graph-grid: #354058;
   --graph-node-fill: #1c2433;
   --graph-node-fill-start: #15241c;
   --graph-node-fill-end: #2a1719;
@@ -531,7 +387,7 @@
   /* 文本色（暗黑模式） */
   --text-primary: rgba(255, 255, 255, 0.88);
   --text-secondary: rgba(255, 255, 255, 0.65);
-  --text-tertiary: rgba(255, 255, 255, 0.45);
+  --text-tertiary: #a2aab9;
 
   /* 节点色彩（暗黑模式增亮，提升可读性）*/
   --node-flow-start: var(--success-light);
@@ -567,8 +423,6 @@
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35), 0 2px 8px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 4px 8px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.45);
-  --shadow-xl: 0 8px 16px rgba(0, 0, 0, 0.4), 0 20px 48px rgba(0, 0, 0, 0.5);
-  --shadow-node-selected: 0 8px 24px rgba(155, 140, 255, 0.4);
 
   /* Markdown 内容 - 暗色模式 */
   --code-bg: rgba(255, 255, 255, 0.1);
@@ -583,42 +437,23 @@
   --color-operate-light: #ff7a94;
 
   /* 渐变 dark 版本 */
-  --gradient-title: linear-gradient(135deg, var(--primary-400) 0%, var(--color-build-light) 100%);
   --tag-rate-color: var(--warning-light);
   --tag-learn-highlight: var(--color-learn-light);
 
   /* ExampleDetail dark 版本 */
   --color-rating-star: var(--warning-light);
-  --color-concept-icon: var(--color-learn-light);
-  --color-concept-bg: color-mix(in srgb, var(--color-learn) 14%, transparent);
-  --color-concept-border: color-mix(in srgb, var(--color-learn) 28%, transparent);
-  --color-keyconcept-icon: var(--color-build-light);
-  --color-keyconcept-bg: color-mix(in srgb, var(--color-build) 14%, transparent);
-  --color-keyconcept-border: color-mix(in srgb, var(--color-build) 28%, transparent);
-  --gradient-exec-success: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--success-main) 14%, transparent) 0%,
-    color-mix(in srgb, var(--success-main) 6%, transparent) 100%
-  );
-  --gradient-exec-error: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--error-main) 14%, transparent) 0%,
-    color-mix(in srgb, var(--error-main) 6%, transparent) 100%
-  );
-  --border-exec-success: color-mix(in srgb, var(--success-main) 32%, transparent);
-  --border-exec-error: color-mix(in srgb, var(--error-main) 32%, transparent);
 
   /* Designer-specific tokens - dark mode overrides */
   --color-text-primary: rgba(255, 255, 255, 0.85);
   --color-text-secondary: rgba(255, 255, 255, 0.65);
-  --color-text-tertiary: rgba(255, 255, 255, 0.45);
+  --color-text-tertiary: #a2aab9;
   --color-text-disabled: rgba(255, 255, 255, 0.25);
 
   --color-border: #434343;
   --color-border-light: #303030;
 
   --color-bg-base: #141414;
-  --color-bg-container: #1f1f1f;
+  --color-bg-container: #171c26;
   --color-bg-layout: #000000;
   --color-bg-elevated: #262626;
 
@@ -663,55 +498,6 @@
 
   /* Shadow focus */
   --shadow-focus: 0 0 0 2px rgba(107, 87, 255, 0.28);
-
-  /* Hero banner — dark mode */
-  --gradient-learn-banner: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--color-learn) 8%, transparent) 0%,
-    transparent 50%,
-    color-mix(in srgb, var(--primary-500) 6%, transparent) 100%
-  );
-  --gradient-build-banner: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--color-build) 8%, transparent) 0%,
-    transparent 50%,
-    color-mix(in srgb, var(--primary-500) 6%, transparent) 100%
-  );
-  --gradient-operate-banner: linear-gradient(
-    165deg,
-    color-mix(in srgb, var(--color-operate) 8%, transparent) 0%,
-    transparent 50%,
-    color-mix(in srgb, var(--primary-500) 6%, transparent) 100%
-  );
-  --border-learn-banner: var(--border-subtle);
-  --border-build-banner: var(--border-subtle);
-  --border-operate-banner: var(--border-subtle);
-  --shadow-hero-learn: none;
-  --shadow-hero-build: none;
-  --shadow-hero-operate: none;
-  --hero-silhouette-bg: linear-gradient(160deg, #0a0e16 0%, #141c2c 48%, #101826 100%);
-  --hero-silhouette-glow: radial-gradient(
-    ellipse 60% 50% at 70% 40%,
-    color-mix(in srgb, var(--primary-400) 22%, transparent),
-    transparent 70%
-  );
-  --hero-silhouette-node: #243247;
-  --hero-silhouette-node-accent: var(--primary-400);
-  --hero-silhouette-edge: color-mix(in srgb, #60a5fa 40%, transparent);
-  --hero-silhouette-label: rgba(226, 232, 240, 0.45);
-
-  --gradient-page-header: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--color-operate-light) 7%, transparent) 0%,
-    color-mix(in srgb, var(--color-learn-light) 7%, transparent) 100%
-  );
-  --border-page-header: color-mix(in srgb, var(--color-operate-light) 10%, transparent);
-  --shadow-page-header: 0 4px 32px color-mix(in srgb, #000 30%, transparent);
-
-  --bg-primary-subtle: color-mix(in srgb, var(--primary-500) 10%, transparent);
-  --bg-primary-muted: color-mix(in srgb, var(--primary-500) 6%, transparent);
-  --border-primary-subtle: color-mix(in srgb, var(--primary-500) 15%, transparent);
-  --border-primary-muted: color-mix(in srgb, var(--primary-500) 15%, transparent);
 
   --bg-coming-soon: color-mix(in srgb, #fff 8%, transparent);
   --border-coming-soon: color-mix(in srgb, #fff 15%, transparent);

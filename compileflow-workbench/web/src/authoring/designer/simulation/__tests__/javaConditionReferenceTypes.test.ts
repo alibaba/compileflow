@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
-import type { ProcessVariable } from '../../types/flowDefinition'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type { ProcessVariable } from '@/shared/processes/types/flowDefinition'
+
 import { createSimulationEngine, ExecutionState } from '../ProcessSimulationEngine'
 import { evaluateSafeJavaCondition, SafeExpressionError } from '../safeExpressionEvaluator'
 

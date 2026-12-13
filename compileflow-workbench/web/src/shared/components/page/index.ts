@@ -2,10 +2,8 @@ export { PageHeader } from './PageHeader'
 export {
   HubSurface,
   HubSection,
-  HubRowList,
-  HubRow,
-  HubFeatureRail,
-  HubFeature,
+  HubActionGrid,
+  HubAction,
   HubPanel,
   HubMetrics,
   type HubRowAccent,

@@ -11,6 +11,16 @@
   width: 100%;
 }
 
+.debugger-card-title {
+  width: 100%;
+  white-space: normal;
+}
+
+.debugger-action-bar {
+  max-width: 100%;
+  margin-bottom: var(--spacing-3);
+}
+
 /* ===== 变量查看器 ===== */
 .variables-viewer {
   max-height: 300px;
@@ -18,8 +28,8 @@
 }
 
 .variable-item {
-  display: flex;
-  align-items: flex-start;
+  display: grid;
+  gap: var(--spacing-1);
   padding: var(--spacing-2) var(--spacing-3); /* 8px 12px */
   margin-bottom: var(--spacing-1); /* 4px */
   background: var(--color-bg-layout);
@@ -32,8 +42,8 @@
 }
 
 .variable-name {
-  flex-shrink: 0;
-  min-width: 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: var(--font-weight-semibold); /* 600 */
   color: var(--color-text-primary);
   font-family: var(--font-family-code);
@@ -41,12 +51,12 @@
 }
 
 .variable-value {
-  flex: 1;
+  min-width: 0;
   font-family: var(--font-family-code);
   font-size: var(--font-size-sm); /* 12px */
   color: var(--color-text-secondary);
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 /* ===== 滚动条样式 ===== */
@@ -89,6 +99,7 @@
 }
 
 .debugger-current-node {
+  overflow-wrap: anywhere;
   padding: var(--spacing-2) var(--spacing-3);
   background: var(--color-primary-bg);
   border-radius: var(--radius-sm);

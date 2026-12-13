@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAppSelector } from '@/app/hooks'
 import { store } from '@/app/store'
 import { loadOperateProcess, loadProcess } from '@/authoring/designer/store/editorSlice'
-import type { UnifiedProcessDefinition } from '@/authoring/designer/types/flowDefinition'
 import { ROUTES } from '@/shared/navigation/routes'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 import { useDesignerPageActions } from '../useDesignerPageActions'
 

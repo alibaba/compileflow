@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 152" fill="none">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .node { animation: place 1.4s ease-out; }
+      .cursor { animation: point 1.4s ease-in-out; }
+      @keyframes place {
+        0%, 25% { transform: translate(-35px, -14px); }
+        65% { transform: translate(0, 4px); }
+      }
+      @keyframes point {
+        from { transform: translate(-76px, 9px); }
+        25% { transform: translate(-42px, -21px); }
+        65% { transform: translate(-7px, -3px); }
+      }
+    }
+  </style>
+  <defs>
+    <linearGradient id="iris" x2=".35" y2="1">
+      <stop stop-color="#afa6ff"/>
+      <stop offset=".55" stop-color="#8676ff"/>
+      <stop offset="1" stop-color="#5948eb"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#675ce7"/>
+      <stop offset=".48" stop-color="#8680fa"/>
+      <stop offset=".56" stop-color="#5a4bdd"/>
+      <stop offset="1" stop-color="#4133b8"/>
+    </linearGradient>
+    <linearGradient id="mint" x2=".4" y2="1">
+      <stop stop-color="#9af1e4"/>
+      <stop offset="1" stop-color="#13c6ab"/>
+    </linearGradient>
+    <linearGradient id="sky" x2=".4" y2="1">
+      <stop stop-color="#9bdeff"/>
+      <stop offset="1" stop-color="#4392fa"/>
+    </linearGradient>
+    <filter id="blur" x="-50%" y="-100%" width="200%" height="300%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <path id="tile" d="M-43-4-8-23Q0-27 8-23L43-4Q50 0 43 4L8 23Q0 27-8 23L-43 4Q-50 0-43-4Z"/>
+    <path id="rim" d="M-46.5 0Q-46.5 2-43 4L-8 23Q0 27 8 23L43 4Q46.5 2 46.5 0V9Q46.5 11 43 13L8 32Q0 36-8 32L-43 13Q-46.5 11-46.5 9Z"/>
+    <g id="tileBase">
+      <use href="#tile" fill="#9687ff" opacity=".15"/>
+      <use href="#rim" fill="#7468f5" opacity=".18"/>
+      <use href="#tile" stroke="#9687ff" stroke-opacity=".6"/>
+    </g>
+    <path id="spark" d="M0-7Q1-1 7 0 1 1 0 7-1 1-7 0-1-1 0-7"/>
+  </defs>
+
+  <g stroke="#8780f4" stroke-opacity=".18">
+    <path d="M6 74 125 10M314 74 195 10M14 94 95 138M306 94 225 138M72 128 247 33M248 128 73 33"/>
+    <path d="M9 78 131 144M311 78 189 144M73 58 161 10 248 58" stroke-dasharray="3 4"/>
+  </g>
+  <g filter="url(#blur)" opacity=".3">
+    <ellipse cx="160" cy="96" rx="43" ry="21" fill="#6255ed"/>
+    <ellipse cx="54" cy="86" rx="23" ry="12" fill="#19b5ac"/>
+    <ellipse cx="266" cy="86" rx="23" ry="12" fill="#3c82eb"/>
+  </g>
+  <path d="M54 78 92 99Q103 105 114 99L160 74 206 99Q217 105 228 99L266 78"
+    stroke="#9081fb" stroke-width="2" stroke-dasharray="3 5" stroke-linecap="round"/>
+  <g stroke="#fff" fill="#9687ff">
+    <circle cx="103" cy="102" r="3.5"/>
+    <circle cx="217" cy="102" r="3.5"/>
+  </g>
+
+  <g transform="translate(54 64) scale(.6)">
+    <use href="#rim" fill="#0caf9b"/>
+    <use href="#tile" fill="url(#mint)" stroke="#fff" stroke-opacity=".85" stroke-width="2"/>
+    <path d="M-8-11 13 0-8 11Z" fill="white" stroke="white" stroke-linejoin="round" stroke-width="3"/>
+  </g>
+  <g transform="translate(266 64) scale(.6)">
+    <use href="#rim" fill="#2d78d4"/>
+    <use href="#tile" fill="url(#sky)" stroke="white" stroke-opacity=".85" stroke-width="2"/>
+    <path d="m-8-6-9 6 9 6m16-12 9 6-9 6M3-9-3 9" stroke="white" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <g transform="translate(160 48)">
+    <use href="#tileBase" y="32"/>
+    <use href="#tileBase" y="16"/>
+    <g class="node">
+      <use href="#rim" fill="url(#edge)"/>
+      <use href="#tile" fill="url(#iris)" stroke="#fff" stroke-opacity=".85" stroke-width="1.5"/>
+      <path d="M-17-2 0-11 17-2 0 7ZM-17 4 0 13 17 4" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5"/>
+    </g>
+  </g>
+  <g class="cursor" stroke-linejoin="round">
+    <path d="M186 69 190 104 199 96 209 111 216 106 205 91 216 87Z" stroke="#4239c7" stroke-width="5" opacity=".25"/>
+    <path d="M186 66 190 101 199 93 209 108 216 103 205 88 216 84Z" fill="#2b246b" stroke="#fff" stroke-width="2.5"/>
+  </g>
+  <use href="#spark" x="103" y="32" fill="#9f92ff"/>
+  <use href="#spark" x="228" y="39" fill="#75b6ff"/>
+  <circle cx="122" cy="18" r="2" fill="#b5acff"/>
+  <circle cx="212" cy="21" r="2" fill="#89c9ff"/>
+</svg>

@@ -1,8 +1,11 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { db as DbType } from '../processDatabase'
+import { db } from '../processDatabase'
 import type { WorkbenchDataExport } from '../processStorage'
-import type { IndexedDbProcessStorage as IndexedDbProcessStorageType } from '../processStorage.indexeddb'
+import {
+  IndexedDbProcessStorage,
+  MAX_SNAPSHOTS_PER_PROCESS as maxSnapshotsPerProcess,
+} from '../processStorage.indexeddb'
 import type { NewStoredProcess } from '../processStorageTypes'
 
 const EMPTY_XML = '<definitions><process id="empty" /></definitions>'
@@ -23,18 +26,7 @@ function processDraft(id: string, overrides: Partial<NewStoredProcess> = {}): Ne
 }
 
 describe('IndexedDbProcessStorage', () => {
-  let IndexedDbProcessStorage: typeof IndexedDbProcessStorageType
-  let db: typeof DbType
-  let maxSnapshotsPerProcess: number
-  let storage: IndexedDbProcessStorageType
-
-  beforeAll(async () => {
-    const storageModule = await import('../processStorage.indexeddb')
-    const dbModule = await import('../processDatabase')
-    IndexedDbProcessStorage = storageModule.IndexedDbProcessStorage
-    maxSnapshotsPerProcess = storageModule.MAX_SNAPSHOTS_PER_PROCESS
-    db = dbModule.db
-  })
+  let storage: IndexedDbProcessStorage
 
   beforeEach(async () => {
     storage = new IndexedDbProcessStorage()
@@ -333,6 +325,49 @@ describe('IndexedDbProcessStorage', () => {
         tag: 'release',
       })
     ).resolves.toBe(true)
+  })
+
+  it.each([0, 1])('only fills %i vacant history slots when merging newer backups', async (free) => {
+    const { importData } = await import('../processStorage')
+    const process = await storage.createProcess(processDraft('merge'))
+    const history = (prefix: string, count: number, offset: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: prefix + index,
+        processId: process.id,
+        definition: `<process id="${prefix}${index}" />`,
+        createdAt: offset + index,
+      }))
+    const local = history('local', maxSnapshotsPerProcess - free, 1)
+    const remote = history('remote', maxSnapshotsPerProcess, 1000)
+    await db.snapshots.bulkAdd(local)
+    const backup = {
+      formatVersion: 1,
+      workbenchVersion: '2.0.0',
+      exportedAt: 3000,
+      processes: [],
+      snapshots: [...remote, local[0]],
+      templates: [],
+    }
+    const atCapacity = remote.length - free
+    await expect(importData(backup)).resolves.toEqual({
+      success: free,
+      skipped: atCapacity + 1,
+      failed: 0,
+      skippedAtCapacity: atCapacity,
+    })
+    await expect(importData(backup)).resolves.toEqual({
+      success: 0,
+      skipped: remote.length + 1,
+      failed: 0,
+      skippedAtCapacity: atCapacity,
+    })
+    db.close()
+    await db.open()
+    await expect(storage.loadProcess(process.id)).resolves.toEqual(process)
+    await expect(storage.getProcessSnapshots(process.id)).resolves.toEqual([
+      ...remote.slice(atCapacity),
+      ...local.slice().reverse(),
+    ])
   })
 
   it('retains only the newest bounded snapshot set', async () => {

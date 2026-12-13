@@ -1,0 +1,207 @@
+.studio-view-tools {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.studio-view-tools > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: var(--shadow-xs);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.studio-view-tools button:not(.studio-map):hover,
+.studio-view-tools button[aria-pressed='true'] {
+  background: var(--bg-selected);
+  color: var(--studio-accent);
+}
+.studio-view-tools button:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: 2px;
+}
+.studio-explorer {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+.studio-explorer .studio-explorer-tabs {
+  padding-right: 42px;
+}
+.studio-explorer-tabs button {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 2px;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio-explorer-tabs button:not([aria-pressed='true']):hover {
+  background: var(--bg-hover);
+}
+.studio-explorer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.studio-explorer-body[hidden] {
+  display: none;
+}
+.studio-outline {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 42px;
+}
+.studio-outline header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 12px 5px;
+}
+.studio-outline header strong {
+  font-size: 13px;
+}
+.studio-outline header small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.studio-outline-search {
+  padding: 8px 10px;
+}
+.studio-outline-search input {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+}
+.studio-outline ul {
+  list-style: none;
+  padding: 0 5px;
+  margin: 0;
+}
+.studio-outline-row {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  border-radius: 5px;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  padding: 8px;
+  cursor: pointer;
+}
+.studio-outline-row:hover {
+  background: var(--bg-hover);
+}
+.studio-outline-row[aria-pressed='true'] {
+  background: var(--bg-selected);
+  color: var(--studio-accent);
+}
+.studio-outline-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.studio-outline-copy strong {
+  font-size: 12px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.studio-outline-copy small {
+  font-size: 10px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.studio-outline-glyph {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.studio-outline-empty {
+  margin: 10px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.studio-dock-resize {
+  position: absolute;
+  width: 7px;
+  height: 100%;
+  top: 0;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 4;
+}
+.studio-dock-resize--left {
+  right: 0;
+}
+.studio-dock-resize--right {
+  left: 0;
+}
+.studio-dock-resize:hover,
+.studio-dock-resize:focus-visible {
+  background: var(--primary-400);
+}
+.studio-explorer button:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: -2px;
+}
+.studio-editor.studio-compact {
+  --designer-palette-width: 244px;
+  --designer-inspector-width: 328px;
+}
+.studio-compact .studio-view-tools {
+  display: none;
+}
+.studio-edge-insert {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 12px;
+}
+.studio-edge-insert-hint {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.studio-view-tools .studio-map {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  cursor: crosshair;
+  touch-action: none;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}

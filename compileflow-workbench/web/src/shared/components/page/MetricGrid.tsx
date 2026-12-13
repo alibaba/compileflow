@@ -8,6 +8,7 @@ export interface MetricItem {
   value: string | number
   suffix?: string
   accent?: MetricAccent
+  progress?: number
 }
 
 export interface MetricGridProps {
@@ -39,6 +40,11 @@ export function MetricGrid({ metrics, columns = 4, className }: MetricGridProps)
             {metric.value}
             {metric.suffix && <span className={styles.metricSuffix}>{metric.suffix}</span>}
           </div>
+          {metric.progress !== undefined && Number.isFinite(metric.progress) && (
+            <div className={styles.metricProgress} aria-hidden="true">
+              <span style={{ width: `${Math.max(0, Math.min(100, metric.progress))}%` }} />
+            </div>
+          )}
         </div>
       ))}
     </div>

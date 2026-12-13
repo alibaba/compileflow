@@ -24,7 +24,7 @@ for (const modelType of ['tbbpm', 'bpmn']) {
         return { x: point.x, y: point.y }
       })
     await page.mouse.click(point.x, point.y, { button: 'right' })
-    await page.getByRole('menuitem', { name: /删除连接/ }).click()
+    await page.getByRole('menuitem', { name: /删除连线/ }).click()
     await expect(nodes).toHaveCount(2)
     await expect(edges).toHaveCount(0)
     await page.getByRole('button', { name: /撤销/ }).click()
@@ -90,12 +90,24 @@ for (const modelType of ['tbbpm', 'bpmn']) {
           .toBe(true)
         await toolbar.getByRole('button', { name: '适应画布', exact: true }).click()
       }
+      const left = page.locator(`.${modelType}-designer-left-sider`)
+      const right = page.locator(`.${modelType}-designer-right-sider`)
+      await expect(left).toHaveAttribute('aria-hidden', 'false')
+      await expect(right).toHaveAttribute('aria-hidden', String(width <= 1200))
       await assertActionsReachable()
       await page.getByRole('button', { name: '收起节点面板' }).click()
-      await page.getByRole('button', { name: '收起属性面板' }).click()
+      if (width > 1200) {
+        await page.getByRole('button', { name: '收起属性面板' }).click()
+      }
+      await expect(left).toHaveAttribute('aria-hidden', 'true')
+      await expect(right).toHaveAttribute('aria-hidden', 'true')
       await assertActionsReachable()
       await page.getByRole('button', { name: '展开节点面板' }).click()
+      await assertActionsReachable()
       await page.getByRole('button', { name: '展开属性面板' }).click()
+      await expect(right).toHaveAttribute('aria-hidden', 'false')
+      await expect(left).toHaveAttribute('aria-hidden', String(width <= 1200))
+      await assertActionsReachable()
       await page.getByRole('tab', { name: '分栏', exact: true }).click()
       await assertActionsReachable()
     })
@@ -135,7 +147,7 @@ for (const modelType of ['tbbpm', 'bpmn']) {
       'aria-hidden',
       'false'
     )
-    await expect(page.getByRole('textbox', { name: '连接名称', exact: true })).toBeVisible()
+    await expect(page.getByRole('textbox', { name: '连线名称', exact: true })).toBeVisible()
   })
   test(`${modelType} double-click edits a node without opening properties during selection`, async ({
     page,

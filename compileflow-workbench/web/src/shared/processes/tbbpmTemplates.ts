@@ -10,6 +10,8 @@ export const TBBPM_STARTER_XML = `<?xml version="1.0" encoding="UTF-8"?>
   <end id="end" name="End" g="400,100,80,80"/>
 </bpm>`
 
+export const TBBPM_GREETING_TEMPLATE_ID = 'tpl-2'
+
 export const DEFAULT_TBBPM_WITH_NODES_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <bpm code="greeting_process" name="Greeting Process">
   <var name="name" description="Name to greet" dataType="java.lang.String" inOutType="param" defaultValue="World"/>

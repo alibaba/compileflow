@@ -19,5 +19,9 @@ export function useCompactContainer(breakpoint = 768) {
     return () => observer.disconnect()
   }, [])
 
-  return { containerRef, compact: width === undefined ? narrowViewport : width <= breakpoint }
+  return {
+    containerRef,
+    width,
+    compact: width === undefined ? narrowViewport : width <= breakpoint,
+  }
 }

@@ -1,7 +1,8 @@
 import { Input, Select } from 'antd'
 
+import type { VariableMapping } from '@/shared/processes/types/action'
+
 import { usePropertyLabels } from '../../hooks/usePropertyLabels'
-import type { VariableMapping } from '../../types/action'
 
 interface MappedVariableTargetEditorProps {
   variable: VariableMapping

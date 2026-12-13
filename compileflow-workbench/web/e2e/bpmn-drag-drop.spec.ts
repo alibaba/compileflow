@@ -91,10 +91,10 @@ async function exerciseSpecificProperties(page: Page, label: string) {
       break
     case '排他网关':
     case '包容网关':
-      await expect(page.getByRole('combobox', { name: '默认出向流' })).toBeVisible()
+      await expect(page.getByRole('combobox', { name: '默认分支' })).toBeVisible()
       break
     case '并行网关':
-      await expect(page.getByText(/无需配置额外属性/)).toBeVisible()
+      await expect(page.getByRole('combobox', { name: '网关方向声明' })).toBeVisible()
       break
     case '调用活动':
       await page.getByRole('textbox', { name: '被调用元素（calledElement）' }).fill('child.flow')

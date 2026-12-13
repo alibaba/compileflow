@@ -109,7 +109,7 @@ test('a recovery copy reveals hidden XML conflicts before preserving the chosen 
       ).toBeVisible()
     }
   }
-  await expect(editor.getByText('已保留当前编辑，保存已暂停')).toBeVisible()
+  await expect(editor.getByText('保存已暂停，当前修改已保留')).toBeVisible()
   await editXml(editor, xmlDraft)
   await editor.getByTestId('designer-tab-visual').click()
   await editor.getByRole('button', { name: '点击或拖拽添加节点：结束', exact: true }).focus()
@@ -120,18 +120,20 @@ test('a recovery copy reveals hidden XML conflicts before preserving the chosen 
   await editor.getByRole('button', { name: '保留画布并放弃 XML 修改', exact: true }).click()
   await editor.getByRole('button', { name: '另存本地副本', exact: true }).click()
   await expect(editor.getByText(/已将“Preserved canvas（恢复副本）”保存到本地工作区/)).toBeVisible()
-  const storageModule = '/src/authoring/designer/api/processStorage.ts'
-  const records = await editor.evaluate(async (modulePath) => {
-    const { processStorage } = await import(modulePath)
-    return processStorage.listProcesses()
-  }, storageModule)
-  expect(records.map((record: { name: string }) => record.name).sort()).toEqual([
-    'Preserved canvas（恢复副本）',
-    'Saved elsewhere',
-  ])
-  const recovered = records.find(
-    (record: { name: string }) => record.name === 'Preserved canvas（恢复副本）'
-  )
-  expect(recovered?.definition).toContain('<end')
-  expect(recovered?.definition).not.toContain('xml-start')
+  // Inspect the recovered document through the product, not a Vite source module.
+  const workspace = await context.newPage()
+  await workspace.goto('/build')
+  const recovered = workspace.getByRole('button', {
+    name: '打开 Preserved canvas（恢复副本）',
+    exact: true,
+  })
+  await expect(recovered).toHaveCount(1)
+  await expect(
+    workspace.getByRole('button', { name: '打开 Saved elsewhere', exact: true })
+  ).toHaveCount(1)
+  await recovered.click()
+  await expect(workspace.locator('.x6-node')).toHaveCount(1)
+  const recoveredXml = await exportDesignerXml(workspace)
+  expect(recoveredXml).toContain('<end')
+  expect(recoveredXml).not.toContain('xml-start')
 })

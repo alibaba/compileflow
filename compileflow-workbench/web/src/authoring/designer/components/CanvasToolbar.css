@@ -1,18 +1,34 @@
 .x6-canvas-toolbar {
   display: flex;
   align-items: center;
-  padding: var(--spacing-2) var(--spacing-4);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.55), transparent),
-    color-mix(in srgb, var(--bg-toolbar, var(--color-bg-container)) 92%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--color-border-light);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.45) inset;
+  padding: 4px 8px;
+  justify-content: center;
+  background: var(--color-bg-container);
+  border-bottom: 1px solid var(--border-color);
+}
+
+/* Reserve the strip in layout so the toolbar never intercepts a node or a drop. */
+.studio-editor:not(.studio-compact) .x6-canvas-toolbar {
+  order: 2;
+  background: var(--graph-paper);
+  border: 0;
+  padding-top: 0;
+}
+
+.studio-editor:not(.studio-compact) .x6-canvas-toolbar > .ant-space {
+  padding: 4px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 6px;
+}
+
+.x6-canvas-toolbar .ant-btn:not(:disabled) {
+  color: var(--text-primary);
 }
 
 .x6-canvas-toolbar .ant-btn {
-  color: var(--color-text-secondary);
   transition:
     color var(--transition-fast),
     background var(--transition-fast);
@@ -20,9 +36,9 @@
   min-height: 32px;
 }
 
-.x6-canvas-toolbar .ant-btn:hover {
-  color: var(--color-primary);
-  background: var(--color-primary-bg);
+.x6-canvas-toolbar .ant-btn:not(:disabled):hover {
+  color: var(--studio-accent, var(--color-primary));
+  background: var(--bg-selected);
 }
 
 .x6-canvas-toolbar .ant-btn:active {
@@ -39,26 +55,6 @@
   max-height: calc(50dvh - 12px);
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-/* Tool group visual container — subtle background */
-.x6-canvas-toolbar .ant-space {
-  padding: 2px 4px;
-  border-radius: var(--radius-md);
-}
-
-/* Keyboard shortcut tag in tooltips */
-.x6-toolbar-shortcut {
-  display: inline-block;
-  padding: 0 4px;
-  margin-left: 6px;
-  font-size: 11px;
-  font-family: var(--font-family-code);
-  color: var(--color-text-tertiary);
-  background: var(--color-fill-secondary);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-sm);
-  line-height: 18px;
 }
 
 .available-node {
@@ -92,11 +88,12 @@
 .x6-port circle {
   fill: var(--color-bg-container);
   stroke: var(--info-main);
+  /* Keep the SVG bounds stable when the pointer enters a node. */
   stroke-width: 2;
-  r: 6;
+  r: 5;
 }
 
-.x6-port:hover circle {
+.x6-node .x6-port:hover circle {
   fill: var(--info-main);
   stroke-width: 3;
   r: 8;
@@ -118,15 +115,22 @@
   }
 }
 
-.x6-canvas-toolbar-compact {
-  padding: var(--spacing-1) var(--spacing-2);
-}
-
 .x6-canvas-toolbar-compact .ant-btn {
   min-width: 44px !important;
   min-height: 44px !important;
 }
 
+.x6-canvas-toolbar-compact {
+  padding-inline: 0;
+}
+.x6-canvas-toolbar-compact:has(> button) .ant-divider-vertical {
+  display: none;
+}
+.studio-compact .studio-trail {
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
 .x6-canvas-toolbar-compact .ant-space {
   gap: 0 !important;
   padding: 0;
@@ -136,24 +140,20 @@
   margin: 0 4px;
 }
 
-@media (max-width: 1024px) and (min-width: 769px) {
-  .x6-canvas-toolbar {
-    padding: var(--spacing-2) var(--spacing-3);
-  }
-}
-
 .x6-edge-label-editor {
   font-family: var(--font-family-base);
 }
 
 .x6-widget-selection-box {
-  border: 2px dashed var(--color-primary) !important;
+  border: 1px solid var(--color-primary) !important;
+  border-radius: 5px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 12%, transparent);
   background: transparent !important;
 }
 
 .x6-widget-selection-inner {
   border: 2px solid var(--color-primary) !important;
-  background: rgba(24, 144, 255, 0.05) !important;
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent) !important;
 }
 
 .x6-widget-transform-resize {
@@ -163,22 +163,97 @@
   box-shadow: var(--shadow-sm) !important;
 }
 
-/* Dark mode adjustments */
-[data-theme='dark'] .x6-canvas-toolbar {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.04), transparent),
-    var(--bg-toolbar, var(--color-bg-container));
-  border-bottom-color: rgba(148, 163, 184, 0.12);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
-}
-
-[data-theme='dark'] .x6-canvas-toolbar .ant-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
 /* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .x6-canvas-toolbar .ant-btn {
     transition: none;
+  }
+}
+
+.studio-trail {
+  display: flex;
+  gap: 3px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-sm);
+  border-radius: 12px;
+  padding: 4px;
+  margin-inline-end: 8px;
+}
+.studio-editor:not(.studio-compact) .studio-trail {
+  margin-bottom: 6px;
+}
+.studio-trail .ant-btn {
+  min-height: 32px;
+  gap: 5px;
+  font-size: 12px;
+  padding-inline: 9px;
+  border-radius: 8px;
+}
+.studio-trail .studio-upstream:not(:disabled) {
+  color: color-mix(in srgb, var(--info-main) 65%, var(--text-primary));
+  background: color-mix(in srgb, var(--info-main) 10%, transparent);
+}
+.studio-trail .studio-downstream:not(:disabled) {
+  color: var(--studio-accent, var(--color-primary));
+  background: var(--bg-selected);
+}
+.studio-branches.ant-dropdown-menu {
+  max-height: 45vh;
+  overflow: auto;
+  max-width: min(360px, 90vw);
+  overflow-wrap: anywhere;
+}
+.x6-edge-label rect {
+  fill: var(--graph-node-fill);
+}
+.x6-edge-label text {
+  fill: var(--text-primary);
+}
+.x6-edge[data-trail='in'],
+.x6-node[data-trail='in'] {
+  --hop: var(--info-main);
+}
+.x6-edge[data-trail='out'],
+.x6-node[data-trail='out'] {
+  --hop: var(--primary-500);
+}
+@supports (fill: context-stroke) {
+  .studio-editor .x6-graph marker path[fill][stroke] {
+    stroke: context-stroke;
+    fill: context-stroke;
+  }
+}
+.x6-edge[data-trail] > path[marker-end] {
+  stroke: var(--hop);
+  stroke-width: 2.5;
+}
+.x6-edge[data-trail] > path:first-child {
+  stroke: var(--hop);
+  stroke-opacity: 0.08;
+}
+.x6-node[data-trail] :is(.studio-task-node, .tbbpm-node-start, .tbbpm-node-end) {
+  border-color: var(--hop);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--hop) 11%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .x6-edge[data-trail] > path[marker-end] {
+    animation: follow-edge 0.5s ease-out;
+  }
+  @keyframes follow-edge {
+    from {
+      stroke-dasharray: 5 6;
+      stroke-dashoffset: 22;
+    }
+    to {
+      stroke-dasharray: 10 1;
+      stroke-dashoffset: 0;
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  .studio-trail .ant-btn {
+    min-height: 44px;
   }
 }

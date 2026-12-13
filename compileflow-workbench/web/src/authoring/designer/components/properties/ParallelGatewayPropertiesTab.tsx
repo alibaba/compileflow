@@ -1,19 +1,23 @@
-import { Alert } from 'antd'
 import { useTranslation } from 'react-i18next'
 
 import type { BpmnNodePropertyTabProps } from '../../types/propertyTabs'
 
-export default function ParallelGatewayPropertiesTab(_: BpmnNodePropertyTabProps) {
+import { BpmnGatewayDirectionField } from './BpmnGatewayDirectionField'
+import { PropertiesTabLayout } from './PropertiesTabLayout'
+
+export default function ParallelGatewayPropertiesTab({ node, onUpdate }: BpmnNodePropertyTabProps) {
   const { t } = useTranslation()
 
   return (
-    <div style={{ padding: '16px 16px 24px' }}>
-      <Alert
-        title={t('designer.props.node.parallelGateway.title')}
-        description={t('designer.props.node.parallelGateway.desc')}
-        type="info"
-        showIcon
+    <PropertiesTabLayout
+      title={t('designer.props.node.parallelGateway.title')}
+      description={t('designer.props.node.parallelGateway.desc')}
+    >
+      <BpmnGatewayDirectionField
+        value={node.properties.gatewayDirection}
+        allowMixed={false}
+        onChange={(gatewayDirection) => onUpdate(node.id, { gatewayDirection })}
       />
-    </div>
+    </PropertiesTabLayout>
   )
 }

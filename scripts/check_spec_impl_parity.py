@@ -449,7 +449,7 @@ def main() -> None:
     )
     workbench_protocol_test = (
         project_root
-        / "compileflow-workbench/web/src/authoring/designer/serialization/__tests__"
+        / "compileflow-workbench/web/src/shared/processes/serialization/__tests__"
         / "engineProtocolFixtures.test.ts"
     )
     protocol_golden = (

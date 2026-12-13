@@ -1,15 +1,19 @@
-import { CloseOutlined, InboxOutlined } from '@ant-design/icons'
-import { App, Button, Card, Space, Tabs } from 'antd'
+import { InboxOutlined } from '@ant-design/icons'
+import { App, Card, Tabs } from 'antd'
 import React, { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
+import type { BaseNode, ProcessNode } from '@/shared/processes/types/flowDefinition'
 
 import { selectNodes, updateNode } from '../store/editorSlice'
 import { selectNode, selectSelectedNodeId } from '../store/uiSlice'
-import type { BaseNode, ProcessNode } from '../types/flowDefinition'
 
+import { NodeBehaviorSummary } from './NodeBehaviorSummary'
+import { NodeComparison } from './NodeComparison'
+import { NodeLinks } from './NodeLinks'
 import { GeneralPropertiesTab } from './properties/GeneralPropertiesTab'
+import { PropertyFinder } from './PropertyFinder'
 
 interface PropertyTabConfig<TNode extends ProcessNode> {
   key: string
@@ -21,7 +25,7 @@ interface PropertyTabConfig<TNode extends ProcessNode> {
 }
 
 export interface BasePropertiesPanelProps<TNode extends ProcessNode> {
-  /** Panel title shown in the Card header. */
+  /** Accessible name of the properties panel. */
   title: string
   getPropertyConfig: (node: TNode) => PropertyTabConfig<TNode> | null | undefined
   isNode: (node: ProcessNode) => node is TNode
@@ -37,6 +41,7 @@ function BasePropertiesPanelInner<TNode extends ProcessNode>({
   const dispatch = useAppDispatch()
   const rawNodes = useAppSelector(selectNodes)
   const selectedNodeId = useAppSelector(selectSelectedNodeId)
+  const documentRequestId = useAppSelector((state) => state.editor.present.documentRequestId)
 
   const selectedNode = useMemo<TNode | null>(() => {
     if (!selectedNodeId) return null
@@ -48,12 +53,12 @@ function BasePropertiesPanelInner<TNode extends ProcessNode>({
     (values: Partial<Omit<BaseNode, 'id' | 'type'>>) => {
       if (!selectedNode) return
       try {
-        dispatch(updateNode({ id: selectedNode.id, updates: values }))
+        dispatch(updateNode({ id: selectedNode.id, documentRequestId, updates: values }))
       } catch {
         message.error(t('designer.properties.updateFailed'))
       }
     },
-    [selectedNode, dispatch]
+    [selectedNode, documentRequestId, dispatch, message, t]
   )
 
   const handleClose = useCallback(() => {
@@ -74,52 +79,65 @@ function BasePropertiesPanelInner<TNode extends ProcessNode>({
     )
   }
 
+  const propertyConfig = getPropertyConfig(selectedNode)
+  const inlineLinks = selectedNode.type === 'parallel' || selectedNode.type.endsWith('Gateway')
   const tabItems: { key: string; label: string; children: React.ReactNode }[] = [
     {
       key: 'general',
       label: t('designer.properties.generalTab'),
-      children: <GeneralPropertiesTab node={selectedNode} onUpdate={handleUpdate} />,
+      children: (
+        <>
+          <GeneralPropertiesTab node={selectedNode} onUpdate={handleUpdate} />
+          {!propertyConfig && <NodeLinks />}
+        </>
+      ),
     },
   ]
 
-  const propertyConfig = getPropertyConfig(selectedNode)
   if (propertyConfig) {
     const SpecificTabComponent = propertyConfig.component
     tabItems.push({
       key: propertyConfig.key,
       label: t(propertyConfig.labelKey),
       children: (
-        <SpecificTabComponent
-          node={selectedNode}
-          onUpdate={(_nodeId, updates) => {
-            handleUpdate({
-              properties: { ...selectedNode.properties, ...updates },
-            })
-          }}
-        />
+        <>
+          <SpecificTabComponent
+            node={selectedNode}
+            onUpdate={(nodeId, updates) => {
+              if (nodeId !== selectedNode.id) return
+              handleUpdate({ properties: updates })
+            }}
+          />
+          {inlineLinks && <NodeLinks />}
+        </>
       ),
     })
+    if (!inlineLinks && selectedNode.type !== 'note') {
+      tabItems.push({ key: 'links', label: t('studio.nodeLinks'), children: <NodeLinks /> })
+    }
   }
 
   return (
-    <Card
-      title={title}
-      size="small"
-      extra={
-        <Space>
-          <span className="properties-panel-type-badge">{selectedNode.type}</span>
-          <Button
-            type="text"
-            size="small"
-            icon={<CloseOutlined />}
-            onClick={handleClose}
-            aria-label={t('designer.props.common.close')}
-          />
-        </Space>
-      }
+    <section
+      key={JSON.stringify([documentRequestId, selectedNode.id])}
+      className="studio-node-editor"
+      aria-label={title}
     >
-      <Tabs items={tabItems} size="small" tabBarStyle={{ marginBottom: 8 }} />
-    </Card>
+      <NodeBehaviorSummary
+        node={selectedNode}
+        onRename={(name) => handleUpdate({ name })}
+        comparison={<NodeComparison node={selectedNode} nodes={rawNodes} />}
+        onClose={handleClose}
+      />
+      <Tabs
+        tabBarExtraContent={<PropertyFinder />}
+        tabBarGutter={0}
+        defaultActiveKey={propertyConfig?.key ?? 'general'}
+        items={tabItems}
+        size="small"
+        tabBarStyle={{ marginBottom: 14 }}
+      />
+    </section>
   )
 }
 

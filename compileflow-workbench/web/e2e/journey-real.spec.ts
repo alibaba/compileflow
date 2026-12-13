@@ -1507,7 +1507,9 @@ test.describe('Real-mode Operate UI tour', () => {
       .click()
     expect((await saveResponse).ok()).toBeTruthy()
     await expect(
-      page.locator('.ant-message-notice').filter({ hasText: /已保存到流程管理|saved/i })
+      page
+        .locator('.ant-message-notice')
+        .filter({ hasText: /服务器草稿已保存|Server draft saved/i })
     ).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '203-real-designer-saved')
 
@@ -1659,7 +1661,9 @@ test.describe('Real-mode Operate UI tour', () => {
       .click()
     expect((await saveResponse).ok()).toBeTruthy()
     await expect(
-      page.locator('.ant-message-notice').filter({ hasText: /已保存到流程管理|saved/i })
+      page
+        .locator('.ant-message-notice')
+        .filter({ hasText: /服务器草稿已保存|Server draft saved/i })
     ).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '214-real-palette-saved')
 
@@ -1934,7 +1938,9 @@ test.describe('Real-mode Operate UI tour', () => {
       .click()
     expect((await saveResponse).ok()).toBeTruthy()
     await expect(
-      page.locator('.ant-message-notice').filter({ hasText: /已保存到流程管理|saved/i })
+      page
+        .locator('.ant-message-notice')
+        .filter({ hasText: /服务器草稿已保存|Server draft saved/i })
     ).toBeVisible({ timeout: TIMEOUT })
 
     const saved = await getJson<ProcessDraft>(request, `/api/processes/${code}`)

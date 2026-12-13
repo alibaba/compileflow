@@ -1,15 +1,19 @@
 import { DEFAULT_BPMN_WITH_EVENTS_XML, DEFAULT_BPMN_XML } from '@/shared/processes/bpmnTemplates'
-import { DEFAULT_TBBPM_WITH_NODES_XML, TBBPM_STARTER_XML } from '@/shared/processes/tbbpmTemplates'
+import {
+  DEFAULT_TBBPM_WITH_NODES_XML,
+  TBBPM_GREETING_TEMPLATE_ID,
+  TBBPM_STARTER_XML,
+} from '@/shared/processes/tbbpmTemplates'
 
 import { processStorage } from './processStorage.indexeddb'
 import type { ProcessTemplate } from './processStorageTypes'
 
 export const BUILT_IN_TEMPLATES: readonly ProcessTemplate[] = [
   {
-    id: 'tpl-2',
+    id: TBBPM_GREETING_TEMPLATE_ID,
     name: 'TBBPM Greeting',
     type: 'TBBPM',
-    description: 'QLExpress script with input and output mapping',
+    description: 'Map process inputs to a script task and return its result',
     content: DEFAULT_TBBPM_WITH_NODES_XML,
     category: 'Getting Started',
     tags: ['TBBPM', 'QLExpress'],

@@ -1,29 +1,29 @@
 import { toError } from '@/shared/errors'
-
-import type { ActionDefinition, VariableMapping } from '../types/action'
-import { XML_NC_NAME } from '../types/bpmnIdentifiers'
-import { validateBpmnLoopCharacteristics } from '../types/bpmnLoop'
-import type { MultiInstanceLoopCharacteristics } from '../types/bpmnNodeTypes'
-import { isExactIdentity } from '../types/exactIdentity'
+import type { ActionDefinition, VariableMapping } from '@/shared/processes/types/action'
+import { bpmnReservedIds, XML_NC_NAME } from '@/shared/processes/types/bpmnIdentifiers'
+import { validateBpmnLoopCharacteristics } from '@/shared/processes/types/bpmnLoop'
+import type { MultiInstanceLoopCharacteristics } from '@/shared/processes/types/bpmnNodeTypes'
+import { isExactIdentity } from '@/shared/processes/types/exactIdentity'
 import type {
   BpmnConnection,
   BpmnMessageDefinition,
   BpmnNode,
   ProcessVariable,
-} from '../types/flowDefinition'
-import { validateInvocationPolicy } from '../types/invocationPolicy'
-import { findInapplicableBpmnNodeProperties } from '../types/nodePropertyContracts'
-import { visibleActionVariableTypes } from '../types/visibleActionVariables'
-import { validateWaitDeadline } from '../types/waitDeadline'
+} from '@/shared/processes/types/flowDefinition'
+import { validateInvocationPolicy } from '@/shared/processes/types/invocationPolicy'
+import { nodeAncestors } from '@/shared/processes/types/nodeHierarchy'
+import { findInapplicableBpmnNodeProperties } from '@/shared/processes/types/nodePropertyContracts'
+import { visibleActionVariableTypes } from '@/shared/processes/types/visibleActionVariables'
+import { validateWaitDeadline } from '@/shared/processes/types/waitDeadline'
 import {
   validateOutcomeVariable,
   validateWaitResolvedAtVariable,
   validateWaitOutputs,
-} from '../types/waitTargets'
+} from '@/shared/processes/types/waitTargets'
+import { findDirectJavaMutation } from '@/shared/processes/validation/javaConditionExpression'
 
 import { actionFindings } from './actionValidation'
 import { indexConnections } from './connectionIndex'
-import { findDirectJavaMutation } from './javaConditionExpression'
 import { mappingFindings } from './mappingValidation'
 import { processCallReferenceIssue } from './processCallReference'
 
@@ -51,7 +51,8 @@ export class BpmnValidator {
     nodes: BpmnNode[],
     connections: BpmnConnection[],
     variables: ProcessVariable[] = [],
-    messages?: BpmnMessageDefinition[]
+    messages?: BpmnMessageDefinition[],
+    private readonly documentIds: string[] = []
   ) {
     this.nodes = nodes
     this.connections = connections
@@ -396,10 +397,7 @@ export class BpmnValidator {
   private validateMessages(): void {
     if (!this.messages) return
     const messageIds = new Set<string>()
-    const executableElementIds = new Set([
-      ...this.nodes.map((node) => node.id),
-      ...this.connections.map((connection) => connection.id),
-    ])
+    const executableElementIds = bpmnReservedIds(this.nodes, this.connections, this.documentIds)
     this.messages.forEach((message) => {
       if (!message.id.trim()) {
         this.addError(message.id, 'bpmn.message.missingId', 'error', 'property')
@@ -488,18 +486,12 @@ export class BpmnValidator {
 
   private enclosingMultiInstanceVariables(node: BpmnNode): ReadonlySet<string> {
     const variables = new Set<string>()
-    const visited = new Set<string>()
-    let parentId = node.parentId
-    while (parentId && !visited.has(parentId)) {
-      visited.add(parentId)
-      const parent = this.nodeById.get(parentId)
-      if (!parent) break
+    for (const parent of nodeAncestors(node, this.nodeById)) {
       const loop = parent.properties.loopCharacteristics
       if (loop?.type === 'multiInstance') {
         variables.add(loop.item)
         if (loop.index) variables.add(loop.index)
       }
-      parentId = parent.parentId
     }
     return variables
   }

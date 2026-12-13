@@ -58,4 +58,6 @@ export interface ImportResult {
   success: number
   skipped: number
   failed: number
+  /** Subset of skipped snapshots that did not fit alongside local history. */
+  skippedAtCapacity?: number
 }

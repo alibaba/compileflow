@@ -123,6 +123,8 @@ test.describe('touch drag', () => {
       await expect(item).toBeVisible({ timeout: TIMEOUT })
       await item.evaluate((element) => element.scrollIntoView({ block: 'center' }))
       const canvasBox = await canvas.boundingBox()
+      const statusBar = page.locator('.designer-status-bar')
+      const statusHeight = (await statusBar.boundingBox())!.height
       const source = await findVisiblePoint(item)
       expect(canvasBox).toBeTruthy()
       expect(source).toBeTruthy()
@@ -158,6 +160,7 @@ test.describe('touch drag', () => {
           )
       )
       expect(await nodes.count()).toBe(initialCount + 1)
+      expect((await statusBar.boundingBox())!.height).toBe(statusHeight)
 
       const nodeBox = await nodes.last().boundingBox()
       expect(nodeBox).toBeTruthy()
@@ -245,7 +248,9 @@ test('dark theme updates the graph surface, TBBPM nodes, edge, and labels with r
       style.getPropertyValue('--graph-grid').trim(),
     ]
   })
-  expect(paperAndGrid).toEqual(['#141a24', '#2a3344'])
+  expect(paperAndGrid).toEqual(['#151b2b', '#354058'])
+  // The paper and grid must remain distinguishable without overwhelming the nodes.
+  expect(contrastRatio(paperAndGrid[1], paperAndGrid[0])).toBeGreaterThan(1.3)
 
   const edgeLine = page.locator('.x6-edge path[stroke]:not([stroke="transparent"])').first()
   await expect(edgeLine).toBeAttached()

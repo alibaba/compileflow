@@ -2,6 +2,7 @@ import {
   createAsyncThunk,
   createSelector,
   createSlice,
+  lruMemoize,
   nanoid,
   PayloadAction,
 } from '@reduxjs/toolkit'
@@ -13,20 +14,20 @@ import {
   mapOperateDefinitionToUnified,
   parseProcessContractTimestamp,
 } from '@/authoring/designer/integration/operateProcessBridge'
-import { parseBpmnXml } from '@/authoring/designer/serialization/bpmnXmlCodec'
-import { generateProcessXml } from '@/authoring/designer/serialization/flowXml'
-import { parseTbbpmXml } from '@/authoring/designer/serialization/tbbpmXmlCodec'
-import type { ParseWarning } from '@/authoring/designer/serialization/xmlTypes'
 import {
   deleteProcess as deleteOperateProcess,
   getProcessByCode,
   updateProcess as updateOperateProcess,
 } from '@/shared/api/processes'
 import type { ProcessModelType } from '@/shared/contracts'
-
-import { processConflict, type ProcessConflict } from '../api/processConflict'
-import type { NewStoredProcess, StoredProcess } from '../api/processStorageTypes'
-import { DEFAULT_BPMN_DEFINITION, DEFAULT_TBBPM_DEFINITION } from '../types'
+import { toError } from '@/shared/errors'
+import { DEFAULT_BPMN_XML } from '@/shared/processes/bpmnTemplates'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type { ParseWarning } from '@/shared/processes/serialization/xmlTypes'
+import { DEFAULT_TBBPM_XML } from '@/shared/processes/tbbpmTemplates'
+import { messageIdIssue } from '@/shared/processes/types/bpmnIdentifiers'
 import type {
   BaseConnection,
   BaseNode,
@@ -34,11 +35,19 @@ import type {
   BpmnNode,
   ProcessConnection,
   UnifiedProcessDefinition,
-} from '../types/flowDefinition'
-import type { NodePositionUpdate } from '../types/graphTypes'
-import { isNodeAncestor } from '../types/nodeHierarchy'
-import type { TbbpmConnection, TbbpmNode } from '../types/tbbpm'
-import { isBpmnNode, isTbbpmNode } from '../types/typeGuards'
+} from '@/shared/processes/types/flowDefinition'
+import type { NodePositionUpdate } from '@/shared/processes/types/graphTypes'
+import { isContainerChildCandidate } from '@/shared/processes/types/nodeHierarchy'
+import {
+  getTbbpmChildNodeTypes,
+  type TbbpmConnection,
+  type TbbpmNode,
+} from '@/shared/processes/types/tbbpm'
+import { isBpmnNode, isTbbpmNode } from '@/shared/processes/types/typeGuards'
+
+import { processConflict, type ProcessConflict } from '../api/processConflict'
+import type { NewStoredProcess, StoredProcess } from '../api/processStorageTypes'
+import { planConnectionInsertion, type ConnectionInsertion } from '../canvas/connectionInsertion'
 
 const IMPORTED_FLOW_NAME_FALLBACK = 'Imported flow'
 type ReplaceImportedProcessInput = {
@@ -49,6 +58,7 @@ type ReplaceImportedProcessInput = {
 }
 type NodeUpdates = Partial<Omit<BaseNode, 'id' | 'type'>>
 type ConnectionUpdates = Partial<Omit<BaseConnection, 'id'>>
+type ConnectionGeometryUpdate = Pick<BaseConnection, 'id' | 'waypoints'>
 
 export function exclusiveConditionIds(process: UnifiedProcessDefinition, nodeId: string): string[] {
   const node = process.nodes.find((candidate) => candidate.id === nodeId)
@@ -174,6 +184,8 @@ export interface EditorState {
   activeContentRequestId: string | null
   /** Document identity shared by its edit history, including same-ID reloads. */
   documentRequestId: string | null
+  /** TBBPM transition IDs are only unique within one parse of the document. */
+  connectionScope: string | null
   /** Correlates cancellation failures, which have no thunk rejection payload. */
   activeSaveRequestId: string | null
 }
@@ -198,6 +210,7 @@ const initialState: EditorState = {
   conflict: null,
   activeContentRequestId: null,
   documentRequestId: null,
+  connectionScope: null,
   activeSaveRequestId: null,
 }
 
@@ -259,8 +272,43 @@ function removeGraphCells(
   clearRemovedBpmnDefaultConnections(process, removedConnectionIds)
 }
 
+function moveConnectionWaypoints(
+  connections: BaseConnection[],
+  moved: ReadonlyMap<string, { x: number; y: number }>,
+  updates: ConnectionGeometryUpdate[]
+): boolean {
+  const explicit = new Map(updates.map(({ id, waypoints }) => [id, waypoints ?? []]))
+  let changed = false
+  for (const edge of connections) {
+    const next = explicit.get(edge.id)
+    if (next) {
+      const previous = edge.waypoints ?? []
+      if (
+        next.length !== previous.length ||
+        next.some((point, index) => point.x !== previous[index].x || point.y !== previous[index].y)
+      ) {
+        edge.waypoints = next.length ? next.map(({ x, y }) => ({ x, y })) : undefined
+        changed = true
+      }
+      continue
+    }
+    if (!edge.waypoints?.length) continue
+    const from = moved.get(edge.sourceId)
+    const to = moved.get(edge.targetId)
+    if (from && to && from.x === to.x && from.y === to.y) {
+      edge.waypoints = edge.waypoints.map((point) => ({
+        x: point.x + from.x,
+        y: point.y + from.y,
+      }))
+      changed = true
+    }
+  }
+  return changed
+}
+
 function resetDocumentTracking(state: EditorState, requestId: string): void {
   state.documentRequestId = requestId
+  state.connectionScope = requestId
   state.activeSaveRequestId = null
   state.isSaving = false
   state.isModified = false
@@ -285,8 +333,7 @@ export const createProcess = createAsyncThunk(
   ) => {
     const id = generateId()
     const code = generateCode()
-    const definition =
-      initialDefinition ?? (type === 'BPMN' ? DEFAULT_BPMN_DEFINITION : DEFAULT_TBBPM_DEFINITION)
+    const definition = initialDefinition ?? (type === 'BPMN' ? DEFAULT_BPMN_XML : DEFAULT_TBBPM_XML)
     const parsedProcess = parseProcessXml(definition, type).data
 
     const baseName = name || `New ${type} Process`
@@ -410,7 +457,8 @@ export const saveProcess = createAsyncThunk<
         throw new Error('No flow to save')
       }
 
-      const xml = generateProcessXml(currentProcess)
+      const { xml, error } = selectCurrentProcessXml(state)
+      if (error) throw error
 
       if (editorState.operateBinding) {
         const updated = await updateOperateProcess(
@@ -594,12 +642,34 @@ const editorSlice = createSlice({
     },
 
     updateNode: {
-      reducer(state, action: ChangeAction<{ id: string; updates: NodeUpdates }>) {
-        if (!state.currentProcess) return
-        const { id, updates } = action.payload
+      reducer(
+        state,
+        action: ChangeAction<{ id: string; documentRequestId: string | null; updates: NodeUpdates }>
+      ) {
+        const { id, documentRequestId, updates } = action.payload
+        if (!state.currentProcess || state.documentRequestId !== documentRequestId) return
         const node = state.currentProcess.nodes.find((candidate) => candidate.id === id)
         if (node) {
-          Object.assign(node, updates)
+          // Property editors submit a field patch, never a replacement from an old render.
+          // Nested semantic values (action, loop, deadline policy) remain atomic.
+          const { properties, ...fields } = updates
+          Object.assign(node, fields)
+          if (properties !== undefined) Object.assign(node.properties, properties)
+          // Commit the reference and its declaration as one history entry. Invalid
+          // input stays editable on the task and never poisons the global table.
+          const ref = properties?.messageRef
+          const flow = state.currentProcess
+          if (
+            node.type === 'bpmn:ReceiveTask' &&
+            flow.type === 'BPMN' &&
+            typeof ref === 'string' &&
+            ref &&
+            !messageIdIssue(flow, ref) &&
+            !flow.messages?.some((message) => message.id === ref)
+          ) {
+            flow.messages ??= []
+            flow.messages.push({ id: ref, name: ref })
+          }
           markChanged(state, action.meta.changeToken)
         }
       },
@@ -614,36 +684,50 @@ const editorSlice = createSlice({
         const parent = nodesById.get(parentId)
         if (
           !parent ||
-          childIds.some(
-            (childId) => childId === parentId || isNodeAncestor(childId, parent, nodesById)
-          )
+          (isBpmnNode(parent)
+            ? parent.type !== 'bpmn:SubProcess'
+            : !getTbbpmChildNodeTypes(parent.type))
         ) {
           return
         }
         const selected = new Set(childIds)
+        // Recheck the current graph, not the property panel's potentially stale options.
+        for (const childId of selected) {
+          const child = nodesById.get(childId)
+          if (!child || !isContainerChildCandidate(parent, child, nodesById)) return
+        }
+        let changed = false
         state.currentProcess.nodes.forEach((node) => {
-          if (selected.has(node.id)) {
+          if (selected.has(node.id) && node.parentId !== parentId) {
             node.parentId = parentId
-          } else if (node.parentId === parentId) {
+            changed = true
+          } else if (!selected.has(node.id) && node.parentId === parentId) {
             node.parentId = parent.parentId
+            changed = true
           }
         })
-        markChanged(state, action.meta.changeToken)
+        if (changed) markChanged(state, action.meta.changeToken)
       },
       prepare: prepareChange,
     },
 
     moveNodes: {
-      reducer(state, action: ChangeAction<NodePositionUpdate[]>) {
+      reducer(
+        state,
+        action: ChangeAction<{
+          positions: NodePositionUpdate[]
+          connections: ConnectionGeometryUpdate[]
+        }>
+      ) {
         if (!state.currentProcess) return
         const nodesById = new Map(state.currentProcess.nodes.map((node) => [node.id, node]))
         const offsets = new Map<string, { x: number; y: number }>()
-        for (const { id, x, y } of action.payload) {
+        for (const { id, x, y } of action.payload.positions) {
           const node = nodesById.get(id)
           if (node) offsets.set(id, { x: x - node.position.x, y: y - node.position.y })
         }
 
-        let changed = false
+        const moved = new Map<string, { x: number; y: number }>()
         for (const node of state.currentProcess.nodes) {
           let ancestor = nodesById.get(node.id)
           const visited = new Set<string>()
@@ -652,7 +736,7 @@ const editorSlice = createSlice({
             if (offset) {
               if (offset.x !== 0 || offset.y !== 0) {
                 node.position = { x: node.position.x + offset.x, y: node.position.y + offset.y }
-                changed = true
+                moved.set(node.id, offset)
               }
               break
             }
@@ -660,9 +744,16 @@ const editorSlice = createSlice({
             ancestor = ancestor.parentId ? nodesById.get(ancestor.parentId) : undefined
           }
         }
-        if (changed) markChanged(state, action.meta.changeToken)
+        const geometryChanged = moveConnectionWaypoints(
+          state.currentProcess.connections,
+          moved,
+          action.payload.connections
+        )
+        if (moved.size || geometryChanged) markChanged(state, action.meta.changeToken)
       },
-      prepare: prepareChange,
+      prepare(positions: NodePositionUpdate[], connections: ConnectionGeometryUpdate[] = []) {
+        return prepareChange({ positions, connections })
+      },
     },
 
     deleteNode: {
@@ -685,6 +776,37 @@ const editorSlice = createSlice({
       prepare: prepareChange,
     },
 
+    insertNodeOnConnection: {
+      reducer(
+        state,
+        action: ChangeAction<
+          ConnectionInsertion & {
+            documentRequestId: string | null
+            expectedChangeToken: string | null
+          }
+        >
+      ) {
+        const process = state.currentProcess
+        if (
+          !process ||
+          state.isLoading ||
+          state.documentRequestId !== action.payload.documentRequestId ||
+          state.changeToken !== action.payload.expectedChangeToken
+        )
+          return
+        const edit = planConnectionInsertion(process, action.payload)
+        if (!edit) return
+        const index = process.connections.findIndex((edge) => edge.id === edit.incoming.id)
+        if (process.type === 'BPMN' && isBpmnNode(edit.node)) process.nodes.push(edit.node)
+        else if (process.type === 'TBBPM' && isTbbpmNode(edit.node)) process.nodes.push(edit.node)
+        else return
+        process.connections[index] = edit.incoming
+        process.connections.push(edit.outgoing)
+        markChanged(state, action.meta.changeToken)
+      },
+      prepare: prepareChange,
+    },
+
     addConnection: {
       reducer(state, action: ChangeAction<ProcessConnection>) {
         if (!state.currentProcess) return
@@ -695,8 +817,20 @@ const editorSlice = createSlice({
     },
 
     updateConnection: {
-      reducer(state, action: ChangeAction<{ id: string; updates: ConnectionUpdates }>) {
+      reducer(
+        state,
+        action: ChangeAction<{
+          id: string
+          updates: ConnectionUpdates
+          expectedScope?: string | null
+        }>
+      ) {
         if (!state.currentProcess) return
+        if (
+          action.payload.expectedScope !== undefined &&
+          action.payload.expectedScope !== state.connectionScope
+        )
+          return
         const { id, updates } = action.payload
         const connection = state.currentProcess.connections.find((candidate) => candidate.id === id)
         if (connection) {
@@ -809,6 +943,7 @@ const editorSlice = createSlice({
             `Cannot import ${action.payload.parsedProcess.type} XML into a ${state.currentProcess.type} process`
           )
         }
+        state.connectionScope = action.meta.changeToken
         state.currentProcess = mergeImportedProcess({
           currentProcess: state.currentProcess,
           parsedProcess: action.payload.parsedProcess,
@@ -984,6 +1119,7 @@ export const {
   deleteNode,
   deleteGraph,
   addConnection,
+  insertNodeOnConnection,
   updateConnection,
   moveExclusiveCondition,
   setBpmnDefaultConnection,
@@ -999,6 +1135,22 @@ export default editorSlice.reducer
 const getEditorState = (state: EditorRootState): EditorState => state.editor.present
 
 export const selectCurrentProcess = (state: EditorRootState) => getEditorState(state).currentProcess
+
+// The immutable editor snapshot is the authority for visual preview and persistence.
+// Keep only its latest derived representation, rather than retaining XML for every undo entry.
+export const serializeEditorProcess = lruMemoize(
+  (flow: UnifiedProcessDefinition | null): { xml: string; error: Error | null } => {
+    if (!flow) return { xml: '', error: null }
+    try {
+      return { xml: generateProcessXml(flow), error: null }
+    } catch (error) {
+      return { xml: '', error: toError(error) }
+    }
+  }
+)
+
+export const selectCurrentProcessXml = (state: EditorRootState) =>
+  serializeEditorProcess(selectCurrentProcess(state))
 
 // createSelector stabilises empty-state fallbacks ([] and {}) to prevent unnecessary re-renders.
 export const selectNodes = createSelector([selectCurrentProcess], (flow) => flow?.nodes ?? [])

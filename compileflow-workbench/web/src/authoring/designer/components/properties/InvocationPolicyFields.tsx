@@ -11,9 +11,9 @@ import {
 } from 'antd'
 import { useTranslation } from 'react-i18next'
 
-import type { ActionExecution } from '../../types/action'
-import type { InvocationPolicy } from '../../types/invocationPolicy'
-import { isPolicyObject } from '../../types/policyShape'
+import type { ActionExecution } from '@/shared/processes/types/action'
+import type { InvocationPolicy } from '@/shared/processes/types/invocationPolicy'
+import { isPolicyObject } from '@/shared/processes/types/policyShape'
 
 interface InvocationPolicyFieldsProps {
   execution?: ActionExecution

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildOperateProcessId,
-  isOperateBoundProcessId,
   mapDesignerToOperateUpdate,
   mapOperateDefinitionToUnified,
 } from '@/authoring/designer/integration/operateProcessBridge'
@@ -25,8 +24,6 @@ describe('operateProcessBridge', () => {
 
   it('builds stable operate-bound designer ids', () => {
     expect(buildOperateProcessId('order-approval-bpmn')).toBe('operate:order-approval-bpmn')
-    expect(isOperateBoundProcessId('operate:order-approval-bpmn')).toBe(true)
-    expect(isOperateBoundProcessId('uuid-123')).toBe(false)
   })
 
   it('maps operate definitions into unified designer flows', () => {

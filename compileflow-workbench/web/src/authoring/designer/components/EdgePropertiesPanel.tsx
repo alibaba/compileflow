@@ -1,17 +1,37 @@
-import { CloseOutlined, EditOutlined, InboxOutlined } from '@ant-design/icons'
-import { Button, Card, Form, Input, Space } from 'antd'
+import {
+  ArrowDownOutlined,
+  ArrowRightOutlined,
+  ArrowUpOutlined,
+  CloseOutlined,
+  DownOutlined,
+  EditOutlined,
+  InboxOutlined,
+  NodeIndexOutlined,
+  PlusOutlined,
+  UndoOutlined,
+} from '@ant-design/icons'
+import { App, Button, Dropdown, Flex, Form, Input } from 'antd'
 import React, { useEffect, useLayoutEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useStore } from 'react-redux'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
+import type { RootState } from '@/app/store'
+import type {
+  ProcessConnection,
+  UnifiedProcessDefinition,
+} from '@/shared/processes/types/flowDefinition'
 
+import { createWaypointInsertion } from '../canvas/connectionWaypoints'
+import { useDesignerContext } from '../context'
+import { useConnectionInsertion } from '../hooks/useConnectionInsertion'
+import { usePendingFieldDraft } from '../hooks/usePendingFieldDraft'
 import {
   exclusiveConditionIds,
   moveExclusiveCondition,
   selectCurrentProcess,
   updateConnection,
 } from '../store/editorSlice'
-import type { ProcessConnection, UnifiedProcessDefinition } from '../types/flowDefinition'
 
 import ConditionExpressionEditor from './ConditionExpressionEditor'
 import { toExpressionVariables } from './expressionVariables'
@@ -19,6 +39,15 @@ import { toExpressionVariables } from './expressionVariables'
 interface EdgePropertiesPanelProps {
   edge: ProcessConnection | null
   onClose?: () => void
+}
+
+type EdgeFields = Pick<ProcessConnection, 'name' | 'condition'>
+
+function readEdgeFields(values: EdgeFields, edge: ProcessConnection, expressionEnabled: boolean) {
+  return {
+    name: values.name?.trim() || undefined,
+    condition: expressionEnabled ? values.condition?.trim() || undefined : edge.condition,
+  }
 }
 
 function useExpressionVariables() {
@@ -96,28 +125,28 @@ function EdgeFormFields({
       {expressionEnabled && (
         <Form.Item
           label={
-            <Space size={4}>
+            <Flex component="span" align="center" gap={4} wrap>
               <span>{t('designer.edge.condition')}</span>
               <Button
                 type="link"
                 size="small"
-                icon={<EditOutlined />}
+                icon={<EditOutlined aria-hidden />}
                 onClick={onOpenExpressionEditor}
-                style={{ padding: '0 4px', height: 'auto', fontSize: 12 }}
+                style={{ paddingInline: 4, fontSize: 12 }}
               >
                 {t('designer.edge.advancedEdit')}
               </Button>
-            </Space>
+            </Flex>
           }
           name="condition"
           tooltip={t('designer.edge.expressionTooltip')}
-          help={t('designer.edge.expressionHelp')}
+          extra={t('designer.edge.expressionHelp')}
         >
           <Input.TextArea
             aria-label={t('designer.edge.condition')}
             rows={3}
             placeholder={t('designer.edge.expressionPlaceholder')}
-            style={{ fontFamily: 'Monaco, Consolas, monospace', fontSize: 12 }}
+            style={{ fontFamily: 'var(--font-family-code)', fontSize: 13 }}
             onBlur={onCommit}
           />
         </Form.Item>
@@ -128,38 +157,179 @@ function EdgeFormFields({
 
 function EdgeInfo({ edge }: { edge: ProcessConnection }) {
   const { t } = useTranslation()
+  const nodes = useAppSelector(selectCurrentProcess)?.nodes ?? []
+  const endpoints = [
+    { label: t('designer.edge.sourceNode'), id: edge.sourceId },
+    { label: t('designer.edge.targetNode'), id: edge.targetId },
+  ]
   return (
     <div className="edge-info-block">
-      <div>
-        <strong>{t('designer.edge.sourceNode')}:</strong> {edge.sourceId}
-      </div>
-      <div>
-        <strong>{t('designer.edge.targetNode')}:</strong> {edge.targetId}
-      </div>
+      {endpoints.map(({ label, id }, index) => {
+        const name = nodes.find((node) => node.id === id)?.name
+        return (
+          <React.Fragment key={label}>
+            {index > 0 && <ArrowRightOutlined aria-hidden />}
+            <div>
+              {label}
+              <strong>{name || id}</strong>
+              {name && name !== id && <code>{id}</code>}
+            </div>
+          </React.Fragment>
+        )
+      })}
     </div>
   )
 }
 
-const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
-  edge,
-  onClose,
-}: EdgePropertiesPanelProps) {
+function EdgeInsertionAction({ connectionId }: { connectionId: string }) {
   const { t } = useTranslation()
+  const helpId = React.useId()
+  const { options, reason, insert } = useConnectionInsertion(connectionId)
+  const help =
+    reason === 'structured'
+      ? t('studio.insertStructured')
+      : reason === 'opaqueGeometry'
+        ? t('studio.insertGeometry')
+        : t('studio.insertUnavailable')
+  return (
+    <div className="studio-edge-insert">
+      <Dropdown
+        trigger={['click']}
+        disabled={Boolean(reason)}
+        menu={{
+          items: options.map((option) => ({
+            key: option.type,
+            label: option.label,
+            onClick: () => insert(option.type),
+          })),
+        }}
+      >
+        <Button
+          block
+          color="primary"
+          variant="filled"
+          disabled={Boolean(reason)}
+          icon={<PlusOutlined aria-hidden="true" />}
+          aria-label={t('studio.insertNode')}
+          aria-describedby={helpId}
+        >
+          {t('studio.insertNode')}
+          <DownOutlined aria-hidden />
+        </Button>
+      </Dropdown>
+      <span id={helpId} className="studio-edge-insert-hint">
+        {reason ? help : t('studio.insertHelp')}
+      </span>
+    </div>
+  )
+}
+
+function EdgePathActions({ edge }: { edge: ProcessConnection }) {
+  const { t } = useTranslation()
+  const { message } = App.useApp()
+  const dispatch = useAppDispatch()
+  const store = useStore<RootState>()
+  const { graphRef } = useDesignerContext()
+  const editor = useAppSelector((state) => state.editor.present)
+
+  const currentConnection = () => {
+    const current = store.getState().editor.present
+    if (
+      current.isLoading ||
+      current.documentRequestId !== editor.documentRequestId ||
+      current.connectionScope !== editor.connectionScope
+    )
+      return undefined
+    return current.currentProcess?.connections.find((connection) => connection.id === edge.id)
+  }
+
+  const addPoint = () => {
+    const current = currentConnection()
+    const graph = graphRef.current
+    if (!current || !graph) return
+    const waypoints = createWaypointInsertion(graph, current)
+    if (!waypoints) {
+      message.info(t('designer.edge.pointUnavailable'))
+      return
+    }
+    dispatch(
+      updateConnection({
+        id: current.id,
+        expectedScope: editor.connectionScope,
+        updates: { waypoints },
+      })
+    )
+  }
+
+  const resetPath = () => {
+    const current = currentConnection()
+    if (!current?.waypoints?.length) return
+    dispatch(
+      updateConnection({
+        id: current.id,
+        expectedScope: editor.connectionScope,
+        updates: { waypoints: undefined },
+      })
+    )
+  }
+
+  return (
+    <Form.Item label={t('designer.edge.path')} extra={t('designer.edge.pathHelp')}>
+      <Flex className="edge-actions" gap={6} wrap role="group" aria-label={t('designer.edge.path')}>
+        <Button
+          icon={<PlusOutlined aria-hidden />}
+          disabled={editor.isLoading || !graphRef.current}
+          onClick={addPoint}
+        >
+          {t('designer.edge.addPoint')}
+        </Button>
+        <Button
+          icon={<UndoOutlined aria-hidden />}
+          disabled={editor.isLoading || !edge.waypoints?.length}
+          onClick={resetPath}
+        >
+          {t('designer.edge.resetPath')}
+        </Button>
+      </Flex>
+    </Form.Item>
+  )
+}
+
+function useEdgeFieldDraft({
+  edge,
+  documentId,
+  connectionScope,
+  expressionEnabled,
+}: {
+  edge: ProcessConnection | null
+  documentId: string | null
+  connectionScope: string | null
+  expressionEnabled: boolean
+}) {
   const dispatch = useAppDispatch()
   const [form] = Form.useForm()
-  const [exprEditorOpen, setExprEditorOpen] = useState(false)
-  const documentId = useAppSelector((state) => state.editor.present.documentRequestId)
-  const variables = useExpressionVariables()
-  const currentProcess = useAppSelector(selectCurrentProcess)
-  const capabilities =
-    currentProcess && edge ? resolveEdgeCapabilities(currentProcess, edge) : undefined
-  const expressionEnabled = Boolean(capabilities?.supportsExpression && !capabilities.isBpmnDefault)
-
-  useLayoutEffect(() => {
-    setExprEditorOpen(false)
-  }, [documentId])
+  const [fieldDraft, setFieldDraft] = useState<{
+    edge: ProcessConnection
+    documentId: string | null
+    connectionScope: string | null
+    values: EdgeFields
+  } | null>(null)
+  const draftFields =
+    edge &&
+    fieldDraft?.edge === edge &&
+    fieldDraft.documentId === documentId &&
+    fieldDraft.connectionScope === connectionScope
+      ? readEdgeFields(fieldDraft.values, edge, expressionEnabled)
+      : null
+  usePendingFieldDraft(
+    documentId,
+    Boolean(
+      draftFields && (draftFields.name !== edge?.name || draftFields.condition !== edge?.condition)
+    )
+  )
 
   useEffect(() => {
+    setFieldDraft(null)
     if (edge) {
       form.setFieldsValue({
         name: edge.name || '',
@@ -170,13 +340,17 @@ const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
 
   const handleCommit = () => {
     if (!edge) return
-    const allValues = form.getFieldsValue() as { name?: string; condition?: string }
-    const condition = expressionEnabled ? allValues.condition?.trim() || undefined : edge.condition
-    const name = allValues.name?.trim() || undefined
+    const { name, condition } = readEdgeFields(
+      form.getFieldsValue() as EdgeFields,
+      edge,
+      expressionEnabled
+    )
+    setFieldDraft(null)
     if (name === edge.name && condition === edge.condition) return
     dispatch(
       updateConnection({
         id: edge.id,
+        expectedScope: connectionScope,
         updates: {
           name,
           condition,
@@ -185,22 +359,52 @@ const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
     )
   }
 
+  const handleFieldsChange = (_changed: unknown, values: EdgeFields) => {
+    if (edge) setFieldDraft({ edge, documentId, connectionScope, values })
+  }
+
+  return { form, handleCommit, handleFieldsChange }
+}
+
+const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
+  edge,
+  onClose,
+}: EdgePropertiesPanelProps) {
+  const { t } = useTranslation()
+  const dispatch = useAppDispatch()
+  const [exprEditorOpen, setExprEditorOpen] = useState(false)
+  const documentId = useAppSelector((state) => state.editor.present.documentRequestId)
+  const connectionScope = useAppSelector((state) => state.editor.present.connectionScope)
+  const variables = useExpressionVariables()
+  const currentProcess = useAppSelector(selectCurrentProcess)
+  const capabilities =
+    currentProcess && edge ? resolveEdgeCapabilities(currentProcess, edge) : undefined
+  const expressionEnabled = Boolean(capabilities?.supportsExpression && !capabilities.isBpmnDefault)
+  const { form, handleCommit, handleFieldsChange } = useEdgeFieldDraft({
+    edge,
+    documentId,
+    connectionScope,
+    expressionEnabled,
+  })
+
+  useLayoutEffect(() => {
+    setExprEditorOpen(false)
+  }, [documentId, connectionScope, edge?.id])
+
   if (!edge || !capabilities) {
     return <EmptyEdgeProperties />
   }
   const conditionPosition = capabilities.conditions.indexOf(edge.id)
 
   return (
-    <Card
-      size="small"
-      title={
-        <Space>
-          <span>{t('designer.edge.title')}</span>
-          <span className="properties-panel-type-badge">{edge.id}</span>
-        </Space>
-      }
-      extra={
-        onClose && (
+    <section className="edge-inspector" aria-label={t('designer.edge.title')}>
+      <Flex align="center" gap={10}>
+        <NodeIndexOutlined aria-hidden />
+        <div style={{ flex: 1 }}>
+          <strong>{t('designer.edge.title')}</strong>
+          <code>{edge.id}</code>
+        </div>
+        {onClose && (
           <Button
             type="text"
             size="small"
@@ -208,24 +412,36 @@ const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
             onClick={onClose}
             aria-label={t('common.cancel')}
           />
-        )
-      }
-      styles={{ body: { padding: 16 } }}
-    >
-      <Form form={form} layout="vertical" autoComplete="off">
+        )}
+      </Flex>
+      <EdgeInfo edge={edge} />
+      <Form form={form} layout="vertical" autoComplete="off" onValuesChange={handleFieldsChange}>
         <EdgeFormFields
           expressionEnabled={expressionEnabled}
           onCommit={handleCommit}
           onOpenExpressionEditor={() => setExprEditorOpen(true)}
         />
         {conditionPosition >= 0 && capabilities.conditions.length > 1 && (
-          <Form.Item label={t('designer.edge.conditionOrder')} help={t('designer.edge.firstMatch')}>
-            <Space>
-              <span>
-                {conditionPosition + 1} / {capabilities.conditions.length}
-              </span>
+          <Form.Item
+            label={
+              <Flex component="span" align="center" gap={8} wrap>
+                {t('designer.edge.conditionOrder')}
+                <strong aria-live="polite">
+                  {conditionPosition + 1} / {capabilities.conditions.length}
+                </strong>
+              </Flex>
+            }
+            extra={t('designer.edge.firstMatch')}
+          >
+            <Flex
+              className="edge-actions"
+              gap={6}
+              wrap
+              role="group"
+              aria-label={t('designer.edge.conditionOrder')}
+            >
               <Button
-                size="small"
+                icon={<ArrowUpOutlined aria-hidden />}
                 disabled={conditionPosition === 0}
                 onClick={() =>
                   dispatch(moveExclusiveCondition({ connectionId: edge.id, offset: -1 }))
@@ -234,7 +450,7 @@ const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
                 {t('designer.edge.earlier')}
               </Button>
               <Button
-                size="small"
+                icon={<ArrowDownOutlined aria-hidden />}
                 disabled={conditionPosition + 1 === capabilities.conditions.length}
                 onClick={() =>
                   dispatch(moveExclusiveCondition({ connectionId: edge.id, offset: 1 }))
@@ -242,28 +458,35 @@ const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
               >
                 {t('designer.edge.later')}
               </Button>
-            </Space>
+            </Flex>
           </Form.Item>
         )}
-        <EdgeInfo edge={edge} />
+        <EdgeInsertionAction connectionId={edge.id} />
+        <EdgePathActions edge={edge} />
       </Form>
 
-      {expressionEnabled && exprEditorOpen && (
+      {expressionEnabled && (
         <ConditionExpressionEditor
-          key={edge.id}
+          key={JSON.stringify([documentId, connectionScope, edge.id])}
           visible={exprEditorOpen}
           condition={edge.condition || ''}
           type={capabilities.modelType}
           variables={variables}
           onOk={(condition) => {
-            dispatch(updateConnection({ id: edge.id, updates: { condition } }))
+            dispatch(
+              updateConnection({
+                id: edge.id,
+                expectedScope: connectionScope,
+                updates: { condition },
+              })
+            )
             form.setFieldValue('condition', condition)
             setExprEditorOpen(false)
           }}
           onCancel={() => setExprEditorOpen(false)}
         />
       )}
-    </Card>
+    </section>
   )
 })
 

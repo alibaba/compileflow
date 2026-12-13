@@ -1,17 +1,13 @@
-import { parseBpmnXml } from '@/authoring/designer/serialization/bpmnXmlCodec'
-import { parseTbbpmXml } from '@/authoring/designer/serialization/tbbpmXmlCodec'
-import type { ParseWarning } from '@/authoring/designer/serialization/xmlTypes'
-import type { UnifiedProcessDefinition } from '@/authoring/designer/types/flowDefinition'
 import type { ProcessDefinition, ProcessUpdateRequest } from '@/shared/contracts'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import type { ParseWarning } from '@/shared/processes/serialization/xmlTypes'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 const OPERATE_FLOW_ID_PREFIX = 'operate:'
 
 export function buildOperateProcessId(processCode: string): string {
   return `${OPERATE_FLOW_ID_PREFIX}${processCode}`
-}
-
-export function isOperateBoundProcessId(processId: string | undefined): boolean {
-  return Boolean(processId?.startsWith(OPERATE_FLOW_ID_PREFIX))
 }
 
 interface ParsedOperateXml {

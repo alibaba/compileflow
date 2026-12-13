@@ -73,6 +73,10 @@ function actionTask(model: Model, script = false, policy = ''): string {
   </bpmn:extensionElements></bpmn:serviceTask>`
 }
 
+async function pasteXmlSource(page: Page, value: string): Promise<void> {
+  await replaceMonacoText(page.locator('.xml-code-editor-panel .monaco-editor'), value)
+}
+
 function panel(page: Page, model: Model) {
   return page.locator(`.${model}-designer-right-sider`)
 }
@@ -82,9 +86,11 @@ async function selectTask(page: Page, model: Model, verifyGeneral = false) {
   await page.getByRole('button', { name: '搜索节点（Ctrl+F）' }).click()
   const search = page.getByRole('dialog').filter({ hasText: '搜索节点' })
   await search.getByRole('searchbox', { name: '搜索节点' }).fill('task')
+  // Scope matches can include descendants of the target task. Select its exact
+  // canonical ID rather than matching the entire row's display text.
   await search
     .locator('.node-search-result-item')
-    .filter({ hasText: /Property task|Reviewed task/ })
+    .filter({ has: page.locator('.node-search-meta-code').filter({ hasText: /^task$/ }) })
     .click()
   const properties = panel(page, model)
   await properties.getByRole('tab', { name: '通用', exact: true }).click()
@@ -283,6 +289,35 @@ async function expectSavedInvocationPolicy(
   })
 }
 
+function registerImportedJoinDefaultTests() {
+  for (const kind of ['exclusive', 'inclusive'] as const) {
+    test(`BPMN ${kind}: an imported join default can be inspected, repaired and cleared`, async ({
+      page,
+    }) => {
+      const errors = trackErrors(page)
+      const body = `<bpmn:${kind}Gateway id="task" name="Property task" default="missing"/>
+        <bpmn:startEvent id="secondStart"/>
+        <bpmn:sequenceFlow id="secondEnter" sourceRef="secondStart" targetRef="task"/>`
+      let pane = await openFixture(page, 'bpmn', fixture('bpmn', body))
+      await expectSelected(pane, '默认分支', 'missing')
+      await selectOption(pane, '默认分支', /^leave -> end$/)
+      let saved = await roundTrip(page, 'bpmn')
+      pane = saved.pane
+      expect(saved.task.attributes.default).toBe('leave')
+      await expectSelected(pane, '默认分支', 'leave -> end')
+
+      await clearSelect(pane, '默认分支')
+      saved = await roundTrip(page, 'bpmn')
+      expect(saved.task.attributes).not.toHaveProperty('default')
+      await expect(saved.pane.getByRole('combobox', { name: '默认分支' })).toHaveCount(0)
+      await expect(
+        saved.pane.getByText('汇合网关无需配置路由条件。', { exact: true })
+      ).toBeVisible()
+      await assertNoPageErrors(errors)
+    })
+  }
+}
+
 test.describe('property delivery: authored values survive real browser persistence', () => {
   test.describe.configure({ timeout: 180_000 })
   test.use({ actionTimeout: 15_000 })
@@ -339,7 +374,7 @@ test.describe('property delivery: authored values survive real browser persisten
         await mapping
           .getByRole('textbox', { name: 'Java 类型', exact: true })
           .fill('java.lang.Integer')
-        await mapping.getByRole('textbox', { name: '字面量值', exact: true }).fill('007')
+        await mapping.getByRole('textbox', { name: '字面量', exact: true }).fill('007')
         if (!script) {
           await mapping.getByRole('button', { name: '提前对此输入求值', exact: true }).click()
           await pane
@@ -403,7 +438,7 @@ test.describe('property delivery: authored values survive real browser persisten
       }) => {
         const errors = trackErrors(page)
         let pane = await openFixture(page, model, fixture(model, actionTask(model, script)))
-        await selectOption(pane, '执行语义', '持久化操作结果（effect）')
+        await selectOption(pane, '执行语义', '持久化外部操作（effect）')
         let input = await addMapping(pane)
         await input
           .getByRole('textbox', { name: script ? '局部变量名' : '方法形参名', exact: true })
@@ -436,11 +471,11 @@ test.describe('property delivery: authored values survive real browser persisten
           recoveryDelay: 'PT2S',
           maxRecoveryDuration: 'PT1H',
         })
-        await selectOption(pane, '恢复策略', '对账')
+        await selectOption(pane, '恢复策略', '核实结果')
         await pane
           .getByRole('spinbutton', { name: '最大调度次数（含首次）', exact: true })
           .fill('2')
-        await pane.getByRole('spinbutton', { name: '最大对账尝试次数', exact: true }).fill('7')
+        await pane.getByRole('spinbutton', { name: '最大核实次数', exact: true }).fill('7')
         await pane.getByRole('textbox', { name: '恢复延迟', exact: true }).fill('PT3S')
         await pane.getByRole('textbox', { name: '最长恢复时长', exact: true }).fill('PT2H')
         await pane
@@ -485,7 +520,7 @@ test.describe('property delivery: authored values survive real browser persisten
           { metadata: 'effectId', target: 'effectId', dataType: 'java.lang.String' },
         ])
         await expect(
-          pane.getByRole('spinbutton', { name: '最大对账尝试次数', exact: true })
+          pane.getByRole('spinbutton', { name: '最大核实次数', exact: true })
         ).toHaveValue('7')
         await pane.getByRole('button', { name: '删除 2', exact: true }).click()
         expect(
@@ -505,11 +540,11 @@ test.describe('property delivery: authored values survive real browser persisten
         expect(policy.attributes).toEqual({ recoveryPlanVariable: 'recoveryPlan' })
         expect(descendants(policy, 'reconcileAction')).toHaveLength(1)
         await expectSelected(pane, '恢复计划变量', 'recoveryPlan')
-        await pane.getByRole('switch', { name: '配置对账动作', exact: true }).click()
+        await pane.getByRole('switch', { name: '配置核实动作', exact: true }).click()
         expect(
           descendants(await xmlElement(page, await exportDesignerXml(page)), 'reconcileAction')
         ).toEqual([])
-        await pane.getByRole('switch', { name: '配置对账动作', exact: true }).click()
+        await pane.getByRole('switch', { name: '配置核实动作', exact: true }).click()
         const adapterTypeIndex =
           (await pane.getByRole('combobox', { name: '动作类型', exact: true }).count()) - 1
         await selectOption(pane, '动作类型', 'Java 类方法', adapterTypeIndex)
@@ -755,18 +790,18 @@ test.describe('property delivery: authored values survive real browser persisten
           .filter({ hasText: /^请选择一种来源，修正冲突的配置。$/ })
       ).toBeVisible()
       await expect(
-        pane.getByText('请选择已声明且类型严格为 WaitOutcome 的流程变量。', { exact: true })
+        pane.getByText('请选择已声明的 WaitOutcome 类型变量。', { exact: true })
       ).toBeVisible()
       await expect(
-        pane.getByText('请选择已声明且类型严格为 java.time.Instant 的流程变量。', { exact: true })
+        pane.getByText('请选择已声明的 java.time.Instant 类型变量。', { exact: true })
       ).toBeVisible()
       const invalidTargets = await xmlElement(page, await exportDesignerXml(page))
       expect(invalidTargets.attributes).toMatchObject({
         outcomeVariable: 'payload',
         resolvedAtVariable: 'payload',
       })
-      await clearSelect(pane, '等待完成或超时结果写入变量')
-      await clearSelect(pane, '裁决时间写入变量')
+      await clearSelect(pane, '等待结果变量')
+      await clearSelect(pane, '等待判定时间变量')
       const cases = [
         ['timeout', '相对超时', 'PT45S'],
         ['timeoutExpression', '相对超时表达式', 'delay'],
@@ -797,8 +832,8 @@ test.describe('property delivery: authored values survive real browser persisten
           .getByRole('textbox', { name: '运行时事件名', exact: true })
           .fill('receipt.finished')
       }
-      await selectOption(pane, '等待完成或超时结果写入变量', 'waitOutcome')
-      await selectOption(pane, '裁决时间写入变量', 'resolvedAt')
+      await selectOption(pane, '等待结果变量', 'waitOutcome')
+      await selectOption(pane, '等待判定时间变量', 'resolvedAt')
       await pane.getByRole('button', { name: /添加回调字段$/ }).click()
       await pane.getByRole('textbox', { name: '回调字段', exact: true }).fill('receipt')
       await selectOption(pane, '流程变量', 'resultValue')
@@ -819,9 +854,9 @@ test.describe('property delivery: authored values survive real browser persisten
           'receipt.finished'
         )
       }
-      await clearSelect(pane, '等待完成或超时结果写入变量')
-      await clearSelect(pane, '裁决时间写入变量')
-      await expect(pane.getByRole('note')).toContainText('超时不会写入回调字段')
+      await clearSelect(pane, '等待结果变量')
+      await clearSelect(pane, '等待判定时间变量')
+      await expect(pane.getByRole('note')).toContainText('超时时不写入回调字段')
       await pane.getByRole('button', { name: '删除回调字段', exact: true }).click()
       await selectOption(pane, '等待截止方式', '无截止时间')
       if (model === 'tbbpm')
@@ -856,7 +891,7 @@ test.describe('property delivery: authored values survive real browser persisten
       await selectOption(pane, '目标类型', 'Classpath')
       await pane
         .getByRole('textbox', {
-          name: model === 'tbbpm' ? 'BPM 代码' : '被调用元素（calledElement）',
+          name: model === 'tbbpm' ? 'BPM 编码' : '被调用元素（calledElement）',
           exact: true,
         })
         .fill('child.delivery')
@@ -869,7 +904,7 @@ test.describe('property delivery: authored values survive real browser persisten
       input = await addMapping(pane)
       await input.getByRole('textbox', { name: '局部变量名', exact: true }).fill('literalInput')
       await selectOption(input, '参数值来源', '固定值')
-      await input.getByRole('textbox', { name: '字面量值', exact: true }).fill('a & <b> "quoted"')
+      await input.getByRole('textbox', { name: '字面量', exact: true }).fill('a & <b> "quoted"')
       input = await addMapping(pane)
       await selectOption(input, '方向', 'output')
       await input.getByRole('textbox', { name: '局部变量名', exact: true }).fill('childResult')
@@ -950,14 +985,14 @@ test.describe('property delivery: authored values survive real browser persisten
             : `<bpmn:${kind}Gateway id="task" name="Property task"/><bpmn:endEvent id="other"/><bpmn:sequenceFlow id="otherFlow" name="Alternate" sourceRef="task" targetRef="other"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="java">remaining == 0</bpmn:conditionExpression></bpmn:sequenceFlow>`
         let pane = await openFixture(page, model, fixture(model, body))
         if (model === 'bpmn') {
-          await selectOption(pane, '默认出向流', /^Alternate ->/)
+          await selectOption(pane, '默认分支', /^Alternate ->/)
           let saved = await roundTrip(page, model)
           pane = saved.pane
           expect(saved.task.attributes.default).toBe('otherFlow')
           expect(
             descendants(await xmlElement(page, saved.xml, 'otherFlow'), 'conditionExpression')
           ).toEqual([])
-          await clearSelect(pane, '默认出向流')
+          await clearSelect(pane, '默认分支')
           saved = await roundTrip(page, model)
           expect(saved.task.attributes).not.toHaveProperty('default')
         } else {
@@ -975,6 +1010,83 @@ test.describe('property delivery: authored values survive real browser persisten
         }
       })
     }
+  }
+
+  for (const model of ['tbbpm', 'bpmn'] as const) {
+    test(`${model} rejects unknown XML attributes without losing either authored document`, async ({
+      page,
+    }) => {
+      const errors = trackErrors(page)
+      await openFixture(page, model, fixture(model, actionTask(model)))
+      const original = await exportDesignerXml(page)
+      const unsupported = original.replace('id="task"', 'id="task" customProperty="keep-me"')
+      expect(unsupported).not.toBe(original)
+
+      await page.locator('.header-more-btn').click()
+      const chooser = page.waitForEvent('filechooser')
+      await page.getByText('导入 XML', { exact: true }).click()
+      await (
+        await chooser
+      ).setFiles({
+        name: `unsupported.${model === 'tbbpm' ? 'bpm' : 'bpmn'}`,
+        mimeType: 'application/xml',
+        buffer: Buffer.from(unsupported),
+      })
+      await expect(
+        page.locator('.ant-message-notice').filter({ hasText: 'customProperty' })
+      ).toBeVisible()
+      expect(await exportDesignerXml(page)).toBe(original)
+      await selectTask(page, model, true)
+
+      await page.getByTestId('designer-tab-xml').click()
+      await pasteXmlSource(page, unsupported)
+      await page.getByRole('button', { name: '应用到画布', exact: true }).click()
+      await expect(page.locator('.xml-code-editor-error')).toContainText('customProperty')
+      expect(await exportDesignerXml(page)).toBe(unsupported)
+      await page.getByTestId('designer-tab-visual').click()
+      await expect(page.locator('.x6-node')).toHaveCount(3)
+      await selectTask(page, model, true)
+      await assertNoPageErrors(errors)
+    })
+  }
+
+  registerImportedJoinDefaultTests()
+
+  for (const kind of ['exclusive', 'inclusive', 'parallel'] as const) {
+    test(`BPMN ${kind}: imported gateway direction is editable, persisted and removable`, async ({
+      page,
+    }) => {
+      const errors = trackErrors(page)
+      const body = `<bpmn:${kind}Gateway id="task" name="Property task" gatewayDirection="Converging"/>
+        <bpmn:endEvent id="other"/>
+        <bpmn:sequenceFlow id="otherFlow" sourceRef="task" targetRef="other"/>`
+      let pane = await openFixture(page, 'bpmn', fixture('bpmn', body))
+      await expectSelected(pane, '网关方向声明', '汇合（Converging）')
+      await selectOption(pane, '网关方向声明', '分支（Diverging）')
+      let saved = await roundTrip(page, 'bpmn')
+      expect(saved.task.attributes.gatewayDirection).toBe('Diverging')
+      await expectSelected(saved.pane, '网关方向声明', '分支（Diverging）')
+
+      await clearSelect(saved.pane, '网关方向声明')
+      saved = await roundTrip(page, 'bpmn')
+      expect(saved.task.attributes).not.toHaveProperty('gatewayDirection')
+
+      pane = saved.pane
+      await selectOption(pane, '网关方向声明', '未指定（Unspecified）')
+      saved = await roundTrip(page, 'bpmn')
+      expect(saved.task.attributes.gatewayDirection).toBe('Unspecified')
+
+      await saved.pane.getByRole('combobox', { name: '网关方向声明', exact: true }).click()
+      const mixed = page
+        .locator('.ant-select-dropdown:visible .ant-select-item-option')
+        .filter({ hasText: '混合（Mixed）' })
+      await expect(mixed).toHaveCount(1)
+      if (kind === 'exclusive')
+        await expect(mixed).not.toHaveClass(/ant-select-item-option-disabled/)
+      else await expect(mixed).toHaveClass(/ant-select-item-option-disabled/)
+      await page.keyboard.press('Escape')
+      await assertNoPageErrors(errors)
+    })
   }
 
   for (const kind of ['break', 'continue', 'note'] as const) {

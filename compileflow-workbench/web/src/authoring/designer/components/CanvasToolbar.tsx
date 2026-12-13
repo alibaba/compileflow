@@ -14,8 +14,6 @@ import {
   VerticalAlignBottomOutlined,
   VerticalAlignMiddleOutlined,
   VerticalAlignTopOutlined,
-  ZoomInOutlined,
-  ZoomOutOutlined,
 } from '@ant-design/icons'
 import type { Graph } from '@antv/x6'
 import { Button, Divider, Dropdown, Space, Tooltip } from 'antd'
@@ -23,12 +21,14 @@ import type { TFunction } from 'i18next'
 import React, { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { fitGraphContent, resetGraphView } from '@/authoring/designer/canvas/graphViewport'
 import { createMultiSelectionTools } from '@/authoring/designer/canvas/selectionTools'
+import { executeViewCommand } from '@/authoring/designer/canvas/viewCommands'
 import { useCompactContainer } from '@/shared/hooks/useCompactContainer'
-
-import type { NodePositionUpdate } from '../types/graphTypes'
+import type { NodePositionUpdate } from '@/shared/processes/types/graphTypes'
 import './CanvasToolbar.css'
+
+import { preloadConnectionForm } from './CreateConnectionDialog'
+import { SelectionTrail } from './SelectionTrail'
 
 interface CanvasToolbarProps {
   /** Graph instance controlled by the toolbar. */
@@ -47,6 +47,7 @@ interface ToolbarAction {
   icon: React.ReactNode
   key: string
   onClick: () => void
+  onIntent?: () => void
   tooltip: string
 }
 
@@ -61,31 +62,19 @@ function useViewActions(graph: Graph | null, t: TFunction): ToolbarAction[] {
   return useMemo(
     () => [
       {
-        key: 'zoom-in',
-        icon: <ZoomInOutlined />,
-        tooltip: t('designer.toolbar.zoomIn'),
-        onClick: () => graph?.zoom(0.1),
-      },
-      {
-        key: 'zoom-out',
-        icon: <ZoomOutOutlined />,
-        tooltip: t('designer.toolbar.zoomOut'),
-        onClick: () => graph?.zoom(-0.1),
-      },
-      {
         key: 'zoom-fit',
-        icon: <FullscreenOutlined />,
+        icon: <FullscreenOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.zoomFit'),
         onClick: () => {
-          if (graph) fitGraphContent(graph)
+          executeViewCommand(graph, 'fit')
         },
       },
       {
         key: 'zoom-reset',
-        icon: <ReloadOutlined />,
+        icon: <ReloadOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.zoomReset'),
         onClick: () => {
-          if (graph) resetGraphView(graph)
+          executeViewCommand(graph, 'recenter')
         },
       },
     ],
@@ -110,42 +99,42 @@ function useToolbarActions(
     () => [
       {
         key: 'align-left',
-        icon: <AlignLeftOutlined />,
+        icon: <AlignLeftOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.alignLeft'),
         disabled: selectedNodeCount < 2,
         onClick: () => tools?.align.alignLeft(),
       },
       {
         key: 'align-center-v',
-        icon: <AlignCenterOutlined />,
+        icon: <AlignCenterOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.alignCenterV'),
         disabled: selectedNodeCount < 2,
         onClick: () => tools?.align.alignCenterVertical(),
       },
       {
         key: 'align-right',
-        icon: <AlignRightOutlined />,
+        icon: <AlignRightOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.alignRight'),
         disabled: selectedNodeCount < 2,
         onClick: () => tools?.align.alignRight(),
       },
       {
         key: 'align-top',
-        icon: <VerticalAlignTopOutlined />,
+        icon: <VerticalAlignTopOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.alignTop'),
         disabled: selectedNodeCount < 2,
         onClick: () => tools?.align.alignTop(),
       },
       {
         key: 'align-center-h',
-        icon: <VerticalAlignMiddleOutlined />,
+        icon: <VerticalAlignMiddleOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.alignCenterH'),
         disabled: selectedNodeCount < 2,
         onClick: () => tools?.align.alignCenterHorizontal(),
       },
       {
         key: 'align-bottom',
-        icon: <VerticalAlignBottomOutlined />,
+        icon: <VerticalAlignBottomOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.alignBottom'),
         disabled: selectedNodeCount < 2,
         onClick: () => tools?.align.alignBottom(),
@@ -158,14 +147,14 @@ function useToolbarActions(
     () => [
       {
         key: 'distribute-h',
-        icon: <ColumnWidthOutlined />,
+        icon: <ColumnWidthOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.distributeH'),
         disabled: selectedNodeCount < 3,
         onClick: () => tools?.distribute.distributeHorizontal(),
       },
       {
         key: 'distribute-v',
-        icon: <ColumnHeightOutlined />,
+        icon: <ColumnHeightOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.distributeV'),
         disabled: selectedNodeCount < 3,
         onClick: () => tools?.distribute.distributeVertical(),
@@ -178,14 +167,15 @@ function useToolbarActions(
     () => [
       {
         key: 'connect',
-        icon: <LinkOutlined />,
+        icon: <LinkOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.createConnection'),
         disabled: nodeCount < 2,
         onClick: () => onCreateConnection?.(),
+        onIntent: preloadConnectionForm,
       },
       {
         key: 'copy',
-        icon: <CopyOutlined />,
+        icon: <CopyOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.copySelected'),
         disabled: selectedNodeCount < 1,
         onClick: () => {
@@ -194,14 +184,14 @@ function useToolbarActions(
       },
       {
         key: 'delete',
-        icon: <DeleteOutlined />,
+        icon: <DeleteOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.deleteSelected'),
         disabled: selectedCellCount < 1,
         onClick: () => onDeleteSelection?.(),
       },
       {
         key: 'select-all',
-        icon: <SelectOutlined />,
+        icon: <SelectOutlined aria-hidden="true" />,
         tooltip: t('designer.toolbar.selectAll'),
         disabled: cellCount < 1,
         onClick: () => graph?.select(graph.getCells()),
@@ -241,6 +231,8 @@ function ToolbarActionGroup({
             size="small"
             icon={action.icon}
             onClick={action.onClick}
+            onPointerEnter={action.onIntent}
+            onFocus={action.onIntent}
             disabled={disabled || action.disabled}
             aria-label={action.tooltip}
           />
@@ -258,7 +250,7 @@ const CanvasToolbar = React.memo(function CanvasToolbar({
   onCreateConnection,
 }: CanvasToolbarProps) {
   const { t } = useTranslation()
-  const { containerRef, compact } = useCompactContainer()
+  const { containerRef, compact, width } = useCompactContainer()
   // Cache the tools object so its onClick references are stable across renders,
   // preserving React.memo effectiveness on downstream button components.
   const tools = useMemo(
@@ -316,76 +308,64 @@ const CanvasToolbar = React.memo(function CanvasToolbar({
       role="toolbar"
       aria-label={t('designer.toolbar.label')}
     >
+      {graph && selectionState.selectedCellCount === 1 && (
+        <SelectionTrail graph={graph} width={width ?? 0} />
+      )}
       {/* Divider uses type="vertical" for direction; orientation controls text alignment. */}
       <Space wrap={compact} separator={<Divider vertical />}>
-        {!compact && (
-          <ToolbarActionGroup
-            actions={actions.align}
-            disabled={disabled}
-            label={t('designer.toolbar.alignGroup')}
-          />
-        )}
-        {!compact && (
-          <ToolbarActionGroup
-            actions={actions.distribute}
-            disabled={disabled}
-            label={t('designer.toolbar.distributeGroup')}
-          />
-        )}
         <ToolbarActionGroup
           actions={actions.batch}
           disabled={disabled}
           label={t('designer.toolbar.batchGroup')}
         />
         <ToolbarActionGroup
-          actions={
-            compact ? actions.view.filter((action) => action.key === 'zoom-fit') : actions.view
-          }
+          actions={actions.view.filter((action) => action.key === 'zoom-fit')}
           disabled={disabled}
           label={t('designer.toolbar.viewGroup')}
         />
-        {compact && (
-          <Dropdown
-            trigger={['click']}
-            popupRender={(menu) => <div className="canvas-toolbar-menu">{menu}</div>}
-            menu={{
-              items: [
-                {
-                  key: 'align',
-                  label: t('designer.toolbar.alignGroup'),
-                  children: actions.align,
-                },
-                {
-                  key: 'distribute',
-                  label: t('designer.toolbar.distributeGroup'),
-                  children: actions.distribute,
-                },
-                {
-                  key: 'view',
-                  label: t('designer.toolbar.viewGroup'),
-                  children: actions.view.filter((action) => action.key !== 'zoom-fit'),
-                },
-              ].map((group) => ({
-                ...group,
-                type: 'group' as const,
-                children: group.children.map((action) => ({
-                  key: action.key,
-                  icon: action.icon,
-                  label: action.tooltip,
-                  disabled: disabled || action.disabled,
-                  onClick: action.onClick,
-                })),
+        <Dropdown
+          trigger={['click']}
+          popupRender={(menu) => <div className="canvas-toolbar-menu">{menu}</div>}
+          menu={{
+            items: [
+              {
+                key: 'align',
+                label: t('designer.toolbar.alignGroup'),
+                children: actions.align,
+              },
+              {
+                key: 'distribute',
+                label: t('designer.toolbar.distributeGroup'),
+                children: actions.distribute,
+              },
+              {
+                key: 'view',
+                label: t('designer.toolbar.viewGroup'),
+                children: actions.view.filter((action) => action.key !== 'zoom-fit'),
+              },
+            ].map((group) => ({
+              ...group,
+              type: 'group' as const,
+              children: group.children.map((action) => ({
+                key: action.key,
+                icon: action.icon,
+                label: action.tooltip,
+                disabled: disabled || action.disabled,
+                onClick: action.onClick,
               })),
-            }}
+            })),
+          }}
+        >
+          <Button
+            type="text"
+            icon={<MoreOutlined aria-hidden="true" />}
+            disabled={disabled}
+            aria-label={t('designer.toolbar.moreActions')}
+            title={t('designer.toolbar.moreActions')}
           >
-            <Button
-              type="text"
-              icon={<MoreOutlined />}
-              disabled={disabled}
-              aria-label={t('designer.toolbar.moreActions')}
-            />
-          </Dropdown>
-        )}
+            {!compact && t('designer.toolbar.moreActions')}
+          </Button>
+        </Dropdown>
       </Space>
     </div>
   )

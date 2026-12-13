@@ -96,7 +96,7 @@
 }
 
 .loading-left-skeleton {
-  width: 260px;
+  width: var(--designer-palette-width);
   height: 100%;
 }
 
@@ -106,7 +106,7 @@
 }
 
 .loading-right-skeleton {
-  width: 360px;
+  width: var(--designer-inspector-width);
   height: 100%;
 }
 

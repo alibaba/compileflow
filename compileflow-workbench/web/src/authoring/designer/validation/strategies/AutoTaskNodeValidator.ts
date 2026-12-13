@@ -1,8 +1,11 @@
 import { toError } from '@/shared/errors'
+import {
+  type InvocationPolicy,
+  validateInvocationPolicy,
+} from '@/shared/processes/types/invocationPolicy'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+import { visibleActionVariableTypes } from '@/shared/processes/types/visibleActionVariables'
 
-import { type InvocationPolicy, validateInvocationPolicy } from '../../types/invocationPolicy'
-import type { TbbpmNode } from '../../types/tbbpm'
-import { visibleActionVariableTypes } from '../../types/visibleActionVariables'
 import { actionFindings } from '../actionValidation'
 import {
   BaseNodeValidator,

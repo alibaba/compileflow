@@ -2,7 +2,7 @@ import { Form, Input } from 'antd'
 import React, { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { BaseNode } from '../../types/flowDefinition'
+import type { BaseNode } from '@/shared/processes/types/flowDefinition'
 
 interface GeneralPropertiesTabProps {
   node: BaseNode
@@ -16,17 +16,10 @@ export function GeneralPropertiesTab({ node, onUpdate }: GeneralPropertiesTabPro
   useEffect(() => {
     form.setFieldsValue({
       id: node.id,
-      name: node.name || '',
       type: node.type,
       documentation: node.documentation || '',
     })
   }, [node, form])
-
-  const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newName = e.target.value
-    form.setFieldValue('name', newName)
-    onUpdate({ name: newName })
-  }
 
   const handleDocumentationChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value
@@ -38,17 +31,6 @@ export function GeneralPropertiesTab({ node, onUpdate }: GeneralPropertiesTabPro
     <Form form={form} layout="vertical" size="small">
       <Form.Item label={t('designer.props.nodeId')} name="id">
         <Input disabled aria-label={t('designer.props.nodeId')} />
-      </Form.Item>
-      <Form.Item
-        label={t('designer.props.nodeName')}
-        name="name"
-        rules={[{ required: true, message: t('designer.props.nodeNameRequired') }]}
-      >
-        <Input
-          aria-label={t('designer.props.nodeName')}
-          placeholder={t('designer.props.nodeNamePlaceholder')}
-          onChange={handleNameChange}
-        />
       </Form.Item>
       <Form.Item label={t('designer.props.nodeType')} name="type">
         <Input disabled aria-label={t('designer.props.nodeType')} />

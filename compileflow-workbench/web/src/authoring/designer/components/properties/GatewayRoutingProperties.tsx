@@ -1,23 +1,22 @@
 import { Alert, Form, Select } from 'antd'
-import type { ReactNode } from 'react'
 
 import { useAppSelector } from '@/app/hooks'
 
 import { usePropertyLabels } from '../../hooks/usePropertyLabels'
 import { selectBpmnConnections, selectBpmnNodes } from '../../store/editorSlice'
 
+import { PropertyValueGuard } from './PropertyValueGuard'
+
 interface GatewayRoutingPropertiesProps {
   nodeId: string
   defaultConnectionId: string | undefined
   onDefaultConnectionChange: (value: string | undefined) => void
-  conditionHelp?: ReactNode
 }
 
 export function GatewayRoutingProperties({
   nodeId,
   defaultConnectionId,
   onDefaultConnectionChange,
-  conditionHelp,
 }: GatewayRoutingPropertiesProps) {
   const labels = usePropertyLabels()
   const connections = useAppSelector(selectBpmnConnections)
@@ -36,26 +35,32 @@ export function GatewayRoutingProperties({
     }
   })
 
-  if (isJoin) {
+  if (isJoin && defaultConnectionId === undefined) {
     return <Alert title={labels.gatewayJoinNoConfig} type="info" showIcon />
   }
 
   return (
     <>
+      {isJoin && <Alert title={labels.gatewayJoinNoConfig} type="info" showIcon />}
       <Form.Item label={labels.defaultEdgeId} help={labels.defaultEdgeIdHelp}>
-        <Select
-          allowClear
-          showSearch
-          optionFilterProp="label"
-          value={defaultConnectionId || undefined}
-          options={options}
-          onChange={onDefaultConnectionChange}
-          placeholder={labels.phDefaultProcess}
-          notFoundContent={labels.noOutgoingEdges}
-          aria-label={labels.defaultEdgeId}
-        />
+        <PropertyValueGuard
+          value={defaultConnectionId}
+          kind="string"
+          onClear={() => onDefaultConnectionChange(undefined)}
+        >
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            value={defaultConnectionId}
+            options={options}
+            onChange={onDefaultConnectionChange}
+            placeholder={labels.phDefaultProcess}
+            notFoundContent={labels.noOutgoingEdges}
+            aria-label={labels.defaultEdgeId}
+          />
+        </PropertyValueGuard>
       </Form.Item>
-      {conditionHelp}
     </>
   )
 }

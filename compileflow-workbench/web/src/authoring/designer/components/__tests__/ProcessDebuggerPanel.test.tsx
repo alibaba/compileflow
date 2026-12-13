@@ -2,12 +2,13 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { useLayoutEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import * as flowXml from '../../serialization/flowXml'
+import * as flowXml from '@/shared/processes/serialization/flowXml'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+
 import {
   createSimulationEngine,
   type ProcessSimulationEngine,
 } from '../../simulation/ProcessSimulationEngine'
-import type { UnifiedProcessDefinition } from '../../types/flowDefinition'
 import ProcessDebuggerPanel from '../ProcessDebuggerPanel'
 
 const messages = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }))
@@ -86,8 +87,14 @@ describe('simulation debugger caller request ownership', () => {
     const pagination = container.querySelector('.ant-pagination')!
     expect(pagination).toBeInTheDocument()
     expect(pagination.querySelector('.ant-pagination-options-size-changer')).toBeNull()
+    const rowKeys = () =>
+      [...container.querySelectorAll('.ant-table-row[data-row-key]')].map((row) =>
+        row.getAttribute('data-row-key')
+      )
+    expect(rowKeys()).toEqual(Array.from({ length: 10 }, (_, index) => String(index + 1)))
     fireEvent.click(within(pagination as HTMLElement).getByTitle('2'))
     expect(pagination.querySelector('.ant-pagination-item-active')).toHaveAttribute('title', '2')
+    expect(rowKeys()).toEqual(Array.from({ length: 10 }, (_, index) => String(index + 11)))
   })
 
   it('projects external breakpoint changes without adding them to execution history', () => {
@@ -245,6 +252,41 @@ describe('simulation debugger caller request ownership', () => {
     expect(highlight).toHaveBeenCalledWith('current-node')
     expect(screen.getByText('current-node')).toBeInTheDocument()
   })
+
+  it.each(['', '{', 'null', '[]', '["alpha","beta"]', '7', '"value"', 'false'])(
+    'rejects non-object or malformed input %j without discarding an existing run',
+    async (source) => {
+      const engine = createSimulationEngine(breakpointFlow)
+      const start = vi.spyOn(engine, 'start')
+      render(<ProcessDebuggerPanel flowDefinition={breakpointFlow} simulationEngine={engine} />)
+      const input = screen.getByRole('textbox', { name: 'designer.debug.sim.initialVars' })
+      const startButton = screen.getByText('designer.debug.sim.start').closest('button')!
+      fireEvent.change(input, { target: { value: '{"retained":7}' } })
+      await act(async () => fireEvent.click(startButton))
+      expect(engine.getState()).toBe('completed')
+      const events = engine.getEvents()
+
+      fireEvent.change(input, { target: { value: source } })
+      await act(async () => fireEvent.click(startButton))
+      expect(start).toHaveBeenCalledTimes(1)
+      expect(input).toHaveValue(source)
+      expect(input).toHaveAttribute('aria-invalid', 'true')
+      const feedback = document.getElementById(input.getAttribute('aria-describedby')!)
+      expect(feedback).toHaveTextContent('exec.paramError')
+      expect(engine.getEvents()).toEqual(events)
+      expect(screen.getByText('retained')).toBeInTheDocument()
+      expect(screen.getByText('designer.debug.state.completed')).toBeInTheDocument()
+
+      fireEvent.change(input, { target: { value: '{"corrected":{"amount":2}}' } })
+      expect(input).toHaveAttribute('aria-invalid', 'false')
+      expect(screen.queryByText('exec.paramError')).not.toBeInTheDocument()
+      await act(async () => fireEvent.click(startButton))
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(engine.getContext().variables.get('corrected')).toEqual({ amount: 2 })
+      expect(screen.queryByText('retained')).not.toBeInTheDocument()
+      expect(screen.getByText('corrected')).toBeInTheDocument()
+    }
+  )
 
   it('still displays and notifies a current successful start', async () => {
     const engine = fakeEngine()

@@ -7,24 +7,21 @@ import {
 } from '@ant-design/icons'
 import { Node } from '@antv/x6'
 
-import { useNodeDisplayLabel } from '../../hooks/useNodeDisplayLabel'
+import { useNodeDisplayLabel } from '@/shared/processes/presentation/useNodeDisplayLabel'
 
 import { NodeDiamond } from './NodeDiamond'
+import { TaskNodeContent } from './TaskNodeContent'
 
 import './nodes.css'
 
 export function TimerTaskNode({ node }: { node: Node }) {
-  const data = node.getData()
-  const label = useNodeDisplayLabel('timerTask', data.label)
   return (
-    <div className="tbbpm-node tbbpm-node-waittask">
-      <div className="node-header">
-        <div className="node-icon" aria-hidden="true">
-          <ClockCircleOutlined />
-        </div>
-        <div className="node-label">{label}</div>
-      </div>
-    </div>
+    <TaskNodeContent
+      node={node}
+      type="timerTask"
+      className="tbbpm-node-waittask tbbpm-node-timertask"
+      icon={<ClockCircleOutlined />}
+    />
   )
 }
 
@@ -49,26 +46,23 @@ export function InclusiveNode({ node }: { node: Node }) {
 }
 
 export function BpmCallNode({ node }: { node: Node }) {
-  const data = node.getData()
-  const label = useNodeDisplayLabel('bpmCall', data.label)
-  return (
-    <div className="tbbpm-node tbbpm-node-subbpm">
-      <div className="node-header">
-        <div className="node-icon">◇</div>
-        <div className="node-label">{label}</div>
-      </div>
-    </div>
-  )
+  return <TaskNodeContent node={node} type="bpmCall" className="tbbpm-node-subbpm" icon="◇" />
 }
 
 export function SubBpmNode({ node }: { node: Node }) {
   const data = node.getData()
   const label = useNodeDisplayLabel('subBpm', data.label)
+  const kindLabel = useNodeDisplayLabel('subBpm')
   return (
     <div className="tbbpm-node tbbpm-node-subbpm">
       <div className="node-header">
         <div className="node-icon">⊞</div>
-        <div className="node-label">{label}</div>
+        <div className="node-copy">
+          <div className="node-label" title={label}>
+            {label}
+          </div>
+          {label !== kindLabel && <div className="node-kind">{kindLabel}</div>}
+        </div>
       </div>
     </div>
   )
@@ -77,13 +71,19 @@ export function SubBpmNode({ node }: { node: Node }) {
 export function WhileNode({ node }: { node: Node }) {
   const data = node.getData()
   const label = useNodeDisplayLabel('while', data.label)
+  const kindLabel = useNodeDisplayLabel('while')
   return (
     <div className="tbbpm-node tbbpm-node-while">
       <div className="node-header">
         <div className="node-icon" aria-hidden="true">
           <SyncOutlined />
         </div>
-        <div className="node-label">{label}</div>
+        <div className="node-copy">
+          <div className="node-label" title={label}>
+            {label}
+          </div>
+          {label !== kindLabel && <div className="node-kind">{kindLabel}</div>}
+        </div>
       </div>
     </div>
   )
@@ -92,13 +92,19 @@ export function WhileNode({ node }: { node: Node }) {
 export function ForEachNode({ node }: { node: Node }) {
   const data = node.getData()
   const label = useNodeDisplayLabel('foreach', data.label)
+  const kindLabel = useNodeDisplayLabel('foreach')
   return (
     <div className="tbbpm-node tbbpm-node-foreach">
       <div className="node-header">
         <div className="node-icon" aria-hidden="true">
           ∀
         </div>
-        <div className="node-label">{label}</div>
+        <div className="node-copy">
+          <div className="node-label" title={label}>
+            {label}
+          </div>
+          {label !== kindLabel && <div className="node-kind">{kindLabel}</div>}
+        </div>
       </div>
     </div>
   )

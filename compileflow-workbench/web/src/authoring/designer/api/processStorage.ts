@@ -115,6 +115,9 @@ function addImportResults(target: ImportResult, source: ImportResult): void {
   target.success += source.success
   target.skipped += source.skipped
   target.failed += source.failed
+  if (source.skippedAtCapacity) {
+    target.skippedAtCapacity = (target.skippedAtCapacity ?? 0) + source.skippedAtCapacity
+  }
 }
 
 export async function exportAllData(): Promise<WorkbenchDataExport> {

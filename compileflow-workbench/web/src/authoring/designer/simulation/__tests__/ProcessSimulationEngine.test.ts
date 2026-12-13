@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import type { UnifiedProcessDefinition } from '../../types/flowDefinition'
-import type { TbbpmNode, TbbpmNodeType } from '../../types/tbbpm'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+import type { TbbpmNode, TbbpmNodeType } from '@/shared/processes/types/tbbpm'
+
 import { createSimulationEngine, ExecutionState } from '../ProcessSimulationEngine'
 
 function node(
@@ -77,6 +78,128 @@ describe('ProcessSimulationEngine', () => {
     const result = await createSimulationEngine(flow).start()
     expect(result.state).toBe(ExecutionState.ERROR)
     expect(result.error).toBe('SIM_ERROR_SERVICE_ACTION_UNSUPPORTED:task')
+  })
+
+  it.each(['class', 'bean'] as const)(
+    'never invents a successful %s Effect',
+    async (actionType) => {
+      const flow = linearFlow([
+        node('start', 'start'),
+        node('charge', 'autoTask', {
+          action: {
+            actionType,
+            className: 'example.Charge',
+            bean: 'chargeService',
+            method: 'charge',
+            execution: 'effect',
+          },
+        }),
+        node('end', 'end'),
+      ])
+      const result = await createSimulationEngine(flow).start()
+      expect(result.state).toBe(ExecutionState.ERROR)
+      expect(result.error).toBe('SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED:charge')
+      expect(result.finalVariables.charge_result).toBeUndefined()
+      expect(result.context.path).not.toContain('end')
+    }
+  )
+
+  it.each([
+    {
+      mappings: [{ direction: 'output' as const, target: 'result', dataType: 'java.lang.String' }],
+    },
+    { invocationPolicy: { maxAttempts: 2 } },
+  ])(
+    'does not fabricate service task results for unsupported policy or mappings: %j',
+    async (fields) => {
+      const flow = linearFlow([
+        node('start', 'start'),
+        node('task', 'autoTask', {
+          action: { actionType: 'bean', bean: 'service', method: 'run', ...fields },
+        }),
+        node('end', 'end'),
+      ])
+      const result = await createSimulationEngine(flow).start()
+      expect(result.error).toBe('SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED:task')
+      expect(result.finalVariables.task_result).toBeUndefined()
+      expect(result.context.path).not.toContain('end')
+    }
+  )
+
+  it('rejects a parsed BPMN service Effect after a pause, without synthesizing a result', async () => {
+    const parsed =
+      parseBpmnXml(`<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+      xmlns:cf="http://www.compileflow.org" targetNamespace="urn:compileflow:simulation">
+      <bpmn:process id="effect_preview" isExecutable="true">
+        <bpmn:startEvent id="start"/>
+        <bpmn:serviceTask id="charge">
+          <bpmn:extensionElements>
+            <cf:action type="bean" bean="chargeService" method="charge" execution="effect">
+              <cf:effectPolicy recovery="manual" maxAttempts="1"/>
+            </cf:action>
+          </bpmn:extensionElements>
+        </bpmn:serviceTask>
+        <bpmn:endEvent id="end"/>
+        <bpmn:sequenceFlow id="enter" sourceRef="start" targetRef="charge"/>
+        <bpmn:sequenceFlow id="leave" sourceRef="charge" targetRef="end"/>
+      </bpmn:process>
+    </bpmn:definitions>`)
+    expect(parsed.success, parsed.error?.message).toBe(true)
+    const engine = createSimulationEngine(parsed.data!)
+    engine.addBreakpoint('charge')
+    expect((await engine.start()).state).toBe(ExecutionState.PAUSED)
+    await expect(engine.continue()).rejects.toThrow(
+      'SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED:charge'
+    )
+    expect(engine.getState()).toBe(ExecutionState.ERROR)
+    expect(engine.getContext().variables.has('charge_result')).toBe(false)
+    expect(engine.getContext().path).not.toContain('end')
+  })
+
+  it.each([undefined, '', '  '])(
+    'rejects ambiguous or explicitly blank default routing: %j',
+    async (condition) => {
+      const flow = linearFlow([
+        node('start', 'start'),
+        node('gateway', 'exclusive'),
+        node('end', 'end'),
+      ])
+      flow.connections.push({ id: 'other', sourceId: 'gateway', targetId: 'end', condition })
+      const result = await createSimulationEngine(flow).start()
+      expect(result.error).toBe('SIM_ERROR_ROUTING_UNSUPPORTED:gateway')
+      expect(result.context.path).not.toContain('end')
+    }
+  )
+
+  it('rejects multiple root starts without choosing an arbitrary entry', async () => {
+    const flow = linearFlow([node('start', 'start'), node('end', 'end'), node('other', 'start')])
+    flow.connections.pop()
+    const result = await createSimulationEngine(flow).start()
+    expect(result.error).toBe('SIM_ERROR_MULTIPLE_STARTS')
+    expect(result.context.path).toEqual([])
+  })
+
+  it.each([
+    {
+      name: 'multiple outgoing transitions',
+      extra: { id: 'branch', sourceId: 'task', targetId: 'end' },
+    },
+    { name: 'conditional transition outside a gateway', condition: 'true' },
+    {
+      name: 'outgoing transition from end',
+      extra: { id: 'after-end', sourceId: 'end', targetId: 'task' },
+    },
+  ])('rejects invalid routing: $name', async ({ extra, condition }) => {
+    const flow = linearFlow([node('start', 'start'), node('task', 'autoTask'), node('end', 'end')])
+    if (extra) flow.connections.push(extra)
+    if (condition) flow.connections[1].condition = condition
+    const result = await createSimulationEngine(flow).start()
+    expect(result.state).toBe(ExecutionState.ERROR)
+    expect(result.error).toBe('SIM_ERROR_ROUTING_UNSUPPORTED:' + (extra?.sourceId ?? 'task'))
+    expect(
+      result.events.some((event) => event.connectionId === extra?.id && extra !== undefined)
+    ).toBe(false)
+    if (extra?.sourceId !== 'end') expect(result.finalVariables.task_result).toBeUndefined()
   })
 
   it.each(['stepNext', 'continue'] as const)(

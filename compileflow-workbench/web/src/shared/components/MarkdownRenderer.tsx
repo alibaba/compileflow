@@ -117,7 +117,7 @@ const createMarkdownComponents = (
         borderRadius: 'var(--radius-sm)',
         fontSize: '0.9em',
         fontFamily: 'var(--font-family-code)',
-        color: 'var(--error-main)',
+        color: 'var(--text-primary)',
       }}
     >
       {children}

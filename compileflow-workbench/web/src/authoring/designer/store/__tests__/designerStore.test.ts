@@ -4,8 +4,8 @@ import undoable, { ActionCreators } from 'redux-undo'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { LIMITS } from '@/shared/constants'
+import type { TbbpmConnection, TbbpmNode } from '@/shared/processes/types/tbbpm'
 
-import type { TbbpmConnection, TbbpmNode } from '../../types/tbbpm'
 import type { EditorState } from '../editorSlice'
 import editorReducer, {
   addConnection,
@@ -92,6 +92,7 @@ function createTestStore(
           conflict: null,
           activeContentRequestId: null,
           documentRequestId: null,
+          connectionScope: null,
           activeSaveRequestId: null,
         },
         future: [],
@@ -159,6 +160,7 @@ describe('designer store - 节点操作', () => {
     store.dispatch(addNode(node))
     store.dispatch(
       updateNode({
+        documentRequestId: store.getState().editor.present.documentRequestId,
         id: 'exclusive-1',
         updates: {
           name: 'Updated Check',
@@ -301,6 +303,55 @@ describe('designer store - 节点操作', () => {
     const nodes = store.getState().editor.present.currentProcess?.nodes as TbbpmNode[]
     expect(nodes.find((node) => node.id === 'body-a')?.parentId).toBeUndefined()
     expect(nodes.find((node) => node.id === 'body-b')?.parentId).toBe('loop')
+  })
+
+  it('rejects stale membership selections atomically without stealing nodes or marking the draft dirty', () => {
+    const original = {
+      ...bootstrapProcess,
+      nodes: [
+        { id: 'scope', type: 'subBpm' as const, position: { x: 0, y: 0 }, properties: {} },
+        { id: 'peer', type: 'subBpm' as const, position: { x: 0, y: 0 }, properties: {} },
+        {
+          id: 'current',
+          type: 'autoTask' as const,
+          parentId: 'scope',
+          position: { x: 0, y: 0 },
+          properties: {},
+        },
+        {
+          id: 'unrelated',
+          type: 'autoTask' as const,
+          parentId: 'peer',
+          position: { x: 0, y: 0 },
+          properties: {},
+        },
+        { id: 'sibling', type: 'autoTask' as const, position: { x: 0, y: 0 }, properties: {} },
+      ],
+    }
+    store = createTestStore(original)
+    for (const childIds of [
+      ['sibling', 'missing'],
+      ['sibling', 'unrelated'],
+    ]) {
+      store.dispatch(replaceContainerChildren({ parentId: 'scope', childIds }))
+      expect(store.getState().editor.present.currentProcess).toEqual(original)
+      expect(store.getState().editor.present.isModified).toBe(false)
+      expect(store.getState().editor.past).toHaveLength(0)
+    }
+    store.dispatch(replaceContainerChildren({ parentId: 'sibling', childIds: ['scope'] }))
+    expect(store.getState().editor.present.currentProcess).toEqual(original)
+    expect(store.getState().editor.past).toHaveLength(0)
+
+    store.dispatch(replaceContainerChildren({ parentId: 'scope', childIds: ['current'] }))
+    expect(store.getState().editor.present.isModified).toBe(false)
+    expect(store.getState().editor.past).toHaveLength(0)
+
+    store.dispatch(replaceContainerChildren({ parentId: 'scope', childIds: ['sibling'] }))
+    const updated = store.getState().editor.present.currentProcess?.nodes
+    expect(updated?.find((node) => node.id === 'current')?.parentId).toBeUndefined()
+    expect(updated?.find((node) => node.id === 'sibling')?.parentId).toBe('scope')
+    expect(updated?.find((node) => node.id === 'unrelated')?.parentId).toBe('peer')
+    expect(store.getState().editor.past).toHaveLength(1)
   })
 
   it('容器归属变更必须拒绝自身或祖先形成父子环', () => {

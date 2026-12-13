@@ -1,8 +1,10 @@
-import { type VariableMapping, mappingValueConflict } from '../types/action'
-import { isJavaIdentifier, isReservedJavaIdentifier } from '../types/javaIdentifiers'
-import { isPolicyObject } from '../types/policyShape'
-
-import { findDirectJavaMutation } from './javaConditionExpression'
+import { type VariableMapping, mappingValueConflict } from '@/shared/processes/types/action'
+import {
+  isJavaIdentifier,
+  isReservedJavaIdentifier,
+} from '@/shared/processes/types/javaIdentifiers'
+import { isPolicyObject } from '@/shared/processes/types/policyShape'
+import { findDirectJavaMutation } from '@/shared/processes/validation/javaConditionExpression'
 
 export interface MappingFinding {
   code: string

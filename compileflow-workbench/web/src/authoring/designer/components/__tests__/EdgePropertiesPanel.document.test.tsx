@@ -4,15 +4,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useAppSelector } from '@/app/hooks'
 import { store } from '@/app/store'
+import type { TbbpmProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
+import { DesignerProvider } from '../../context'
 import {
   loadOperateProcess,
   selectCurrentProcess,
   updateProcessInfo,
 } from '../../store/editorSlice'
 import { selectEdge, selectSelectedEdgeId } from '../../store/uiSlice'
-import type { TbbpmProcessDefinition } from '../../types/flowDefinition'
 import EdgePropertiesPanel from '../EdgePropertiesPanel'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -61,7 +62,9 @@ function SelectedEdgePanel() {
 function editCondition() {
   renderWithAntd(
     <Provider store={store}>
-      <SelectedEdgePanel />
+      <DesignerProvider>
+        <SelectedEdgePanel />
+      </DesignerProvider>
     </Provider>
   )
   fireEvent.click(screen.getByRole('button', { name: /designer.edge.advancedEdit/ }))
@@ -89,6 +92,18 @@ describe('advanced condition document ownership', () => {
     expect(store.getState().editor.present.currentProcess?.connections[0].condition).toBe(
       'amount > 0'
     )
+  })
+
+  it('closes the old condition editor when another edge is selected', async () => {
+    editCondition()
+    await act(async () => {
+      store.dispatch(selectEdge('default'))
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(store.getState().editor.present.currentProcess?.connections[0].condition).toBe(
+      'amount > 0'
+    )
+    expect(store.getState().editor.present.currentProcess?.connections[1].condition).toBeUndefined()
   })
 
   it('retains a draft while unrelated metadata in the same document changes', async () => {

@@ -103,10 +103,50 @@ describe('EngineDebugSection request lifecycle', () => {
         onParamsJsonChange={vi.fn()}
       />
     )
-    request.resolve(success)
+    expect(run).toBeDisabled()
+    fireEvent.click(run)
+    expect(executePreview).toHaveBeenCalledOnce()
+    await act(async () => {
+      request.resolve(success)
+      await request.promise
+    })
 
-    await waitFor(() => expect(screen.queryByText('old result')).not.toBeInTheDocument())
+    expect(run).toBeEnabled()
+    expect(screen.queryByText(success.json)).not.toBeInTheDocument()
     expect(message.success).not.toHaveBeenCalled()
+  })
+
+  it('clears display without releasing an in-flight preview or discarding its completion', async () => {
+    const request = deferred<PreviewExecutionDocument>()
+    vi.mocked(executePreview).mockReturnValue(request.promise)
+    render(
+      <EngineDebugSection
+        processCode="first-flow"
+        modelType="BPMN"
+        flowXml="<first />"
+        paramsJson="{}"
+        onParamsJsonChange={vi.fn()}
+      />
+    )
+    const run = await screen.findByRole('button', { name: /在服务器运行草稿/ })
+    await waitFor(() => expect(run).toBeEnabled())
+    fireEvent.click(run)
+    expect(run).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /清空日志/ }))
+    expect(run).toBeDisabled()
+    fireEvent.click(run)
+    expect(executePreview).toHaveBeenCalledOnce()
+
+    await act(async () => {
+      request.resolve(success)
+      await request.promise
+    })
+    expect(run).toBeEnabled()
+    expect(message.success).toHaveBeenCalledOnce()
+    expect(screen.getByText(success.json)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /清空日志/ }))
+    expect(screen.queryByText(success.json)).not.toBeInTheDocument()
   })
 
   it('does not publish a late preview success after the debug section unmounts', async () => {
@@ -131,6 +171,43 @@ describe('EngineDebugSection request lifecycle', () => {
       await request.promise
     })
     expect(message.success).not.toHaveBeenCalled()
+  })
+
+  it('retains the execution slot across a debug panel remount', async () => {
+    const request = deferred<PreviewExecutionDocument>()
+    vi.mocked(executePreview).mockReturnValue(request.promise)
+    const props = {
+      processCode: 'first-flow',
+      modelType: 'BPMN' as const,
+      flowXml: '<first />',
+      paramsJson: '{}',
+      onParamsJsonChange: vi.fn(),
+    }
+    const first = render(<EngineDebugSection {...props} />)
+    const firstRun = await screen.findByRole('button', { name: /在服务器运行草稿/ })
+    fireEvent.click(firstRun)
+    expect(executePreview).toHaveBeenCalledOnce()
+    first.unmount()
+
+    render(<EngineDebugSection {...props} />)
+    const run = await screen.findByRole('button', { name: /在服务器运行草稿/ })
+    try {
+      fireEvent.click(run)
+      expect(executePreview).toHaveBeenCalledOnce()
+      expect(run).toBeDisabled()
+    } finally {
+      await act(async () => {
+        request.resolve(success)
+        await request.promise
+      })
+    }
+
+    expect(run).toBeEnabled()
+    expect(screen.queryByText(success.json)).not.toBeInTheDocument()
+    expect(message.success).not.toHaveBeenCalled()
+    fireEvent.click(run)
+    await waitFor(() => expect(executePreview).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(run).toBeEnabled())
   })
 
   it('distinguishes a reached trigger entry from ordinary completion', async () => {
@@ -175,7 +252,7 @@ describe('EngineDebugSection request lifecycle', () => {
     expect(screen.getByText('预览已禁用')).toBeInTheDocument()
     expect(getExecutionCapabilities).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: '刷新执行能力' }))
+    fireEvent.click(screen.getByRole('button', { name: '刷新执行环境' }))
 
     await waitFor(() => expect(run).toBeEnabled())
     expect(screen.getByText('预览已启用')).toBeInTheDocument()
@@ -196,9 +273,7 @@ describe('EngineDebugSection request lifecycle', () => {
     )
 
     expect(
-      await screen.findByText(
-        '当前连接开发模拟服务。预览返回模拟结果，不会执行草稿中的脚本、类方法动作或 Bean。'
-      )
+      await screen.findByText('当前为开发模拟模式。不会真正执行草稿中的脚本、类方法或 Bean。')
     ).toBeInTheDocument()
     expect(screen.queryByText(/此操作会在 Workbench Server 上执行当前草稿/)).not.toBeInTheDocument()
     expect(getExecutionCapabilities).toHaveBeenCalledTimes(1)

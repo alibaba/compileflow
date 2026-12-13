@@ -1,35 +1,50 @@
-/* ============================================
-   Right Panel — Tab Bar & Content
-   ============================================ */
-
-.right-panel-tabs {
-  padding: var(--spacing-2) var(--spacing-3);
-  border-bottom: 1px solid var(--color-border-light);
-  background: var(--color-bg-container);
+/* Dock headers share one baseline. */
+.right-panel-tabs,
+.studio-explorer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 49px;
+  padding: 8px;
+  border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
 
 .right-panel-tabs .ant-segmented {
-  background: var(--color-fill-secondary);
-  border-radius: var(--radius-lg);
-  width: 100%;
+  background: transparent;
+  flex: 1;
+  min-width: 0;
 }
 
-.right-panel-tabs .ant-segmented-item {
-  border-radius: var(--radius-md);
-  transition: background var(--transition-fast);
+.studio-editor .right-panel-tabs .ant-segmented-item {
+  flex: auto;
+  border-radius: 8px;
+}
+
+.right-panel-tabs .ant-segmented-item-selected,
+.studio-explorer-tabs button[aria-pressed='true'] {
+  background: var(--bg-selected);
+  color: var(--studio-accent);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.studio-editor .right-panel-tabs .ant-segmented-item-label {
+  min-height: 30px;
+  line-height: 30px;
+  padding-inline: 4px;
 }
 
 .right-panel-tab-label {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.right-panel-tab-text {
-  white-space: nowrap;
+:lang(en) .right-panel-tab-label .anticon {
+  display: none;
 }
 
 .right-panel-content {
@@ -72,46 +87,110 @@
   line-height: var(--line-height-normal);
 }
 
-.properties-panel-type-badge {
-  font-size: var(--font-size-xs);
-  color: var(--color-text-tertiary);
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--color-fill-secondary);
-  border: 1px solid var(--color-border-light);
+.edge-inspector {
+  padding: 14px;
+  overflow-wrap: anywhere;
 }
 
-/* Edge info block in EdgePropertiesPanel */
+.edge-inspector > .ant-flex > .anticon,
+.edge-info-block > .anticon,
+.edge-inspector label strong {
+  color: var(--studio-accent);
+}
+
+.edge-inspector > .ant-flex > .anticon {
+  padding: 8px;
+  font-size: 18px;
+  border-radius: 10px;
+  background: var(--bg-selected);
+}
+
 .edge-info-block {
-  padding: var(--spacing-3);
-  background: var(--color-fill-secondary);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-md);
-  font-size: var(--font-size-xs);
-  color: var(--color-text-secondary);
-  line-height: var(--line-height-normal);
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  margin: 12px 0 16px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  text-align: center;
+}
+
+.edge-info-block > .anticon {
+  margin-top: 18px;
+  align-self: start;
+  font-size: 16px;
 }
 
 .edge-info-block strong {
-  color: var(--color-text-primary);
-  font-weight: var(--font-weight-medium);
+  display: block;
+  color: var(--text-primary);
+  font-size: 13px;
 }
 
-/* ============================================
-   Designer Layout
-   ============================================ */
+.edge-inspector code {
+  display: block;
+  font-family: var(--font-family-code);
+}
 
-.tbbpm-designer,
-.bpmn-designer {
+.edge-info-block,
+.edge-inspector code,
+.edge-inspector .ant-form-item-extra {
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.edge-inspector .ant-form-item {
+  margin-bottom: 14px;
+}
+
+.edge-inspector .ant-form-item-label > label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.edge-inspector .ant-form-item-extra {
+  min-height: 0;
+  margin-top: 5px;
+}
+
+.edge-inspector .studio-edge-insert {
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.edge-actions .ant-btn,
+.edge-inspector .studio-edge-insert .ant-btn {
+  flex: 1 0 auto;
+  font-size: 12px;
+  padding-inline: 6px;
+  gap: 5px;
+}
+
+/* The padding-free frame preserves the graph viewport when a dock is resized. */
+.studio-editor {
+  --designer-palette-width: var(--studio-left-width, 228px);
+  --designer-inspector-width: var(--studio-right-width, 312px);
+  --studio-accent: color-mix(in srgb, var(--primary-500) 80%, var(--text-primary));
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  position: relative;
+  overflow: clip;
 }
 
-.tbbpm-designer .ant-layout-sider,
-.bpmn-designer .ant-layout-sider {
-  background: var(--color-bg-container, #fff);
+.studio-editor .ant-layout-sider {
+  background: var(--color-bg-container);
   overflow: hidden;
+  box-shadow: var(--shadow-sm);
+  transition:
+    width var(--transition-slow),
+    min-width var(--transition-slow),
+    max-width var(--transition-slow);
+}
+
+.studio-editor .ant-layout-sider-collapsed {
+  visibility: hidden;
 }
 
 .tbbpm-designer-left-sider,
@@ -131,32 +210,60 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--color-bg-layout, #f5f5f5);
+  background: var(--graph-paper);
   position: relative;
 }
 
-.tbbpm-designer .ant-layout-sider-children,
-.bpmn-designer .ant-layout-sider-children {
+.studio-editor .ant-layout-sider-children {
   display: flex;
   flex-direction: column;
   height: 100%;
   position: relative;
 }
 
+.designer-empty-canvas {
+  position: absolute;
+  inset: 0 0 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-inline: 32px;
+  text-align: center;
+  pointer-events: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  background: radial-gradient(ellipse 48% 38%, var(--graph-paper) 10%, transparent);
+}
+
+.designer-empty-canvas strong {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.designer-empty-canvas img {
+  max-width: 100%;
+  max-height: 35%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.studio-compact .designer-empty-canvas {
+  inset: 60px 0 0;
+}
+
 /* ============================================
    Sider collapse triggers
    ============================================ */
 
-/* In-panel trigger (bottom-right of left sider, bottom-left of right sider) */
-.sider-collapse-trigger {
-  position: absolute;
-  bottom: 12px;
-  width: 28px;
-  height: 28px;
+.sider-collapse-trigger,
+.sider-float-trigger {
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-light);
-  background: var(--color-bg-container);
-  color: var(--color-text-tertiary);
+  border: 1px solid var(--border-color);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -166,21 +273,25 @@
     background var(--transition-fast),
     color var(--transition-fast),
     border-color var(--transition-fast);
-  z-index: 2;
 }
 
-.sider-collapse-trigger:hover {
-  color: var(--color-primary);
-  border-color: var(--color-primary);
-  background: var(--color-primary-bg);
+.sider-collapse-trigger {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+}
+
+.sider-collapse-trigger:hover,
+.sider-float-trigger:hover {
+  color: var(--studio-accent);
+  border-color: var(--primary-400);
+  background: var(--bg-selected);
 }
 
 .sider-collapse-trigger--left {
+  position: absolute;
+  top: 10px;
   right: 8px;
-}
-
-.sider-collapse-trigger--right {
-  left: 8px;
 }
 
 /* Floating trigger — visible when sider is collapsed, pinned to the content edge */
@@ -189,28 +300,9 @@
   top: 50%;
   width: 24px;
   height: 48px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-light);
-  background: var(--color-bg-container);
-  color: var(--color-text-tertiary);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
   transform: translateY(-50%);
-  transition:
-    background var(--transition-fast),
-    color var(--transition-fast),
-    border-color var(--transition-fast);
   z-index: 5;
   box-shadow: var(--shadow-xs);
-}
-
-.sider-float-trigger:hover {
-  color: var(--color-primary);
-  border-color: var(--color-primary);
-  background: var(--color-primary-bg);
 }
 
 .sider-float-trigger--left {
@@ -225,133 +317,25 @@
   border-bottom-right-radius: 0;
 }
 
-/* Sider transition */
-.tbbpm-designer .ant-layout-sider,
-.bpmn-designer .ant-layout-sider {
-  transition:
-    width var(--transition-slow),
-    min-width var(--transition-slow),
-    max-width var(--transition-slow);
+/* Docks overlay compact panes, including a split canvas on a wide display. */
+.studio-compact .sider-float-trigger {
+  top: clamp(84px, 24%, 144px);
 }
-
-.tbbpm-designer-empty-panel,
-.bpmn-designer-empty-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+.studio-compact .ant-layout-sider {
+  position: absolute;
+  z-index: 100;
   height: 100%;
-  padding: 32px 20px;
-  text-align: center;
-  color: var(--text-tertiary);
-  gap: 16px;
-  overflow: hidden;
 }
-
-.tbbpm-designer-empty-panel-icon,
-.bpmn-designer-empty-panel-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  background: var(--hover-bg);
-  border: 1.5px dashed var(--border-color);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.studio-compact #studio-dock-left {
+  left: 0;
+  --designer-palette-width: min(82%, 244px);
 }
-
-.tbbpm-designer-empty-panel-title,
-.bpmn-designer-empty-panel-title {
-  font-size: var(--font-size-base);
-  color: var(--text-secondary);
-  font-weight: 500;
-  margin-bottom: 4px;
+.studio-compact #studio-dock-right {
+  right: 0;
+  --designer-inspector-width: min(92%, 328px);
 }
-
-.tbbpm-designer-empty-panel-sub,
-.bpmn-designer-empty-panel-sub {
-  font-size: var(--font-size-sm);
-  color: var(--text-tertiary);
-  line-height: 1.5;
-}
-
-.tbbpm-designer-empty-panel-hint,
-.bpmn-designer-empty-panel-hint {
-  font-size: var(--font-size-xs);
-  color: var(--text-tertiary);
-  margin-top: 8px;
-  line-height: 1.5;
-}
-
-@media (max-width: 1200px) and (min-width: 769px) {
-  .tbbpm-designer .ant-layout-sider:not(.ant-layout-sider-collapsed),
-  .bpmn-designer .ant-layout-sider:not(.ant-layout-sider-collapsed) {
-    width: 220px !important;
-    min-width: 220px !important;
-    max-width: 220px !important;
-  }
-}
-
-@media (max-width: 768px) {
-  .tbbpm-designer,
-  .bpmn-designer {
-    font-size: var(--font-size-sm);
-  }
-
-  .tbbpm-designer .ant-layout-sider,
-  .bpmn-designer .ant-layout-sider {
-    position: absolute;
-    z-index: 100;
-    height: 100%;
-  }
-
-  .tbbpm-designer .ant-layout-sider.ant-layout-sider-collapsed,
-  .bpmn-designer .ant-layout-sider.ant-layout-sider-collapsed {
-    width: 0 !important;
-    min-width: 0 !important;
-    max-width: 0 !important;
-  }
-
-  .tbbpm-designer-left-sider:not(.ant-layout-sider-collapsed),
-  .bpmn-designer-left-sider:not(.ant-layout-sider-collapsed) {
-    width: min(82vw, 260px) !important;
-    min-width: min(82vw, 260px) !important;
-    max-width: min(82vw, 260px) !important;
-  }
-
-  .tbbpm-designer-right-sider:not(.ant-layout-sider-collapsed),
-  .bpmn-designer-right-sider:not(.ant-layout-sider-collapsed) {
-    width: min(92vw, 360px) !important;
-    min-width: min(92vw, 360px) !important;
-    max-width: min(92vw, 360px) !important;
-  }
-
-  .tbbpm-designer-left-sider,
-  .bpmn-designer-left-sider {
-    left: -260px;
-    transition: left 0.3s;
-  }
-
-  .tbbpm-designer-right-sider,
-  .bpmn-designer-right-sider {
-    right: -360px;
-    transition: right 0.3s;
-  }
-
-  .tbbpm-designer-left-sider.sider-visible,
-  .bpmn-designer-left-sider.sider-visible {
-    left: 0;
-  }
-
-  .tbbpm-designer-right-sider.sider-visible,
-  .bpmn-designer-right-sider.sider-visible {
-    right: 0;
-  }
-}
-
 @media print {
-  .tbbpm-designer .ant-layout-sider,
-  .bpmn-designer .ant-layout-sider {
+  .studio-editor .ant-layout-sider {
     display: none !important;
   }
 
@@ -361,66 +345,9 @@
   }
 }
 
-/* ============================================
-   Micro-animations & Accessibility
-   ============================================ */
-
-/* Panel slide-in for right panel content */
-.right-panel-content > * {
-  animation: panelSlideIn 0.2s ease-out;
-}
-
-@keyframes panelSlideIn {
-  from {
-    opacity: 0;
-    transform: translateX(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-/* Node highlight pulse for canvas-selected nodes */
-.x6-cell-selected .x6-node-body {
-  animation: nodeSelectedPulse 2s ease-in-out infinite;
-}
-
-@keyframes nodeSelectedPulse {
-  0%,
-  100% {
-    filter: drop-shadow(0 0 0 rgba(24, 144, 255, 0));
-  }
-  50% {
-    filter: drop-shadow(0 0 6px rgba(24, 144, 255, 0.3));
-  }
-}
-
-/* Sidebar slide-in on mobile */
-@media (max-width: 768px) {
-  .tbbpm-designer-left-sider,
-  .bpmn-designer-left-sider {
-    transition: left var(--transition-slow);
-  }
-
-  .tbbpm-designer-right-sider,
-  .bpmn-designer-right-sider {
-    transition: right var(--transition-slow);
-  }
-}
-
 /* Prefers-reduced-motion: disable all animations */
 @media (prefers-reduced-motion: reduce) {
-  .right-panel-content > * {
-    animation: none !important;
-  }
-
-  .x6-cell-selected .x6-node-body {
-    animation: none !important;
-  }
-
-  .tbbpm-designer .ant-layout-sider,
-  .bpmn-designer .ant-layout-sider {
+  .studio-editor .ant-layout-sider {
     transition: none !important;
   }
 
@@ -430,20 +357,71 @@
   }
 }
 
-/* ============================================
-   Dark mode — sider triggers
-   ============================================ */
-
-[data-theme='dark'] .sider-collapse-trigger,
-[data-theme='dark'] .sider-float-trigger {
-  background: var(--color-bg-elevated);
-  border-color: var(--color-border);
-  color: var(--color-text-tertiary);
+/* Compact editor commands: all groups remain directly reachable by touch or keyboard. */
+.designer-command-modal .ant-modal-content {
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border-color);
 }
 
-[data-theme='dark'] .sider-collapse-trigger:hover,
-[data-theme='dark'] .sider-float-trigger:hover {
-  color: var(--color-primary);
-  border-color: var(--color-primary);
-  background: var(--color-primary-bg);
+.designer-command-modal .ant-modal-body {
+  max-height: min(68dvh, 620px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.designer-command-groups {
+  display: grid;
+  gap: var(--spacing-3);
+}
+
+.designer-command-group + .designer-command-group {
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.designer-command-group h3 {
+  margin: 0 0 var(--spacing-2);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.designer-command-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--spacing-1);
+}
+
+.designer-command-grid .ant-btn {
+  justify-content: flex-start;
+  align-items: center;
+  min-height: 44px;
+  height: auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  white-space: normal;
+  text-align: start;
+  line-height: 1.4;
+}
+
+.designer-command-grid .ant-btn > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.designer-command-grid .ant-btn > .ant-btn-icon {
+  flex-shrink: 0;
+}
+
+.designer-command-grid .ant-btn:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: -2px;
+}
+
+.designer-empty-canvas .ant-btn {
+  pointer-events: auto;
+  margin-top: 6px;
+  color: var(--studio-accent);
+  border-color: color-mix(in srgb, var(--studio-accent) 30%, var(--border-color));
 }

@@ -6,11 +6,12 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { useAppSelector } from '@/app/hooks'
 import { store } from '@/app/store'
 import i18n, { i18nReady } from '@/shared/i18n'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 
 import { db } from '../../api/processDatabase'
 import { importData } from '../../api/processStorage'
-import { generateProcessXml } from '../../serialization/flowXml'
-import { parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
+import { DesignerProvider } from '../../context'
 import { loadProcess, selectCurrentProcess } from '../../store/editorSlice'
 import EdgePropertiesPanel from '../EdgePropertiesPanel'
 
@@ -80,7 +81,9 @@ describe('imported draft edge field ownership', () => {
       render(
         <Provider store={store}>
           <App>
-            <CanonicalEdgePanel />
+            <DesignerProvider>
+              <CanonicalEdgePanel />
+            </DesignerProvider>
           </App>
         </Provider>
       )
@@ -88,7 +91,7 @@ describe('imported draft edge field ownership', () => {
       const conditionInput = screen.queryByRole('textbox', { name: '条件表达式' })
       if (outlets === 1) expect(conditionInput).not.toBeInTheDocument()
       else expect(conditionInput).toHaveValue(condition)
-      const nameInput = screen.getByRole('textbox', { name: '连接名称' })
+      const nameInput = screen.getByRole('textbox', { name: '连线名称' })
       fireEvent.change(nameInput, { target: { value: 'Renamed' } })
       fireEvent.blur(nameInput)
 

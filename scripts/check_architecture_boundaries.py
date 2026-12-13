@@ -2314,7 +2314,7 @@ def check_workbench_product_boundary() -> list[str]:
 def check_workbench_web_dependency_directions() -> list[str]:
     """Keep Shared below domains and prevent direct domain-to-domain imports."""
     errors: list[str] = []
-    domains = {"authoring", "learn", "operate", "settings"}
+    domains = {"home", "authoring", "learn", "operate", "settings"}
     import_pattern = re.compile(
         r"(?:\bfrom\s+|\bimport\s*(?:\(\s*)?)['\"]([^'\"]+)['\"]"
     )
@@ -2346,14 +2346,9 @@ def check_workbench_web_dependency_directions() -> list[str]:
                     continue
             if target_owner is None:
                 continue
-            forbidden = source_owner == "shared" and target_owner in {
-                "app",
-                "authoring",
-                "learn",
-                "operate",
-                "settings",
-                "shell",
-            }
+            forbidden = source_owner == "shared" and target_owner in (
+                domains | {"app", "shell"}
+            )
             forbidden = forbidden or (
                 source_owner in domains
                 and target_owner in domains

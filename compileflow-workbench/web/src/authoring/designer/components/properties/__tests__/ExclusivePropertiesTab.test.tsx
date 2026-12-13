@@ -10,11 +10,16 @@ import i18n, { i18nReady } from '@/shared/i18n'
 import {
   deleteConnection,
   loadOperateProcess,
+  replaceImportedProcess,
   selectCurrentProcess,
 } from '../../../store/editorSlice'
-import { ExclusivePropertiesTab } from '../ExclusivePropertiesTab'
+import { TbbpmRoutingPropertiesTab } from '../TbbpmRoutingPropertiesTab'
 
-function loadDocument(requestId = 'document', condition = 'amount > 100') {
+function loadDocument(
+  requestId = 'document',
+  condition = 'amount > 100',
+  gatewayType: 'exclusive' | 'inclusive' = 'exclusive'
+) {
   store.dispatch(loadOperateProcess.pending(requestId, 'flow'))
   store.dispatch(
     loadOperateProcess.fulfilled(
@@ -27,14 +32,14 @@ function loadDocument(requestId = 'document', condition = 'amount > 100') {
           nodes: [
             {
               id: 'gateway',
-              type: 'exclusive',
+              type: gatewayType,
               name: 'Gateway',
               position: { x: 0, y: 0 },
               properties: {},
             },
             {
               id: 'other-gateway',
-              type: 'exclusive',
+              type: gatewayType,
               name: 'Other gateway',
               position: { x: 0, y: 120 },
               properties: {},
@@ -70,7 +75,7 @@ function loadDocument(requestId = 'document', condition = 'amount > 100') {
 function CanonicalPanel({ nodeId = 'gateway' }: { nodeId?: string }) {
   const process = useAppSelector(selectCurrentProcess)
   const node = process?.type === 'TBBPM' ? process.nodes.find((node) => node.id === nodeId) : null
-  return node ? <ExclusivePropertiesTab node={node} onUpdate={() => {}} /> : null
+  return node ? <TbbpmRoutingPropertiesTab node={node} onUpdate={() => {}} /> : null
 }
 
 function panel(nodeId = 'gateway') {
@@ -87,71 +92,100 @@ function panel(nodeId = 'gateway') {
 
 function openBuilder() {
   fireEvent.click(
-    screen.getByRole('button', { name: i18n.t('designer.props.common.exprBuilderTooltip') })
+    screen.getByRole('button', {
+      name: new RegExp(i18n.t('designer.props.common.exprBuilderTooltip')),
+    })
   )
   return within(screen.getByRole('dialog')).getByRole('textbox')
 }
 
-describe('ExclusivePropertiesTab expression authority', () => {
-  beforeEach(async () => {
-    await i18nReady
-    await i18n.changeLanguage('en')
-    loadDocument()
-    store.dispatch(UndoActionCreators.clearHistory())
-  })
+describe.each(['exclusive', 'inclusive'] as const)(
+  '%s routing expression authority',
+  (gatewayType) => {
+    beforeEach(async () => {
+      await i18nReady
+      await i18n.changeLanguage('en')
+      loadDocument('document', 'amount > 100', gatewayType)
+      store.dispatch(UndoActionCreators.clearHistory())
+    })
 
-  it('reflects undo and redo in the open builder without restoring an old connection snapshot', async () => {
-    render(panel())
-    const input = openBuilder()
-    fireEvent.change(input, { target: { value: 'amount > 200' } })
-    expect(store.getState().editor.present.currentProcess?.connections[0].condition).toBe(
-      'amount > 200'
-    )
+    it('reflects undo and redo in the open builder without restoring an old connection snapshot', async () => {
+      render(panel())
+      const input = openBuilder()
+      fireEvent.change(input, { target: { value: 'amount > 200' } })
+      expect(store.getState().editor.present.currentProcess?.connections[0].condition).toBe(
+        'amount > 200'
+      )
 
-    await act(() => store.dispatch(UndoActionCreators.undo()))
-    expect(input).toHaveValue('amount > 100')
-    await act(() => store.dispatch(UndoActionCreators.redo()))
-    expect(input).toHaveValue('amount > 200')
-  })
+      await act(() => store.dispatch(UndoActionCreators.undo()))
+      expect(input).toHaveValue('amount > 100')
+      await act(() => store.dispatch(UndoActionCreators.redo()))
+      expect(input).toHaveValue('amount > 200')
+    })
 
-  it('closes the builder when its connection is deleted and does not reopen on undo', async () => {
-    render(panel())
-    openBuilder()
-    await act(() => store.dispatch(deleteConnection('conditional')))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    it('closes the builder when its connection is deleted and does not reopen on undo', async () => {
+      render(panel())
+      openBuilder()
+      await act(() => store.dispatch(deleteConnection('conditional')))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
-    await act(() => store.dispatch(UndoActionCreators.undo()))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  })
+      await act(() => store.dispatch(UndoActionCreators.undo()))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
 
-  it('ends the builder session when another gateway is selected', async () => {
-    const { rerender } = render(panel())
-    openBuilder()
-    rerender(panel('other-gateway'))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    it('ends the builder session when another gateway is selected', async () => {
+      const { rerender } = render(panel())
+      openBuilder()
+      rerender(panel('other-gateway'))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
-    rerender(panel())
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(openBuilder()).toHaveValue('amount > 100')
-  })
+      rerender(panel())
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(openBuilder()).toHaveValue('amount > 100')
+    })
 
-  it('ends the builder session when a same-ID document is reloaded', async () => {
-    render(panel())
-    openBuilder()
-    await act(() => loadDocument('reloaded-document', 'amount > 300'))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(openBuilder()).toHaveValue('amount > 300')
-  })
-
-  it('keeps immediate edits canonical after closing and reopening', async () => {
-    render(panel())
-    fireEvent.change(openBuilder(), { target: { value: 'amount > 200' } })
-    fireEvent.click(
-      within(screen.getByRole('dialog')).getByRole('button', {
-        name: i18n.t('designer.props.common.done'),
+    it('closes the old builder when XML reuses an outgoing ID under the same gateway', async () => {
+      const apply = (condition: string) =>
+        store.dispatch(
+          replaceImportedProcess({
+            type: 'TBBPM',
+            documentRequestId: 'document',
+            xml: `<bpm code="flow"><${gatewayType} id="gateway"><transition to="accepted" condition="${condition}"/></${gatewayType}><end id="accepted"/></bpm>`,
+          })
+        )
+      apply('amount > 100')
+      render(panel())
+      const old = openBuilder()
+      expect(old).toHaveValue('amount > 100')
+      act(() => {
+        apply('amount > 300')
+        fireEvent.change(old, { target: { value: 'amount > 900' } })
       })
-    )
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(openBuilder()).toHaveValue('amount > 200')
-  })
-})
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(openBuilder()).toHaveValue('amount > 300')
+      await act(() => store.dispatch(UndoActionCreators.undo()))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(openBuilder()).toHaveValue('amount > 100')
+    })
+
+    it('ends the builder session when a same-ID document is reloaded', async () => {
+      render(panel())
+      openBuilder()
+      await act(() => loadDocument('reloaded-document', 'amount > 300', gatewayType))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(openBuilder()).toHaveValue('amount > 300')
+    })
+
+    it('keeps immediate edits canonical after closing and reopening', async () => {
+      render(panel())
+      fireEvent.change(openBuilder(), { target: { value: 'amount > 200' } })
+      fireEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: i18n.t('designer.props.common.done'),
+        })
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(openBuilder()).toHaveValue('amount > 200')
+    })
+  }
+)

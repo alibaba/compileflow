@@ -1,8 +1,9 @@
 import { Form, Input } from 'antd'
 import { useTranslation } from 'react-i18next'
 
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { usePropertyChange } from '../../hooks/usePropertyChange'
-import type { TbbpmNode } from '../../types/tbbpm'
 
 import { InvalidPropertyValue } from './InvalidPropertyValue'
 import { PropertiesTabLayout } from './PropertiesTabLayout'

@@ -8,6 +8,7 @@ import { getLoadedMonacoEditor, loadMonacoEditor } from '@/shared/monaco/loadMon
 
 import { MonacoEditor } from '../LazyMonacoEditor'
 
+vi.mock('@/shared/contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'dark' }) }))
 vi.mock('@/shared/monaco/loadMonacoEditor', () => ({
   getLoadedMonacoEditor: vi.fn(),
   loadMonacoEditor: vi.fn(),
@@ -58,6 +59,27 @@ describe('progressive code editor', () => {
     expect(screen.queryByTestId('enhanced-editor')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'designer.loading.monacoSwitch' }))
     expect(screen.getByTestId('enhanced-editor')).toHaveTextContent('<edited/>')
+  })
+
+  it('keeps the latest script while loading and delegates Monaco history to the mounted editor', async () => {
+    const pending = deferredEditor()
+    const onMount = vi.fn()
+    const onChange = vi.fn()
+    const view = render(<MonacoEditor defaultValue="first" onChange={onChange} onMount={onMount} />)
+    view.rerender(<MonacoEditor defaultValue="undo" onChange={onChange} onMount={onMount} />)
+    const plain = screen.getByRole('textbox')
+    expect(plain).toHaveValue('undo')
+    const editor = vi.fn((props: EditorProps) => <EnhancedEditor {...props} />)
+    await act(async () => pending.resolve(editor))
+    const props = editor.mock.calls[0][0]
+    expect(props.value).toBeUndefined()
+    expect(props.defaultValue).toBe('undo')
+    expect(props.theme).toBe('vs-dark')
+    const mount = props.onMount!
+    const args = [{}, {}] as Parameters<typeof mount>
+    mount(...args)
+    expect(onMount).toHaveBeenCalledExactlyOnceWith(...args)
+    expect(onChange).not.toHaveBeenCalled()
   })
 
   it('automatically upgrades an untouched editor once the module is available', async () => {

@@ -4,13 +4,13 @@ import { Provider } from 'react-redux'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { store, UndoActionCreators } from '@/app/store'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import { renderWithAntd } from '@/test/renderWithAntd'
 
 import { DESIGNER_CLIPBOARD_KEY, parseClipboardData } from '../../hooks/clipboardData'
 import { clearDesignerClipboard } from '../../hooks/clipboardStorage'
 import { useClipboard } from '../../hooks/useClipboard'
 import { loadOperateProcess } from '../../store/editorSlice'
-import type { UnifiedProcessDefinition } from '../../types/flowDefinition'
 import { validateDesignerProcess } from '../designerProcessValidation'
 import { ValidationLevel } from '../ProcessTopologyValidator'
 
@@ -18,9 +18,11 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 
 afterEach(() => clearDesignerClipboard())
 
-function PasteButton() {
-  const { pasteNodes } = useClipboard()
-  return <button onClick={pasteNodes}>Paste node</button>
+function PasteButton({ scopeId }: { scopeId?: string }) {
+  const { pasteNodes, pasteIntoScope } = useClipboard()
+  return (
+    <button onClick={() => (scopeId ? pasteIntoScope(scopeId) : pasteNodes())}>Paste node</button>
+  )
 }
 
 const malformed = [
@@ -119,6 +121,7 @@ it.each(cases)(
   'reports pasted $name without throwing or rewriting authored fields',
   ({ modelType, nodeType, properties, code }) => {
     clearDesignerClipboard()
+    const loopControl = nodeType === 'break' || nodeType === 'continue'
     const common = {
       id: 'clipboard-validation',
       code: 'clipboard-validation',
@@ -128,7 +131,22 @@ it.each(cases)(
       messages: [{ id: 'reply', name: 'reply.ready' }],
     }
     const initial: UnifiedProcessDefinition =
-      modelType === 'BPMN' ? { ...common, type: 'BPMN' } : { ...common, type: 'TBBPM' }
+      modelType === 'BPMN'
+        ? { ...common, type: 'BPMN' }
+        : {
+            ...common,
+            type: 'TBBPM',
+            nodes: loopControl
+              ? [
+                  {
+                    id: 'loop',
+                    type: 'while',
+                    position: { x: 0, y: 0 },
+                    properties: { condition: 'false' },
+                  },
+                ]
+              : [],
+          }
     store.dispatch(loadOperateProcess.pending(initial.id, initial.code))
     store.dispatch(
       loadOperateProcess.fulfilled(
@@ -155,15 +173,16 @@ it.each(cases)(
     const view = renderWithAntd(
       <Provider store={store}>
         <App>
-          <PasteButton />
+          <PasteButton scopeId={loopControl ? 'loop' : undefined} />
         </App>
       </Provider>
     )
     fireEvent.click(screen.getByText('Paste node'))
     const flow = store.getState().editor.present.currentProcess
     if (!flow || flow.type !== modelType) throw new Error('Expected pasted process')
-    expect(flow.nodes).toHaveLength(1)
-    const node = flow.nodes[0]
+    expect(flow.nodes).toHaveLength(loopControl ? 2 : 1)
+    const node = flow.nodes[flow.nodes.length - 1]
+    expect(node.parentId).toBe(loopControl ? 'loop' : undefined)
     expect(node.id).not.toBe('node')
     expect(node.properties).toEqual(properties)
     const before = structuredClone(flow)

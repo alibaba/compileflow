@@ -1,117 +1,80 @@
-import { Form, Modal, Select } from 'antd'
-import { useMemo } from 'react'
+import { Alert, Button, Modal } from 'antd'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { canConnectNodes, canStartConnection } from '../canvas/connectionRules'
-import type { ProcessNode, UnifiedProcessDefinition } from '../types/flowDefinition'
+import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
+
+import { SuspenseFallback } from './LoadingFeedback'
 
 interface CreateConnectionDialogProps {
+  open: boolean
   initialNodeIds: string[]
   process: UnifiedProcessDefinition
   onCancel: () => void
   onCreate: (sourceId: string, targetId: string) => void
 }
 
-interface ConnectionFields {
-  sourceId: string
-  targetId: string
-}
+const loadForm = () => import('./CreateConnectionForm')
+type ConnectionForm = Awaited<ReturnType<typeof loadForm>>['default']
 
-function nodeLabel(node: ProcessNode): string {
-  return node.name ? `${node.name} · ${node.id}` : node.id
+// Start on intent. Opening the dialog handles any failure and can retry the request.
+export function preloadConnectionForm() {
+  void loadForm().catch(() => undefined)
 }
 
 export default function CreateConnectionDialog({
-  initialNodeIds,
-  process,
+  open,
   onCancel,
-  onCreate,
+  ...props
 }: CreateConnectionDialogProps) {
   const { t } = useTranslation()
-  const [form] = Form.useForm<ConnectionFields>()
-  const sourceId = Form.useWatch('sourceId', form)
+  const formId = useId()
+  const [Form, setForm] = useState<ConnectionForm | null>(null)
+  const [failed, setFailed] = useState(false)
 
-  const sourceOptions = useMemo(
-    () =>
-      process.nodes.map((node) => ({
-        value: node.id,
-        label: nodeLabel(node),
-        disabled: !canStartConnection(process, node),
-      })),
-    [process]
-  )
-  const targetOptions = useMemo(
-    () =>
-      process.nodes.map((node) => ({
-        value: node.id,
-        label: nodeLabel(node),
-        disabled: !canConnectNodes(process, sourceId, node.id),
-      })),
-    [process, sourceId]
-  )
-
-  const [firstId, secondId] = initialNodeIds
-  const first = process.nodes.find((node) => node.id === firstId)
-  const second = process.nodes.find((node) => node.id === secondId)
+  useEffect(() => {
+    if (!open) {
+      setFailed(false)
+      return
+    }
+    if (Form || failed) return
+    let active = true
+    void loadForm().then(
+      (module) => {
+        if (active) setForm(() => module.default)
+      },
+      () => {
+        if (active) setFailed(true)
+      }
+    )
+    return () => {
+      active = false
+    }
+  }, [open, Form, failed])
 
   return (
     <Modal
-      open
+      open={open}
+      destroyOnHidden
       title={t('designer.connection.createTitle')}
       okText={t('designer.connection.create')}
       cancelText={t('common.cancel')}
       onCancel={onCancel}
-      onOk={() => form.submit()}
+      okButtonProps={{ disabled: !Form, htmlType: 'submit', form: formId }}
     >
       <p>{t('designer.connection.createHint')}</p>
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{
-          sourceId: first && canStartConnection(process, first) ? first.id : undefined,
-          targetId:
-            first && second && canConnectNodes(process, first.id, second.id)
-              ? second.id
-              : undefined,
-        }}
-        onFinish={({ sourceId: source, targetId: target }) => onCreate(source, target)}
-      >
-        <Form.Item
-          name="sourceId"
-          label={t('designer.connection.source')}
-          rules={[{ required: true, message: t('designer.connection.sourceRequired') }]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            options={sourceOptions}
-            placeholder={t('designer.connection.sourcePlaceholder')}
-          />
-        </Form.Item>
-        <Form.Item
-          name="targetId"
-          label={t('designer.connection.target')}
-          dependencies={['sourceId']}
-          rules={[
-            { required: true, message: t('designer.connection.targetRequired') },
-            {
-              validator: (_, targetId: string | undefined) => {
-                const target = process.nodes.find((node) => node.id === targetId)
-                return target && canConnectNodes(process, form.getFieldValue('sourceId'), target.id)
-                  ? Promise.resolve()
-                  : Promise.reject(new Error(t('designer.connection.invalid')))
-              },
-            },
-          ]}
-        >
-          <Select
-            showSearch
-            optionFilterProp="label"
-            options={targetOptions}
-            placeholder={t('designer.connection.targetPlaceholder')}
-          />
-        </Form.Item>
-      </Form>
+      {Form ? (
+        <Form {...props} open={open} id={formId} />
+      ) : failed ? (
+        <Alert
+          type="error"
+          showIcon
+          title={t('error.loadFailed')}
+          action={<Button onClick={() => setFailed(false)}>{t('common.retry')}</Button>}
+        />
+      ) : (
+        <SuspenseFallback />
+      )}
     </Modal>
   )
 }

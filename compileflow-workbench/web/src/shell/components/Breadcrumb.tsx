@@ -21,7 +21,7 @@ function BreadcrumbComponent() {
   const items = [
     {
       title: (
-        <Link to={ROUTES.LEARN} aria-label={t('nav.home')}>
+        <Link to={ROUTES.HOME} aria-label={t('nav.home')}>
           <HomeOutlined />
         </Link>
       ),

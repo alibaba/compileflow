@@ -1,10 +1,8 @@
-import { Divider } from 'antd'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { usePropertyLabels } from '../../hooks/usePropertyLabels'
-import type { ActionDefinition } from '../../types/action'
-import type { TbbpmNode } from '../../types/tbbpm'
+import type { ActionDefinition } from '@/shared/processes/types/action'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 import { ActionEditor } from './ActionEditor'
 import { ActionPolicyFields } from './ActionPolicyFields'
@@ -20,7 +18,6 @@ interface AutoTaskPropertiesTabProps {
 
 export function AutoTaskPropertiesTab({ node, onUpdate }: AutoTaskPropertiesTabProps) {
   const { t } = useTranslation()
-  const labels = usePropertyLabels()
 
   const handleActionChange = useCallback(
     (action: ActionDefinition) => {
@@ -34,7 +31,6 @@ export function AutoTaskPropertiesTab({ node, onUpdate }: AutoTaskPropertiesTabP
       title={t('designer.props.node.autoTask.title')}
       description={t('designer.props.node.autoTask.desc')}
     >
-      <Divider style={{ margin: '0 0 16px 0' }}>{labels.sectionActionType}</Divider>
       <ActionEditor
         value={node.properties.action || { actionType: 'class' }}
         onChange={handleActionChange}

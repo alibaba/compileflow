@@ -1,12 +1,9 @@
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import { AutoComplete, Button, Form, Input, Select, Space } from 'antd'
-import { useCallback, useMemo } from 'react'
+import { type MouseEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useAppSelector } from '@/app/hooks'
-
-import { usePropertyLabels } from '../../hooks/usePropertyLabels'
-import { selectCurrentProcess } from '../../store/editorSlice'
 import {
   type ActionDefinition,
   type ActionInvocationDefinition,
@@ -20,7 +17,10 @@ import {
   mappingDirectionUpdate,
   mappingReferenceUpdate,
   EFFECT_ID_METADATA,
-} from '../../types/action'
+} from '@/shared/processes/types/action'
+
+import { usePropertyLabels } from '../../hooks/usePropertyLabels'
+import { selectCurrentProcess } from '../../store/editorSlice'
 
 import { MappedVariableTargetEditor } from './MappedVariableTargetEditor'
 import { ScriptSourceEditor } from './ScriptSourceEditor'
@@ -279,8 +279,8 @@ function MappingCard({
   onUpdate: (updates: VariableMappingUpdate) => void
   onDirectionChange: (direction: VariableMapping['direction']) => void
   methodInput: boolean
-  onMoveUp?: () => void
-  onMoveDown?: () => void
+  onMoveUp?: (event: MouseEvent<HTMLElement>) => void
+  onMoveDown?: (event: MouseEvent<HTMLElement>) => void
   onDelete: () => void
 }) {
   const labels = usePropertyLabels()
@@ -302,6 +302,7 @@ function MappingCard({
                 size="small"
                 icon={<ArrowUpOutlined />}
                 disabled={!onMoveUp}
+                data-mapping-move="up"
                 aria-label={labels.moveInputUp}
                 title={labels.moveInputUp}
                 onClick={onMoveUp}
@@ -311,6 +312,7 @@ function MappingCard({
                 size="small"
                 icon={<ArrowDownOutlined />}
                 disabled={!onMoveDown}
+                data-mapping-move="down"
                 aria-label={labels.moveInputDown}
                 title={labels.moveInputDown}
                 onClick={onMoveDown}
@@ -511,6 +513,43 @@ function MappingReferenceFields({
     </Form.Item>
   )
 }
+
+type MappingMoveDirection = 'up' | 'down'
+
+function useMappingMoveFocus(mappings: VariableMapping[]) {
+  const listRef = useRef<HTMLDivElement>(null)
+  const pendingFocus = useRef<{
+    index: number
+    direction: MappingMoveDirection
+    trigger: HTMLElement
+  } | null>(null)
+
+  useLayoutEffect(() => {
+    const request = pendingFocus.current
+    pendingFocus.current = null
+    if (!request || document.activeElement !== request.trigger) return
+
+    const card = listRef.current?.children.item(request.index)
+    const preferred = card?.querySelector<HTMLButtonElement>(
+      `[data-mapping-move="${request.direction}"]:not(:disabled)`
+    )
+    const target =
+      preferred ?? card?.querySelector<HTMLButtonElement>('[data-mapping-move]:not(:disabled)')
+    target?.focus()
+  }, [mappings])
+
+  function prepareFocus(
+    event: MouseEvent<HTMLElement>,
+    index: number,
+    direction: MappingMoveDirection
+  ) {
+    pendingFocus.current =
+      event.detail === 0 ? { index, direction, trigger: event.currentTarget } : null
+  }
+
+  return { listRef, prepareFocus }
+}
+
 function MappingTable({
   mappings,
   processVariableNames,
@@ -526,6 +565,7 @@ function MappingTable({
   methodInputs?: boolean
   allowEffectMetadata?: boolean
 }) {
+  const { listRef, prepareFocus } = useMappingMoveFocus(mappings)
   const updateVar = useCallback(
     (index: number, updates: VariableMappingUpdate) => {
       onChange(
@@ -571,7 +611,13 @@ function MappingTable({
     ? mappings.flatMap((m, i) => (m.direction === 'input' ? [i] : []))
     : []
 
-  function moveInput(from: number, to: number) {
+  function moveInput(
+    from: number,
+    to: number,
+    direction: MappingMoveDirection,
+    event: MouseEvent<HTMLElement>
+  ) {
+    prepareFocus(event, to, direction)
     const next = mappings.slice()
     next[from] = mappings[to]
     next[to] = mappings[from]
@@ -596,7 +642,7 @@ function MappingTable({
           {processCall ? labels.tableEmptySubVars : labels.tableEmptyParams}
         </div>
       ) : (
-        <div className="action-mapping-list">
+        <div ref={listRef} className="action-mapping-list">
           {mappings.map((variable, index) => {
             const position = inputIndices.indexOf(index)
             const previous = inputIndices[position - 1]
@@ -607,8 +653,14 @@ function MappingTable({
                 variable={variable}
                 index={index}
                 methodInput={methodInputs && variable.direction === 'input'}
-                onMoveUp={previous === undefined ? undefined : () => moveInput(index, previous)}
-                onMoveDown={next === undefined ? undefined : () => moveInput(index, next)}
+                onMoveUp={
+                  previous === undefined
+                    ? undefined
+                    : (event) => moveInput(index, previous, 'up', event)
+                }
+                onMoveDown={
+                  next === undefined ? undefined : (event) => moveInput(index, next, 'down', event)
+                }
                 processVariableNames={processVariableNames}
                 processCall={processCall}
                 allowEffectMetadata={allowEffectMetadata}
@@ -712,6 +764,7 @@ export function ActionEditor({ value, onChange, allowedActionTypes }: ActionEdit
           allowedActionTypes={allowedActionTypes}
         />
       )}
+      <ActionImplementationFields value={value} onUpdate={updateAction} />
       <Form.Item label={labels.execution} help={labels.executionHelp}>
         <Select
           value={value.execution}
@@ -725,7 +778,6 @@ export function ActionEditor({ value, onChange, allowedActionTypes }: ActionEdit
           ]}
         />
       </Form.Item>
-      <ActionImplementationFields value={value} onUpdate={updateAction} />
       <MappingTable
         methodInputs={value.actionType === 'class' || value.actionType === 'bean'}
         allowEffectMetadata={value.execution === 'effect'}

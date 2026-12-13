@@ -2,7 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { vi } from 'vitest'
 
-import type { ActionDefinition, VariableMapping } from '../../types/action'
+import type { ActionDefinition, VariableMapping } from '@/shared/processes/types/action'
+
 import { ActionEditor, VariableMappingsEditor } from '../properties/ActionEditor'
 
 vi.mock('@/shared/components/LazyMonacoEditor', () => ({

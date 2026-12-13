@@ -1,31 +1,49 @@
-import i18n from 'i18next'
+import i18n, { type BackendModule } from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 
-import enAuthoring from './en/authoring'
-import enCommon from './en/common'
-import enLearn from './en/learn'
-import enOperate from './en/operate'
-import zhAuthoring from './zh/authoring'
-import zhCommon from './zh/common'
-import zhLearn from './zh/learn'
-import zhOperate from './zh/operate'
+export type WorkbenchLanguage = 'en' | 'zh'
+export const LANGUAGE_STORAGE_KEY = 'compileflow:language'
 
-const resources = {
-  en: {
-    translation: { ...enCommon, ...enAuthoring, ...enOperate, ...enLearn },
-  },
-  zh: {
-    translation: { ...zhCommon, ...zhAuthoring, ...zhOperate, ...zhLearn },
+export function loadCatalog(language: WorkbenchLanguage) {
+  return language === 'en' ? import('./en') : import('./zh')
+}
+
+export function rememberLanguage(language: WorkbenchLanguage) {
+  try {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, language)
+  } catch {
+    // Storage is optional; the in-memory locale remains usable.
+  }
+}
+
+// Ship only the selected language on startup. Catalog parity is verified in tests,
+// so supported languages do not need to download a second complete catalog.
+const localCatalogBackend: BackendModule = {
+  type: 'backend',
+  init: () => undefined,
+  read(language, namespace, callback) {
+    if (namespace !== 'translation' || !['en', 'zh'].includes(language)) {
+      callback(new Error('Unsupported Workbench translation catalog'), false)
+      return
+    }
+    const catalog = loadCatalog(language as WorkbenchLanguage)
+    void catalog.then(
+      ({ default: translations }) => callback(null, translations),
+      (error: unknown) => callback(error instanceof Error ? error : new Error(String(error)), false)
+    )
   },
 }
 
 export const i18nReady = i18n
   .use(LanguageDetector)
+  .use(localCatalogBackend)
   .use(initReactI18next)
   .init({
-    resources,
-    fallbackLng: 'zh',
+    fallbackLng: (language) => {
+      const base = language?.split('-')[0]
+      return base === 'en' || base === 'zh' ? [] : ['zh']
+    },
     supportedLngs: ['en', 'zh'],
     load: 'languageOnly',
 
@@ -35,10 +53,22 @@ export const i18nReady = i18n
 
     detection: {
       order: ['localStorage', 'navigator'],
-      caches: ['localStorage'],
-      lookupLocalStorage: 'compileflow:language',
+      caches: [], // Commit the preference only after a catalog is available.
+      lookupLocalStorage: LANGUAGE_STORAGE_KEY,
     },
   })
-  .then(() => undefined)
+  .then(async () => {
+    if (!i18n.resolvedLanguage || !i18n.hasResourceBundle(i18n.resolvedLanguage, 'translation')) {
+      // A stale deployment or failed chunk must not leave the app full of translation keys.
+      const alternative = i18n.language?.startsWith('en') ? 'zh' : 'en'
+      const { default: translations } = await loadCatalog(alternative)
+      i18n.addResourceBundle(alternative, 'translation', translations)
+      await i18n.changeLanguage(alternative)
+    }
+    const loaded = i18n.resolvedLanguage
+    if (loaded !== 'en' && loaded !== 'zh')
+      throw new Error('Workbench language catalog could not be loaded')
+    rememberLanguage(loaded)
+  })
 
 export default i18n

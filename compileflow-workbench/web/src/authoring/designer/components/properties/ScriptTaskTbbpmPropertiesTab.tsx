@@ -2,9 +2,10 @@ import { Divider } from 'antd'
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { ActionDefinition } from '@/shared/processes/types/action'
+import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
+
 import { usePropertyLabels } from '../../hooks/usePropertyLabels'
-import type { ActionDefinition } from '../../types/action'
-import type { TbbpmNode } from '../../types/tbbpm'
 
 import { ActionEditor } from './ActionEditor'
 import { ActionPolicyFields } from './ActionPolicyFields'

@@ -112,7 +112,7 @@ for (const model of models) {
     await debuggerPanel.getByRole('button', { name: /开始$/ }).click()
     await expectVisibleOutline(start, 'var(--color-primary, #6b57ff)')
     await page.mouse.move(0, 0)
-    await expect(page.getByRole('tooltip').filter({ hasText: '开始执行' })).toBeHidden()
+    await expect(page.getByRole('tooltip').filter({ hasText: '开始模拟' })).toBeHidden()
     await page.locator('.right-panel-tabs').getByText('验证', { exact: true }).click()
     await expect(page.locator('.x6-node .x6-highlight-stroke')).toHaveCount(0)
   })

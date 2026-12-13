@@ -96,7 +96,7 @@ async function selectCanvasNode(page: Page, name: string) {
   await page.getByRole('button', { name: '搜索节点（Ctrl+F）' }).click()
   const dialog = page.getByRole('dialog').filter({ hasText: '搜索节点' })
   await dialog.getByRole('searchbox', { name: '搜索节点' }).fill(name)
-  await dialog.locator('.node-search-result-item').filter({ hasText: name }).click()
+  await dialog.locator('.node-search-result-title').getByText(name, { exact: true }).click()
 }
 
 async function selectOption(scope: Locator, label: string | RegExp, option: string | RegExp) {
@@ -251,7 +251,7 @@ test.describe('complex action properties', () => {
       expect(ordinaryXml).toMatch(/<(?:cf:)?invocationPolicy timeout="PT20S"/)
       expect(ordinaryXml).toContain('maxAttempts="3"')
 
-      await selectOption(pane, '执行语义', '持久化操作结果（effect）')
+      await selectOption(pane, '执行语义', '持久化外部操作（effect）')
       await expect(
         pane.getByText('持久化操作不能使用普通调用策略。请删除该策略，或明确修改执行语义。')
       ).toBeVisible()
@@ -352,10 +352,10 @@ for (const modelType of ['tbbpm', 'bpmn'] as const) {
     await pane.getByRole('button', { name: '添加回调字段' }).click()
     await pane.getByRole('textbox', { name: '回调字段', exact: true }).fill('receipt')
     await selectOption(pane, '流程变量', /^reply$/)
-    const resolutionTime = pane.getByRole('combobox', { name: '裁决时间写入变量' })
+    const resolutionTime = pane.getByRole('combobox', { name: '等待判定时间变量' })
     await resolutionTime.click()
     await resolutionTime.press('Enter')
-    await expect(pane.getByRole('note')).toContainText('超时不会写入回调字段，目标变量保留原值')
+    await expect(pane.getByRole('note')).toContainText('超时时不写入回调字段，目标变量保留原值')
     await expect(pane.getByRole('note')).toContainText('COMPLETED 分支读取')
 
     await page.getByRole('button', { name: /^保存/ }).click()
@@ -366,7 +366,7 @@ for (const modelType of ['tbbpm', 'bpmn'] as const) {
     await savedWait.click()
     const restoredPane = await openSpecificProperties(page, modelType)
     await expect(restoredPane.getByRole('note')).toContainText(
-      '超时不会写入回调字段，目标变量保留原值'
+      '超时时不写入回调字段，目标变量保留原值'
     )
     await expect(restoredPane.getByRole('note')).toContainText('COMPLETED 分支读取')
     await expect(restoredPane.getByRole('textbox', { name: '回调字段', exact: true })).toHaveValue(
@@ -380,7 +380,7 @@ for (const modelType of ['tbbpm', 'bpmn'] as const) {
     expect(withoutOutcome).not.toContain('outcomeVariable=')
     expect(withoutOutcome).toContain(`${prefix}resolvedAtVariable="replyTime"`)
 
-    const outcome = restoredPane.getByRole('combobox', { name: '等待完成或超时结果写入变量' })
+    const outcome = restoredPane.getByRole('combobox', { name: '等待结果变量' })
     await outcome.click()
     await outcome.press('Enter')
     await expect(restoredPane.getByRole('note')).toHaveCount(0)

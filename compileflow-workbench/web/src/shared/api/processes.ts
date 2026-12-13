@@ -36,17 +36,6 @@ import {
 } from './asyncInvocationDocument'
 import { executionJsonBody, executionJsonResponse, requireObjectJson } from './executionJson'
 import { prepareMockAsyncInvocation } from './mockAsyncInvocationIdentity'
-import {
-  createMockProcess,
-  deleteMockProcess,
-  duplicateMockProcess,
-  getMockProcessByCode,
-  listMockProcesses,
-  listMockPublishedProcesses,
-  listMockProcessVersions,
-  publishMockProcess,
-  updateMockProcess,
-} from './mockProcessData'
 
 const mockAsyncInvocations = new Map<string, AsyncInvocationResponse>()
 const mockAsyncInvocationRequests = new Map<string, { paramsJson: string; identity: string }>()
@@ -100,7 +89,10 @@ function ensureMockAsyncSeed(): void {
 }
 
 export async function listProcesses(params: ProcessListParams = {}): Promise<ProcessListResponse> {
-  if (isOperateMockMode()) return Promise.resolve(listMockProcesses(params))
+  if (isOperateMockMode()) {
+    const { listMockProcesses } = await import('./mockProcessData')
+    return listMockProcesses(params)
+  }
   const response = await apiClient.get<ProcessListResponse>('/api/processes', { params })
   response.data.forEach((process) => requireProcessRevision(process.revision))
   return response
@@ -110,7 +102,10 @@ export async function getProcessByCode(
   code: string,
   signal?: AbortSignal
 ): Promise<ProcessDefinition> {
-  if (isOperateMockMode()) return Promise.resolve(getMockProcessByCode(code))
+  if (isOperateMockMode()) {
+    const { getMockProcessByCode } = await import('./mockProcessData')
+    return getMockProcessByCode(code)
+  }
   return requireDraftSnapshot(
     await apiClient.get<ProcessDefinition>(`/api/processes/${code}`, { signal }),
     code
@@ -118,7 +113,10 @@ export async function getProcessByCode(
 }
 
 export async function createProcess(process: ProcessCreateRequest): Promise<ProcessDefinition> {
-  if (isOperateMockMode()) return Promise.resolve(createMockProcess(process))
+  if (isOperateMockMode()) {
+    const { createMockProcess } = await import('./mockProcessData')
+    return createMockProcess(process)
+  }
   return requireDraftSnapshot(
     await apiClient.post<ProcessDefinition>('/api/processes', process),
     process.code
@@ -130,7 +128,10 @@ export async function updateProcess(
   process: ProcessUpdateRequest
 ): Promise<ProcessDefinition> {
   requireProcessRevision(process.expectedRevision)
-  if (isOperateMockMode()) return Promise.resolve(updateMockProcess(code, process))
+  if (isOperateMockMode()) {
+    const { updateMockProcess } = await import('./mockProcessData')
+    return updateMockProcess(code, process)
+  }
   return requireDraftSnapshot(
     await apiClient.put<ProcessDefinition>(`/api/processes/${code}`, process),
     code
@@ -140,6 +141,7 @@ export async function updateProcess(
 export async function deleteProcess(code: string, expectedRevision: string): Promise<void> {
   requireProcessRevision(expectedRevision)
   if (isOperateMockMode()) {
+    const { deleteMockProcess } = await import('./mockProcessData')
     deleteMockProcess(code, expectedRevision)
     return
   }
@@ -151,7 +153,8 @@ export async function listProcessVersions(
   params: ProcessVersionListParams = {}
 ): Promise<ProcessVersionListResponse> {
   if (isOperateMockMode()) {
-    return Promise.resolve(listMockProcessVersions(code, params))
+    const { listMockProcessVersions } = await import('./mockProcessData')
+    return listMockProcessVersions(code, params)
   }
   const page = await apiClient.get<ProcessVersionListResponse>(`/api/processes/${code}/versions`, {
     params,
@@ -168,7 +171,8 @@ export async function publishProcess(
 ): Promise<ProcessVersion> {
   requireProcessRevision(expectedRevision)
   if (isOperateMockMode()) {
-    return Promise.resolve(publishMockProcess(code, expectedRevision, idempotencyKey, changelog))
+    const { publishMockProcess } = await import('./mockProcessData')
+    return publishMockProcess(code, expectedRevision, idempotencyKey, changelog)
   }
   return requireProcessVersionIdentity(
     await apiClient.post<ProcessVersion>(
@@ -401,7 +405,10 @@ export async function duplicateProcess(
   newCode: string,
   newName: string
 ): Promise<ProcessDefinition> {
-  if (isOperateMockMode()) return Promise.resolve(duplicateMockProcess(code, newCode, newName))
+  if (isOperateMockMode()) {
+    const { duplicateMockProcess } = await import('./mockProcessData')
+    return duplicateMockProcess(code, newCode, newName)
+  }
   return requireDraftSnapshot(
     await apiClient.post<ProcessDefinition>(`/api/processes/${code}/duplicate`, {
       newCode,
@@ -413,6 +420,7 @@ export async function duplicateProcess(
 
 export async function exportProcessXml(code: string): Promise<Blob> {
   if (isOperateMockMode()) {
+    const { getMockProcessByCode } = await import('./mockProcessData')
     const flow = getMockProcessByCode(code)
     const xml =
       flow.xml && !flow.xml.endsWith('...')
@@ -427,6 +435,7 @@ export async function importProcessXml(file: File): Promise<ProcessDefinition> {
   if (isOperateMockMode()) {
     const xml = await readUtf8File(file)
     const imported = parseImportedProcessXml(xml)
+    const { createMockProcess } = await import('./mockProcessData')
     return createMockProcess({
       code: imported.code,
       name: imported.name,
@@ -725,7 +734,10 @@ function requireInvocationIdentity<T extends { invocationId: string }>(response:
 export async function listPublishedProcesses(
   params: PublishedProcessListParams = {}
 ): Promise<PublishedProcessListResponse> {
-  if (isOperateMockMode()) return listMockPublishedProcesses(params)
+  if (isOperateMockMode()) {
+    const { listMockPublishedProcesses } = await import('./mockProcessData')
+    return listMockPublishedProcesses(params)
+  }
   const page = await apiClient.get<PublishedProcessListResponse>('/api/published-processes', {
     params,
   })

@@ -1,11 +1,12 @@
 import { expect, test } from 'vitest'
 
-import { parseBpmnXml } from '../../serialization/bpmnXmlCodec'
-import { generateProcessXml } from '../../serialization/flowXml'
-import { parseTbbpmXml } from '../../serialization/tbbpmXmlCodec'
-import { EFFECT_RECOVERY_PLAN_TYPE } from '../../types/effectPolicy'
-import type { ProcessNode, ProcessVariable } from '../../types/flowDefinition'
-import { visibleActionVariableTypes } from '../../types/visibleActionVariables'
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
+import { EFFECT_RECOVERY_PLAN_TYPE } from '@/shared/processes/types/effectPolicy'
+import type { ProcessNode, ProcessVariable } from '@/shared/processes/types/flowDefinition'
+import { visibleActionVariableTypes } from '@/shared/processes/types/visibleActionVariables'
+
 import { validateDesignerProcess } from '../designerProcessValidation'
 
 const variants = ['tbbpm-auto', 'tbbpm-script', 'bpmn-service', 'bpmn-script'] as const

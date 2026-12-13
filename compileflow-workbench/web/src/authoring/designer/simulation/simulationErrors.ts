@@ -1,4 +1,7 @@
 export const SIM_ERROR_NO_START = 'SIM_NO_START'
+export const SIM_ERROR_MULTIPLE_STARTS = 'SIM_ERROR_MULTIPLE_STARTS'
+export const SIM_ERROR_ROUTING_UNSUPPORTED = 'SIM_ERROR_ROUTING_UNSUPPORTED'
+export const SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED = 'SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED'
 export const SIM_ERROR_STEP_NOT_PAUSED = 'SIM_STEP_NOT_PAUSED'
 export const SIM_ERROR_CONTINUE_NOT_PAUSED = 'SIM_ERROR_CONTINUE_NOT_PAUSED'
 export const SIM_ERROR_NODE_NOT_FOUND = 'SIM_ERROR_NODE_NOT_FOUND'
@@ -22,6 +25,8 @@ const NODE_ERROR_KEYS = new Map([
   [SIM_ERROR_TRIGGER_ENTRY_UNSUPPORTED, 'designer.debug.sim.errorTriggerEntryUnsupported'],
   [SIM_ERROR_TIMER_UNSUPPORTED, 'designer.debug.sim.errorTimerUnsupported'],
   [SIM_ERROR_SERVICE_ACTION_UNSUPPORTED, 'designer.debug.sim.errorServiceActionUnsupported'],
+  [SIM_ERROR_ROUTING_UNSUPPORTED, 'designer.debug.sim.errorRoutingUnsupported'],
+  [SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED, 'designer.debug.sim.errorServiceSemanticsUnsupported'],
   [SIM_ERROR_LOOP_UNSUPPORTED, 'designer.debug.sim.errorLoopUnsupported'],
   [SIM_ERROR_CALLED_PROCESS_UNSUPPORTED, 'designer.debug.sim.errorCalledProcessUnsupported'],
   [SIM_ERROR_EMBEDDED_PROCESS_UNSUPPORTED, 'designer.debug.sim.errorEmbeddedProcessUnsupported'],
@@ -37,6 +42,8 @@ export function formatSimulationError(
   switch (codeOrMessage) {
     case SIM_ERROR_NO_START:
       return t('designer.debug.sim.errorNoStart')
+    case SIM_ERROR_MULTIPLE_STARTS:
+      return t('designer.debug.sim.errorMultipleStarts')
     case SIM_ERROR_STEP_NOT_PAUSED:
       return t('designer.debug.sim.errorStepNotPaused')
     case SIM_ERROR_CONTINUE_NOT_PAUSED:

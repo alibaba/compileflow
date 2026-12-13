@@ -2,7 +2,8 @@ import type { Cell, Graph } from '@antv/x6'
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { BaseConnection, BaseNode } from '../../types/flowDefinition'
+import type { BaseConnection, BaseNode } from '@/shared/processes/types/flowDefinition'
+
 import { syncGraphSelection, useCanvasSync } from '../useCanvasSync'
 
 function cell(id: string): Cell {
@@ -71,6 +72,8 @@ describe('initial canvas fit lifecycle', () => {
     const zoomToRect = vi.fn()
     const graphNodes: Array<{ id: string; isNode: () => boolean }> = []
     const graph = {
+      on: vi.fn(),
+      off: vi.fn(),
       container: { clientWidth: 800, clientHeight: 500 },
       getNodes: () => graphNodes,
       getEdges: () => [],
@@ -154,7 +157,7 @@ describe('initial canvas fit lifecycle', () => {
   })
 
   it.each(['node', 'edge'] as const)(
-    'restores the selected %s and its tools when the cell is replaced without changing its ID',
+    'restores the selected %s and only necessary edge tools when its cell is replaced',
     (kind) => {
       const createCell = (id: string, shape: string, nodeCell: boolean) => ({
         id,
@@ -171,6 +174,8 @@ describe('initial canvas fit lifecycle', () => {
       const connections = [connection]
       const peer = { ...node, id: 'peer' }
       const graph = {
+        on: vi.fn(),
+        off: vi.fn(),
         container: { clientWidth: 800, clientHeight: 500 },
         getNodes: () => [...cells.values()].filter((cell) => cell.isNode()),
         getEdges: () => [...cells.values()].filter((cell) => cell.isEdge()),
@@ -223,17 +228,141 @@ describe('initial canvas fit lifecycle', () => {
       )
       const original = cells.get(selectedId)!
       const peerCell = cells.get('peer')!
-      expect(original.addTools).toHaveBeenCalledOnce()
+      expect(original.addTools).toHaveBeenCalledTimes(kind === 'edge' ? 1 : 0)
+      if (kind === 'edge') {
+        expect(original.addTools).toHaveBeenCalledWith([
+          'source-arrowhead',
+          'target-arrowhead',
+          {
+            name: 'vertices',
+            args: {
+              modifiers: 'shift',
+              snapRadius: 10,
+              removeRedundancies: false,
+              stopPropagation: true,
+              attrs: {
+                r: 6,
+                fill: 'var(--color-primary)',
+                stroke: 'var(--color-bg-container)',
+                'stroke-width': 2,
+                cursor: 'move',
+              },
+              processHandle: expect.any(Function),
+            },
+          },
+        ])
+      }
       selected.add(peerCell)
       rerender({ nodes: [{ ...node, type: 'scriptTask' }, peer] })
       const replacement = cells.get(selectedId)!
       expect(replacement).not.toBe(original)
       expect(selected).toEqual(new Set([peerCell, replacement]))
-      expect(replacement.addTools).toHaveBeenCalledOnce()
+      expect(replacement.addTools).toHaveBeenCalledTimes(kind === 'edge' ? 1 : 0)
       // Unrelated definition edits must not rebuild tools or discard multi-selection.
       rerender({ nodes: [{ ...node, type: 'scriptTask', name: 'Updated' }, peer] })
       expect(selected).toEqual(new Set([peerCell, replacement]))
-      expect(replacement.addTools).toHaveBeenCalledOnce()
+      expect(replacement.addTools).toHaveBeenCalledTimes(kind === 'edge' ? 1 : 0)
     }
   )
+})
+
+describe('incremental canonical reconciliation', () => {
+  it('skips unchanged records, invalidates live edits, and repairs replaced cells and complete data', () => {
+    type StubCell = { id: string; shape: string; isNode: () => boolean; isEdge: () => boolean }
+    const nodes = Array.from({ length: 1000 }, (_, i): BaseNode => ({
+      id: 'task' + i,
+      type: 'scriptTask',
+      name: 'Task ' + i,
+      position: { x: i * 200, y: 0 },
+      properties: {},
+    }))
+    const connections = Array.from({ length: 999 }, (_, i): BaseConnection => ({
+      id: 'edge' + i,
+      sourceId: 'task' + i,
+      targetId: 'task' + (i + 1),
+    }))
+    const cells = new Map<string, StubCell>()
+    const make = (id: string, shape: string, node: boolean) => ({
+      id,
+      shape,
+      isNode: () => node,
+      isEdge: () => !node,
+    })
+    let invalidate: ((args: { cell: StubCell; key: string }) => void) | undefined
+    const graph = {
+      container: { clientWidth: 800, clientHeight: 500 },
+      getNodes: () => [...cells.values()].filter((cell) => cell.isNode()),
+      getEdges: () => [...cells.values()].filter((cell) => cell.isEdge()),
+      getSelectedCells: () => [],
+      getCellById: (id: string) => cells.get(id),
+      addNode: vi.fn(({ id, shape }: { id: string; shape: string }) =>
+        cells.set(id, make(id, shape, true))
+      ),
+      addEdge: vi.fn(({ id }: { id: string }) => cells.set(id, make(id, 'edge', false))),
+      removeCell: vi.fn((cell: StubCell) => cells.delete(cell.id)),
+      on: vi.fn((_event: string, fn: typeof invalidate) => {
+        invalidate = fn
+      }),
+      off: vi.fn(),
+      getCells: () => [...cells.values()],
+      getPlugin: () => undefined,
+      getContentArea: () => ({ getCenter: () => ({ x: 0, y: 0 }) }),
+      resize: vi.fn(),
+      zoomToRect: vi.fn(),
+      centerPoint: vi.fn(),
+    } as unknown as Graph
+    const projection = vi.fn((node: BaseNode) => ({ id: node.id, shape: node.type }))
+    const nodeChanged = vi.fn(() => false)
+    const nodeSync = vi.fn()
+    const edgeChanged = vi.fn(() => false)
+    const ref = { current: graph }
+    const syncing = { current: false }
+    const hook = renderHook(
+      ({ records, edges }) =>
+        useCanvasSync(ref, syncing, {
+          nodes: records,
+          connections: edges,
+          selectedNodeId: null,
+          selectedEdgeId: null,
+          nodeToX6Cell: projection,
+          connectionToX6Edge: (edge) => ({ id: edge.id }),
+          checkNodeChanged: nodeChanged,
+          syncNodeToCell: nodeSync,
+          checkEdgeChanged: edgeChanged,
+          syncEdgeToCell: vi.fn(),
+        }),
+      { initialProps: { records: nodes, edges: connections } }
+    )
+    expect(projection).toHaveBeenCalledTimes(1000)
+    projection.mockClear()
+    const edited = [...nodes]
+    edited[500] = { ...nodes[500], name: 'Renamed' }
+    hook.rerender({ records: edited, edges: connections })
+    expect(projection).toHaveBeenCalledTimes(1)
+    expect(nodeChanged).toHaveBeenCalledTimes(1)
+    expect(edgeChanged).not.toHaveBeenCalled()
+    // An unrendered property still belongs to the full canonical cell data.
+    const dataChanged = [...edited]
+    dataChanged[500] = { ...edited[500], properties: { custom: 'new' } }
+    hook.rerender({ records: dataChanged, edges: connections })
+    expect(nodeSync).toHaveBeenCalledWith(cells.get('task500'), dataChanged[500])
+    projection.mockClear()
+    nodeSync.mockClear()
+    invalidate?.({ cell: cells.get('task800')!, key: 'position' })
+    invalidate?.({ cell: cells.get('edge600')!, key: 'vertices' })
+    invalidate?.({ cell: cells.get('task900')!, key: 'tools' })
+    // Same canonical reference, but a live cell change requires rechecking.
+    hook.rerender({ records: [...dataChanged], edges: connections })
+    expect(projection).toHaveBeenCalledTimes(1)
+    expect(nodeSync).toHaveBeenCalledWith(cells.get('task800'), dataChanged[800])
+    expect(edgeChanged).toHaveBeenCalledTimes(1)
+    // Structural repair never relies on cached IDs.
+    cells.delete('edge2')
+    cells.set('task30', make('task30', 'old-shape', true))
+    hook.rerender({ records: [...dataChanged], edges: connections })
+    expect(cells.get('task30')?.shape).toBe('scriptTask')
+    expect(cells.has('edge2')).toBe(true)
+    hook.unmount()
+    expect(graph.off).toHaveBeenCalledWith('cell:change:*', expect.any(Function))
+  })
 })

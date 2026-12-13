@@ -68,7 +68,7 @@ test.describe('1. 页面加载与布局', () => {
     await expect(toolbar.getByRole('button', { name: /全选/ })).toBeEnabled()
     await toolbar.getByRole('button', { name: '更多画布操作' }).click()
     await expect(page.getByRole('menuitem', { name: /左对齐/ })).toBeDisabled()
-    await expect(page.getByRole('menuitem', { name: /放大/ })).toBeEnabled()
+    await expect(page.getByRole('button', { name: '放大', exact: true })).toBeEnabled()
   })
 
   test('1.8 画布背景网格显示', async ({ page }) => {
@@ -92,7 +92,7 @@ test.describe('2. 节点工具箱', () => {
     await expect(page.getByText('流程控制')).toBeVisible()
     await expect(page.getByText('任务节点')).toBeVisible()
     await expect(page.getByText('网关节点')).toBeVisible()
-    await expect(page.getByText('子流程')).toBeVisible()
+    await expect(page.getByText('子流程', { exact: true })).toBeVisible()
     await expect(page.getByText('循环控制')).toBeVisible()
   })
 
@@ -177,10 +177,9 @@ test.describe('3. 画布操作', () => {
       .toBeGreaterThan(initial)
   })
 
-  test('3.2 工具栏放大按钮可点击', async ({ page }) => {
+  test('3.2 状态栏放大按钮可点击', async ({ page }) => {
     const initial = parseInt(await page.locator('.status-bar-zoom-btn').innerText(), 10)
-    await page.getByRole('button', { name: '更多画布操作' }).click()
-    const zoomInBtn = page.getByRole('menuitem', { name: /放大/ })
+    const zoomInBtn = page.getByRole('button', { name: '放大', exact: true })
     await expect(zoomInBtn).toBeVisible()
     await expect(zoomInBtn).not.toBeDisabled()
     await zoomInBtn.click()
@@ -189,10 +188,9 @@ test.describe('3. 画布操作', () => {
       .toBeGreaterThan(initial)
   })
 
-  test('3.3 工具栏缩小按钮可点击', async ({ page }) => {
+  test('3.3 状态栏缩小按钮可点击', async ({ page }) => {
     const initial = parseInt(await page.locator('.status-bar-zoom-btn').innerText(), 10)
-    await page.getByRole('button', { name: '更多画布操作' }).click()
-    const zoomOutBtn = page.getByRole('menuitem', { name: /缩小/ })
+    const zoomOutBtn = page.getByRole('button', { name: '缩小', exact: true })
     await expect(zoomOutBtn).toBeVisible()
     await zoomOutBtn.click()
     await expect
@@ -231,8 +229,7 @@ test.describe('3. 画布操作', () => {
   })
 
   test('3.5 工具栏重置视图按钮可点击', async ({ page }) => {
-    await page.getByRole('button', { name: '更多画布操作' }).click()
-    await page.getByRole('menuitem', { name: /放大/ }).click()
+    await page.getByRole('button', { name: '放大', exact: true }).click()
     await page.getByRole('button', { name: '更多画布操作' }).click()
     const resetBtn = page.getByRole('menuitem', { name: /重置视图/ })
     await expect(resetBtn).toBeVisible()
@@ -295,14 +292,24 @@ test.describe('5. 属性面板', () => {
     await page.waitForTimeout(500)
   })
 
-  test('5.1 未选中时右侧面板显示空状态', async ({ page }) => {
-    await expect(page.getByText('选择节点或边')).toBeVisible()
-    await expect(page.getByText('在画布上点击元素以查看其属性')).toBeVisible()
+  test('5.1 未选中时展示真实文档概览与选择提示', async ({ page }) => {
+    const overview = page.getByRole('region', { name: '流程概览' })
+    await expect(overview).toBeVisible()
+    await expect(overview.getByText('选择节点或连线')).toBeVisible()
+    await expect(overview.getByText('选中画布中的元素，查看并编辑属性。')).toBeVisible()
+    await expect(overview.locator('[data-document-metric="nodes"] dd')).toHaveText(
+      String(await page.locator('.x6-node').count())
+    )
+    await expect(overview.locator('[data-document-metric="connections"] dd')).toHaveText(
+      String(await page.locator('.x6-edge').count())
+    )
   })
 
-  test('5.2 空状态面板提示使用工具栏验证与调试', async ({ page }) => {
-    await expect(page.locator('.tbbpm-designer-empty-panel')).toBeVisible()
-    await expect(page.getByText(/使用工具栏.*验证.*调试/)).toBeVisible()
+  test('5.2 流程概览可直接进入验证与调试', async ({ page }) => {
+    const overview = page.getByRole('region', { name: '流程概览' })
+    await expect(overview.getByRole('button', { name: '打开调试面板' })).toBeVisible()
+    await overview.getByRole('button', { name: '查看验证结果' }).click()
+    await expect(page.getByText('流程验证', { exact: true })).toBeVisible()
   })
 
   test('5.3 Header 验证与调试按钮存在', async ({ page }) => {

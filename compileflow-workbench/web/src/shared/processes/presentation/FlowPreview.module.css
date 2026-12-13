@@ -1,0 +1,125 @@
+/* The thumbnail is a visual summary of the document, never a decorative stock diagram. */
+.preview {
+  --preview-ink: #364155;
+  --preview-line: #a9b5c9;
+  --preview-node: #ffffff;
+  --preview-outline: #8b9ab3;
+  position: relative;
+  height: 148px;
+  overflow: hidden;
+  border-radius: 9px 9px 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  place-items: center;
+  padding: 22px;
+  color: var(--preview-ink);
+  background-color: #f0f3f9;
+  background-image: radial-gradient(circle, #c5cedd 0.8px, transparent 0.9px);
+  background-size: 15px 15px;
+}
+:global([data-theme='dark']) .preview {
+  --preview-ink: #e2e8f0;
+  --preview-line: #77869c;
+  --preview-node: #202a3b;
+  --preview-outline: #62738e;
+  background-color: #111a2a;
+  background-image: radial-gradient(circle, #35445b 0.8px, transparent 0.9px);
+}
+.graph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.edge {
+  fill: none;
+  stroke: var(--preview-line);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.node,
+.note,
+.gateway,
+.start,
+.end {
+  fill: var(--preview-node);
+  stroke: var(--preview-outline);
+  stroke-width: 1.3;
+  vector-effect: non-scaling-stroke;
+}
+.gateway {
+  stroke: var(--warning-main);
+}
+.start {
+  stroke: var(--success-main);
+}
+.end {
+  stroke: var(--error-main);
+}
+.note {
+  stroke-dasharray: 3 2;
+}
+.label {
+  fill: var(--preview-ink);
+  font-weight: 600;
+}
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+.placeholder :global(.anticon) {
+  font-size: 22px;
+}
+
+.diagramNode[data-active='true'] > :is(.node, .note, .gateway, .start, .end) {
+  stroke: #b78332;
+  stroke-width: 2;
+  fill: color-mix(in srgb, var(--preview-node) 86%, #e6a94f);
+}
+.diagramNode[data-selected='true'] > :is(.node, .note, .gateway, .start, .end) {
+  stroke: var(--primary-400);
+  stroke-width: 2.5;
+}
+.activeBadge {
+  fill: #a36d20;
+  stroke: var(--preview-node);
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+.activeCount {
+  fill: white;
+  font-weight: 650;
+}
+
+.arrow {
+  fill: var(--preview-line);
+}
+.startGlyph {
+  fill: var(--success-main);
+}
+.endGlyph {
+  fill: var(--error-main);
+}
+
+.edgeLabel {
+  fill: var(--preview-ink);
+  stroke: var(--graph-paper, #f1f3f7);
+  stroke-width: 3px;
+  paint-order: stroke fill;
+}
+
+.diagramNode[role='button'] {
+  cursor: pointer;
+  outline: none;
+}
+.diagramNode[role='button']:hover > :is(.node, .note, .gateway, .start, .end),
+.diagramNode[role='button']:focus-visible > :is(.node, .note, .gateway, .start, .end) {
+  stroke: var(--color-primary);
+  stroke-width: 3px;
+}

@@ -3,12 +3,14 @@ import { Alert, Button, Form, Input, Select, Space } from 'antd'
 import { useTranslation } from 'react-i18next'
 
 import { useAppSelector } from '@/app/hooks'
+import type { OutputMapping } from '@/shared/processes/types/action'
+import type { ProcessNode } from '@/shared/processes/types/flowDefinition'
+import { isPolicyObject } from '@/shared/processes/types/policyShape'
+import { WAIT_DEADLINE_PROPERTIES } from '@/shared/processes/types/waitDeadline'
 
 import { selectCurrentProcess } from '../../store/editorSlice'
-import type { OutputMapping } from '../../types/action'
-import type { ProcessNode } from '../../types/flowDefinition'
-import { isPolicyObject } from '../../types/policyShape'
-import { WAIT_DEADLINE_PROPERTIES } from '../../types/waitDeadline'
+
+import './PropertiesTabLayout.css'
 
 function hasRenderableOutputFields(value: unknown): boolean {
   if (!isPolicyObject(value)) return false
@@ -66,31 +68,38 @@ export function WaitOutputsField({
           />
         )}
         {value.map((mapping, index) => (
-          <Space key={index} align="start" style={{ width: '100%' }}>
-            <Input
-              value={mapping.source ?? ''}
-              aria-label={t('designer.props.wait.outputSource')}
-              placeholder={t('designer.props.wait.outputSource')}
-              onChange={(event) => update(index, { source: event.target.value })}
-            />
-            <Select
-              value={mapping.target || undefined}
-              showSearch
-              style={{ minWidth: 130 }}
-              aria-label={t('designer.props.wait.outputTarget')}
-              placeholder={t('designer.props.wait.outputTarget')}
-              options={variables.map((variable) => ({
-                value: variable.name,
-                label: variable.name,
-              }))}
-              onChange={(target: string) => update(index, { target })}
-            />
+          <div className="wait-output-row" key={index}>
+            <div className="wait-output-fields">
+              <div className="wait-output-field">
+                <span>{t('designer.props.wait.outputSource')}</span>
+                <Input
+                  value={mapping.source ?? ''}
+                  aria-label={t('designer.props.wait.outputSource')}
+                  onChange={(event) => update(index, { source: event.target.value })}
+                />
+              </div>
+              <div className="wait-output-field">
+                <span>{t('designer.props.wait.outputTarget')}</span>
+                <Select
+                  value={mapping.target || undefined}
+                  showSearch
+                  aria-label={t('designer.props.wait.outputTarget')}
+                  placeholder={t('designer.props.wait.outputTarget')}
+                  options={variables.map((variable) => ({
+                    value: variable.name,
+                    label: variable.name,
+                  }))}
+                  onChange={(target: string) => update(index, { target })}
+                />
+              </div>
+            </div>
             <Button
+              type="text"
               icon={<DeleteOutlined />}
               aria-label={t('designer.props.wait.removeOutput')}
               onClick={() => onChange(value.filter((_, position) => position !== index))}
             />
-          </Space>
+          </div>
         ))}
         <Button
           icon={<PlusOutlined />}

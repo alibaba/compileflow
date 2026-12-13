@@ -1,23 +1,30 @@
 import { Edge, Graph, Node } from '@antv/x6'
 import { memo, useEffect, useRef } from 'react'
+import { useStore } from 'react-redux'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
-import type { AppDispatch } from '@/app/store'
+import type { RootState } from '@/app/store'
 import { createLogger } from '@/shared/logging/logger'
+import type { TbbpmConnection, TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 import { canConnectNodes } from '../canvas/connectionRules'
 import {
   type ConnectionsRef,
+  type EdgeGeometryEventOptions,
+  ownedGraphDispatch,
   registerContextMenuEvents,
+  registerEdgeGeometryEvents,
   registerSelectionEvents,
   registerSelectionSync,
   runGraphMutation,
+  selectionMoveConnections,
   selectionMoveTargets,
-  type SyncingRef,
   useLatestRef,
 } from '../canvas/graphEvents'
+import { taskPresentationChanged } from '../canvas/taskPresentation'
 import { useDesignerContext } from '../context'
 import { useCanvasSync } from '../hooks/useCanvasSync'
+import { useDocumentViewport } from '../hooks/useDocumentViewport'
 import { useX6Graph } from '../hooks/useX6Graph'
 import {
   addConnection,
@@ -35,7 +42,6 @@ import {
   selectSelectedEdgeId,
   selectShowGridlines,
 } from '../store/uiSlice'
-import type { TbbpmConnection, TbbpmNode } from '../types/tbbpm'
 
 import {
   getTbbpmNodeConfig,
@@ -54,14 +60,22 @@ interface TbbpmCanvasProps {
 
 type TbbpmConnectionsRef = ConnectionsRef<TbbpmConnection>
 
-interface TbbpmGraphEventOptions {
+interface TbbpmGraphEventOptions extends EdgeGeometryEventOptions {
   connectionsRef: TbbpmConnectionsRef
-  dispatch: AppDispatch
-  isSyncingRef: SyncingRef
 }
 
 function camelToKebab(str: string): string {
   return str.replace(/([A-Z])/g, '-$1').toLowerCase()
+}
+
+function hasTbbpmNodeDataChanged(cell: Node, node: TbbpmNode): boolean {
+  const data = (cell.getData() ?? {}) as Record<string, unknown>
+  return (
+    data.label !== node.name ||
+    data.comment !== node.properties.comment ||
+    data[PARENT_ID_DATA_KEY] !== node.parentId ||
+    taskPresentationChanged(node.type, data, node.properties)
+  )
 }
 
 function tbbpmNodeToX6Cell(node: TbbpmNode): Record<string, unknown> {
@@ -167,7 +181,8 @@ function registerTbbpmMutationEvents(
           targets.map((target) => ({
             id: target.id,
             ...target.position(),
-          }))
+          })),
+          selectionMoveConnections(graph, node)
         )
       )
     })
@@ -199,43 +214,27 @@ function registerTbbpmMutationEvents(
     if (shouldSkipMutation()) return
     runGraphMutation(isSyncingRef, () => dispatch(deleteConnection(edge.id)))
   })
-
-  graph.on('edge:change:vertices', ({ edge }: { edge: Edge }) => {
-    if (shouldSkipMutation()) return
-    const conn = connectionsRef.current.find((c) => c.id === edge.id)
-    if (!conn) return
-
-    runGraphMutation(isSyncingRef, () => {
-      const vertices = (edge.getVertices() ?? []) as Array<{ x: number; y: number }>
-      dispatch(
-        updateConnection({
-          id: edge.id,
-          updates: {
-            condition: conn.condition,
-            name: conn.name,
-            waypoints: vertices.length > 0 ? vertices : undefined,
-          },
-        })
-      )
-    })
-  })
 }
 
 function registerTbbpmGraphEvents(graph: Graph, options: TbbpmGraphEventOptions) {
   registerSelectionEvents(graph, options.dispatch, options.connectionsRef)
   registerContextMenuEvents(graph, options.dispatch)
   registerTbbpmMutationEvents(graph, options)
+  const releaseGeometry = registerEdgeGeometryEvents(graph, options)
   registerSelectionSync(graph, options.dispatch, options.connectionsRef, options.isSyncingRef)
+  return releaseGeometry
 }
 
 const TbbpmCanvas = memo(function TbbpmCanvas({ onGraphReady }: TbbpmCanvasProps) {
   const dispatch = useAppDispatch()
+  const store = useStore<RootState>()
   const { graphRef } = useDesignerContext()
 
   const nodes = useAppSelector(selectTbbpmNodes)
   const connections = useAppSelector(selectTbbpmConnections)
   const selectedNodeId = useAppSelector(selectSelectedNodeId)
   const selectedEdgeId = useAppSelector(selectSelectedEdgeId)
+  const connectionScope = useAppSelector((state) => state.editor.present.connectionScope)
   const showGridlines = useAppSelector(selectShowGridlines)
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -257,9 +256,21 @@ const TbbpmCanvas = memo(function TbbpmCanvas({ onGraphReady }: TbbpmCanvasProps
       graphRef.current = graph
       onGraphReady?.(graph)
 
-      registerTbbpmGraphEvents(graph, {
+      const documentId = store.getState().editor.present.documentRequestId
+      return registerTbbpmGraphEvents(graph, {
         connectionsRef,
-        dispatch,
+        dispatch: ownedGraphDispatch(
+          dispatch,
+          () =>
+            localGraphRef.current === graph &&
+            store.getState().editor.present.documentRequestId === documentId
+        ),
+        readConnection: (id) => {
+          const editor = store.getState().editor.present
+          if (localGraphRef.current !== graph || editor.documentRequestId !== documentId) return
+          const connection = editor.currentProcess?.connections.find((item) => item.id === id)
+          return connection ? { connection, scope: editor.connectionScope } : undefined
+        },
         isSyncingRef,
       })
     },
@@ -271,30 +282,26 @@ const TbbpmCanvas = memo(function TbbpmCanvas({ onGraphReady }: TbbpmCanvasProps
 
   const POS_TOLERANCE = 0.5
 
+  const viewport = useDocumentViewport(localGraphRef)
   useCanvasSync(localGraphRef, isSyncingRef, {
+    ...viewport,
     nodes,
     connections,
     selectedNodeId,
     selectedEdgeId,
+    connectionScope,
     nodeToX6Cell: tbbpmNodeToX6Cell,
     connectionToX6Edge: tbbpmConnectionToX6Edge,
     checkNodeChanged: (cell, node) => {
       const currentPos = cell.position()
       const currentSize = cell.getSize()
       const nodeConfig = getTbbpmNodeConfig(node.type)
-      const currentData = cell.getData() as {
-        label?: string
-        comment?: string
-        [PARENT_ID_DATA_KEY]?: string
-      }
       return (
         Math.abs(currentPos.x - node.position.x) > POS_TOLERANCE ||
         Math.abs(currentPos.y - node.position.y) > POS_TOLERANCE ||
         currentSize.width !== (node.size?.width ?? nodeConfig?.width ?? 100) ||
         currentSize.height !== (node.size?.height ?? nodeConfig?.height ?? 80) ||
-        currentData.label !== node.name ||
-        currentData.comment !== node.properties.comment ||
-        currentData[PARENT_ID_DATA_KEY] !== node.parentId
+        hasTbbpmNodeDataChanged(cell, node)
       )
     },
     syncNodeToCell: (cell, node) => {

@@ -8,6 +8,7 @@ import type { ExecutionCapabilities } from '@/shared/api/execution'
 import { requireObjectJson } from '@/shared/api/executionJson'
 import type { ProcessModelType } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
+import { createRandomUuid } from '@/shared/identifiers'
 import { ROUTES } from '@/shared/navigation/routes'
 
 interface Props {
@@ -41,13 +42,14 @@ export function DurablePreviewSection({
       : 'durable.previewAdmissionDisabled'
   const submit = async () => {
     if (!canStart || inFlight.current || runId || !processCode || !modelType || !flowXml) return
+    let id: string
     try {
       requireObjectJson(paramsJson, t('durable.objectParams'))
+      id = createRandomUuid()
     } catch (failure) {
       setError(toError(failure).message)
       return
     }
-    const id = crypto.randomUUID()
     // Keep this identity visible even when HTTP times out or the draft changes.
     setRunId(id)
     setBusy(true)

@@ -63,7 +63,9 @@ async function openEditor(page: Page, model: Model) {
   await expect.poll(hitPoint).not.toBeNull()
   const point = (await hitPoint())!
   await page.mouse.dblclick(point.x, point.y)
-  await page.getByRole('button', { name: /高级编辑$/ }).click()
+  const trigger = page.getByRole('button', { name: /高级编辑$/ })
+  await trigger.focus()
+  await trigger.press('Enter')
   const dialog = page.getByRole('dialog').filter({ has: page.locator('.expression-textarea') })
   await expect(dialog).toBeVisible()
   await expect(dialog).not.toHaveClass(/ant-zoom-(?:appear|enter)/)
@@ -152,6 +154,7 @@ for (const model of ['tbbpm', 'bpmn'] as const) {
       await shot(page, `${model}-condition-${activation.toLowerCase()}`)
       await dialog.getByRole('button', { name: /^确\s*认$/ }).click()
       await expect(dialog).toBeHidden()
+      await expect(page.getByRole('button', { name: /高级编辑$/ })).toBeFocused()
       const before = await exportDesignerXml(page)
       expect(await conditionFromXml(page, before, model)).toBe(previous)
       await page.getByRole('button', { name: /^保存(?:\s*\*)?$/ }).click()
@@ -164,8 +167,29 @@ for (const model of ['tbbpm', 'bpmn'] as const) {
     await expect(restored.getByRole('textbox', { name: '条件表达式', exact: true })).toHaveValue(
       previous
     )
+    await restored.getByRole('textbox', { name: '条件表达式', exact: true }).fill('discarded')
+    await page.keyboard.press('Escape')
+    await expect(restored).toBeHidden()
+    const trigger = page.getByRole('button', { name: /高级编辑$/ })
+    await expect(trigger).toBeFocused()
+    await trigger.press('Enter')
+    await expect(restored.getByRole('textbox', { name: '条件表达式', exact: true })).toHaveValue(
+      previous
+    )
     await restored.getByRole('button', { name: /^取\s*消$/ }).click()
     await expect(restored).toBeHidden()
+    await expect(trigger).toBeFocused()
+
+    const name = page.getByRole('textbox', { name: '连线名称', exact: true })
+    await name.fill('Keyboard saved condition')
+    await name.press('ControlOrMeta+s')
+    await expect(page.getByRole('button', { name: '已保存', exact: true })).toBeVisible()
+    await expect(name).toBeFocused()
+    await page.reload()
+    await expect(page.locator('.x6-graph')).toBeVisible()
+    const saved = await exportDesignerXml(page)
+    expect(saved).toContain('name="Keyboard saved condition"')
+    expect(await conditionFromXml(page, saved, model)).toBe(previous)
     await assertNoPageErrors(errors)
   })
 }

@@ -28,6 +28,26 @@ const enOperate = {
 
   'durable.dueAt': 'Wake / deadline time',
   'durable.requiredFields': 'Complete the required fields',
+  'studio.runCenter': 'Releases & execution',
+  'studio.durableIntro':
+    'Manage versions and deployments, and inspect run progress, active work, and failures.',
+  'studio.processIntro':
+    'Manage versions and deployments, and inspect invocation results, metrics, and logs.',
+  'studio.recentRun': 'Recent run',
+  'studio.recentRuns': 'Runs',
+  'studio.noRuns': 'No runs yet',
+  'studio.signalUnavailable': 'Could not load run status. Refresh the connection to try again.',
+  'studio.waits': 'Waits',
+  'studio.timers': 'Timers',
+  'studio.effects': 'Effects',
+  'studio.inspectRun': 'View run details',
+  'studio.runStatus.RUNNABLE': 'Runnable',
+  'studio.runStatus.RUNNING': 'Running',
+  'studio.runStatus.WAITING': 'Waiting',
+  'studio.runStatus.SUCCEEDED': 'Succeeded',
+  'studio.runStatus.FAILED': 'Failed',
+  'studio.runStatus.CANCELLED': 'Cancelled',
+
   'durable.title': 'Durable Runs',
   'durable.run': 'Run ID',
   'durable.refresh': 'Refresh',

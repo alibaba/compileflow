@@ -1,9 +1,10 @@
 import React from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { BpmnNode } from '@/shared/processes/types/flowDefinition'
+import { isBpmnNode } from '@/shared/processes/types/typeGuards'
+
 import { getBpmnPropertyConfig } from '../config/bpmnPropertyConfig'
-import type { BpmnNode } from '../types/flowDefinition'
-import { isBpmnNode } from '../types/typeGuards'
 
 import { BasePropertiesPanel } from './BasePropertiesPanel'
 

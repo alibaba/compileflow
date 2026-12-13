@@ -79,11 +79,14 @@ describe('TbbpmNodePalette', () => {
       }
     })
 
-    it('should display node counts in badges', () => {
-      renderWithApp(<TbbpmNodePalette graph={null} />)
+    it('displays the total and accurate category node counts', () => {
+      const { container } = renderWithApp(<TbbpmNodePalette graph={null} />)
 
-      const badges = document.querySelectorAll('.ant-badge-count')
-      expect(badges.length).toBeGreaterThan(0)
+      const counts = [...container.querySelectorAll('.palette-category-heading .palette-count')]
+      expect(counts.map((count) => Number(count.textContent))).toEqual([2, 4, 3, 2, 2, 2, 1])
+      expect(container.querySelector('.palette-library-heading .palette-count')).toHaveTextContent(
+        '16'
+      )
     })
   })
 

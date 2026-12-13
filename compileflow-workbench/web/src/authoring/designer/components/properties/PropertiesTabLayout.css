@@ -1,5 +1,5 @@
 .properties-tab-layout {
-  padding: var(--spacing-4) var(--spacing-4) var(--spacing-6);
+  padding: 0 0 var(--spacing-4);
 }
 
 .properties-tab-layout .ant-alert {
@@ -9,26 +9,21 @@
 .properties-tab-layout .ant-form {
   display: flex;
   flex-direction: column;
-  gap: 0;
 }
 
 .properties-tab-layout .ant-form-item {
-  margin-bottom: var(--spacing-4);
+  margin-bottom: 12px;
 }
 
 .properties-tab-layout .ant-form-item-label > label {
-  font-weight: var(--font-weight-medium);
   color: var(--color-text-primary);
 }
 
-/* Example alert at bottom */
-.properties-tab-layout .properties-tab-example {
-  margin-top: var(--spacing-4);
-}
-
-/* Dark mode */
-[data-theme='dark'] .properties-tab-layout .ant-form-item-label > label {
-  color: var(--color-text-primary);
+.properties-tab-intro {
+  margin: 0 0 var(--spacing-3);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 /* Reduced motion */
@@ -36,4 +31,92 @@
   .properties-tab-layout .ant-alert {
     transition: none;
   }
+}
+
+.properties-tab-layout .ant-alert-description {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.wait-output-row,
+.wait-output-fields,
+.wait-output-field,
+.routing-branches,
+.routing-branch {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.wait-output-row,
+.routing-branch {
+  padding: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-panel);
+}
+
+.wait-output-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.wait-output-field {
+  gap: 4px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.wait-output-field .ant-select {
+  width: 100%;
+}
+
+.routing-branch {
+  overflow-wrap: anywhere;
+}
+
+.routing-branch code {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  background: transparent;
+  padding: 0;
+}
+.studio-node-editor .ant-form-item-label > label {
+  font-weight: 550;
+  font-size: 13px;
+}
+.studio-node-editor .ant-form-item-explain,
+.studio-node-editor .ant-form-item-extra {
+  min-height: 0;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.studio-node-editor .ant-form-item-with-help {
+  padding-bottom: 11px;
+}
+.properties-tab-layout .ant-divider {
+  margin: 5px 0 12px !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--studio-accent);
+}
+.properties-tab-layout .ant-divider::before {
+  display: none;
+}
+.properties-tab-layout .ant-divider-inner-text {
+  padding-inline: 0 9px;
+}
+.routing-branch strong b {
+  display: inline-block;
+  background: var(--bg-selected);
+  color: var(--studio-accent);
+  border-radius: 6px;
+  min-width: 22px;
+  text-align: center;
+}
+.routing-branch textarea {
+  font: 12px/1.6 var(--font-family-code);
 }

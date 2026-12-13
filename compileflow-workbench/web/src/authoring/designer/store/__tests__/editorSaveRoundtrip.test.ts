@@ -4,15 +4,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getProcessByCode, updateProcess } from '@/shared/api/processes'
 import type { ProcessDefinition, ProcessModelType } from '@/shared/contracts'
+import * as flowXml from '@/shared/processes/serialization/flowXml'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
 
 import { db } from '../../api/processDatabase'
-import { generateProcessXml } from '../../serialization/flowXml'
 import editorReducer, {
   addNode,
   createProcess,
   loadOperateProcess,
   loadProcess,
   saveProcess,
+  selectCurrentProcessXml,
   updateNode,
 } from '../editorSlice'
 
@@ -45,6 +47,61 @@ describe('save and reload authoring state', () => {
     await db.processes.clear()
     await db.snapshots.clear()
   })
+
+  it.each(['TBBPM', 'BPMN'] as const)(
+    'shares validated %s XML between preview and save, but never across content edits',
+    async (type) => {
+      const store = configureStore({ reducer: { editor: undoable(editorReducer) } })
+      const { flow } = await store.dispatch(createProcess({ type })).unwrap()
+      const generate = vi.spyOn(flowXml, 'generateProcessXml')
+      try {
+        const original = selectCurrentProcessXml(store.getState())
+        expect(original.error).toBeNull()
+        expect(selectCurrentProcessXml(store.getState())).toBe(original)
+        expect(generate).toHaveBeenCalledTimes(1)
+        await store.dispatch(saveProcess(undefined)).unwrap()
+        expect(generate).toHaveBeenCalledTimes(1)
+        expect((await db.processes.get(flow.id))?.definition).toBe(original.xml)
+
+        store.dispatch(
+          addNode({
+            id: 'new-node',
+            type: type === 'BPMN' ? 'bpmn:CallActivity' : 'waitTask',
+            name: 'Changed',
+            position: { x: 10, y: 20 },
+            properties: {},
+          })
+        )
+        const edited = selectCurrentProcessXml(store.getState())
+        expect(edited.error).toBeNull()
+        expect(edited.xml).toContain('id="new-node"')
+        expect(generate).toHaveBeenCalledTimes(2)
+        await store.dispatch(saveProcess(undefined)).unwrap()
+        expect(generate).toHaveBeenCalledTimes(2)
+        expect((await db.processes.get(flow.id))?.definition).toBe(edited.xml)
+
+        store.dispatch(
+          updateNode({
+            documentRequestId: store.getState().editor.present.documentRequestId,
+            id: 'new-node',
+            updates: { name: 'invalid\u0000name' },
+          })
+        )
+        const invalid = selectCurrentProcessXml(store.getState())
+        expect(invalid.error).toBeInstanceOf(Error)
+        expect(invalid.xml).toBe('')
+        expect(generate).toHaveBeenCalledTimes(3)
+        await expect(store.dispatch(saveProcess(undefined)).unwrap()).rejects.toMatchObject({
+          message: invalid.error!.message,
+        })
+        expect(generate).toHaveBeenCalledTimes(3)
+        expect((await db.processes.get(flow.id))?.definition).toBe(edited.xml)
+        expect(store.getState().editor.present.isModified).toBe(true)
+      } finally {
+        generate.mockRestore()
+      }
+    }
+  )
 
   it.each(['TBBPM', 'BPMN'] as const)(
     'saves and reopens an unfinished %s node, then persists its completed configuration',
@@ -85,7 +142,13 @@ describe('save and reload authoring state', () => {
 
       const completedProperties =
         type === 'BPMN' ? { calledElement: 'child', version: 'v1' } : { event: 'ready' }
-      store.dispatch(updateNode({ id: 'unfinished', updates: { properties: completedProperties } }))
+      store.dispatch(
+        updateNode({
+          documentRequestId: store.getState().editor.present.documentRequestId,
+          id: 'unfinished',
+          updates: { properties: completedProperties },
+        })
+      )
       await store.dispatch(saveProcess({ createSnapshot: false })).unwrap()
       const completed = await store.dispatch(loadProcess(flow.id)).unwrap()
 
