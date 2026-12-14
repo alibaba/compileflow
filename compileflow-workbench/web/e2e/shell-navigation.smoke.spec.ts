@@ -71,6 +71,21 @@ for (const language of ['zh', 'en'] as const) {
     }
 
     await page.setViewportSize({ width: 768, height: 900 })
+    // Wait for the resized menu to finish moving links into or out of the overflow
+    // before traversing its focus order.
+    await header.getByRole('navigation').evaluate(async (menu) => {
+      let previous = ''
+      let stableFrames = 0
+      while (stableFrames < 3) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        const layout = Array.from(menu.children, (item) => {
+          const rect = item.getBoundingClientRect()
+          return [rect.x, rect.width, item.getAttribute('aria-hidden')].join(':')
+        }).join(',')
+        stableFrames = layout === previous ? stableFrames + 1 : 0
+        previous = layout
+      }
+    })
     await header.locator('a[href="/"][aria-label]').focus()
     for (let step = 0; step < 16; step += 1) {
       await page.keyboard.press('Tab')
@@ -89,12 +104,13 @@ for (const language of ['zh', 'en'] as const) {
         })
       ).toBe(true)
     }
-    // The last resize can move Operate into the overflow while the click is settling.
-    const overflow = header.locator('.ant-menu-overflow-item-rest .ant-menu-submenu-title')
-    await page.addLocatorHandler(overflow, (trigger) => trigger.hover(), {
-      noWaitAfter: true,
-      times: 1,
+    const operate = header.getByRole('link', {
+      name: language === 'en' ? 'Operate' : '运维',
+      exact: true,
     })
+    if (!(await operate.isVisible())) {
+      await header.locator('.ant-menu-overflow-item-rest .ant-menu-submenu-title').hover()
+    }
     await page
       .getByRole('link', {
         name: language === 'en' ? 'Operate' : '运维',
