@@ -90,6 +90,10 @@
   color: var(--accent);
   box-shadow: var(--shadow-sm);
 }
+.resumeDocument[data-featured] {
+  background: var(--bg-selected);
+  border-color: var(--color-primary-border);
+}
 .resumeCopy {
   display: grid;
   gap: 3px;

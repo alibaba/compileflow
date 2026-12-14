@@ -30,13 +30,9 @@ import { usePreviewGraph, type PreviewGraph } from '@/shared/processes/presentat
 import { FlowScene } from '@/shared/processes/presentation/FlowScene'
 import { layoutScene } from '@/shared/processes/presentation/sceneLayout'
 
-import { EngineArt } from './EngineArt'
+import { EngineArt, FlowSignature } from './EngineArt'
 import styles from './ProductHome.module.css'
-
-const SHOWCASES = {
-  TBBPM: { id: 'learn.tbbpm.parallel', concept: 'landing.parallel' },
-  BPMN: { id: 'learn.bpmn.branch-selection', concept: 'landing.branch' },
-} as const
+import { SHOWCASES } from './showcases'
 
 function useShowcaseExample(model: ProcessModelType) {
   const id = SHOWCASES[model].id
@@ -336,26 +332,6 @@ function WorkflowShowcase() {
   )
 }
 
-function FlowSignature() {
-  return (
-    <svg aria-hidden="true" className={styles.signature} viewBox="0 0 236 24" fill="none">
-      <defs>
-        <linearGradient id="signature-ink">
-          <stop stopColor="#8962ff" />
-          <stop offset=".6" stopColor="#5751ff" />
-          <stop offset="1" stopColor="#19bfff" />
-        </linearGradient>
-      </defs>
-      <g stroke="url(#signature-ink)" strokeWidth="3.5" strokeLinecap="round">
-        <path pathLength="1" d="M5 16 Q41 6 99 10 C133 12 138 20 164 17 S194 6 226 7" />
-        <path pathLength="1" d="M99 10 C132 11 149 -2 177 6 Q194 12 207 9" />
-      </g>
-      <circle cx="227" cy="7" r="7" fill="#19bfff" opacity=".2" />
-      <circle cx="227" cy="7" r="4" fill="#19bfff" />
-    </svg>
-  )
-}
-
 function ProductHero() {
   const { t } = useTranslation()
   return (
@@ -379,7 +355,7 @@ function ProductHero() {
         <h1>
           <span>
             {t('landing.title')}
-            <FlowSignature />
+            <FlowSignature className={styles.signature} />
           </span>
         </h1>
         <p>{t('landing.subtitle')}</p>

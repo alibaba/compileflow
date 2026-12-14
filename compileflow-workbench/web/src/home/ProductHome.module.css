@@ -61,9 +61,6 @@
   font-weight: 700;
   line-height: 1.12;
   letter-spacing: -0.053em;
-  background: linear-gradient(110deg, var(--text-primary) 38%, var(--accent) 81%, #438bff);
-  background-clip: text;
-  color: transparent;
   text-wrap: balance;
 }
 :global(html[lang^='zh']) .hero h1 {
@@ -71,8 +68,12 @@
   letter-spacing: -0.045em;
   line-height: 1.21;
 }
+/* WebKit clips the gradient to the element that paints the glyphs. */
 .hero h1 > span {
   position: relative;
+  background: linear-gradient(110deg, var(--text-primary) 38%, var(--accent) 81%, #438bff);
+  background-clip: text;
+  color: transparent;
 }
 .signature {
   position: absolute;
@@ -549,7 +550,7 @@
 }
 
 @media (forced-colors: active) {
-  .hero h1 {
+  .hero h1 > span {
     color: CanvasText;
   }
 }
