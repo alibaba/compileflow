@@ -52,7 +52,12 @@ function workPage(
     items: [
       {
         kind: 'WAIT',
-        waitOccurrence: { elementId: `wait-${sequence}`, occurrenceSequence: String(sequence) },
+        waitOccurrence: {
+          elementId: `wait-${sequence}`,
+          occurrenceSequence: String(sequence),
+          frontierId: 'root',
+          createdAt: run.createdAt,
+        },
       },
     ],
     nextCursor,
@@ -71,6 +76,43 @@ describe('Durable Run reads', () => {
       nextCursor: null,
     })
     vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
+  })
+
+  it('publishes confirmed Run and Active Work without waiting for a slow timeline or definition', async () => {
+    let finishTimeline!: (value: api.DurableTimeline) => void
+    let rejectDefinition!: (error: Error) => void
+    vi.mocked(api.listDurableTimelineEvents).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishTimeline = resolve
+        })
+    )
+    vi.mocked(api.getDurableDefinition).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDefinition = reject
+        })
+    )
+    vi.mocked(api.listDurableActiveWork).mockResolvedValueOnce(workPage(1, null))
+    const { result } = renderHook(() => useDurableRunData(id))
+
+    await waitFor(() => expect(result.current.work).toEqual(workPage(1, null)))
+    expect(result.current.run).toEqual(run)
+    expect(result.current.loading).toBe(true)
+    expect(result.current.pageLoading).toEqual({ timeline: true, work: false })
+    expect(result.current.timeline).toBeNull()
+
+    // Late independent read errors cannot erase an operator's feedback.
+    act(() => result.current.setError('Command rejected'))
+    await act(async () => {
+      rejectDefinition(new Error('Source unavailable'))
+      finishTimeline(timelinePage(1, null))
+    })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.timeline).toEqual(timelinePage(1, null))
+    expect(result.current.error).toContain('Source unavailable')
+    expect(result.current.error).toContain('Command rejected')
+    expect(result.current.pageLoading).toEqual({ timeline: false, work: false })
   })
 
   it('keeps authorized status available when source access fails, and clears stale control after refresh failure', async () => {
@@ -115,6 +157,20 @@ describe('Durable Run reads', () => {
     }
   )
 
+  it('invalidates an incomplete result when refreshing a completed Run without reading it again', async () => {
+    vi.mocked(api.getDurableResult).mockResolvedValue({ outcome: 'NOT_COMPLETED', json: '{}' })
+    const { result } = renderHook(() => useDurableRunData(id))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(() => result.current.readResult())
+    expect(result.current.result?.outcome).toBe('NOT_COMPLETED')
+
+    vi.mocked(api.getDurableRun).mockResolvedValueOnce({ ...run, status: 'SUCCEEDED' })
+    await act(() => result.current.load())
+    expect(result.current.run?.status).toBe('SUCCEEDED')
+    expect(result.current.result).toBeNull()
+    expect(api.getDurableResult).toHaveBeenCalledOnce()
+  })
+
   it('does not let an older result request overwrite a newer terminal result', async () => {
     let completeOld!: (value: api.DurableResultDocument) => void
     vi.mocked(api.getDurableResult)
@@ -136,6 +192,32 @@ describe('Durable Run reads', () => {
       await pending
     })
     expect(result.current.result?.outcome).toBe('SUCCEEDED')
+  })
+
+  it('tracks a pending active-work page without blocking the independent timeline', async () => {
+    let complete!: (value: Awaited<ReturnType<typeof api.listDurableActiveWork>>) => void
+    vi.mocked(api.listDurableActiveWork)
+      .mockResolvedValueOnce(workPage(1, 'page-2'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve
+          })
+      )
+    const { result } = renderHook(() => useDurableRunData(id))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.more('work')
+    })
+    expect(result.current.pageLoading).toEqual({ work: true, timeline: false })
+    expect(result.current.work).toEqual(workPage(1, 'page-2'))
+    await act(async () => {
+      complete(workPage(2, null))
+      await pending
+    })
+    expect(result.current.pageLoading).toEqual({ work: false, timeline: false })
+    expect(result.current.work).toEqual(workPage(2, null))
   })
 
   it.each(['timeline', 'work'] as const)(

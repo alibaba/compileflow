@@ -26,6 +26,41 @@ describe.each([
       'designer.debug.sim.errorServiceSemanticsUnsupported',
       { nodeId: 'node:42' },
     ],
+    [
+      'SIM_ERROR_VARIABLE_INPUT:amount',
+      'designer.debug.sim.errorVariableInput',
+      { variable: 'amount' },
+    ],
+    [
+      'SIM_ERROR_VARIABLE_TYPE:amount',
+      'designer.debug.sim.errorVariableType',
+      { variable: 'amount' },
+    ],
+    [
+      'SIM_ERROR_VARIABLE_DEFAULT:amount',
+      'designer.debug.sim.errorVariableDefault',
+      { variable: 'amount' },
+    ],
+    [
+      'SIM_ERROR_SCRIPT_UNSUPPORTED:node:42',
+      'designer.debug.sim.errorScriptUnsupported',
+      { nodeId: 'node:42' },
+    ],
+    [
+      'SIM_ERROR_SCRIPT_INPUT:node:42',
+      'designer.debug.sim.errorScriptInput',
+      { nodeId: 'node:42' },
+    ],
+    [
+      'SIM_ERROR_SCRIPT_OUTPUT:node:42',
+      'designer.debug.sim.errorScriptOutput',
+      { nodeId: 'node:42' },
+    ],
+    [
+      'SIM_ERROR_SCRIPT_EXPRESSION:node:42',
+      'designer.debug.sim.errorScriptExpression',
+      { nodeId: 'node:42' },
+    ],
     ['SIM_STEP_NOT_PAUSED', 'designer.debug.sim.errorStepNotPaused', {}],
     ['SIM_ERROR_CONTINUE_NOT_PAUSED', 'designer.debug.sim.errorContinueNotPaused', {}],
     [

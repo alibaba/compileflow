@@ -187,3 +187,70 @@ describe('ProcessTopologyValidator container semantics', () => {
     })
   })
 })
+
+describe('activation by selected edge', () => {
+  test.each(['parallel', 'inclusive'] as const)(
+    'warns once for concurrent %s edges to one non-empty branch',
+    (type) => {
+      const nodes = [
+        node('s', 'start'),
+        node('fork', type),
+        node('work', 'autoTask'),
+        node('join', type),
+        node('e', 'end'),
+      ]
+      const edges = [
+        { id: 's1', sourceId: 's', targetId: 'fork' },
+        {
+          id: 'first',
+          sourceId: 'fork',
+          targetId: 'work',
+          condition: type === 'inclusive' ? 'a' : undefined,
+        },
+        {
+          id: 'second',
+          sourceId: 'fork',
+          targetId: 'work',
+          condition: type === 'inclusive' ? 'b' : undefined,
+        },
+        {
+          id: 'empty1',
+          sourceId: 'fork',
+          targetId: 'join',
+          condition: type === 'inclusive' ? 'c' : undefined,
+        },
+        { id: 'empty2', sourceId: 'fork', targetId: 'join' },
+        { id: 'join1', sourceId: 'work', targetId: 'join' },
+        { id: 'exit', sourceId: 'join', targetId: 'e' },
+      ]
+      const result = validateProcessTopology(flow(nodes, edges))
+      expect(result.valid).toBe(true)
+      expect(result.issues).toMatchObject([
+        {
+          code: 'gateway.repeatedBranchTarget',
+          level: 'warning',
+          nodeIds: ['fork', 'work'],
+          connectionIds: ['first', 'second'],
+        },
+      ])
+    }
+  )
+
+  test('does not count an inclusive default or empty end branches as repeat activations', () => {
+    const nodes = [
+      node('s', 'start'),
+      node('fork', 'inclusive'),
+      node('work', 'autoTask'),
+      node('e', 'end'),
+    ]
+    const edges = [
+      { id: 's1', sourceId: 's', targetId: 'fork' },
+      { id: 'when', sourceId: 'fork', targetId: 'work', condition: 'a' },
+      { id: 'default', sourceId: 'fork', targetId: 'work' },
+      { id: 'empty1', sourceId: 'fork', targetId: 'e', condition: 'b' },
+      { id: 'empty2', sourceId: 'fork', targetId: 'e', condition: 'c' },
+      { id: 'exit', sourceId: 'work', targetId: 'e' },
+    ]
+    expect(validateProcessTopology(flow(nodes, edges)).issues).toEqual([])
+  })
+})

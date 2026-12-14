@@ -3,6 +3,24 @@ declare const __COMPILEFLOW_STANDALONE__: boolean
 const zhAuthoring = {
   ...(typeof __COMPILEFLOW_STANDALONE__ !== 'boolean' || __COMPILEFLOW_STANDALONE__
     ? {
+        'standalone.designerJava.review': '核对已有报告',
+        'standalone.designerJava.reviewHint':
+          '先选择测试时的 .cases.json 原文件，再导入 ./cf test --junit --bind-inputs 生成的可信 XML 报告。浏览器会核对文件，不会运行流程。修改用例后，先点上方“下载当前 XML”再下载用例。关闭窗口会清空用例。',
+        'standalone.designerJava.chooseCases': '选择原用例文件',
+        'standalone.designerJava.clearCases': '清空用例',
+        'standalone.designerJava.inspect': '核对输入与预期',
+        'standalone.designerJava.savedInput': '用例输入（JSON）',
+        'standalone.designerJava.checkEngine': '请检查 JDK、项目依赖和引擎初始化日志。',
+        'standalone.designerJava.checkExecution':
+          '请核对节点参数和运行日志。重试前先确认外部写入是否已经发生。',
+        'standalone.designerJava.checkPreflight':
+          '请先用预检命令检查当前 XML 和依赖，按诊断信息修复后再测试。',
+        'standalone.designerJava.checkTrigger':
+          '流程正在等待触发。请检查输入是否进入了等待节点，用例无法自动触发后续步骤。',
+        'standalone.designerJava.checkOutput':
+          '请检查返回值能否转成 JSON，留意循环引用和不支持的类型。',
+        'standalone.designerJava.checkMismatch':
+          '报告不包含实际输出。请先按输入核对分支、默认值和返回字段，再确认预期是否符合业务规则。',
         'standalone.designerJava.cases': '3. 回归用例',
         'standalone.designerJava.privateCases':
           '关闭窗口或切换流程会清空用例。可导入 .cases.json 追加用例，请按当前流程复核预期。下载文件含明文数据，请勿填写敏感信息。',
@@ -33,13 +51,13 @@ const zhAuthoring = {
         'standalone.designerJava.differentXml':
           '报告与当前流程 XML 不匹配。请核对流程版本和命令中的文件路径。',
         'standalone.designerJava.differentCases':
-          '报告与当前用例不匹配。请核对用例文件、顺序及预期输出。',
+          '报告与当前用例不匹配。请使用测试时的原文件，修改顺序、空格或换行都会改变摘要。',
         'standalone.designerJava.digestUnavailable':
           '当前浏览器无法核对文件摘要。请通过 HTTPS 或 localhost 打开设计器。',
         'standalone.designerJava.summary': '通过 {{successful}} / {{total}}',
         'standalone.designerJava.failedOnly': '只看未通过',
         'standalone.designerJava.reviewFailure':
-          '请先核对流程和输入。只有业务规则改变时，才编辑相应的预期输出。修改后重新下载用例并测试。',
+          '点击“核对输入与预期”可查看明文数据。编辑用例会清除本次结果。',
         'standalone.designerJava.compiled': '编译模式 · {{result}}',
         'standalone.designerJava.interpreted': '解释模式 · {{result}}',
         'standalone.designerJava.passed': '通过',
@@ -285,8 +303,11 @@ const zhAuthoring = {
 
   'designer.xmlEditor.editorRegion': 'XML 代码编辑器',
 
+  'designer.debug.sim.serviceTraceOnly':
+    '未执行服务节点 {{nodes}}。后续路径和变量仅表示这些调用成功时的预览。',
+
   'designer.debug.simulationBanner':
-    '浏览器仅模拟受支持的节点和 Java 条件。服务任务只记录经过的路径，实际调用需要服务器支持。',
+    '浏览器预览路径、Java 条件和简单脚本表达式。脚本只读映射输入，仅通过输出映射写回。服务任务只记录路径。请用实际引擎确认结果。',
 
   'designer.debug.modeSimulation': '浏览器模拟',
 
@@ -523,8 +544,9 @@ const zhAuthoring = {
   'studio.inputMapping': '入',
   'studio.outputMapping': '出',
   'studio.unspecifiedSource': '未指定',
+  'studio.actionResult': '动作返回值',
   'studio.recovery': '恢复方式',
-  'studio.maxAttempts': '最大尝试次数',
+  'studio.maxAttempts': '最大调用次数（含首次）',
   'studio.maxReconcileAttempts': '最大核实次数',
   'studio.recoveryDelay': '恢复间隔',
   'studio.attemptTimeout': '单次超时',
@@ -706,6 +728,7 @@ const zhAuthoring = {
 
   'designer.debug.sim.runComplete': '模拟完成',
 
+  'designer.debug.sim.invalidProcess': '无法开始模拟。{{reason}} 请在校验面板查看详情。',
   'designer.debug.sim.runFailed': '模拟失败：{{message}}',
 
   'designer.debug.sim.resetDone': '已重置',
@@ -763,6 +786,8 @@ const zhAuthoring = {
   'designer.debug.state.running': '运行中',
 
   'designer.debug.state.paused': '已暂停',
+
+  'designer.debug.state.traced': '路径预览完成',
 
   'designer.debug.state.completed': '已完成',
 
@@ -1040,9 +1065,11 @@ const zhAuthoring = {
 
   'designer.props.common.maxAttempts': '最大调用次数',
 
-  'designer.props.common.maxAttemptsHelp': '包含首次尝试，范围 1 到 100',
+  'designer.props.common.maxAttemptsHelp': '包括首次调用。设为 1 时不重试，可填 1 到 100。',
 
   'designer.props.common.effectMaxAttempts': '最大调度次数（含首次）',
+  'designer.props.common.maxReconcileAttemptsHelp':
+    '仅统计查询原操作结果的次数。查询不占用调度次数。',
 
   'designer.props.common.initialBackoff': '初始退避',
 
@@ -1133,7 +1160,14 @@ const zhAuthoring = {
 
   'designer.props.col.direction': '方向',
 
-  'designer.props.col.mappingReference': '来源/目标',
+  'designer.props.col.mappingReference': '本流程表达式',
+  'designer.props.col.mappingTarget': '写入本流程变量',
+  'designer.props.col.callInputTarget': '子流程入参名',
+  'designer.props.col.callOutputSource': '子流程返回值名',
+  'designer.props.common.actionOutputHelp': '填写动作返回值的类型，结果将写入所选流程变量。',
+  'designer.props.common.removeActionOutputSource': '移除动作输出中不适用的 source',
+  'designer.props.common.mappingInput': '传入 (input)',
+  'designer.props.common.mappingOutput': '写回 (output)',
 
   'designer.props.col.defaultValue': '默认值',
 
@@ -1257,7 +1291,7 @@ const zhAuthoring = {
   'designer.props.node.loop.forEachDesc':
     '顺序遍历集合，或使用 Durable 并行处理。配置输出时，按输入顺序汇总结果。',
 
-  'designer.props.node.loop.execution': '执行方式',
+  'designer.props.node.loop.execution': '迭代方式',
 
   'designer.props.node.loop.executionHelp':
     '顺序模式接受 Iterable 或数组；并行模式仅支持 Durable 执行，且输入必须兼容 List',
@@ -1402,6 +1436,23 @@ const zhAuthoring = {
 
   'designer.validation.property.end.shouldNotHaveOutgoing': '结束节点不应有出边',
 
+  'designer.validation.property.process.invalidCode':
+    '流程编码“{{code}}”须以英文字母或数字开头，只能包含英文字母、数字、点、下划线和连字符，最多 128 个字符。',
+
+  'designer.validation.property.node.invalidIdentity':
+    '节点标识“{{id}}”应为 1 至 512 个 Unicode 码点，不能含首尾空白、控制字符或格式字符。',
+
+  'designer.validation.property.node.reservedRootId': '执行节点不能使用引擎保留的根标识 $root。',
+
+  'designer.validation.property.condition.blank':
+    '已声明的条件不能为空。请填写表达式，或明确移除条件。',
+
+  'designer.validation.property.loop.unconditionalControlHasOutgoing':
+    '无条件的 break 或 continue 不能声明出边。',
+
+  'designer.validation.property.gateway.repeatedBranchTarget':
+    '“{{gateway}}”有 {{count}} 条出边指向“{{target}}”。同时命中时，每条边都会执行一次该分支。',
+
   'designer.validation.property.gateway.invalidShape':
     '网关应为分流（1 条入边、至少 2 条出边）或汇聚（至少 2 条入边、1 条出边）；排他分流也允许多条入边。',
 
@@ -1488,6 +1539,9 @@ const zhAuthoring = {
     '请选择一种有效的参数值来源，修正冲突或不受支持的绑定。',
   'designer.validation.property.mapping.inapplicableMetadata':
     'metadata 仅用于 Effect 输入，且不能与 source 或 value 同时声明',
+  'designer.validation.property.mapping.unsupportedFields':
+    '该映射无法导出，含不支持的字段 {{fields}}。',
+  'designer.props.common.removeUnsupportedMappingFields': '移除不支持的字段',
   'designer.validation.property.mapping.inapplicableValue':
     'value 仅适用于未设置 source 的输入映射（{{reason}}）',
 
@@ -1913,6 +1967,21 @@ const zhAuthoring = {
   'designer.debug.sim.errorServiceSemanticsUnsupported':
     '节点 {{nodeId}} 配置了变量映射、调用策略或 Effect，超出浏览器模拟范围。请在支持这些能力的服务器上验证。',
 
+  'designer.debug.sim.errorScriptUnsupported':
+    '节点 {{nodeId}} 的脚本语言或执行策略超出模拟范围。请在支持该配置的引擎中验证。',
+  'designer.debug.sim.errorScriptInput':
+    '节点 {{nodeId}} 的脚本输入无法模拟。请检查目标名、类型，以及来源表达式或常量。',
+  'designer.debug.sim.errorScriptOutput':
+    '节点 {{nodeId}} 的脚本结果未写回。请检查唯一输出、返回类型和目标变量。复杂转换请用引擎验证。',
+  'designer.debug.sim.errorScriptExpression':
+    '节点 {{nodeId}} 仅支持简单的 Java return 表达式或单个 QLExpress 表达式。请用输入映射引入变量，用输出映射写回结果。',
+  'designer.debug.sim.errorVariableInput':
+    '变量 {{variable}} 不是已声明的流程输入。请仅传入标记为 param 的变量。',
+  'designer.debug.sim.errorVariableType':
+    '浏览器无法按声明的类型或数值范围解析变量 {{variable}}。请检查输入，或使用引擎验证。',
+  'designer.debug.sim.errorVariableDefault':
+    '浏览器无法解析变量 {{variable}} 的默认值。请检查类型和值，或使用引擎验证。',
+
   'designer.debug.sim.errorStepNotPaused': '只能在暂停状态下单步执行',
 
   'designer.debug.sim.errorContinueNotPaused': '只能在暂停状态下继续执行',
@@ -1982,6 +2051,7 @@ const zhAuthoring = {
   'designer.props.ph.javaType': 'java.lang.String',
 
   'designer.props.ph.mappingReference': '选择流程变量',
+  'designer.props.ph.inputExpression': '例如 amount 或 amount * 2',
 
   'designer.props.ph.defaultValue': '输入字面量',
 
@@ -2191,6 +2261,16 @@ const zhAuthoring = {
 
   'designer.edge.namePlaceholder': '输入连线名称',
 
+  'designer.edge.incompleteCondition': '条件未填完，请输入表达式。',
+
+  'designer.edge.makeDefault': '设为默认分支',
+
+  'designer.edge.defaultBranch': '默认分支',
+
+  'designer.edge.useCondition': '改用条件',
+
+  'designer.edge.removeCondition': '移除条件',
+
   'designer.edge.condition': '条件表达式',
 
   'designer.edge.advancedEdit': '高级编辑',
@@ -2244,7 +2324,7 @@ const zhAuthoring = {
 
   'designer.variableManager.col.dataType': '数据类型',
 
-  'designer.variableManager.col.direction': '方向',
+  'designer.variableManager.col.direction': '角色',
 
   'designer.variableManager.col.defaultValue': '默认值',
 
@@ -2254,9 +2334,9 @@ const zhAuthoring = {
 
   'designer.variableManager.dir.param': '入参',
 
-  'designer.variableManager.dir.return': '返回',
+  'designer.variableManager.dir.return': '返回值',
 
-  'designer.variableManager.dir.inner': '内部',
+  'designer.variableManager.dir.inner': '流程内部',
 
   'designer.variableManager.deleted': '变量已删除',
 
@@ -2284,7 +2364,10 @@ const zhAuthoring = {
 
   'designer.variableManager.field.dataTypePlaceholder': '例如 int 或 java.lang.String',
 
-  'designer.variableManager.field.direction': '方向',
+  'designer.variableManager.field.direction': '变量角色',
+  'designer.variableManager.roleHelp.param': '启动时可传入，流程中也可修改。结束时不作为返回值。',
+  'designer.variableManager.roleHelp.inner': '流程内共享。启动时不能传入，结束时不返回。',
+  'designer.variableManager.roleHelp.return': '启动时不能传入。流程结束时返回该变量的当前值。',
 
   'designer.variableManager.field.description': '说明',
 
@@ -2394,6 +2477,13 @@ const zhAuthoring = {
   'designer.flowInit.createFailed': '创建流程失败',
 
   'designer.flowInit.operateLoaded': '已加载流程：{{name}}',
+  'designer.publicationDiagnostic.title': '发布诊断 · {{problemCode}}',
+  'designer.publicationDiagnostic.location': '当前草稿与发布失败时一致，请检查节点 {{nodeId}}。',
+  'designer.publicationDiagnostic.locate': '定位节点',
+  'designer.publicationDiagnostic.stale': '草稿版本已变化。请重新校验当前流程，旧诊断不再适用。',
+  'designer.publicationDiagnostic.changed':
+    '草稿有未保存的修改或正在保存，暂不使用之前的诊断定位。',
+  'designer.publicationDiagnostic.missing': '当前流程中找不到诊断指向的节点，无法定位。',
 
   'designer.flowInit.operateLoadFailed': '加载流程失败：{{message}}',
 

@@ -19,9 +19,11 @@ import static com.alibaba.compileflow.engine.core.semantic.rules.SemanticText.re
 import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
+import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
 import com.alibaba.compileflow.engine.core.semantic.rules.ProcessNames;
 import com.alibaba.compileflow.engine.core.model.action.EffectiveInvocationPolicy;
+import java.io.Serial;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -276,17 +278,43 @@ public final class ProcessSemanticPlan {
         }
     }
 
+    /**
+     * An invalid binding in an otherwise well-formed definition.
+     */
+    public static final class InvalidBinding extends IllegalArgumentException {
+        @Serial
+        private static final long serialVersionUID = 1L;
+        private final String nodeId;
+        private final String fieldPath;
+
+        private InvalidBinding(String nodeId, String fieldPath, String message) {
+            this(nodeId, fieldPath, message, null);
+        }
+
+        public InvalidBinding(String nodeId, String fieldPath, String message, Throwable cause) {
+            super(message, cause);
+            this.nodeId = nodeId;
+            this.fieldPath = fieldPath;
+        }
+
+        public String nodeId() {
+            return nodeId;
+        }
+
+        public String fieldPath() {
+            return fieldPath;
+        }
+    }
+
     private void validateNodeBindings(NodePlan node) {
         Map<String, VisibleVariable> visible = visibleVariables(node.id());
         validateIteration(node, visibleVariablesBeforeIteration(node));
         if (node.operation() instanceof ActionPlan action) {
             validateActionBindings(node.id(), action, visible);
         } else if (node.operation() instanceof ProcessCallPlan call) {
-            call.inputs().forEach(input -> {
-                if (ProcessNames.isIdentifier(input.sourceExpression())) {
-                    requireVisible(node.id(), input.sourceExpression(), visible);
-                }
-            });
+            call
+                .inputs()
+                .forEach(input -> validateInputSource(node.id(), input.sourceExpression(), visible));
             call.outputs().forEach(output -> {
                 VariablePlan target = requireVariable(output.target());
                 requireSameType("Process call output at node '" + node.id() + "'", output.targetType(),
@@ -299,12 +327,12 @@ public final class ProcessSemanticPlan {
         if (node.iteration() instanceof IterationPlan.While whilePlan) {
             validateIterationVariable(node.id(), whilePlan.indexVariable(), visible);
         } else if (node.iteration() instanceof IterationPlan.ForEach forEach) {
-            VisibleVariable collection = requireVisible(node.id(), forEach.collectionVariable(), visible);
+            VisibleVariable collection = requireVisible(node.id(), forEach.collectionVariable(), visible, "collection");
             validateForEachInputType(node.id(), collection.typeName(), forEach.itemType());
             validateIterationVariable(node.id(), forEach.itemVariable(), visible);
             validateIterationVariable(node.id(), forEach.indexVariable(), visible);
             if (Objects.equals(forEach.itemVariable(), forEach.indexVariable())) {
-                throw new IllegalArgumentException(
+                throw new InvalidBinding(node.id(), "index",
                         "Node '" + node.id() + "' declares the same item and index variable '" + forEach.itemVariable() + "'");
             }
             if (forEach.outputTargetVariable() != null) {
@@ -321,19 +349,19 @@ public final class ProcessSemanticPlan {
         if (collectionClass.isArray()) {
             Class<?> componentClass = boxedClass(collectionClass.getComponentType());
             if (!declaredItemClass.isAssignableFrom(componentClass)) {
-                throw new IllegalArgumentException(
+                throw new InvalidBinding(nodeId, "itemType",
                         "Foreach node '" + nodeId + "' declares item type '" + itemType
                         + "' incompatible with array type '" + collectionType + "'");
             }
             return;
         }
         if (!Iterable.class.isAssignableFrom(collectionClass)) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, "collection",
                     "Foreach node '" + nodeId + "' collection variable must be an Iterable or array, found '" + collectionType + "'");
         }
 
         if (!DataTypes.canReadIterableElementAs(collectionType, itemType)) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, "itemType",
                     "Foreach node '" + nodeId + "' declares item type '" + itemType
                     + "' incompatible with collection type '" + collectionType + "'");
         }
@@ -341,23 +369,23 @@ public final class ProcessSemanticPlan {
 
     private static void validateForEachOutputTypes(String nodeId, VariablePlan source, VariablePlan target) {
         if (source.name().equals(target.name())) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, "output.target",
                     "Foreach node '" + nodeId + "' output source and target variables must be different");
         }
         if (DataTypes.getJavaClass(target.dataType()) != List.class) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, "output.target",
                     "Foreach node '" + nodeId + "' output target variable '" + target.name()
                     + "' must declare java.util.List; aggregation does not promise a concrete List implementation");
         }
         if (source.role() != VariableRole.INNER) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, "output.source",
                     "Foreach node '" + nodeId + "' output source variable '" + source.name() + "' must be an inner process variable");
         }
         List<String> arguments = DataTypes.getTypeArguments(target.dataType());
         if (arguments.size() == 1
                 && (arguments.get(0).startsWith("?")
                 || !DataTypes.sameDeclaredType(arguments.get(0), DataTypes.normalizeToObjectTypeName(source.dataType())))) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, "output.target",
                     "Foreach node '" + nodeId + "' output target type '" + target.dataType()
                     + "' must contain output source type '" + source.dataType() + "'");
         }
@@ -370,7 +398,7 @@ public final class ProcessSemanticPlan {
     private void validateActionBindings(String nodeId, ActionPlan action, Map<String, VisibleVariable> visible) {
         action.inputs().forEach(input -> {
             if (input.source() instanceof ActionPlan.InputSource.Expression expression) {
-                validateActionInput(nodeId, expression.value(), visible);
+                validateInputSource(nodeId, expression.value(), visible);
             }
         });
         if (action.output() != null) {
@@ -379,18 +407,19 @@ public final class ProcessSemanticPlan {
         }
     }
 
-    private static void validateActionInput(String nodeId, String sourceExpression,
+    private static void validateInputSource(String nodeId, String sourceExpression,
             Map<String, VisibleVariable> visible) {
-        if (ProcessNames.isIdentifier(sourceExpression)) {
-            requireVisible(nodeId, sourceExpression, visible);
+        String name = JavaExpressionInspector.singleVariable(sourceExpression);
+        if (name != null) {
+            requireVisible(nodeId, name, visible, "input.source");
         }
     }
 
     private static VisibleVariable requireVisible(String nodeId, String variableName,
-            Map<String, VisibleVariable> visible) {
+            Map<String, VisibleVariable> visible, String fieldPath) {
         VisibleVariable variable = visible.get(variableName);
         if (variable == null) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, fieldPath,
                     "Node '" + nodeId + "' references variable '" + variableName + "' outside its visible scope");
         }
         return variable;
@@ -403,7 +432,7 @@ public final class ProcessSemanticPlan {
         }
         requireUserVariableName(variableName, "iteration variable");
         if (visible.containsKey(variableName)) {
-            throw new IllegalArgumentException(
+            throw new InvalidBinding(nodeId, "iteration",
                     "Iteration variable '" + variableName + "' at node '" + nodeId + "' shadows a visible variable");
         }
     }
@@ -529,7 +558,7 @@ public final class ProcessSemanticPlan {
             }
             if (deadline instanceof WaitDeadline.At at) {
                 append(canonical, "await.deadline.kind", "WAKE_AT_LITERAL");
-                append(canonical, "await.deadline.value", at.text());
+                append(canonical, "await.deadline.value", at.value().toString());
             } else if (deadline instanceof WaitDeadline.AtExpression at) {
                 append(canonical, "await.deadline.kind", "WAKE_AT_EXPRESSION");
                 append(canonical, "await.deadline.value", at.expression());
@@ -750,6 +779,10 @@ public final class ProcessSemanticPlan {
             outgoingTransitions = List.copyOf(Objects.requireNonNull(outgoingTransitions, "outgoingTransitions"));
             controlCondition = optionalReadOnlyExpression(controlCondition, "controlCondition");
             boolean conditionalGateway = kind == NodeKind.EXCLUSIVE_GATEWAY || kind == NodeKind.INCLUSIVE_GATEWAY;
+            // A sole successor is unconditional. A default only selects a fallback among alternatives.
+            if (conditionalGateway && outgoingTransitions.size() == 1 && outgoingTransitions.get(0).defaultFlow()) {
+                outgoingTransitions = List.of(new TransitionPlan(outgoingTransitions.get(0).targetId(), null, false));
+            }
             if (conditionalGateway) {
                 long defaultFlowCount =
                         outgoingTransitions

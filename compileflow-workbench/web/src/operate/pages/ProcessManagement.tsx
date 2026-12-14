@@ -2,7 +2,9 @@ import {
   CheckCircleOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DiffOutlined,
   EditOutlined,
+  FileSearchOutlined,
   HistoryOutlined,
   MoreOutlined,
   PlusOutlined,
@@ -11,10 +13,21 @@ import {
   UploadOutlined,
 } from '@ant-design/icons'
 import type { MenuProps, TableColumnsType } from 'antd'
-import { Alert, App, Button, Dropdown, Input, Select, Space, Table, Tooltip, Upload } from 'antd'
-import { isAxiosError } from 'axios'
+import {
+  Alert,
+  App,
+  Button,
+  Dropdown,
+  Input,
+  Select,
+  Space,
+  Spin,
+  Table,
+  Tooltip,
+  Upload,
+} from 'antd'
 import type { TFunction } from 'i18next'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
@@ -26,13 +39,16 @@ import {
   importProcessXml,
   publishProcess,
 } from '@/shared/api/processes'
+import { lazyRoute } from '@/shared/components/lazyRoute'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
+import { LocalizedModal } from '@/shared/components/LocalizedModal'
 import type { ActiveFilter } from '@/shared/components/page'
 import { DataPageShell, FilterBar, modelTypeToTagKind, SemanticTag } from '@/shared/components/page'
 import { isOperateMockMode } from '@/shared/config/buildConfig'
 import type { ProcessSummary, ProcessModelType } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
 import { useDebounce } from '@/shared/hooks/useDebounce'
+import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { type FilterParsers, useFilterState } from '@/shared/hooks/useFilterState'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { usePaginationItemRender } from '@/shared/hooks/usePaginationItemRender'
@@ -40,18 +56,23 @@ import { formatDateTime } from '@/shared/i18n/dateTime'
 import { createUniqueId } from '@/shared/identifiers'
 import { createLogger } from '@/shared/logging/logger'
 import { openDesignerFromOperateProcessCode } from '@/shared/navigation/designerNavigation'
-import {
-  createOperateDeployWizardPath,
-  createOperateExecutionPath,
-} from '@/shared/navigation/routes'
+import { executionPath, type ExecutionTarget } from '@/shared/navigation/executionNavigation'
+import { createOperateDeployWizardPath } from '@/shared/navigation/routes'
 import { DEFAULT_BPMN_WITH_EVENTS_XML } from '@/shared/processes/bpmnTemplates'
 import { withProcessXmlIdentity } from '@/shared/processes/processXmlIdentity'
 import { DEFAULT_TBBPM_XML, TBBPM_STARTER_XML } from '@/shared/processes/tbbpmTemplates'
 
+import {
+  PublicationDiagnostics,
+  publicationFailureFor,
+  type PublicationFailure,
+} from './PublicationDiagnostics'
 import { PublicationHistory, latestPublicationVersion } from './PublicationHistory'
+import { usePublicationPreview } from './PublicationPreview'
 
 const { Option } = Select
 const { Search } = Input
+const ChangeReview = lazyRoute(() => import('@/operate/comparison/ChangeReview'))
 const logger = createLogger('ProcessManagement')
 const PAGE_SIZE = 10
 const MAX_PROCESS_CODE_LENGTH = 128
@@ -79,37 +100,6 @@ const PROCESS_FILTER_PARSERS: FilterParsers<ProcessFilterState> = {
   },
 }
 
-interface PublicationFailure {
-  processCode: string
-  messages: string[]
-}
-
-function publicationMessages(
-  error: unknown,
-  fallback: string,
-  preflightNextSteps: string
-): string[] {
-  if (!isAxiosError(error)) return [fallback]
-  const body: unknown = error.response?.data
-  if (!body || typeof body !== 'object') return [fallback]
-  const nextSteps =
-    Reflect.get(body, 'code') === 'PROCESS_PREFLIGHT_FAILED' ? [preflightNextSteps] : []
-  const preflight: unknown = Reflect.get(body, 'preflight')
-  if (preflight && typeof preflight === 'object') {
-    const items: unknown = Reflect.get(preflight, 'items')
-    if (Array.isArray(items)) {
-      const messages = items.flatMap((item: unknown) => {
-        if (!item || typeof item !== 'object' || Reflect.get(item, 'status') === 'PASS') return []
-        const message: unknown = Reflect.get(item, 'message')
-        return typeof message === 'string' && message.trim() ? [message] : []
-      })
-      if (messages.length) return [...messages, ...nextSteps]
-    }
-  }
-  const detail: unknown = Reflect.get(body, 'detail')
-  return [typeof detail === 'string' && detail.trim() ? detail : fallback, ...nextSteps]
-}
-
 interface Review {
   code: string
   version?: string
@@ -127,6 +117,7 @@ interface ProcessManagementState {
   handleDuplicate: (code: string, name: string) => Promise<void>
   handleImportXml: (file: File) => Promise<boolean>
   handlePublish: (code: string, revision: string) => Promise<void>
+  publicationIntent: (code: string, revision: string) => { intent: string; idempotencyKey: string }
   keywordInput: string
   loadError: boolean
   loading: boolean
@@ -398,12 +389,16 @@ export function useProcessManagementData(
     [beginMutation, endMutation, navigate, t]
   )
 
+  const publicationIntent = useCallback((code: string, revision: string) => {
+    const intent = `${code}\u0000${revision}`
+    const idempotencyKey = publicationIntents.current.get(intent) ?? createUniqueId()
+    publicationIntents.current.set(intent, idempotencyKey)
+    return { intent, idempotencyKey }
+  }, [])
   const handlePublish = useCallback(
     async (code: string, revision: string) => {
-      const intent = `${code}\u0000${revision}`
       if (!beginMutation()) return
-      const idempotencyKey = publicationIntents.current.get(intent) ?? createUniqueId()
-      publicationIntents.current.set(intent, idempotencyKey)
+      const { intent, idempotencyKey } = publicationIntent(code, revision)
       setPublicationFailure(null)
       try {
         const release = await publishProcess(code, revision, idempotencyKey)
@@ -415,20 +410,15 @@ export function useProcessManagementData(
       } catch (error) {
         if (!activeReload.current) return
         logger.error('Failed to publish process', toError(error), { code })
-        setPublicationFailure({
-          processCode: code,
-          messages: publicationMessages(
-            error,
-            t('process.publishError'),
-            t('process.preflightNextSteps')
-          ),
-        })
-        message.error(t('process.publishError'))
+        const failure = publicationFailureFor(error, code, revision, t)
+        setPublicationFailure(failure)
+        if (failure.projectionPending) message.warning(t('process.projectionPending'))
+        else message.error(t('process.publishError'))
       } finally {
         endMutation()
       }
     },
-    [beginMutation, endMutation, message, t, onReview]
+    [beginMutation, endMutation, message, publicationIntent, t, onReview]
   )
 
   return {
@@ -441,6 +431,7 @@ export function useProcessManagementData(
     handleDuplicate,
     handleImportXml,
     handlePublish,
+    publicationIntent,
     publicationFailure,
     keywordInput: filters.keywordInput,
     loadError,
@@ -453,6 +444,32 @@ export function useProcessManagementData(
     setPage: filters.setPage,
     total,
   }
+}
+
+function ReviewChangesAction() {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button icon={<DiffOutlined />} onClick={() => setOpen(true)}>
+        {t('comparison.title')}
+      </Button>
+      {open && (
+        <LocalizedModal
+          open
+          centered
+          width={960}
+          title={t('comparison.title')}
+          footer={null}
+          onCancel={() => setOpen(false)}
+        >
+          <Suspense fallback={<Spin />}>
+            <ChangeReview />
+          </Suspense>
+        </LocalizedModal>
+      )}
+    </>
+  )
 }
 
 function ProcessPageActions({
@@ -482,7 +499,8 @@ function ProcessPageActions({
   ]
 
   return (
-    <Space>
+    <Space wrap>
+      <ReviewChangesAction />
       <Upload
         accept=".xml,.bpmn,.bpm"
         showUploadList={false}
@@ -539,17 +557,21 @@ function ProcessFilters({ state, t }: { state: ProcessManagementState; t: TFunct
 
 function ProcessRowActions({
   process,
+  target,
   navigate,
   onDelete,
   onDuplicate,
+  onCheck,
   onPublish,
   onReview,
   t,
 }: {
   process: ProcessSummary
+  target: ExecutionTarget | undefined
   navigate: Navigate
   onDelete: (code: string, revision: string) => Promise<void>
   onDuplicate: (code: string, name: string) => Promise<void>
+  onCheck: (process: ProcessSummary) => void
   onPublish: (code: string, revision: string) => Promise<void>
   onReview: ReviewPublication
   t: TFunction
@@ -562,12 +584,27 @@ function ProcessRowActions({
       onReview({ code: process.code })
     else void navigate(path)
   }
+  const path = executionPath(target, { processCode: process.code })
   const moreItems: MenuProps['items'] = [
-    {
-      key: 'execute',
-      label: t('executions.submit'),
-      onClick: () => openPublished(createOperateExecutionPath({ processCode: process.code })),
-    },
+    ...(path
+      ? [
+          {
+            key: 'execute',
+            label: t(isOperateMockMode() ? 'executions.submit' : 'studio.execution'),
+            onClick: () => openPublished(path),
+          },
+        ]
+      : []),
+    ...(!isOperateMockMode()
+      ? [
+          {
+            key: 'publication-preview',
+            icon: <FileSearchOutlined />,
+            label: t('publicationCheck.title'),
+            onClick: () => onCheck(process),
+          },
+        ]
+      : []),
     {
       key: 'publish',
       icon: <CheckCircleOutlined />,
@@ -640,16 +677,20 @@ function ProcessRowActions({
 }
 
 function createProcessColumns({
+  target,
   navigate,
   onDelete,
   onDuplicate,
+  onCheck,
   onPublish,
   onReview,
   t,
 }: {
+  target: ExecutionTarget | undefined
   navigate: Navigate
   onDelete: (code: string, revision: string) => Promise<void>
   onDuplicate: (code: string, name: string) => Promise<void>
+  onCheck: (process: ProcessSummary) => void
   onPublish: (code: string, revision: string) => Promise<void>
   onReview: ReviewPublication
   t: TFunction
@@ -714,9 +755,11 @@ function createProcessColumns({
       render: (_: unknown, process: ProcessSummary) => (
         <ProcessRowActions
           process={process}
+          target={target}
           navigate={navigate}
           onDelete={onDelete}
           onDuplicate={onDuplicate}
+          onCheck={onCheck}
           onPublish={onPublish}
           onReview={onReview}
           t={t}
@@ -734,17 +777,26 @@ function ProcessManagement() {
   const [review, setReview] = useState<Review>()
   const state = useProcessManagementData(t, navigate, setReview)
   const reviewed = review && state.processes.find((process) => process.code === review.code)
+  const { check, dialog } = usePublicationPreview(
+    state.processes,
+    state.publicationIntent,
+    state.reload
+  )
+  const { capabilities } = useExecutionCapabilities()
+  const target = capabilities?.target
   const columns = useMemo(
     () =>
       createProcessColumns({
+        target,
         navigate,
         onDelete: state.handleDelete,
         onDuplicate: state.handleDuplicate,
+        onCheck: check,
         onPublish: state.handlePublish,
         onReview: setReview,
         t,
       }),
-    [navigate, state.handleDelete, state.handleDuplicate, state.handlePublish, t]
+    [target, navigate, state.handleDelete, state.handleDuplicate, check, state.handlePublish, t]
   )
 
   return (
@@ -752,7 +804,7 @@ function ProcessManagement() {
       title={t('process.management')}
       accent="operate"
       eyebrow={t('nav.operate')}
-      subtitle={t('process.managementDesc')}
+      subtitle={t(isOperateMockMode() ? 'process.demoManagementDesc' : 'process.managementDesc')}
       actions={
         <ProcessPageActions
           onCreate={state.handleCreateProcess}
@@ -772,17 +824,21 @@ function ProcessManagement() {
         />
       )}
       {state.loadError && <LoadErrorAlert onRetry={state.reload} />}
+      {dialog}
       {state.publicationFailure && (
         <Alert
-          type="error"
+          type={state.publicationFailure.projectionPending ? 'warning' : 'error'}
           showIcon
-          title={`${t('process.publishError')} (${state.publicationFailure.processCode})`}
+          title={`${t(state.publicationFailure.projectionPending ? 'process.projectionPending' : 'process.publishError')} (${state.publicationFailure.processCode})`}
           description={
-            <ul>
-              {state.publicationFailure.messages.map((diagnostic, index) => (
-                <li key={index}>{diagnostic}</li>
-              ))}
-            </ul>
+            <PublicationDiagnostics
+              failure={state.publicationFailure}
+              modelType={
+                state.processes.find(
+                  (process) => process.code === state.publicationFailure?.processCode
+                )?.type
+              }
+            />
           }
         />
       )}

@@ -3,7 +3,7 @@ import { Link, MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import { SidebarProvider } from '@/shared/contexts/SidebarContext'
-import { getSidebarDomain } from '@/shared/navigation/hubRoots'
+import { getSidebarDomain, isHubRootPath } from '@/shared/navigation/hubRoots'
 
 import AppShell from '../AppShell'
 
@@ -44,6 +44,10 @@ describe('sidebar route ownership', () => {
     for (const path of ['/', '/learn', '/build', '/build/designer', '/settings']) {
       expect(getSidebarDomain(path)).toBeNull()
     }
+    expect(isHubRootPath('/LEARN/')).toBe(true)
+    expect(isHubRootPath('/build/')).toBe(true)
+    expect(getSidebarDomain('/LEARN/')).toBeNull()
+    expect(getSidebarDomain('/OPERATE/')).toBe('operate')
     expect(getSidebarDomain('/operate')).toBe('operate')
     expect(getSidebarDomain('/learn/examples')).toBe('learn')
     expect(getSidebarDomain('/operate/processes')).toBe('operate')

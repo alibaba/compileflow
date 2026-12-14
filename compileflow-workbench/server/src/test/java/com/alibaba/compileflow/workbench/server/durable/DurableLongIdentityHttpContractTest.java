@@ -61,6 +61,8 @@ import com.alibaba.compileflow.workbench.server.security.ServerIdentity;
 import com.alibaba.compileflow.workbench.server.web.ApiExceptionHandler;
 import jakarta.validation.Validation;
 import jakarta.validation.ValidatorFactory;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -166,7 +168,7 @@ class DurableLongIdentityHttpContractTest {
 
     @Test
     void activeOccurrencesPreserveSequenceAndAuthorityWithoutStringifyingCounts() throws Exception {
-        mvc
+        String actual = mvc
             .perform(get("/api/durable/runs/" + RUN_ID.value() + "/active-work"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.items[0].waitOccurrence.occurrenceSequence").isString())
@@ -178,7 +180,16 @@ class DurableLongIdentityHttpContractTest {
             .andExpect(jsonPath("$.items[2].effect.reviewRevision").isString())
             .andExpect(jsonPath("$.items[2].effect.reviewRevision").value(MAX))
             .andExpect(jsonPath("$.items[2].effect.dispatchAttempts").value(0))
-            .andExpect(jsonPath("$.nextCursor").value((Object) null));
+            .andExpect(jsonPath("$.nextCursor").value((Object) null))
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+        Path fixture = Path.of("..", "web", "src", "shared", "contracts", "fixtures", "durable-active-work.json");
+        if (Boolean.getBoolean("compileflow.updateContractFixtures")) {
+            Files.createDirectories(fixture.getParent());
+            Files.writeString(fixture, actual + "\n");
+        }
+        assertThat(mapper.readTree(actual)).isEqualTo(mapper.readTree(Files.readString(fixture)));
     }
 
     @Test

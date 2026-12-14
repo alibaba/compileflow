@@ -5,7 +5,7 @@ import {
   FunctionOutlined,
 } from '@ant-design/icons'
 import type { SelectProps } from 'antd'
-import { Alert, Button, Collapse, Input, Select, Space, Tag, Tooltip } from 'antd'
+import { Alert, Button, Collapse, Select, Space, Tag, Tooltip } from 'antd'
 import type { TFunction } from 'i18next'
 import type { MutableRefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -14,10 +14,9 @@ import { useTranslation } from 'react-i18next'
 import { checkJavaConditionExpression } from '@/shared/processes/validation/javaConditionExpression'
 
 import type { ExpressionVariable } from './expressionVariables'
+import { replaceXmlSelection, XmlValueTextArea } from './properties/XmlValueTextArea'
 
 import './ExpressionBuilder.css'
-
-const { TextArea } = Input
 
 type BuilderMode = 'visual' | 'text'
 
@@ -193,7 +192,7 @@ function insertTextAtCursor(
 
   const start = textarea.selectionStart
   const end = textarea.selectionEnd
-  const newText = expressionText.substring(0, start) + text + suffix + expressionText.substring(end)
+  const newText = replaceXmlSelection(expressionText, start, end, text + suffix)
 
   onChange(newText)
 
@@ -310,12 +309,13 @@ function ExpressionTextInput({
   return (
     <div>
       <div className="expression-builder-label">{t('designer.expr.label')}</div>
-      <TextArea
+      <XmlValueTextArea
         ref={(node) => {
           textareaRef.current = node?.resizableTextArea?.textArea ?? null
         }}
         value={expressionText}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
+        autoSize={false}
         placeholder={t('designer.expr.placeholder')}
         rows={4}
         className="expression-builder-textarea"

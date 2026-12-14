@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.deploy.api.error;
 
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -22,10 +23,10 @@ import java.util.Objects;
 /**
  * Structured deployment failure with a bounded error code and optional process context.
  *
- * <p>Context fields are trimmed with {@link String#trim()} and empty results become {@code null}.
- * These fields are not length-validated or redacted. Callers must choose safe diagnostic values
- * for transport mapping and structured logs; exception messages and causes are not stable
- * machine contracts.
+ * <p>Namespace, code, version and Alias context fields are trimmed with {@link String#trim()}.
+ * Empty results become {@code null}. These fields have no length limit. Publication call details
+ * preserve validated identifiers. Callers must choose safe diagnostic values for transport and
+ * logging. Exception messages and causes are local diagnostics.</p>
  *
  * @author yusu
  */
@@ -62,14 +63,27 @@ public final class DeploymentException extends RuntimeException {
      * @serial optional published Alias context
      */
     private final String alias;
+    /**
+     * @serial exact direct call site, if available
+     */
+    private final String callSiteId;
+    /**
+     * @serial missing child code in the caller namespace, if available
+     */
+    private final String dependencyCode;
+    /**
+     * @serial missing child version in the caller namespace, if available
+     */
+    private final String dependencyVersion;
 
     private DeploymentException(DeploymentErrorCode errorCode, String message, Throwable cause, String namespace,
             String code, String version, String alias) {
-        this(errorCode, message, cause, namespace, code, version, alias, CommitOutcome.UNKNOWN);
+        this(errorCode, message, cause, namespace, code, version, alias, CommitOutcome.UNKNOWN, null, null);
     }
 
     private DeploymentException(DeploymentErrorCode errorCode, String message, Throwable cause, String namespace,
-            String code, String version, String alias, CommitOutcome commitOutcome) {
+            String code, String version, String alias, CommitOutcome commitOutcome, String callSiteId,
+            ProcessRef.Version dependency) {
         super(message, cause);
         this.commitOutcome = Objects.requireNonNull(commitOutcome, "commitOutcome");
         this.errorCode = Objects.requireNonNull(errorCode, "errorCode");
@@ -77,6 +91,9 @@ public final class DeploymentException extends RuntimeException {
         this.code = trimToNull(code);
         this.version = trimToNull(version);
         this.alias = trimToNull(alias);
+        this.callSiteId = callSiteId;
+        this.dependencyCode = dependency == null ? null : dependency.code();
+        this.dependencyVersion = dependency == null ? null : dependency.version();
     }
 
     /**
@@ -119,8 +136,30 @@ public final class DeploymentException extends RuntimeException {
         if (commitOutcome == outcome) {
             return this;
         }
-        DeploymentException failure =
-                new DeploymentException(errorCode, getMessage(), getCause(), namespace, code, version, alias, outcome);
+        return copy(outcome, callSiteId, getDependency());
+    }
+
+    /**
+     * Returns a publication failure located at a declared call in the submitted definition.
+     *
+     * @param siteId direct call site on the caller
+     * @param dependency missing exact target for DEPENDENCY_NOT_FOUND, or {@code null} for
+     *                   INVALID_ARGUMENT when the call did not declare an exact Version
+     * @return a copy preserving commit knowledge and the original diagnostic
+     */
+    public DeploymentException withCallSite(String siteId, ProcessRef.Version dependency) {
+        boolean unversioned = errorCode == DeploymentErrorCode.INVALID_ARGUMENT && dependency == null;
+        boolean missing = errorCode == DeploymentErrorCode.DEPENDENCY_NOT_FOUND && dependency != null
+                && dependency.namespace().equals(namespace);
+        if (!unversioned && !missing) {
+            throw new IllegalArgumentException("Call site does not match the publication failure");
+        }
+        return copy(commitOutcome, ProcessIdentifiers.requireNodeId(siteId), dependency);
+    }
+
+    private DeploymentException copy(CommitOutcome outcome, String siteId, ProcessRef.Version dependency) {
+        DeploymentException failure = new DeploymentException(errorCode, getMessage(), getCause(), namespace, code,
+                version, alias, outcome, siteId, dependency);
         failure.setStackTrace(getStackTrace());
         for (Throwable suppressed : getSuppressed()) {
             failure.addSuppressed(suppressed);
@@ -260,7 +299,26 @@ public final class DeploymentException extends RuntimeException {
     }
 
     /**
-     * Returns non-null context fields for structured logging. The values are not redacted.
+     * Returns the direct call site whose target lacked an exact Version or could not be found.
+     *
+     * @return call node identifier in the submitted source, or {@code null} when unavailable
+     */
+    public String getCallSiteId() {
+        return callSiteId;
+    }
+
+    /**
+     * Returns the exact child Version missing from the caller's namespace.
+     *
+     * @return missing dependency, or {@code null} when no exact target was identified
+     */
+    public ProcessRef.Version getDependency() {
+        return dependencyCode == null ? null : ProcessRef.version(namespace, dependencyCode, dependencyVersion);
+    }
+
+    /**
+     * Returns non-null process context fields for structured logging. The values are not redacted.
+     * Source-derived call details are available separately through the diagnostic accessors.
      *
      * @return immutable insertion-ordered field map containing {@code errorCode} and {@code commitOutcome}
      */

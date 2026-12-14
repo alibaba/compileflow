@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.machine;
 
+import com.alibaba.compileflow.durable.runtime.state.DurableJsonFields;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.durable.runtime.kernel.ContinuationSnapshot;
 import com.alibaba.compileflow.durable.runtime.kernel.FrontierSnapshot;
@@ -55,6 +56,7 @@ import com.alibaba.compileflow.engine.spi.script.ScriptException;
 import com.alibaba.compileflow.engine.spi.script.ScriptExecutor;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -75,9 +77,11 @@ final class DurableProcessEligibilityChecker {
     private static final int MAX_PERSISTED_ELEMENT_ID_CHARACTERS = 128;
     private final ScriptExecutorRegistry scriptExecutors;
     private final DurableExpressionValidator expressionValidator;
+    private final boolean admission;
 
     DurableProcessEligibilityChecker(ScriptExecutorRegistry scriptExecutors,
-            DurableExpressionValidator expressionValidator) {
+            DurableExpressionValidator expressionValidator, boolean admission) {
+        this.admission = admission;
         this.scriptExecutors = Objects.requireNonNull(scriptExecutors, "scriptExecutors");
         this.expressionValidator = Objects.requireNonNull(expressionValidator, "expressionValidator");
     }
@@ -149,6 +153,8 @@ final class DurableProcessEligibilityChecker {
                                 "Durable Process variable names must not exceed "
                                 + ProcessStateField.MAX_NAME_CHARACTERS + " characters: " + variable.name()));
             }
+            validateJsonField(null, "Process variable", variable.name(), problems);
+            validateValueType(null, "Process variable", variable.name(), variable.dataType(), problems);
             if (variable.name().startsWith("__cf_")) {
                 problems.add(
                         problem("DURABLE_RESERVED_VARIABLE_PREFIX", null,
@@ -204,7 +210,27 @@ final class DurableProcessEligibilityChecker {
         throw new IllegalStateException("Unclassified OperationPlan variant " + operation.getClass().getName());
     }
 
-    private static void validateWaitOutputs(ProcessSemanticPlan semantics, String nodeId, AwaitPlan await,
+    // DurableValueSerializer needs a concrete schema to copy and restore each declared value.
+    // A wildcard inside a Java expression is not itself a value declaration.
+    private static void validateValueType(String nodeId, String role, String name, String type,
+            List<DurableProcessEligibility.Problem> problems) {
+        if (type.indexOf('?') >= 0) {
+            problems.add(
+                    problem("DURABLE_WILDCARD_TYPE_UNSUPPORTED", nodeId,
+                            role + " '" + name + "' must use concrete type arguments instead of wildcards"));
+        }
+    }
+
+    private void validateJsonField(String nodeId, String role, String name,
+            List<DurableProcessEligibility.Problem> problems) {
+        if (admission && DurableJsonFields.isTypeIdentifier(name)) {
+            problems.add(
+                    problem("DURABLE_RESERVED_JSON_FIELD", nodeId,
+                            role + " cannot use a reserved JSON type identifier: " + name));
+        }
+    }
+
+    private void validateWaitOutputs(ProcessSemanticPlan semantics, String nodeId, AwaitPlan await,
             List<DurableProcessEligibility.Problem> problems) {
         validateWaitTarget(semantics, nodeId, await.outcomeVariable(), WaitOutcome.class.getName(), "outcomeVariable",
                 "DURABLE_WAIT_OUTCOME_TARGET_INVALID", problems);
@@ -215,11 +241,14 @@ final class DurableProcessEligibilityChecker {
                     problem("DURABLE_WAIT_OUTPUT_LIMIT_EXCEEDED", nodeId,
                             "Durable Wait outputs must not exceed " + DurablePayload.MAX_INPUT_ENTRIES + " fields"));
         }
-        // A field needs name quotes, a colon, at least one value byte, and a separator.
+        // Count name quotes, colon, separator and the smallest provable JSON value.
+        // Recovery retains the original one-byte bound so a pinned Run can still take its timeout.
         // Two object braces replace the omitted final separator for a nonempty contract.
         long minimumPayloadBytes = await.outputs().isEmpty() ? 2L : 1L;
         for (var output : await.outputs()) {
-            minimumPayloadBytes += output.source().getBytes(StandardCharsets.UTF_8).length + 5L;
+            validateJsonField(nodeId, "Wait output source", output.source(), problems);
+            int valueBytes = admission ? minimumValueBytes(output.targetType()) : 1;
+            minimumPayloadBytes += output.source().getBytes(StandardCharsets.UTF_8).length + 4L + valueBytes;
             if (output.source().codePointCount(0, output.source().length()) > DurablePayload.MAX_KEY_CHARACTERS) {
                 problems.add(
                         problem("DURABLE_WAIT_OUTPUT_SOURCE_TOO_LONG", nodeId,
@@ -236,6 +265,24 @@ final class DurableProcessEligibilityChecker {
                             + " JSON bytes, exceeding the completion payload limit of "
                             + DurablePayload.defaultMaxEncodedBytes()));
         }
+    }
+
+    private static int minimumValueBytes(String type) {
+        // Never resolve application classes or assume their JSON shape during structural validation.
+        // null needs four bytes, even for nullable types. Unknown types retain the one-byte floor.
+        if (type.endsWith("[]") || type.startsWith("java.util.List<") || type.startsWith("java.util.Collection<")
+                || type.startsWith("java.util.Map<")) {
+            return 2;
+        }
+        return switch (DataTypes.normalizeToObjectTypeName(type)) {
+            // true
+            case "java.lang.Boolean" -> 4;
+            // "a" or 0.0
+            case "java.lang.Character", "java.lang.Float", "java.lang.Double" -> 3;
+            // ""
+            case "String", "java.lang.String" -> 2;
+            default -> 1;
+        };
     }
 
     private static void validateWaitTarget(ProcessSemanticPlan semantics, String nodeId, String name, String type,
@@ -266,14 +313,19 @@ final class DurableProcessEligibilityChecker {
         validateInvocation(nodeId, action.invocation(),
                 action.invocation() instanceof ActionInvocation.Script ? action.scriptProgramSpec() : null,
                 deploymentCapabilities, problems);
-        if (action.execution() == ActionExecution.EFFECT) {
-            if (deploymentCapabilities) {
-                for (ActionPlan.Input input : action.inputs()) {
-                    if (input.source() instanceof ActionPlan.InputSource.EffectId) {
-                        validateEffectIdType(nodeId, input.target(), input.declaredType(), problems);
-                    }
+        for (ActionPlan.Input input : action.inputs()) {
+            if (input.source() instanceof ActionPlan.InputSource.EffectId) {
+                if (deploymentCapabilities) {
+                    validateEffectIdType(nodeId, input.target(), input.declaredType(), problems);
+                }
+            } else {
+                validateValueType(nodeId, "Action input", input.target(), input.declaredType(), problems);
+                if (action.execution() == ActionExecution.EFFECT) {
+                    validateJsonField(nodeId, "Effect input", input.target(), problems);
                 }
             }
+        }
+        if (action.execution() == ActionExecution.EFFECT) {
             if (action.effectPolicy().reconcileAction() != null) {
                 validateReconcile(nodeId, action.inputs(), action.effectPolicy().reconcileAction(),
                         deploymentCapabilities, problems);
@@ -465,10 +517,18 @@ final class DurableProcessEligibilityChecker {
     private static void validateLiteralSchedule(ProcessSemanticPlan.NodePlan node,
             List<DurableProcessEligibility.Problem> problems) {
         try {
-            if (node.operation() instanceof AwaitPlan await && await.deadline() instanceof WaitDeadline.At at) {
-                DurableScheduleTime.requireWaitDeadlineAt(at.value(), "Wait deadlineAt");
-            } else if (node.operation() instanceof TimerPlan timer && timer.kind() == TimerPlan.Kind.WAKE_AT_LITERAL) {
-                DurableScheduleTime.requireTimerWakeAt(Instant.parse(timer.value()), "Timer wakeAt");
+            if (node.operation() instanceof AwaitPlan await) {
+                if (await.deadline() instanceof WaitDeadline.After after) {
+                    DurableScheduleTime.requireDelay(after.value(), "Wait timeout");
+                } else if (await.deadline() instanceof WaitDeadline.At at) {
+                    DurableScheduleTime.requireWaitDeadlineAt(at.value(), "Wait deadlineAt");
+                }
+            } else if (node.operation() instanceof TimerPlan timer) {
+                if (timer.kind() == TimerPlan.Kind.DURATION_LITERAL) {
+                    DurableScheduleTime.requireDelay(Duration.parse(timer.value()), "Timer duration");
+                } else if (timer.kind() == TimerPlan.Kind.WAKE_AT_LITERAL) {
+                    DurableScheduleTime.requireTimerWakeAt(Instant.parse(timer.value()), "Timer wakeAt");
+                }
             }
         } catch (DurableScheduleTime.InvalidValueException failure) {
             problems.add(problem("DURABLE_TIME_INVALID", node.id(), failure.getMessage()));
@@ -487,6 +547,7 @@ final class DurableProcessEligibilityChecker {
         if (!(iteration instanceof IterationPlan.ForEach forEach)) {
             throw new IllegalStateException("Unclassified IterationPlan variant " + iteration.getClass().getName());
         }
+        validateValueType(node.id(), "Foreach item", forEach.itemVariable(), forEach.itemType(), problems);
         if (forEach.execution() != IterationPlan.Execution.PARALLEL) {
             return;
         }

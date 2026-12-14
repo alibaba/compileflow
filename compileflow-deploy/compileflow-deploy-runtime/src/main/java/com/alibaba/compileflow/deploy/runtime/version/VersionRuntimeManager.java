@@ -251,7 +251,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
      * including failures from an inline executor.
      *
      * @param decision desired Alias runtime demand
-     * @param readyAction action publishing the locally ready demand
+     * @param readyAction returns normally only after publication, or throws if publication was skipped or failed
      * @return a completion whose cancellation or explicit completion cannot change shared convergence
      */
     public CompletableFuture<Void> ensureInstalled(AliasVersionDemand decision, Runnable readyAction) {
@@ -1001,27 +1001,29 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
     private void pruneIfReady(OwnerState state) {
         ReadyAttempt attempt;
         synchronized (state) {
-            if (state.attemptFailed || state.publicationInProgress) {
+            if (state.attemptFailed || state.publishing != null) {
                 return;
             }
             boolean ready = state.demanded.stream().allMatch(state.ownedVersions::contains);
             if (!ready) {
                 return;
             }
-            state.publicationInProgress = true;
-            attempt = new ReadyAttempt(state.generation, Set.copyOf(state.demanded), state.readyAction, state.completion);
+            // Keep both the serving and publishing graphs owned while the callback runs outside
+            // this monitor. A newer demand may replace state.demanded before publication returns.
+            attempt = new ReadyAttempt(state.generation, state.demanded, state.readyAction, state.completion);
+            state.publishing = attempt;
         }
 
         if (!lifecycleGate.tryEnter()) {
             synchronized (state) {
-                state.publicationInProgress = false;
+                state.publishing = null;
             }
             return;
         }
         try {
             if (closed.get()) {
                 synchronized (state) {
-                    state.publicationInProgress = false;
+                    state.publishing = null;
                 }
                 return;
             }
@@ -1050,10 +1052,12 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
         boolean convergencePublished = false;
         boolean reconcileSupersedingGeneration = false;
         synchronized (state) {
-            state.publicationInProgress = false;
+            // The callback installed this route even if another generation has since arrived.
+            // Transfer the pin before a superseding reconciliation can prune the old targets.
+            state.localReady = attempt.demanded();
+            state.publishing = null;
             if (state.generation == attempt.generation() && state.readyAction == attempt.readyAction()
                     && state.completion == attempt.completion() && !state.attemptFailed) {
-                state.localReady = new LinkedHashSet<>(attempt.demanded());
                 state.readyAction = NO_READY_ACTION;
                 convergencePublished = attempt.readyAction() != NO_READY_ACTION;
                 pruneOwnedVersions(state,
@@ -1086,7 +1090,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
         CompletableFuture<Void> completion = null;
         boolean reconcileSupersedingGeneration = false;
         synchronized (state) {
-            state.publicationInProgress = false;
+            state.publishing = null;
             if (state.generation == attempt.generation() && state.readyAction == attempt.readyAction()
                     && state.completion == attempt.completion()) {
                 state.attemptFailed = true;
@@ -1115,6 +1119,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
         List<ProcessRef.Version> inactive = state.ownedVersions
             .stream()
             .filter(key -> !state.localReady.contains(key))
+            .filter(key -> state.publishing == null || !state.publishing.demanded().contains(key))
             .filter(key -> state.attemptFailed || !state.demanded.contains(key))
             .sorted(VERSION_ORDER)
             .toList();
@@ -1190,6 +1195,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
             }
             synchronized (current) {
                 return current.demanded.isEmpty() && current.ownedVersions.isEmpty() && current.waiting.isEmpty()
+                        && current.publishing == null && current.completion.isDone() && !current.attemptFailed
                         ? null
                         : current;
             }
@@ -1464,11 +1470,11 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
         private final Map<ProcessRef.Version, CompletableFuture<Void>> waiting = new HashMap<>();
         private long generation;
         private volatile Set<ProcessRef.Version> demanded = Set.of();
-        private Set<ProcessRef.Version> localReady = new LinkedHashSet<>();
+        private Set<ProcessRef.Version> localReady = Set.of();
         private Runnable readyAction = NO_READY_ACTION;
         private ConvergenceFuture completion = ConvergenceFuture.completed();
         private boolean attemptFailed;
-        private boolean publicationInProgress;
+        private ReadyAttempt publishing;
 
         private OwnerState(String ownerId, DemandKind demandKind) {
             this.ownerId = ownerId;

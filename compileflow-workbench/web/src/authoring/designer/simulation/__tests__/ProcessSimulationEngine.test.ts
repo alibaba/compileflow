@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 import type { TbbpmNode, TbbpmNodeType } from '@/shared/processes/types/tbbpm'
 
@@ -40,7 +41,7 @@ function linearFlow(
 function bpmnScriptFlow(
   attributes: string,
   extensions = '',
-  source = 'result = amount'
+  source = 'return 42;'
 ): UnifiedProcessDefinition {
   const parsed = parseBpmnXml(`<bpmn:definitions
     xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
@@ -67,12 +68,12 @@ function bpmnScriptFlow(
 }
 
 describe('ProcessSimulationEngine', () => {
-  it('simulates class methods and reports unsupported action types', async () => {
+  it('traces class methods and reports unsupported action types', async () => {
     const task = node('task', 'autoTask', {
       action: { actionType: 'class', className: 'example.Task', method: 'run' },
     })
     const flow = linearFlow([node('start', 'start'), task, node('end', 'end')])
-    expect((await createSimulationEngine(flow).start()).state).toBe(ExecutionState.COMPLETED)
+    expect((await createSimulationEngine(flow).start()).state).toBe(ExecutionState.TRACED)
 
     Object.assign(task.properties.action!, { actionType: 'unknown' })
     const result = await createSimulationEngine(flow).start()
@@ -237,7 +238,10 @@ describe('ProcessSimulationEngine', () => {
   it.each(['stepNext', 'continue'] as const)(
     'isolates reset from an old awaited %s',
     async (method) => {
-      const engine = createSimulationEngine(linearFlow())
+      const engine = createSimulationEngine({
+        ...linearFlow(),
+        variables: [{ name: 'run', type: 'String', inOutType: 'param' }],
+      })
       engine.addBreakpoint('start')
       await engine.start({ run: 'old' })
       let resolve!: () => void
@@ -260,61 +264,33 @@ describe('ProcessSimulationEngine', () => {
 
   it.each([
     { language: 'python' },
-    { mappings: [{ direction: 'input' as const, target: 'amount', source: 'other' }] },
-    { mappings: [{ direction: 'output' as const, target: 'mapped' }] },
     { execution: 'effect' as const },
+    { effectPolicy: { recovery: 'manual' as const } },
     { invocationPolicy: { maxAttempts: 2 } },
-  ])(
-    'rejects script semantics absent from the local assignment preview: %j',
-    async (unsupported) => {
-      const flow = linearFlow([
-        node('start', 'start'),
-        node('script', 'scriptTask', {
-          action: {
-            actionType: 'script',
-            language: 'java',
-            source: 'result = amount',
-            ...unsupported,
-          },
-        }),
-        node('end', 'end'),
-      ])
-      const result = await createSimulationEngine(flow).start({ amount: 1, other: 2 })
-      expect(result.state).toBe(ExecutionState.ERROR)
-      expect(result.error).toBe('SIM_ERROR_EXPRESSION_EVALUATION_FAILED:script')
-      expect(result.finalVariables.result).toBeUndefined()
-    }
-  )
-
-  it.each(['java', 'qlexpress'])(
-    'accepts one complete %s assignment with an optional terminator',
-    async (language) => {
-      const flow = linearFlow([
-        node('start', 'start'),
-        node('script', 'scriptTask', {
-          action: { actionType: 'script', language, source: 'result = amount * 2;' },
-        }),
-        node('end', 'end'),
-      ])
-      const result = await createSimulationEngine(flow).start({ amount: 3 })
-      expect(result.state).toBe(ExecutionState.COMPLETED)
-      expect(result.finalVariables.result).toBe(6)
-    }
-  )
+  ])('never simulates a provider or policy it cannot execute: %j', async (unsupported) => {
+    const flow = linearFlow([
+      node('start', 'start'),
+      node('script', 'scriptTask', {
+        action: {
+          actionType: 'script',
+          language: 'java',
+          source: 'return 1;',
+          mappings: [{ direction: 'output', target: 'result', dataType: 'int' }],
+          ...unsupported,
+        },
+      }),
+      node('end', 'end'),
+    ])
+    flow.variables = [{ name: 'result', type: 'int', inOutType: 'return', defaultValue: '7' }]
+    const result = await createSimulationEngine(flow).start()
+    expect(result.state).toBe(ExecutionState.ERROR)
+    expect(result.error).toBe('SIM_ERROR_SCRIPT_UNSUPPORTED:script')
+    expect(result.finalVariables.result).toBe(7)
+  })
 
   it.each([
     { name: 'provider language', attributes: 'scriptFormat="python"', extensions: '' },
     { name: 'missing language', attributes: '', extensions: '' },
-    {
-      name: 'input mapping',
-      attributes: 'scriptFormat="java"',
-      extensions: '<cf:input source="other" target="amount" dataType="int"/>',
-    },
-    {
-      name: 'output mapping',
-      attributes: 'scriptFormat="java"',
-      extensions: '<cf:output target="result" dataType="int"/>',
-    },
     {
       name: 'Effect execution',
       attributes: 'scriptFormat="java" cf:execution="effect"',
@@ -325,29 +301,124 @@ describe('ProcessSimulationEngine', () => {
       attributes: 'scriptFormat="java"',
       extensions: '<cf:invocationPolicy maxAttempts="2"/>',
     },
-  ])('rejects BPMN $name outside the assignment preview', async ({ attributes, extensions }) => {
-    const result = await createSimulationEngine(bpmnScriptFlow(attributes, extensions)).start({
-      amount: 1,
-      other: 2,
-      result: 0,
-    })
+  ])('stops at BPMN $name', async ({ attributes, extensions }) => {
+    const result = await createSimulationEngine(bpmnScriptFlow(attributes, extensions)).start()
     expect(result.state).toBe(ExecutionState.ERROR)
-    expect(result.error).toBe('SIM_ERROR_EXPRESSION_EVALUATION_FAILED:script')
-    expect(result.finalVariables.result).toBe(0)
+    expect(result.error).toBe('SIM_ERROR_SCRIPT_UNSUPPORTED:script')
+    expect(result.finalVariables.result).toBeNull()
     expect(result.context.path).not.toContain('end')
   })
 
-  it.each(['java', 'qlexpress'])('previews a parsed BPMN %s assignment', async (language) => {
-    const flow = bpmnScriptFlow(`scriptFormat="${language}"`, '', 'result = amount * 2;')
-    const result = await createSimulationEngine(flow).start({ amount: 3 })
-    expect(result.state).toBe(ExecutionState.COMPLETED)
-    expect(result.finalVariables.result).toBe(6)
+  describe.each(['TBBPM', 'BPMN'])('%s mapped script preview', (model) => {
+    function scriptFlow(language: string, source: string, mappings = '') {
+      if (model === 'BPMN') {
+        return bpmnScriptFlow(
+          'scriptFormat="' + language + '"',
+          mappings.replace(/</g, '<cf:'),
+          source
+        )
+      }
+      const parsed = parseTbbpmXml(`<bpm code="script_preview">
+        <var name="amount" dataType="int" inOutType="param"/>
+        <var name="other" dataType="int" inOutType="param"/>
+        <var name="result" dataType="int" inOutType="return"/>
+        <start id="start"><transition to="script"/></start>
+        <scriptTask id="script"><action type="script" language="${language}">
+          ${mappings}<code>${source}</code></action><transition to="end"/></scriptTask>
+        <end id="end"/>
+      </bpm>`)
+      expect(parsed.success, parsed.error?.message).toBe(true)
+      return parsed.data!
+    }
+    const output = '<output target="result" dataType="int"/>'
+    const input = '<input target="quantity" source="(amount)" dataType="int"/>'
+    const factor = '<input target="factor" value="2" dataType="int"/>'
+    it.each([
+      ['undeclared', null, 'INPUT'],
+      ['temp', 7, 'INPUT'],
+      ['result', null, 'INPUT'],
+      ['other', 2147483648, 'TYPE'],
+      ['other', '3.14', 'TYPE'],
+    ] as const)('rejects illegal input %s=%j before the first step', async (name, value, code) => {
+      const flow = scriptFlow('java', 'return 42;', output)
+      flow.variables!.push({ name: 'temp', type: 'Integer', inOutType: 'inner' })
+      const engine = createSimulationEngine(flow)
+      engine.addBreakpoint('start')
+      const result = await engine.start({ amount: 5, [name]: value })
+      expect(result.error).toBe(`SIM_ERROR_VARIABLE_${code}:${name}`)
+      expect(result.finalVariables).toEqual({})
+      expect(result.context.path).toEqual([])
+    })
+    it('converts inputs once, preserves explicit null and writes a stepped result just once', async () => {
+      const flow = scriptFlow('java', 'return quantity * factor;', input + factor + output)
+      flow.variables!.find((v) => v.name === 'other')!.defaultValue = '9'
+      const engine = createSimulationEngine(flow)
+      engine.addBreakpoint('script')
+      const paused = await engine.start({ amount: ' 21 ', other: null })
+      expect(paused.finalVariables).toEqual({ amount: 21, other: null, result: null })
+      await engine.stepNext()
+      expect(engine.getContext().variables.get('result')).toBe(42)
+      await engine.continue()
+      expect(engine.getState()).toBe(ExecutionState.COMPLETED)
+      expect(engine.getEvents().filter((e) => e.type === 'variable-change')).toHaveLength(1)
+      expect(paused.finalVariables.result).toBeNull()
+    })
+    it.each(['java', 'qlexpress'])(
+      'does not treat a %s assignment as a root write',
+      async (language) => {
+        const flow = scriptFlow(language, 'result = 42;')
+        flow.variables!.find((v) => v.name === 'result')!.defaultValue = '0'
+        const result = await createSimulationEngine(flow).start()
+        expect(result.error).toBe('SIM_ERROR_SCRIPT_EXPRESSION:script')
+        expect(result.finalVariables.result).toBe(0)
+        expect(result.context.path).toEqual(['start', 'script'])
+        expect(result.events.some((e) => e.type === 'variable-change')).toBe(false)
+      }
+    )
+    it.each(['java', 'qlexpress'])('exposes only the mapped %s input names', async (language) => {
+      const body = language === 'java' ? 'return amount;' : 'amount'
+      const result = await createSimulationEngine(scriptFlow(language, body, input + output)).start(
+        { amount: 21 }
+      )
+      expect(result.error).toBe('SIM_ERROR_SCRIPT_EXPRESSION:script')
+      expect(result.finalVariables.result).toBeNull()
+      expect(result.events.some((e) => e.type === 'variable-change')).toBe(false)
+    })
+    it.each([
+      ['java', 'return 42;', output],
+      ['java', 'return quantity * factor;', input + factor + output],
+      ['qlexpress', 'quantity * factor', factor + input + output],
+    ])('writes exactly the mapped result for %s %s', async (language, body, mappings) => {
+      const result = await createSimulationEngine(scriptFlow(language, body, mappings)).start({
+        amount: 21,
+        other: 999,
+      })
+      expect(result.state).toBe(ExecutionState.COMPLETED)
+      expect(result.finalVariables).toEqual({ amount: 21, other: 999, result: 42 })
+      expect(result.events.filter((e) => e.type === 'variable-change')).toEqual([
+        expect.objectContaining({ variableName: 'result', variableValue: 42 }),
+      ])
+    })
+    it.each([
+      ['java', 'return quantity;'],
+      ['qlexpress', 'quantity'],
+    ])('discards %s results without output', async (language, body) => {
+      const flow = scriptFlow(language, body, input)
+      flow.variables!.find((v) => v.name === 'result')!.defaultValue = '7'
+      const result = await createSimulationEngine(flow).start({ amount: 21 })
+      expect(result.state).toBe(ExecutionState.COMPLETED)
+      expect(result.finalVariables.result).toBe(7)
+      expect(result.events.some((e) => e.type === 'variable-change')).toBe(false)
+    })
   })
 
   it.each(['resolve', 'reject'] as const)(
     'isolates reset and restart from an old awaited node: %s',
     async (outcome) => {
-      const engine = createSimulationEngine(linearFlow())
+      const engine = createSimulationEngine({
+        ...linearFlow(),
+        variables: [{ name: 'generation', type: 'String', inOutType: 'param' }],
+      })
       let resolve!: () => void
       let reject!: (error: Error) => void
       const pending = new Promise<void>((res, rej) => {
@@ -407,7 +478,10 @@ describe('ProcessSimulationEngine', () => {
   })
 
   it('detaches input, context, result and event snapshots from live state', async () => {
-    const engine = createSimulationEngine(linearFlow())
+    const engine = createSimulationEngine({
+      ...linearFlow(),
+      variables: [{ name: 'nested', type: 'java.util.Map', inOutType: 'param' }],
+    })
     engine.addBreakpoint('end')
     const input = { nested: { count: 1 } }
     const result = await engine.start(input)
@@ -435,7 +509,7 @@ describe('ProcessSimulationEngine', () => {
     'int result = 1',
     '',
     'result = 1; other = 2',
-  ])('rejects script preview outside one complete assignment: %s', async (source) => {
+  ])('rejects Java outside one supported return statement: %s', async (source) => {
     const flow = linearFlow([
       node('start', 'start'),
       node('script', 'scriptTask', {
@@ -445,7 +519,7 @@ describe('ProcessSimulationEngine', () => {
     ])
     const result = await createSimulationEngine(flow).start()
     expect(result.state).toBe(ExecutionState.ERROR)
-    expect(result.error).toBe('SIM_ERROR_EXPRESSION_EVALUATION_FAILED:script')
+    expect(result.error).toBe('SIM_ERROR_SCRIPT_EXPRESSION:script')
     expect(result.context.path).not.toContain('end')
   })
 
@@ -457,7 +531,7 @@ describe('ProcessSimulationEngine', () => {
     expect(result.error).toBe('SIM_ERROR_EXPRESSION_EVALUATION_FAILED:end')
   })
 
-  it('uses the safe evaluator for script assignments and exclusive routing', async () => {
+  it('routes using a mapped script output', async () => {
     const flow: UnifiedProcessDefinition = {
       id: 'safe-simulation',
       code: 'safe.simulation',
@@ -470,7 +544,15 @@ describe('ProcessSimulationEngine', () => {
       nodes: [
         node('start', 'start'),
         node('script', 'scriptTask', {
-          action: { actionType: 'script', language: 'java', source: 'discount = amount * 0.1' },
+          action: {
+            actionType: 'script',
+            language: 'java',
+            source: 'return cost * 0.1;',
+            mappings: [
+              { direction: 'input', source: 'amount', target: 'cost', dataType: 'int' },
+              { direction: 'output', target: 'discount', dataType: 'double' },
+            ],
+          },
         }),
         node('exclusive', 'exclusive'),
         node('approved', 'end'),
@@ -548,6 +630,7 @@ describe('ProcessSimulationEngine', () => {
       id: 'invalid-condition-simulation',
       code: 'invalid.condition.simulation',
       name: 'Invalid Condition Simulation',
+      variables: [{ name: 'status', type: 'String', inOutType: 'param' }],
       type: 'TBBPM',
       nodes: [
         node('start', 'start'),
@@ -588,7 +671,15 @@ describe('ProcessSimulationEngine', () => {
       nodes: [
         node('start', 'start'),
         node('script', 'scriptTask', {
-          action: { actionType: 'script', language: 'java', source: 'discount = amount * 0.1' },
+          action: {
+            actionType: 'script',
+            language: 'java',
+            source: 'return cost * 0.1;',
+            mappings: [
+              { direction: 'input', source: 'amount', target: 'cost', dataType: 'int' },
+              { direction: 'output', target: 'discount', dataType: 'double' },
+            ],
+          },
         }),
         node('exclusive', 'exclusive'),
         node('approved', 'end'),
@@ -612,7 +703,7 @@ describe('ProcessSimulationEngine', () => {
     const paused = await engine.start({ amount: 250 })
 
     expect(paused.state).toBe(ExecutionState.PAUSED)
-    expect(paused.finalVariables.discount).toBeUndefined()
+    expect(paused.finalVariables.discount).toBeNull()
     expect(paused.context.path).toEqual(['start', 'script'])
     expect(engine.getEvents().filter((event) => event.type === 'breakpoint-hit')).toHaveLength(1)
 
@@ -635,11 +726,23 @@ describe('ProcessSimulationEngine', () => {
       id: 'restart-simulation',
       code: 'restart.simulation',
       name: 'Restart Simulation',
+      variables: [
+        { name: 'amount', type: 'int', inOutType: 'param' },
+        { name: 'result', type: 'int', inOutType: 'return' },
+      ],
       type: 'TBBPM',
       nodes: [
         node('start', 'start'),
         node('script', 'scriptTask', {
-          action: { actionType: 'script', language: 'java', source: 'result = amount' },
+          action: {
+            actionType: 'script',
+            language: 'java',
+            source: 'return amount;',
+            mappings: [
+              { direction: 'input', source: 'amount', target: 'amount', dataType: 'int' },
+              { direction: 'output', target: 'result', dataType: 'int' },
+            ],
+          },
         }),
         node('end', 'end'),
       ],
@@ -650,11 +753,12 @@ describe('ProcessSimulationEngine', () => {
     }
     const engine = createSimulationEngine(flow)
 
-    const first = await engine.start({ amount: 1, stale: 'first-run' })
+    const first = await engine.start({ amount: 1 })
     const second = await engine.start({ amount: 2 })
 
     expect(first.state).toBe(ExecutionState.COMPLETED)
     expect(second.state).toBe(ExecutionState.COMPLETED)
+    expect(first.finalVariables).toEqual({ amount: 1, result: 1 })
     expect(second.finalVariables).toEqual({ amount: 2, result: 2 })
     expect(second.context.path).toEqual(['start', 'script', 'end'])
   })

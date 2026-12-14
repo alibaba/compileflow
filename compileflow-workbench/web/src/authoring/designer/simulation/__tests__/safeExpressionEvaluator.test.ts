@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  evaluateSafeExpression,
-  evaluateSafeJavaCondition,
-  SafeExpressionError,
-} from '../safeExpressionEvaluator'
+import { evaluateSafeJavaCondition, SafeExpressionError } from '../safeExpressionEvaluator'
 
 describe('safeExpressionEvaluator', () => {
   it.each([
@@ -57,13 +53,10 @@ describe('safeExpressionEvaluator', () => {
     expect(reads).toBe(0)
   })
 
-  it('rejects nonfinite computed preview results', () => {
-    expect(() => evaluateSafeExpression('huge * 2', { huge: Number.MAX_VALUE })).toThrow(
-      SafeExpressionError
-    )
-    expect(() => evaluateSafeExpression('huge * 2 > 0', { huge: Number.MAX_VALUE })).toThrow(
-      SafeExpressionError
-    )
+  it('rejects nonfinite numbers without implicit conversions', () => {
+    expect(() =>
+      evaluateSafeJavaCondition('huge > 1', { huge: Infinity }, [{ name: 'huge', type: 'Double' }])
+    ).toThrow(SafeExpressionError)
   })
 
   it('rejects ambiguous skipped boolean values rather than guessing their type', () => {
@@ -76,7 +69,6 @@ describe('safeExpressionEvaluator', () => {
     'rejects nonboolean logical operands: %s',
     (expression) => {
       expect(() => evaluateSafeJavaCondition(expression)).toThrow(SafeExpressionError)
-      expect(() => evaluateSafeExpression(expression)).toThrow(SafeExpressionError)
     }
   )
 
@@ -107,66 +99,29 @@ describe('safeExpressionEvaluator', () => {
     expect(() => evaluateSafeJavaCondition(expression)).toThrow(SafeExpressionError)
   })
 
-  it('evaluates comparison, logic, and wrapped flow expressions', () => {
-    const variables = new Map<string, unknown>([
-      ['amount', 1200],
-      ['status', 'approved'],
-      ['approved', true],
-    ])
-
-    expect(evaluateSafeExpression('${amount > 1000 && status == "approved"}', variables)).toBe(true)
-    expect(evaluateSafeExpression('amount <= 1000 || approved', variables)).toBe(true)
-    expect(evaluateSafeExpression('amount < 1000 && approved', variables)).toBe(false)
+  it('rejects wrapped conditions and unsupported helpers even in skipped branches', () => {
+    for (const expression of [
+      '${amount > 1000}',
+      'true || parseInt("bad") > 1',
+      'true || unsupported()',
+      'false && contains("text")',
+    ]) {
+      expect(() => evaluateSafeJavaCondition(expression)).toThrow(SafeExpressionError)
+    }
   })
 
-  it('returns arithmetic and string values for script simulation', () => {
-    const variables = { amount: 250, status: 'approved' }
-
-    expect(evaluateSafeExpression('amount * 0.1', variables)).toBe(25)
-    expect(evaluateSafeExpression('"order-" + status', variables)).toBe('order-approved')
+  it('rejects host globals, prototype access and unqualified calls', () => {
+    for (const source of [
+      'Function("return 1")()',
+      'window.location == null',
+      'user.constructor.name == "Object"',
+    ]) {
+      expect(() => evaluateSafeJavaCondition(source, { user: {} })).toThrow(SafeExpressionError)
+    }
   })
 
-  it('supports the expression builder string helpers', () => {
-    const variables = { status: 'APPROVED', tags: ['vip', 'paid'] }
-
-    expect(evaluateSafeExpression('status.toLowerCase() == "approved"', variables)).toBe(true)
-    expect(evaluateSafeExpression('status.startsWith("APP")', variables)).toBe(true)
-    expect(evaluateSafeExpression('contains(tags, "vip")', variables)).toBe(true)
-    expect(evaluateSafeExpression('isNotEmpty(status) && length(status) > 3', variables)).toBe(true)
-  })
-
-  it('uses Java-compatible short-circuit semantics without skipping validation', () => {
-    expect(evaluateSafeExpression('false && 1 / 0 > 1')).toBe(false)
-    expect(evaluateSafeExpression('true || parseInt("not-a-number") > 1')).toBe(true)
-    expect(() => evaluateSafeExpression('true || unsupported()')).toThrow(
-      'Unsupported function: unsupported'
-    )
-    expect(() => evaluateSafeExpression('false && contains("value")')).toThrow(
-      'contains expects 2 argument(s)'
-    )
-  })
-
-  it('rejects code execution and prototype access without reading host globals', () => {
-    expect(() => evaluateSafeExpression('Function("return 1")()', {})).toThrow(SafeExpressionError)
-    expect(evaluateSafeExpression('window.location == null', {})).toBe(true)
-    expect(
-      evaluateSafeExpression('window.location == "/safe"', {
-        window: { location: '/safe' },
-      })
-    ).toBe(true)
-    expect(() => evaluateSafeExpression('user.constructor.name == "Object"', { user: {} })).toThrow(
-      SafeExpressionError
-    )
-  })
-
-  it('keeps script map access on own properties and rejects Java access without key identity', () => {
+  it('rejects Java map access without key identity', () => {
     const variables = { map: { present: 'value', prototype: 'owned' } }
-
-    expect(evaluateSafeExpression('map.get("present")', variables)).toBe('value')
-    expect(evaluateSafeExpression('map.get("prototype")', variables)).toBe('owned')
-    expect(evaluateSafeExpression('map.get("missing")', variables)).toBeUndefined()
-    expect(evaluateSafeExpression('map.get("__proto__")', variables)).toBeUndefined()
-    expect(evaluateSafeExpression('map.get("constructor")', variables)).toBeUndefined()
     for (const key of ['missing', '__proto__', 'constructor']) {
       expect(() => evaluateSafeJavaCondition(`map.get("${key}") == null`, variables)).toThrow(
         SafeExpressionError
@@ -178,9 +133,9 @@ describe('safeExpressionEvaluator', () => {
   })
 
   it('uses the parser allow-list instead of rejecting harmless string content', () => {
-    expect(evaluateSafeExpression('"window.location" == "window.location"')).toBe(true)
-    expect(() => evaluateSafeExpression('eval("1")')).toThrow('Unsupported function: eval')
-    expect(() => evaluateSafeExpression('a'.repeat(10_001))).toThrow(
+    expect(evaluateSafeJavaCondition('"window.location".equals("window.location")')).toBe(true)
+    expect(() => evaluateSafeJavaCondition('eval("1")')).toThrow(SafeExpressionError)
+    expect(() => evaluateSafeJavaCondition('a'.repeat(10_001))).toThrow(
       'Expression must contain at most 10000 characters'
     )
   })
@@ -440,7 +395,6 @@ describe('safeExpressionEvaluator', () => {
     expect(() => evaluateSafeJavaCondition('values.contains("same")', variables)).toThrow(
       SafeExpressionError
     )
-    expect(evaluateSafeExpression('left.equals(right)', variables)).toBe(true)
   })
 
   it('evaluates the fail-closed Java condition subset without JavaScript coercion', () => {

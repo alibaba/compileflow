@@ -27,6 +27,7 @@ import type {
 } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
 import { createLogger } from '@/shared/logging/logger'
+import { hasProcessObservability } from '@/shared/navigation/executionNavigation'
 
 const logger = createLogger('Monitoring')
 
@@ -68,7 +69,6 @@ const ALL_SOURCES: MonitoringSource[] = [
   'asyncHealth',
 ]
 const OPS_SOURCES: MonitoringSource[] = ['routingOutboxControl', 'asyncHealth']
-const PROCESS_SOURCES: MonitoringSource[] = ['deployRuntime', ...OPS_SOURCES]
 
 const EMPTY_MONITORING_DATA: MonitoringData = {
   metrics: null,
@@ -195,7 +195,9 @@ export function useMonitoringData(
   timeRange: MonitoringTimeRange,
   executionTarget: ExecutionCapabilities['target'] | undefined
 ) {
-  const processRuntimeEnabled = executionTarget === 'PROCESS'
+  const processRuntimeEnabled = hasProcessObservability(executionTarget)
+  const scope = `${executionTarget ?? 'unknown'}:${timeRange}`
+  const [dataScope, setDataScope] = useState(scope)
   const [data, setData] = useState<MonitoringData>(EMPTY_MONITORING_DATA)
   const [failedSources, setFailedSources] = useState<MonitoringSource[]>([])
   const [loading, setLoading] = useState(true)
@@ -212,13 +214,21 @@ export function useMonitoringData(
     }
   }, [])
 
+  useEffect(() => {
+    // A different reporting window cannot reuse observations from the previous one.
+    for (const source of ALL_SOURCES) sourceGenerations.current[source] += 1
+    visibleLoadGeneration.current += 1
+    initialized.current = false
+    setData(EMPTY_MONITORING_DATA)
+    setFailedSources([])
+    setDataScope(scope)
+    setLoading(processRuntimeEnabled)
+  }, [scope, processRuntimeEnabled])
+
   const refreshSources = useCallback(
     async (requestedSources: MonitoringSource[], signal?: AbortSignal, showLoading = false) => {
-      if (!mounted.current || executionTarget === undefined) return []
-      const sources = requestedSources.filter(
-        (source) => processRuntimeEnabled || !PROCESS_SOURCES.includes(source)
-      )
-      if (sources.length === 0) return []
+      if (!mounted.current || !processRuntimeEnabled || requestedSources.length === 0) return []
+      const sources = requestedSources
       const reservedGenerations = reserveSourceGenerations(sources, sourceGenerations.current)
       const visible = !initialized.current || showLoading
       const visibleGeneration = visible ? ++visibleLoadGeneration.current : 0
@@ -263,7 +273,7 @@ export function useMonitoringData(
         }
       }
     },
-    [timeRange, executionTarget, processRuntimeEnabled]
+    [timeRange, processRuntimeEnabled]
   )
 
   const reloadOpsData = useCallback(async () => {
@@ -281,7 +291,7 @@ export function useMonitoringData(
   )
 
   useEffect(() => {
-    if (executionTarget === undefined) return
+    if (!processRuntimeEnabled) return
     const controller = new AbortController()
     let nextPoll: ReturnType<typeof setTimeout> | undefined
 
@@ -297,14 +307,12 @@ export function useMonitoringData(
       controller.abort()
       if (nextPoll !== undefined) clearTimeout(nextPoll)
     }
-  }, [refreshSources, executionTarget])
+  }, [refreshSources, processRuntimeEnabled])
 
   return {
-    data,
-    failedSources: failedSources.filter(
-      (source) => processRuntimeEnabled || !PROCESS_SOURCES.includes(source)
-    ),
-    loading,
+    data: processRuntimeEnabled && dataScope === scope ? data : EMPTY_MONITORING_DATA,
+    failedSources: processRuntimeEnabled && dataScope === scope ? failedSources : [],
+    loading: processRuntimeEnabled && (dataScope !== scope || loading),
     reloadAllData,
     reloadOpsData,
   }

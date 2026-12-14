@@ -34,6 +34,7 @@ import com.alibaba.compileflow.durable.spi.store.DurableCatalogStore;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightDiagnostic;
 import com.alibaba.compileflow.engine.ProcessDefinitionDigest;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
@@ -46,7 +47,9 @@ import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.Proc
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallContract;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
+import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
+import com.alibaba.compileflow.engine.core.type.DataTypeException;
 import com.alibaba.compileflow.engine.core.source.ProcessDefinitionSnapshot;
 import com.alibaba.compileflow.engine.core.source.DefaultProcessDefinitionLoader;
 import com.alibaba.compileflow.engine.spi.script.ScriptProgram;
@@ -70,6 +73,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -258,9 +262,8 @@ public final class DurableProcessRuntimeManager {
                 DurableStore.StoredProcess stored = requireStoredProcess(requested);
                 ProcessSemanticCompilation parsed =
                         parse(stored.processCode(), stored.modelType(), stored.definitionBytes());
-                validateProcess(stored.processCode(), parsed);
-                DurableMachinePlan plan = structureCompiler.lower(parsed.semanticPlan(), parsed.structuredPlan());
-                return new DurableValueSerializer(plan, DurableValueSerializer.Limits.defaults(), classLoader);
+                DurableMachinePlan plan = lower(stored.processCode(), parsed, structureCompiler::lowerStored);
+                return createValueSerializer(stored.processCode(), plan);
             }));
         } catch (ExecutionException | UncheckedExecutionException failure) {
             if (failure.getCause() instanceof RuntimeException cause) {
@@ -457,8 +460,18 @@ public final class DurableProcessRuntimeManager {
             DurableProcessRuntime calledRuntime = runtimes.apply(calledProcess.processId());
             try {
                 ProcessCallContract.validate(node.id(), call, calledRuntime.machinePlan().semanticPlan(), classLoader);
-                ProcessCallContract.validateInputs(node.id(), call, frame.runtime().machinePlan().semanticPlan(),
+                ProcessCallContract.validateInputs(node.id(), call,
+                        frame.runtime().valueMappings().callInputTypes(node.id()),
                         calledRuntime.machinePlan().semanticPlan(), classLoader);
+            } catch (ProcessSemanticPlan.InvalidBinding invalid) {
+                var failure = DurableProcessException
+                    .builder(DurableErrorCode.INVALID_ARGUMENT, bounded(invalid.getMessage()), invalid)
+                    .context("processCode", caller.processCode())
+                    .context("problemCode", "INVALID_PROCESS_CALL_MAPPING");
+                if (caller.processId().equals(root.processId())) {
+                    failure.context("nodeId", node.id()).context("fieldPath", invalid.fieldPath());
+                }
+                throw failure.build();
             } catch (IllegalArgumentException failure) {
                 throw DurableProcessException.of(DurableErrorCode.INVALID_ARGUMENT, failure.getMessage(), failure);
             }
@@ -614,7 +627,7 @@ public final class DurableProcessRuntimeManager {
         String processCode = source.getCode();
         ProcessModelType modelType = source.getModelType();
         byte[] bytes = source.getBytes();
-        validateProcess(processCode, parsed);
+        validateAdmission(processCode, parsed);
         DurableProcessEligibility mappings = planCompiler.checkRequestMappings(parsed.semanticPlan());
         if (!mappings.isEligible()) {
             throw unsupported(processCode, mappings.problems().get(0));
@@ -632,8 +645,9 @@ public final class DurableProcessRuntimeManager {
     private DurableProcessRuntime loadRuntimeUncached(UUID processId) {
         DurableStore.StoredProcess stored = requireStoredProcess(processId);
         ProcessSemanticCompilation parsed = parse(stored.processCode(), stored.modelType(), stored.definitionBytes());
+        DurableMachinePlan plan = lower(stored.processCode(), parsed, planCompiler::lowerStored);
         DurableProcessRuntime compiled = compileRuntime(stored.processId(), stored.processCode(), stored.modelType(),
-                stored.definitionDigest(), parsed);
+                stored.definitionDigest(), plan);
         DurableProcessRuntime cached = requireRuntimeIdentity(processId, runtimeCache.cacheExact(compiled));
         if (!compiled.definitionDigest().equals(cached.definitionDigest())) {
             throw new IllegalStateException("Runtime cache returned a different Process definition");
@@ -661,21 +675,23 @@ public final class DurableProcessRuntimeManager {
         return snapshot;
     }
 
-    private DurableProcessRuntime compileRuntime(UUID processId, String processCode, ProcessModelType modelType,
-            String digest, ProcessSemanticCompilation parsed) {
-        validateProcess(processCode, parsed);
-        DurableMachinePlan machinePlan;
+    private static DurableMachinePlan lower(String processCode, ProcessSemanticCompilation parsed,
+            BiFunction<ProcessSemanticPlan, StructuredControlFlowPlan, DurableMachinePlan> lowering) {
+        validateProcessIdentity(processCode, parsed);
         try {
-            machinePlan = planCompiler.lower(parsed.semanticPlan(), parsed.structuredPlan());
+            return lowering.apply(parsed.semanticPlan(), parsed.structuredPlan());
         } catch (DurableProcessEligibilityException failure) {
             throw unsupported(processCode, failure.getEligibility().problems().get(0));
         }
+    }
+
+    private DurableProcessRuntime compileRuntime(UUID processId, String processCode, ProcessModelType modelType,
+            String digest, DurableMachinePlan machinePlan) {
         try {
             DurableValueMappings valueMappings = DurableValueMappings.compile(machinePlan, classLoader, diagnostics);
             Map<ScriptProgramSpec, ScriptProgram> scripts = planCompiler.compileScripts(machinePlan);
             return new DurableProcessRuntime(processId, processCode, modelType, digest, machinePlan,
-                    programCompiler.compile(machinePlan, classLoader),
-                    new DurableValueSerializer(machinePlan, DurableValueSerializer.Limits.defaults(), classLoader),
+                    programCompiler.compile(machinePlan, classLoader), createValueSerializer(processCode, machinePlan),
                     scripts, valueMappings);
         } catch (CompileFlowException failure) {
             throw DurableProcessException
@@ -683,6 +699,19 @@ public final class DurableProcessRuntimeManager {
                         "Durable Process runtime compilation failed: " + processCode, failure)
                 .context("processCode", processCode)
                 .context("causeCode", failure.getErrorCode().name())
+                .build();
+        }
+    }
+
+    private DurableValueSerializer createValueSerializer(String processCode, DurableMachinePlan plan) {
+        try {
+            return new DurableValueSerializer(plan, DurableValueSerializer.Limits.defaults(), classLoader);
+        } catch (IllegalArgumentException | DataTypeException.UnsupportedTypeException failure) {
+            throw DurableProcessException
+                .builder(DurableErrorCode.UNSUPPORTED_PROCESS, "Unsupported Durable value declaration: " + processCode,
+                        failure)
+                .context("processCode", processCode)
+                .context("problemCode", "DURABLE_VALUE_TYPE_UNSUPPORTED")
                 .build();
         }
     }
@@ -743,8 +772,9 @@ public final class DurableProcessRuntimeManager {
             String digest = ProcessDefinitionDigest.compute(source.getModelType(), source.getCode(), source.getBytes());
             UUID id = DurableProcessIdentity.fromDefinitionDigest(digest);
             runtimes.computeIfAbsent(id, ignored -> {
+                DurableMachinePlan plan = lower(source.getCode(), parsed, planCompiler::lower);
                 DurableProcessRuntime runtime =
-                        compileRuntime(id, source.getCode(), source.getModelType(), digest, parsed);
+                        compileRuntime(id, source.getCode(), source.getModelType(), digest, plan);
                 DurableProcessEligibility signatures = planCompiler.checkJavaActions(parsed.semanticPlan());
                 if (!signatures.isEligible()) {
                     throw unsupported(source.getCode(), signatures.problems().get(0));
@@ -755,6 +785,27 @@ public final class DurableProcessRuntimeManager {
         }
 
         private DurableStore.RunProcess target(DurableStore.RunProcess caller, ProcessModelType modelType,
+                ProcessCallPlan call) {
+            try {
+                return prepareTarget(caller, modelType, call);
+            } catch (DurableProcessException failure) {
+                // A different version can have both the same code and the same node id as the
+                // submitted root. Keep its full location in the cause, never in the root report.
+                var details = failure.getContext();
+                if (!details.containsKey("nodeId") && !details.containsKey("fieldPath")) {
+                    throw failure;
+                }
+                var result = DurableProcessException.builder(failure.getErrorCode(), failure.getMessage(), failure);
+                details.forEach((key, value) -> {
+                    if (!key.equals("nodeId") && !key.equals("fieldPath")) {
+                        result.context(key, value);
+                    }
+                });
+                throw result.build();
+            }
+        }
+
+        private DurableStore.RunProcess prepareTarget(DurableStore.RunProcess caller, ProcessModelType modelType,
                 ProcessCallPlan call) {
             if (call.target() instanceof ProcessCallTarget.Version version) {
                 return version(ProcessRef.version(caller.namespace(), call.code(), version.version()));
@@ -778,13 +829,17 @@ public final class DurableProcessRuntimeManager {
         }
     }
 
-    private void validateProcess(String processCode, ProcessSemanticCompilation compilation) {
-        ProcessSemanticPlan semanticPlan = compilation.semanticPlan();
-        if (!processCode.equals(semanticPlan.getProcessCode())) {
+    private static void validateProcessIdentity(String processCode, ProcessSemanticCompilation compilation) {
+        if (!processCode.equals(compilation.semanticPlan().getProcessCode())) {
             throw DurableProcessException.of(DurableErrorCode.PROCESS_IDENTITY_MISMATCH,
                     "Parsed Process code does not match stored Process identity");
         }
-        DurableProcessEligibility eligibility = structureCompiler.check(semanticPlan, compilation.structuredPlan());
+    }
+
+    private void validateAdmission(String processCode, ProcessSemanticCompilation compilation) {
+        validateProcessIdentity(processCode, compilation);
+        DurableProcessEligibility eligibility =
+                structureCompiler.check(compilation.semanticPlan(), compilation.structuredPlan());
         if (!eligibility.isEligible()) {
             throw unsupported(processCode, eligibility.problems().get(0));
         }
@@ -808,6 +863,21 @@ public final class DurableProcessRuntimeManager {
     private ProcessSemanticCompilation parse(ProcessDefinitionSnapshot definition) {
         try {
             return semanticCompilers.compile(definition);
+        } catch (CompileFlowException failure) {
+            var diagnostic = ProcessPreflightDiagnostic.from(failure);
+            var result = DurableProcessException
+                .builder(DurableErrorCode.UNSUPPORTED_PROCESS,
+                        "Process definition cannot be compiled to shared semantics for model type " + definition.getModelType(),
+                        failure)
+                .context("processCode", definition.getCode())
+                .context("causeCode", diagnostic.errorCode().name());
+            if (diagnostic.nodeId() != null) {
+                result.context("nodeId", diagnostic.nodeId());
+            }
+            if (diagnostic.fieldPath() != null) {
+                result.context("fieldPath", diagnostic.fieldPath());
+            }
+            throw result.build();
         } catch (DurableProcessException failure) {
             throw failure;
         } catch (RuntimeException failure) {

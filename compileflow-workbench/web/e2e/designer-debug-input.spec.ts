@@ -11,6 +11,8 @@ const LABELS = {
     variables: '初始变量（JSON）',
     start: /开始$/,
     completed: '已完成',
+    failed: '错误',
+    invalidParameter: /变量 total .*param/,
     expand: '展开属性面板',
     error: '请输入有效的 JSON 对象作为参数。',
   },
@@ -20,15 +22,22 @@ const LABELS = {
     variables: 'Initial variables (JSON)',
     start: /Start$/,
     completed: 'Completed',
+    failed: 'Error',
+    invalidParameter: /Variable total .*param/,
     expand: 'Expand properties panel',
     error: 'Enter parameters as a valid JSON object.',
   },
 } as const
 
 function definition(model: 'tbbpm' | 'bpmn') {
+  const prefix = model === 'tbbpm' ? '' : 'cf:'
+  const inputs = `<${prefix}var name="${LONG_NAME}" dataType="java.util.Map" inOutType="param"/>
+    <${prefix}var name="amount" dataType="Integer" inOutType="param"/>
+    <${prefix}var name="total" dataType="Integer" inOutType="return" defaultValue="42"/>
+    <${prefix}var name="temp" dataType="Integer" inOutType="inner"/>`
   if (model === 'tbbpm')
-    return '<bpm code="audit.debug" name="Debug input"><start id="start"><transition to="end"/></start><end id="end"/></bpm>'
-  return '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:debug"><process id="audit.debug" name="Debug input" isExecutable="true"><startEvent id="start"/><endEvent id="end"/><sequenceFlow id="enter" sourceRef="start" targetRef="end"/></process></definitions>'
+    return `<bpm code="audit.debug" name="Debug input">${inputs}<start id="start"><transition to="end"/></start><end id="end"/></bpm>`
+  return `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:cf="http://www.compileflow.org" targetNamespace="urn:debug"><process id="audit.debug" name="Debug input" isExecutable="true"><extensionElements>${inputs}</extensionElements><startEvent id="start"/><endEvent id="end"/><sequenceFlow id="enter" sourceRef="start" targetRef="end"/></process></definitions>`
 }
 
 for (const [model, language, theme] of [
@@ -77,12 +86,21 @@ for (const [model, language, theme] of [
     const result = debug
       .locator('.variable-item')
       .filter({ has: page.getByText(LONG_NAME, { exact: true }) })
-    await input.fill(JSON.stringify({ [LONG_NAME]: { receipt: LONG_VALUE }, amount: 7 }))
+    await expect(input).toHaveValue('{}')
+    await input.fill('{"total":null}')
+    await start.click()
+    await expect(debug.getByText(labels.failed, { exact: true })).toBeVisible()
+    await expect(page.getByText(labels.invalidParameter).first()).toBeVisible()
+    await expect(debug.locator('.variable-item')).toHaveCount(0)
+
+    await input.fill(JSON.stringify({ [LONG_NAME]: { receipt: LONG_VALUE }, amount: '7' }))
     await start.click()
     await expect(debug.getByText(labels.completed, { exact: true })).toBeVisible()
     await expect(result.locator('.variable-value')).toHaveText(
       JSON.stringify({ receipt: LONG_VALUE }, null, 2)
     )
+    await expect(debug.locator('.variable-value').filter({ hasText: /^42$/ })).toHaveCount(1)
+    await expect(debug.locator('.variable-value').filter({ hasText: /^7$/ })).toHaveCount(1)
     const originalResults = await debug.locator('.variable-item').allTextContents()
 
     for (const invalid of ['["alpha","beta"]', '7', 'null', '"text"', 'false', '{']) {

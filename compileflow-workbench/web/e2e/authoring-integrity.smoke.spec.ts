@@ -215,6 +215,9 @@ test('large workflow search opens the exact node and preserves edits through his
   const search = dialog.getByRole('searchbox', { name: '搜索节点' })
   const results = dialog.locator('.node-search-result-item')
   const openSearch = async () => {
+    if (!(await searchCommand.isVisible())) {
+      await page.locator('.header-more-btn').click()
+    }
     await searchCommand.click()
     await expect(search).toBeFocused()
   }
@@ -257,7 +260,6 @@ test('large workflow search opens the exact node and preserves edits through his
   await expect(node).toContainText('Verified task 498')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.locator('.header-more-btn[aria-haspopup="dialog"]').click()
   await openSearch()
   await search.fill('task_497')
   await expect(results).toHaveCount(1)

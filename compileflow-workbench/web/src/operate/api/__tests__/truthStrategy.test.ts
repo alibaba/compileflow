@@ -6,7 +6,6 @@ const mockApiClient = {
   put: vi.fn(),
   delete: vi.fn(),
   patch: vi.fn(),
-  getBlob: vi.fn(),
   postBlob: vi.fn(),
 }
 
@@ -546,16 +545,6 @@ describe('operate api truth strategy', () => {
     await expect(listLogs({ page: 1, pageSize: 10 })).rejects.toThrow('logs request failed')
   })
 
-  it('uses the blob channel for process XML export in real mode', async () => {
-    const blob = new Blob(['<xml />'], { type: 'application/xml' })
-    mockApiClient.getBlob.mockResolvedValue(blob)
-
-    const { exportProcessXml } = await import('@/shared/api/processes')
-
-    await expect(exportProcessXml('flow-real-1')).resolves.toBe(blob)
-    expect(mockApiClient.getBlob).toHaveBeenCalledWith('/api/processes/flow-real-1/export')
-  })
-
   it('calls real async invocation endpoints in real mode', async () => {
     const task = {
       invocationId: 'inv-async-1',
@@ -844,16 +833,6 @@ describe('operate api truth strategy', () => {
     ).rejects.toThrow('invocations must contain between 1 and 500 targets')
     expect(mockApiClient.post).not.toHaveBeenCalled()
     expect(mockApiClient.get).not.toHaveBeenCalled()
-  })
-
-  it('returns a mock blob for process XML export in operate mock mode', async () => {
-    mockIsOperateMockMode.mockReturnValue(true)
-
-    const { exportProcessXml } = await import('@/shared/api/processes')
-
-    const result = await exportProcessXml('order-approval-bpmn')
-    expect(result).toBeInstanceOf(Blob)
-    expect(mockApiClient.getBlob).not.toHaveBeenCalled()
   })
 
   it('uses blob channel for log export in real mode', async () => {

@@ -82,7 +82,8 @@ class PostgresAdmissionTransactionContractTest {
         assertThat(committed(result).cleanup().disposition()).isEqualTo(PostgresConnectionDisposition.RETURNED);
         assertThat(committed(result).cleanup().diagnostic()).isNull();
         assertThat(jdbc.calls)
-            .containsSubsequence("acquire", "getAutoCommit", "setAutoCommit:false", "work", "commit", "close");
+            .containsSubsequence("acquire", "getAutoCommit", "setAutoCommit:false", "work", "sql:check", "commit",
+                    "close");
         assertThat(jdbc.count("acquire")).isOne();
         assertThat(jdbc.count("commit")).isOne();
         assertThat(jdbc.count("rollback")).isZero();
@@ -334,6 +335,36 @@ class PostgresAdmissionTransactionContractTest {
         assertThat(jdbc.count("commit")).isZero();
         assertThat(jdbc.workCalls).isOne();
         assertRestored(jdbc);
+    }
+
+    @Test
+    void abortedBodyCannotPublishItsCandidateEvenWhenTheCallbackReturnsNormally() {
+        JdbcDouble jdbc = new JdbcDouble();
+        SQLException aborted = new SQLException("current transaction is aborted", "25P02");
+        jdbc.fail("sql:check", aborted);
+
+        var result = rolledBack(jdbc.execute(connection -> "uncommitted"));
+
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.BODY);
+        assertThat(result.failure().cause()).isSameAs(aborted);
+        assertThat(result.failure().sqlState()).isEqualTo("25P02");
+        assertThat(jdbc.calls).containsSubsequence("work", "sql:check", "rollback", "close").doesNotContain("commit");
+        assertRestored(jdbc);
+    }
+
+    @Test
+    void failedRollbackAfterAnAbortedBodyKeepsTheOutcomeUnknown() {
+        JdbcDouble jdbc = new JdbcDouble();
+        jdbc.fail("sql:check", new SQLException("current transaction is aborted", "25P02"));
+        SQLException rollback = new SQLException("rollback acknowledgment lost", "08006");
+        jdbc.fail("rollback", rollback);
+
+        var result = unknown(jdbc.execute(connection -> "uncommitted"));
+
+        assertThat(result.failure().phase()).isEqualTo(PostgresAdmissionPhase.BODY);
+        assertThat(result.failure().cause().getSuppressed()).containsExactly(rollback);
+        assertThat(jdbc.calls).containsSubsequence("sql:check", "rollback", "abort", "close").doesNotContain("commit");
+        assertNoResetAfterUncertainty(jdbc);
     }
 
     @Test
@@ -804,6 +835,10 @@ class PostgresAdmissionTransactionContractTest {
                 if (Set.of("execute", "executeUpdate", "executeLargeUpdate").contains(method.getName())) {
                     String sql = preparedSql == null ? (String) arguments[0] : preparedSql;
                     String normalized = sql.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+                    if (normalized.equals("select 1")) {
+                        hit("sql:check");
+                        return true;
+                    }
                     if (normalized.startsWith("select pg_catalog.set_config('synchronous_commit',")) {
                         hit("sql:synchronous_commit");
                         settings.put("synchronous_commit", "on");

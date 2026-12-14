@@ -21,6 +21,7 @@ import { Link } from 'react-router-dom'
 
 import { exportLogs, getLogById, listLogs, purgeLogs } from '@/operate/api/logs'
 import { invocationLedgerPath } from '@/operate/components/executionLinks'
+import { ProcessObservabilityBoundary } from '@/operate/components/ProcessObservabilityBoundary'
 import { LoadErrorAlert } from '@/shared/components/LoadErrorAlert'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
 import { DataPageShell, FilterBar, SemanticTag, statusToTagKind } from '@/shared/components/page'
@@ -33,7 +34,6 @@ import {
   type FilterUpdater,
   useFilterState,
 } from '@/shared/hooks/useFilterState'
-import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { usePaginationItemRender } from '@/shared/hooks/usePaginationItemRender'
 import { formatDateTime } from '@/shared/i18n/dateTime'
 import { createLogger } from '@/shared/logging/logger'
@@ -222,7 +222,10 @@ function useLogMaintenance(
       } catch (error) {
         if (!mounted.current) return false
         logger.error('Failed to purge logs', toError(error), { before })
-        message.error(t('logs.purgeFailed'))
+        // Each completed batch has its own transaction. A missing response can also mean
+        // that the last batch committed, so refresh even when no count was acknowledged.
+        message.error(t('logs.purgeFailed', { count: deletedCount }), 8)
+        await activeReload.current()
         return false
       } finally {
         purgeInFlight.current = false
@@ -684,6 +687,7 @@ function LogPageActions({ state, t }: { state: LogPageState; t: TFunction }) {
         <DatePicker
           showTime
           value={purgeBefore}
+          disabled={state.purging}
           onChange={setPurgeBefore}
           aria-label={t('logs.purgeBefore')}
           placeholder={t('logs.purgeBefore')}
@@ -694,8 +698,7 @@ function LogPageActions({ state, t }: { state: LogPageState; t: TFunction }) {
   )
 }
 
-function Logs() {
-  usePageTitle('pageTitle.operate.logs')
+function ProcessLogs() {
   const { t } = useTranslation()
   const paginationItemRender = usePaginationItemRender()
   const state = useLogsPageState(t)
@@ -719,8 +722,8 @@ function Logs() {
           columns={columns}
           dataSource={state.logs}
           rowKey="id"
-          scroll={{ x: 1040 }}
           loading={state.loading}
+          scroll={{ x: 'max-content' }}
           locale={{ emptyText: t('logs.noData') }}
           pagination={{
             current: state.page,
@@ -739,4 +742,10 @@ function Logs() {
   )
 }
 
-export default Logs
+export default function Logs() {
+  return (
+    <ProcessObservabilityBoundary titleKey="logs.title" pageTitleKey="pageTitle.operate.logs">
+      <ProcessLogs />
+    </ProcessObservabilityBoundary>
+  )
+}

@@ -29,6 +29,9 @@ import com.alibaba.compileflow.common.text.UnicodeText;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Original ordinary-start intent, independent of the first resolved execution binding.
@@ -63,8 +66,14 @@ final class DurableCreationIntent {
     }
 
     static Map<String, Object> selector(ProcessRef.Alias alias, AliasRoutingOptions effectiveRouting) {
-        byte[] routing =
-                JSON.encode(Map.of("key", effectiveRouting.routingKey(), "attributes", effectiveRouting.attributes()));
+        // Preserve the v1 sorted JSON bytes. These bounded string pairs are only hashed, never
+        // persisted as Kernel JSON, so all attribute names allowed by AliasRoutingOptions are valid.
+        JsonMapper mapper = JsonMapper.shared();
+        ObjectNode material = mapper.createObjectNode();
+        ObjectNode attributes = material.putObject("attributes");
+        new TreeMap<>(effectiveRouting.attributes()).forEach(attributes::put);
+        material.put("key", effectiveRouting.routingKey());
+        byte[] routing = mapper.writeValueAsBytes(material);
         return Map.of("kind", "ALIAS", "namespace", alias.namespace(), "code", alias.code(), "alias", alias.alias(),
                 "routingDigest", DurableDigests.sha256Fields(ROUTING_DOMAIN, Sha256.hexDigest(routing)));
     }

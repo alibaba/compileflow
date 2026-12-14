@@ -14,6 +14,10 @@
 package com.alibaba.compileflow.engine.core.semantic.plan;
 
 import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
+import com.alibaba.compileflow.engine.core.semantic.rules.ProtocolDuration;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.Objects;
 
 /**
@@ -24,9 +28,19 @@ import java.util.Objects;
 public record TimerPlan(Kind kind, String value) implements OperationPlan {
     public TimerPlan {
         kind = Objects.requireNonNull(kind, "kind");
-        value = isLiteral(kind)
-                ? SemanticText.requireIdentity(value, "value")
-                : SemanticText.requireReadOnlyExpression(value, "value");
+        value = switch (kind) {
+            case DURATION_LITERAL -> Duration
+                .ofMillis(ProtocolDuration.parseNonNegativeMillis(value, "value"))
+                .toString();
+            case WAKE_AT_LITERAL -> {
+                try {
+                    yield Instant.parse(SemanticText.requireIdentity(value, "value")).toString();
+                } catch (DateTimeParseException invalid) {
+                    throw new IllegalArgumentException("Timer wakeAt must be an ISO-8601 Instant", invalid);
+                }
+            }
+            case DURATION_EXPRESSION, WAKE_AT_EXPRESSION -> SemanticText.requireReadOnlyExpression(value, "value");
+        };
     }
 
     /**

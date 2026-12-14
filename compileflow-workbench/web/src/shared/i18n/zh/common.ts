@@ -31,10 +31,61 @@ const zhCommon = {
           '在可视化画布与 XML 之间切换，校验流程定义，模拟受支持的执行路径。',
         'standalone.workbenchMode': '工作台模式',
         'standalone.localData': '设计草稿保存在当前浏览器，请定期导出备份。运维沙盒使用模拟数据。',
+        'standalone.javaTab': '本地 Java',
+        'standalone.designerJava.title': '用本地 Java 运行当前流程',
+        'standalone.designerJava.valid': '设计器校验通过',
+        'standalone.designerJava.warnings': '设计器校验有 {{total}} 条警告',
+        'standalone.designerJava.browser':
+          '浏览器模拟不会执行 Java。下载当前画布的 XML，命令会使用上方的文档编码。',
+        'standalone.designerJava.download': '下载当前 XML',
+        'standalone.designerJava.downloadFailed': '未能发起下载，请允许浏览器下载文件后重试。',
+        'standalone.designerJava.path':
+          '请在下载目录核对文件名。名称或路径有变化时，两条命令都要修改。',
+        'standalone.designerJava.runHint':
+          '两项检查通过后再运行。流程动作使用本机 Java 进程的权限，请只运行可信流程。遇到等待节点时，命令会停止且不保存进度。',
+        'standalone.designerJava.manualCopy': '当前页面无法使用剪贴板，请选中命令手动复制。',
+        'standalone.designerJava.inputs': '输入参数（可选 JSON）',
+        'standalone.designerJava.history':
+          '留空使用默认值。剪贴板和终端历史可能保留命令，请勿输入敏感信息。',
+        'standalone.designerJava.invalidInput':
+          '请输入键名唯一的 JSON 对象，顶层只能使用上方列出的参数名。',
+        'standalone.designerJava.diagnostic': '根据预检错误定位节点',
+        'standalone.designerJava.diagnosticHint':
+          '粘贴本次下载对应的 node=节点 ID 或预检失败行。这里只匹配节点 ID。',
+        'standalone.designerJava.missingNode': '当前画布未找到对应节点，请核对节点 ID 和文件版本。',
+        'standalone.designerJava.invalidCode':
+          '流程编码应为 1 至 128 位，以英文字母或数字开头，仅含英文字母、数字、点、短横线或下划线。',
+        'standalone.designerJava.invalidProcess': '请先修复流程错误，再生成 Java 命令。',
+        'standalone.designerJava.validate': '查看校验结果',
+        'standalone.designerJava.invalidXml': '无法生成当前画布的 XML，请先修复 XML 错误。',
+        'standalone.designerJava.tooLarge': '当前 XML 的 UTF-8 大小超过 ./cf 的 4 MiB 上限。',
+        'standalone.designerJava.pendingXml': '当前画布与 XML 草稿不同，请先应用或放弃 XML 修改。',
+        'standalone.designerJava.pendingFields': '请先完成正在编辑的字段，再下载当前流程。',
+        'standalone.designerJava.changed':
+          '文档已变更或暂不可用，请处理冲突后重新打开“本地 Java”。',
+        'standalone.javaGuide': 'Java 运行指南',
+        'standalone.javaSource': '获取源码',
+        'standalone.javaSetup':
+          '安装完整的 JDK 17、21 或 25，在 CompileFlow 源码根目录（含 ./cf）打开 Bash。',
+        'standalone.javaDownload':
+          '点击上方的“下载”保存 XML。如果文件名或保存位置不同，请修改两条命令中的路径。',
+        'standalone.javaCheck': '1. 预检流程',
+        'standalone.javaTrust':
+          '只预检可信流程。预检会检查依赖，不执行业务动作。确认终端显示 LINT PASS 和 RUNTIME_CHECK PASS。',
+        'standalone.copyCheck': '复制预检命令',
+        'standalone.javaRun': '2. 在本机运行',
+        'standalone.javaRunHint':
+          '两项检查通过后，用默认输入运行流程。流程动作会使用本机 Java 进程的权限。',
+        'standalone.copyRun': '复制运行命令',
+        'standalone.javaExpected': '预期输出',
+        'standalone.javaNoReturns':
+          '这个流程没有返回变量。要查看实际选择的分支，请打开“浏览器模拟”。',
+        'standalone.javaSimulationLimit':
+          '浏览器无法模拟并行分支。请在“本地 Java”中查看运行步骤和预期输出。',
         'standalone.simulationTitle': '浏览器模拟',
         'standalone.tryRouting': '体验浏览器模拟',
         'standalone.simulationDescription':
-          '在设计器中选择调试。浏览器模拟不执行带映射的脚本或并行分支；可从 BPMN 分支选择示例开始，完整体验本地模拟。',
+          '在设计器中打开调试。可以从默认值开始模拟，再更改初始变量，对照路径和输出。',
       }
     : {}),
 
@@ -131,11 +182,11 @@ const zhCommon = {
 
   'pageTitle.learn': '流程示例库',
 
-  'pageTitle.build': '设计与编译',
+  'pageTitle.build': '流程工作区',
 
-  'pageTitle.build.workspace': '设计与编译',
+  'pageTitle.build.workspace': '流程工作区',
 
-  'pageTitle.operate': '发布与运维',
+  'pageTitle.operate': '发布与运行',
 
   'pageTitle.operate.processes': '流程管理',
 
@@ -161,13 +212,13 @@ const zhCommon = {
 
   'navigation.main': '主导航',
   'studio.overview': '运行概览',
-  'studio.workspaceTitle': '设计可编译的流程定义',
-  'studio.localLibrary': '本地流程库',
+  'studio.workspaceTitle': '流程工作区',
+  'studio.localLibrary': '本地流程',
   'studio.resume': '继续编辑',
-  'studio.libraryPending': '正在读取本地流程库，或暂时无法访问。',
-  'studio.workspaceEmpty': '创建 BPMN 或 TBBPM 定义，或从模板开始。草稿保存在当前浏览器。',
-  'studio.runIdentityHelp': '运行身份与读取说明',
-  'studio.execution': '执行与运行',
+  'studio.libraryPending': '尚未读取本地草稿。',
+  'studio.workspaceEmpty': '最近编辑的草稿会显示在这里。',
+  'studio.runIdentityHelp': '关于运行记录和 Run ID',
+  'studio.execution': '流程执行',
   'studio.runtime': '执行环境',
   'studio.local': '本地',
   'studio.process': 'Process',
@@ -176,9 +227,9 @@ const zhCommon = {
   'studio.connecting': '连接中',
   'studio.preview': '预览环境',
   'studio.production': '执行主机',
-  'studio.localDescription': '浏览器工作空间',
-  'studio.connectionDescription': '读取执行能力',
-  'studio.refreshConnection': '刷新连接信息',
+  'studio.localDescription': '本地工作区',
+  'studio.connectionDescription': '尚未确认执行环境',
+  'studio.refreshConnection': '刷新连接',
 
   'navigation.mainMenu': '主菜单',
 
@@ -224,7 +275,7 @@ const zhCommon = {
 
   'settings.title': '设置',
 
-  'settings.subtitle': '管理语言与主题，查看工作台版本、构建模式和运行模式。',
+  'settings.subtitle': '设置语言和主题，查看应用版本与当前运行环境。',
 
   'settings.eyebrow': '偏好设置',
 
@@ -325,24 +376,23 @@ const zhCommon = {
 
   // 功能模块
 
-  'feature.learn.title': '执行语义与示例',
+  'feature.learn.title': '流程示例',
 
-  'feature.learn.desc': '从变量映射、条件路由到并行分支，结合源码理解每个节点的执行语义。',
+  'feature.learn.desc': '通过示例学习变量映射、条件分支和并行编排。',
 
   'feature.learn.action': '浏览示例',
 
-  'feature.workspace.title': '设计与构建',
+  'feature.workspace.title': '流程设计',
 
-  'feature.workspace.desc':
-    '双向编辑画布与 XML，配置任务和变量，校验流程定义，并在启用预览执行时验证运行行为。',
+  'feature.workspace.desc': '在画布或 XML 中设计流程，校验定义，并在服务器支持时预览执行。',
 
   'feature.workspace.action': '打开工作区',
 
   'feature.ops.title': '发布与运行',
 
-  'feature.ops.desc': '发布不可变版本，管理 Alias 与灰度路由，按主机能力查看调用记录或持久化运行。',
+  'feature.ops.desc': '发布流程版本、配置别名路由，查看部署与运行记录。',
 
-  'feature.ops.action': '打开运行控制台',
+  'feature.ops.action': '查看发布与运行',
 
   // 示例列表
 
@@ -354,9 +404,9 @@ const zhCommon = {
 
   'error.loadFailed': '加载失败',
 
-  'error.exampleNotFound': '示例不存在',
+  'error.exampleNotFound': '找不到此示例',
 
-  'error.networkError': '无法加载示例，请重试',
+  'error.networkError': '无法加载示例，请重试。',
 
   'error.deleteFailed': '删除失败',
 
@@ -380,13 +430,18 @@ const zhCommon = {
 
   'error.pageRenderTitle': '无法显示此页面',
 
-  'error.pageRenderDescription': '请刷新页面后重试。',
+  'error.pageRenderDescription': '刷新页面后重试。',
 
-  'error.application': '应用发生错误，请刷新页面后重试。',
+  'error.application': '页面发生错误。请刷新后重试。',
 
-  'errorBoundary.title': '页面出错了',
+  'errorBoundary.title': '页面无法显示',
 
-  'errorBoundary.description': '请重试，或返回首页。',
+  'errorBoundary.description': '重试或返回首页。',
+
+  'errorBoundary.routeLoadDescription':
+    '页面资源加载失败。请检查网络后重试。如果仍然失败，可以刷新当前页面。刷新可能丢失未保存的更改。',
+
+  'errorBoundary.reloadPage': '刷新当前页面',
 
   'errorBoundary.retry': '重试',
 
@@ -402,7 +457,7 @@ const zhCommon = {
 
   'empty.search.title': '未找到相关内容',
 
-  'empty.search.description': '请调整或清空筛选条件。',
+  'empty.search.description': '试试其他关键词或清除筛选条件。',
 
   'empty.data.title': '暂无内容',
 
@@ -414,7 +469,9 @@ const zhCommon = {
 
   // Mock 模式
 
-  'mockBanner.prefix': '演示模式显示本地模拟数据，不代表引擎实际输出。请设置',
+  'mockBanner.message': '演示模式 · 当前显示模拟数据，不代表引擎实际输出。',
+  'mockBanner.connection': '连接说明',
+  'mockBanner.prefix': '设置',
 
   'mockBanner.suffix': '，然后重新构建或启动 Web 应用，并通过同源网关连接后端服务。',
 
@@ -422,7 +479,7 @@ const zhCommon = {
 
   // 状态页
 
-  'notFound.message': '找不到你访问的页面。',
+  'notFound.message': '找不到此页面。',
 
   'notFound.home': '返回首页',
 
@@ -454,45 +511,13 @@ const zhCommon = {
 
   'error.exportFailed': '导出失败',
 
-  // 流程扩展
-
-  'feedback.helpfulQuestion': '这个示例有帮助吗？',
-
-  'feedback.quickActions': '快捷操作',
-
-  'feedback.helpful': '有帮助',
-
-  'feedback.notHelpful': '没有帮助',
-
-  'feedback.bookmark': '收藏',
-
-  'feedback.share': '分享',
-
-  'feedback.likeSuccess': '已标记为有帮助',
-
-  'feedback.likeCancelled': '已取消“有帮助”反馈',
-
-  'feedback.dislikeSuccess': '已标记为没有帮助',
-
-  'feedback.dislikeCancelled': '已取消“没有帮助”反馈',
-
-  'feedback.bookmarkAdded': '已收藏',
-
-  'feedback.bookmarkRemoved': '已取消收藏',
-
-  'feedback.linkCopied': '链接已复制',
-
-  'feedback.copyFailed': '链接复制失败',
-
-  'feedback.shareSuccess': '已分享',
-
   'common.download': '下载',
 
   // 页脚
 
   'footer.copyright': 'Copyright 2026 Alibaba CompileFlow contributors.',
 
-  'footer.subtitle': '使用 CompileFlow 工作台学习、设计、发布和运维流程。',
+  'footer.subtitle': 'CompileFlow 的可视化设计与运行工具。',
 
   // 工作台
 
@@ -505,15 +530,15 @@ const zhCommon = {
   'search.dialogTitle': '全局搜索',
 
   'search.enterHint': '按 Enter 搜索',
-  'search.loading': '正在打开全局搜索…',
-  'search.indexing': '正在建立搜索索引…',
-  'search.sourcesUnavailable': '部分搜索来源暂时不可用，请稍后重试',
+  'search.loading': '正在打开搜索…',
+  'search.indexing': '正在读取示例和流程…',
+  'search.sourcesUnavailable': '部分搜索结果未能加载，请重试。',
 
   'search.matchedExamples': '匹配的示例',
 
   'search.matchedProcesses': '匹配的本地流程',
 
-  'search.noMatch': '没有匹配结果，可尝试使用快速导航',
+  'search.noMatch': '没有匹配结果。也可直接打开下方页面。',
 
   'search.quickNav': '快速导航',
 
@@ -527,10 +552,10 @@ const zhCommon = {
 
   'search.quickLink.processesDesc': '管理流程定义',
 
-  'search.quickLink.monitoringDesc': '查看实时运行指标',
+  'search.quickLink.monitoringDesc': '查看运行指标',
 
   'search.quickLink.logsDesc': '搜索执行日志',
-  'search.quickLink.executionDesc': '查看或执行已发布流程',
+  'search.quickLink.executionDesc': '执行流程或查看运行记录',
 
   // 流程管理提示
 } as const

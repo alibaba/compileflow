@@ -42,6 +42,8 @@ import {
   type SimulationEvent,
 } from '@/authoring/designer/simulation/ProcessSimulationEngine'
 import { formatSimulationError } from '@/authoring/designer/simulation/simulationErrors'
+import { validateDesignerProcess } from '@/authoring/designer/validation/designerProcessValidation'
+import { translateValidationIssue } from '@/authoring/designer/validation/topologyValidationI18n'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { toError } from '@/shared/errors'
@@ -107,6 +109,7 @@ const stateConfigs = (t: TFunction): Record<ExecutionState, { color: string; lab
   ready: { color: 'default', label: t('designer.debug.state.ready') },
   running: { color: 'processing', label: t('designer.debug.state.running') },
   paused: { color: 'warning', label: t('designer.debug.state.paused') },
+  traced: { color: 'warning', label: t('designer.debug.state.traced') },
   completed: { color: 'success', label: t('designer.debug.state.completed') },
   error: { color: 'error', label: t('designer.debug.state.error') },
 })
@@ -240,6 +243,14 @@ function useSimulationBreakpointActions(
   return { addBreakpoint, deleteBreakpoint, toggleBreakpoint }
 }
 
+function simulationValidationError(flow: UnifiedProcessDefinition, t: TFunction) {
+  const issue = validateDesignerProcess(flow).issues.find((item) => item.level === 'error')
+  if (!issue) return undefined
+  return t('designer.debug.sim.invalidProcess', {
+    reason: translateValidationIssue(issue, t).message,
+  })
+}
+
 function useSimulationDebugger({
   flowDefinition,
   simulationEngine,
@@ -310,6 +321,11 @@ function useSimulationDebugger({
     if (initialVars === null) return
     const generation = ++requestGeneration.current
     try {
+      const invalid = simulationValidationError(flowDefinition, t)
+      if (invalid) {
+        message.error(invalid)
+        return
+      }
       setEvents([])
       setCurrentNodeId(null)
       const result = await simulationEngine.start(initialVars)
@@ -331,7 +347,7 @@ function useSimulationDebugger({
         })
       )
     }
-  }, [readInput, simulationEngine, message, t])
+  }, [readInput, flowDefinition, simulationEngine, message, t])
 
   const stepNext = useCallback(async () => {
     const generation = ++requestGeneration.current
@@ -755,6 +771,10 @@ function DebuggerVariables({ variables, t }: { variables: Record<string, unknown
 
 function SimulationDebugger(props: SimulationDebuggerProps & { t: TFunction }) {
   const state = useSimulationDebugger(props)
+  const services = state.events
+    .filter((event) => event.serviceTrace)
+    .map((event) => event.nodeId)
+    .join(', ')
   return (
     <>
       <Alert
@@ -762,7 +782,11 @@ function SimulationDebugger(props: SimulationDebuggerProps & { t: TFunction }) {
         showIcon
         banner
         className="flow-debugger-simulation-banner"
-        title={props.t('designer.debug.simulationBanner')}
+        title={
+          services
+            ? props.t('designer.debug.sim.serviceTraceOnly', { nodes: services })
+            : props.t('designer.debug.simulationBanner')
+        }
       />
       <SimulationControlCard
         state={state}

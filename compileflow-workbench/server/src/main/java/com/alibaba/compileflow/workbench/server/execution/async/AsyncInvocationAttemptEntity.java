@@ -183,8 +183,4 @@ class AsyncInvocationAttemptEntity {
     public Long getNextAttemptAt() {
         return nextAttemptAt;
     }
-
-    public void setNextAttemptAt(Long nextAttemptAt) {
-        this.nextAttemptAt = nextAttemptAt;
-    }
 }

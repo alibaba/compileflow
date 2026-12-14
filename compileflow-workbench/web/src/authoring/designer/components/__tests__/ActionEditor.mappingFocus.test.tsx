@@ -3,6 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { parseBpmnXml } from '@/shared/processes/serialization/bpmnXmlCodec'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
+import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 import type { ActionDefinition, VariableMapping } from '@/shared/processes/types/action'
 
 import { ActionEditor } from '../properties/ActionEditor'
@@ -114,4 +117,50 @@ describe('method input keyboard movement', () => {
     expect(value).toHaveFocus()
     expect(onChange.mock.lastCall?.[0].mappings).toEqual([input('customerId', 'original-value')])
   })
+})
+
+describe('lossless XML text in action mappings', () => {
+  it.each(['BPMN', 'TBBPM'])(
+    'preserves tabs, spaces and mixed line endings when editing %s literals',
+    async (type) => {
+      const attrs = 'target="body" dataType="String" value=" A&#10;B&#13;C&#13;&#10;D&#9; "'
+      const parse = type === 'BPMN' ? parseBpmnXml : parseTbbpmXml
+      const xml =
+        type === 'BPMN'
+          ? `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:cf="http://www.compileflow.org" targetNamespace="urn:test">
+      <process id="flow" isExecutable="true"><serviceTask id="send"><extensionElements>
+      <cf:action type="class" class="example.Send"><cf:input ${attrs}/></cf:action>
+      </extensionElements></serviceTask></process></definitions>`
+          : `<bpm code="flow"><autoTask id="send"><action type="class" class="example.Send"><input ${attrs}/></action></autoTask></bpm>`
+      const process = parse(xml).data!
+      const item = process.nodes[0].properties
+      const initial = item.action!.mappings!
+      expect(initial[0]).toMatchObject({ value: ' A\nB\rC\r\nD\t ' })
+      render(
+        <Harness
+          mappings={initial}
+          onChange={(action) => {
+            item.action = action
+          }}
+        />
+      )
+      const user = userEvent.setup()
+      const field = screen.getByRole('textbox', {
+        name: 'designer.props.col.value',
+      }) as HTMLTextAreaElement
+      expect(field).toHaveValue(' A\nB\nC\nD\t ')
+      await user.click(field)
+      field.setSelectionRange(5, 5)
+      await user.keyboard('x')
+      field.setSelectionRange(field.value.length, field.value.length)
+      await user.keyboard('!')
+      const saved = generateProcessXml(process)
+      expect(saved).toContain('value=" A&#10;B&#13;xC&#13;&#10;D&#9; !"')
+      expect(parse(saved).data!.nodes[0].properties.action?.mappings?.[0]).toMatchObject({
+        value: ' A\nB\rxC\r\nD\t !',
+      })
+      await user.clear(field)
+      expect(generateProcessXml(process)).toContain('value=""')
+    }
+  )
 })

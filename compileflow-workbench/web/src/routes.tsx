@@ -1,31 +1,31 @@
-import { lazy } from 'react'
 import { createBrowserRouter, createHashRouter, type RouteObject } from 'react-router-dom'
 
+import { lazyRoute } from '@/shared/components/lazyRoute'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { ROUTES } from '@/shared/navigation/routes'
 
 import App from './App'
 
-const ProductHome = lazy(() => import('@/home/ProductHome'))
-const LearnHome = lazy(() => import('@/learn/pages/HomePage'))
-const ExampleList = lazy(() => import('@/learn/pages/ExampleList'))
-const ExampleDetail = lazy(() => import('@/learn/pages/ExampleDetail'))
-const BuildWorkspace = lazy(() => import('@/authoring/pages/Workspace'))
-const UnifiedDesigner = lazy(() => import('@/authoring/pages/UnifiedDesigner'))
-const OperationsLayout = lazy(() => import('@/operate/OperationsLayout'))
-const OperateHome = lazy(() => import('@/operate/pages/OperateHome'))
-const ProcessManagement = lazy(() => import('@/operate/pages/ProcessManagement'))
-const ProcessExecutions = lazy(() => import('@/operate/pages/ProcessExecutions'))
-const DeploymentManagement = lazy(() => import('@/operate/pages/DeploymentManagement'))
-const DeploymentWizard = lazy(() => import('@/operate/pages/DeploymentWizard'))
-const Monitoring = lazy(() => import('@/operate/pages/Monitoring'))
-const DurableRuns = lazy(() => import('@/operate/pages/DurableRuns'))
-const Logs = lazy(() => import('@/operate/pages/Logs'))
-const DeploymentDetail = lazy(() => import('@/operate/pages/DeploymentDetail'))
-const Settings = lazy(() => import('@/settings/pages/Settings'))
+const ProductHome = lazyRoute(() => import('@/home/ProductHome'))
+const LearnHome = lazyRoute(() => import('@/learn/pages/HomePage'))
+const ExampleList = lazyRoute(() => import('@/learn/pages/ExampleList'))
+const ExampleDetail = lazyRoute(() => import('@/learn/pages/ExampleDetail'))
+const BuildWorkspace = lazyRoute(() => import('@/authoring/pages/Workspace'))
+const UnifiedDesigner = lazyRoute(() => import('@/authoring/pages/UnifiedDesigner'))
+const OperationsLayout = lazyRoute(() => import('@/operate/OperationsLayout'))
+const OperateHome = lazyRoute(() => import('@/operate/pages/OperateHome'))
+const ProcessManagement = lazyRoute(() => import('@/operate/pages/ProcessManagement'))
+const ProcessExecutions = lazyRoute(() => import('@/operate/pages/ProcessExecutions'))
+const DeploymentManagement = lazyRoute(() => import('@/operate/pages/DeploymentManagement'))
+const DeploymentWizard = lazyRoute(() => import('@/operate/pages/DeploymentWizard'))
+const Monitoring = lazyRoute(() => import('@/operate/pages/Monitoring'))
+const DurableRuns = lazyRoute(() => import('@/operate/pages/DurableRuns'))
+const Logs = lazyRoute(() => import('@/operate/pages/Logs'))
+const DeploymentDetail = lazyRoute(() => import('@/operate/pages/DeploymentDetail'))
+const Settings = lazyRoute(() => import('@/settings/pages/Settings'))
 
-const NotFoundPage = lazy(() => import('@/shared/pages/NotFoundPage'))
-const ServerErrorPage = lazy(() => import('@/shared/pages/ServerErrorPage'))
+const NotFoundPage = lazyRoute(() => import('@/shared/pages/NotFoundPage'))
+const ServerErrorPage = lazyRoute(() => import('@/shared/pages/ServerErrorPage'))
 
 declare const __COMPILEFLOW_STANDALONE__: boolean
 

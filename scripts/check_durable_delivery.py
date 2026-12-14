@@ -629,17 +629,26 @@ def check_store_contract() -> None:
     )
     require("extends DurableStoreContract" in jdbc_contract,
             "JDBC deadline interleavings must retain the complete Store contract")
-    for implementation in (
-        "PostgresDurableStoreContractTest.java",
-        "LocalPostgresDurableStoreContractTest.java",
-    ):
-        source = read(
-            "compileflow-durable/storage/compileflow-durable-postgresql/src/test/java/"
-            f"com/alibaba/compileflow/durable/postgres/{implementation}"
-        )
+    postgres_directory = (
+        "compileflow-durable/storage/compileflow-durable-postgresql/src/test/java/"
+        "com/alibaba/compileflow/durable/postgres/"
+    )
+    postgres_contract = read(postgres_directory + "PostgresDurableStoreContract.java")
+    require(
+        re.search(r"abstract\s+class\s+PostgresDurableStoreContract\s+extends\s+DurableJdbcWaitContract\b",
+                  postgres_contract) is not None,
+        "PostgreSQL Store contract inheritance must retain the complete JDBC and kernel contracts",
+    )
+    require(
+        re.search(r"@Test\s+void\s+schemaRejectsPartialOrContradictoryTerminationIntent\s*\(\s*\)",
+                  postgres_contract) is not None,
+        "PostgreSQL providers must both check termination constraints",
+    )
+    for implementation in ("PostgresDurableStoreContractTest", "LocalPostgresDurableStoreContractTest"):
+        source = read(postgres_directory + implementation + ".java")
         require(
-            "extends DurableJdbcWaitContract" in source,
-            f"{implementation} must inherit the kernel Store contract",
+            re.search(rf"class\s+{implementation}\s+extends\s+PostgresDurableStoreContract\b", source) is not None,
+            f"PostgreSQL Store contract inheritance is disconnected for {implementation}",
         )
 
     mysql_directory = (
@@ -714,8 +723,8 @@ def check_store_contract() -> None:
 
     workflow = read(".github/workflows/durable-ci.yml")
     for suite, name, reports, minimum in (
-        ("postgres-contract", "Reject missing or skipped PostgreSQL evidence", 16, 50),
-        ("mysql-contract", "Reject missing or skipped MySQL evidence", 5, 45),
+        ("postgres-contract", "Reject missing or skipped PostgreSQL evidence", 16, 401),
+        ("mysql-contract", "Reject missing or skipped MySQL evidence", 5, 296),
     ):
         step = re.search(
             rf"- name: {re.escape(name)}(?P<body>.*?)\n\s*- name:",
@@ -735,8 +744,10 @@ def check_store_contract() -> None:
             f"{suite} release policy is weaker than the database contract",
         )
     for suite, classname, methods in (
+        ("durable-kernel", "com.alibaba.compileflow.durable.postgres.PostgresDurableStoreContractTest",
+         (*STORE_CONTRACT_TESTS, "schemaRejectsPartialOrContradictoryTerminationIntent")),
         ("postgres-contract", "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest",
-         STORE_CONTRACT_TESTS),
+         (*STORE_CONTRACT_TESTS, "schemaRejectsPartialOrContradictoryTerminationIntent")),
         ("mysql-contract", "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest",
          STORE_CONTRACT_TESTS + MYSQL_STORE_CONTRACT_TESTS),
         ("postgres-contract", "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest",

@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.codec;
 
+import com.alibaba.compileflow.durable.runtime.state.DurableJsonFields;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -23,7 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.TreeMap;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.StreamReadFeature;
@@ -51,7 +51,6 @@ public final class DurableKernelJsonCodec {
     private static final int MAX_KEY_UTF16_UNITS = 512;
     // The UTF-8 parser counts name bytes; a valid UTF-16 unit needs at most three.
     private static final int MAX_KEY_UTF8_BYTES = MAX_KEY_UTF16_UNITS * 3;
-    private static final Set<String> TYPE_KEYS = Set.of("@class", "@type", "$type");
     private final int maxBytes;
     private final ObjectMapper mapper;
 
@@ -272,7 +271,8 @@ public final class DurableKernelJsonCodec {
 
     private static void requireKey(String key) {
         if (key == null || key.length() > MAX_KEY_UTF16_UNITS || key.isBlank()
-                || !key.equals(UnicodeText.strip(UnicodeText.requireUnicode(key, "key"))) || TYPE_KEYS.contains(key)) {
+                || !key.equals(UnicodeText.strip(UnicodeText.requireUnicode(key, "key")))
+                || DurableJsonFields.isTypeIdentifier(key)) {
             throw new IllegalArgumentException("Kernel JSON key is invalid or reserved");
         }
     }

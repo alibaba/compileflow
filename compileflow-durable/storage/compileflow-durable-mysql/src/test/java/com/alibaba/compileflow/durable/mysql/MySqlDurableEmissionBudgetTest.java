@@ -27,7 +27,7 @@ import org.testcontainers.utility.DockerImageName;
 class MySqlDurableEmissionBudgetTest extends MySqlEmissionBudgetContract {
     @Container
     private static final MySQLContainer MYSQL = new MySQLContainer(DockerImageName
-        .parse("mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00")
+        .parse("mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378")
         .asCompatibleSubstituteFor("mysql"));
 
     @Override

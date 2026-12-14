@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.deploy.controlplane.validation;
 
 import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.ProcessRef;
 
 /**
@@ -33,6 +34,37 @@ public interface ProcessPublicationValidator {
      * @param ref        exact published version identity
      * @param definition exact inline definition to validate
      * @return non-null report describing the completed validation
+     * @throws NonVersionedCallException if a direct call requires an exact Version binding
      */
     ProcessPublicationValidation validate(ProcessRef.Version ref, ProcessDefinition.Inline definition);
+
+    /**
+     * Identifies a direct source call that cannot be bound to an immutable Version.
+     * Only the validated node identifier is carried into the structured publication diagnostic.
+     */
+    final class NonVersionedCallException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+        private final String callSiteId;
+
+        /**
+         * Creates a source diagnostic for one direct call.
+         *
+         * @param callSiteId call node in the submitted definition
+         */
+        public NonVersionedCallException(String callSiteId) {
+            super(
+                    "Published Process call '" + ProcessIdentifiers.requireNodeId(callSiteId)
+                    + "' must declare an exact called-Process version");
+            this.callSiteId = callSiteId;
+        }
+
+        /**
+         * Returns the offending call site.
+         *
+         * @return source node identifier
+         */
+        public String callSiteId() {
+            return callSiteId;
+        }
+    }
 }

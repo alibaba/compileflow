@@ -59,9 +59,7 @@ public sealed interface WaitDeadline permits WaitDeadline.None, WaitDeadline.Rel
      */
     record After(Duration value) implements Relative {
         public After {
-            if (ProtocolDuration.requireNonNegativeMillis(value, "timeout") > Duration.ofDays(36500).toMillis()) {
-                throw new IllegalArgumentException("Wait timeout must be in [PT0S, P36500D]");
-            }
+            ProtocolDuration.requireNonNegativeMillis(value, "timeout");
         }
     }
 
@@ -77,50 +75,13 @@ public sealed interface WaitDeadline permits WaitDeadline.None, WaitDeadline.Rel
     }
 
     /**
-     * A fixed absolute instant. The original spelling is part of the semantic fingerprint.
+     * An absolute cutoff normalized to the instant it represents.
      */
-    final class At implements Absolute {
-        private final String text;
-        private final Instant value;
-
-        /**
-         * Parses an absolute Wait deadline and retains its fingerprint representation.
-         *
-         * @param text exact ISO-8601 instant literal
-         */
-        public At(String text) {
-            this.text = SemanticText.requireIdentity(text, "Wait deadlineAt");
-            try {
-                value = Instant.parse(this.text);
-            } catch (DateTimeParseException invalid) {
-                throw new IllegalArgumentException("Wait deadlineAt must be an ISO-8601 Instant", invalid);
-            }
+    record At(Instant value) implements Absolute {
+        public At {
             if (value.getNano() % 1_000_000 != 0) {
                 throw new IllegalArgumentException("Wait deadlineAt must use whole milliseconds");
             }
-        }
-
-        public Instant value() {
-            return value;
-        }
-
-        public String text() {
-            return text;
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            return other instanceof At at && text.equals(at.text);
-        }
-
-        @Override
-        public int hashCode() {
-            return text.hashCode();
-        }
-
-        @Override
-        public String toString() {
-            return text;
         }
     }
 
@@ -158,7 +119,11 @@ public sealed interface WaitDeadline permits WaitDeadline.None, WaitDeadline.Rel
             return new AfterExpression(timeoutExpression);
         }
         if (deadlineAt != null) {
-            return new At(deadlineAt);
+            try {
+                return new At(Instant.parse(SemanticText.requireIdentity(deadlineAt, "Wait deadlineAt")));
+            } catch (DateTimeParseException invalid) {
+                throw new IllegalArgumentException("Wait deadlineAt must be an ISO-8601 Instant", invalid);
+            }
         }
         return deadlineAtExpression == null ? None.INSTANCE : new AtExpression(deadlineAtExpression);
     }

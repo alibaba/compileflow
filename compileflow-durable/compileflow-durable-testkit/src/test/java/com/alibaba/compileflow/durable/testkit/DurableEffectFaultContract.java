@@ -136,6 +136,13 @@ public abstract class DurableEffectFaultContract {
      */
     protected abstract DataSource resetDatabase();
 
+    /**
+     * Supplies the connection for creating receipt tables after a database reset.
+     */
+    protected DataSource migrationDataSource() {
+        return database;
+    }
+
     protected abstract DurableStore createStore(DataSource dataSource);
 
     /**
@@ -153,7 +160,7 @@ public abstract class DurableEffectFaultContract {
     @BeforeEach
     void reset() throws Exception {
         database = resetDatabase();
-        try (Connection connection = database.getConnection();
+        try (Connection connection = migrationDataSource().getConnection();
                 var statement = connection.createStatement()) {
             statement.execute(
                     "CREATE TABLE cf_test_external_receipt (effect_id VARCHAR(36) PRIMARY KEY, result VARCHAR(200) NOT NULL)");
@@ -552,7 +559,15 @@ public abstract class DurableEffectFaultContract {
         }
         await(() -> store.reclaimExpiredEffects(10) == 1, "SIGKILLed owner must be reclaimed");
         assertThat(effectStatus()).isEqualTo("UNKNOWN");
-        assertThat(runEffect(runtime(mode), RECONCILE)).isTrue();
+        // Load the definition before claiming the recovery lease, as the child does for dispatch.
+        var recovery = runtime(mode);
+        manualProcesses.get(recovery).loadRuntime(store
+            .findRunDefinition(runId)
+            .orElseThrow()
+            .rootProcess()
+            .processId());
+        assertThat(runEffect(recovery, RECONCILE)).isTrue();
+        assertThat(effectStatus()).isEqualTo("COMPLETED");
         finish(runtime(mode), runId);
         assertThat(networkDispatches).hasValue(1);
         assertThat(networkQueries).hasValue(1);
@@ -585,6 +600,31 @@ public abstract class DurableEffectFaultContract {
         assertExactlyOneBusinessEffect();
     }
 
+    private CompletableFuture<Boolean> startReconciliation(DefaultDurableProcessEngine engine) {
+        // A lost response schedules recovery on the database clock. Poll only until a
+        // claim is available. A claimed invocation must enter the action on its first try.
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                await(() -> runEffect(engine, RECONCILE), "reconciliation must acquire the pending Effect");
+                return true;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(interrupted);
+            }
+        });
+    }
+
+    private void awaitBlockedReconciliation(CompletableFuture<Boolean> reconciliation) throws Exception {
+        await(() -> Actions.entered.getCount() == 0 || reconciliation.isDone(),
+                "reconciliation must enter the blocking action");
+        if (reconciliation.isDone()) {
+            reconciliation.get();
+            throw new AssertionError("Reconciliation exited before release: " + effectStatus());
+        }
+        assertThat(effectStatus()).isEqualTo("RUNNING");
+        assertThat(text("SELECT running_operation FROM cf_durable_effect")).isEqualTo("RECONCILE");
+    }
+
     @ParameterizedTest
     @EnumSource(ProcessRuntimeMode.class)
     void cancellationDuringReconcilePreservesExternalObligationUntilItSettles(ProcessRuntimeMode mode) throws Exception {
@@ -594,15 +634,15 @@ public abstract class DurableEffectFaultContract {
         assertThat(runEffect(engine, DISPATCH)).isTrue();
         Actions.responseLoss = false;
         Actions.blockReconcile = true;
-        CompletableFuture<Boolean> reconciliation = CompletableFuture.supplyAsync(() -> runEffect(engine, RECONCILE));
+        CompletableFuture<Boolean> reconciliation = startReconciliation(engine);
         try {
-            assertThat(Actions.entered.await(10, TimeUnit.SECONDS)).isTrue();
+            awaitBlockedReconciliation(reconciliation);
             engine.cancel(runId);
             assertThat(engine.getRun(runId).orElseThrow().status().isTerminal()).isFalse();
         } finally {
             Actions.release.countDown();
         }
-        assertThat(reconciliation.get(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(reconciliation.get(20, TimeUnit.SECONDS)).isTrue();
         assertThat(engine.getRun(runId).orElseThrow().status()).isEqualTo(ProcessRunStatus.CANCELLED);
         assertThat(effectStatus()).isEqualTo("COMPLETED");
         assertExactlyOneBusinessEffect();
@@ -642,9 +682,9 @@ public abstract class DurableEffectFaultContract {
         assertThat(runEffect(engine, DISPATCH)).isTrue();
         Actions.responseLoss = false;
         Actions.blockReconcile = true;
-        CompletableFuture<Boolean> reconciliation = CompletableFuture.supplyAsync(() -> runEffect(engine, RECONCILE));
+        CompletableFuture<Boolean> reconciliation = startReconciliation(engine);
         try {
-            assertThat(Actions.entered.await(10, TimeUnit.SECONDS)).isTrue();
+            awaitBlockedReconciliation(reconciliation);
             assertThat(store.commitTurn(sibling.lease(),
                     new DurableStore.TurnCommit(List.of(), List.of(),
                             new DurableStore.FailedTurn("SIBLING_FAILED", "deterministic sibling failure"))))
@@ -653,7 +693,7 @@ public abstract class DurableEffectFaultContract {
         } finally {
             Actions.release.countDown();
         }
-        assertThat(reconciliation.get(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(reconciliation.get(20, TimeUnit.SECONDS)).isTrue();
         assertThat(engine.getRun(runId).orElseThrow().status()).isEqualTo(ProcessRunStatus.FAILED);
         assertThat(effectStatus()).isEqualTo("COMPLETED");
         assertExactlyOneBusinessEffect();
@@ -747,12 +787,10 @@ public abstract class DurableEffectFaultContract {
         assertThat(effectStatus()).isEqualTo("UNKNOWN");
         assertExactlyOneBusinessEffect();
         Actions.blockReconcile = true;
-        CompletableFuture<Boolean> reconciliation = CompletableFuture.supplyAsync(() -> runEffect(engine, RECONCILE));
+        CompletableFuture<Boolean> reconciliation = startReconciliation(engine);
         ProcessRunStatus expected = failChild ? ProcessRunStatus.FAILED : ProcessRunStatus.CANCELLED;
         try {
-            assertThat(Actions.entered.await(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(effectStatus()).isEqualTo("RUNNING");
-            assertThat(text("SELECT running_operation FROM cf_durable_effect")).isEqualTo("RECONCILE");
+            awaitBlockedReconciliation(reconciliation);
             if (failChild) {
                 engine.completeWait(runId, new WaitToken("fault-unused-token"), Map.of());
                 faults.arm("commitTurn", Fault.AFTER_COMMIT, 1);
@@ -770,7 +808,7 @@ public abstract class DurableEffectFaultContract {
         } finally {
             Actions.release.countDown();
         }
-        assertThat(reconciliation.get(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(reconciliation.get(20, TimeUnit.SECONDS)).isTrue();
         // A different Store and backend must observe the same committed terminal facts without a new dispatch.
         store = createStore(database);
         ProcessRuntimeMode recoveredMode =
@@ -816,7 +854,10 @@ public abstract class DurableEffectFaultContract {
     @ParameterizedTest
     @EnumSource(ProcessRuntimeMode.class)
     void reservedRecoveryCapacityAdvancesAllPoliciesWhileDispatchIsSaturated(ProcessRuntimeMode mode) throws Exception {
-        DefaultDurableProcessEngine engine = runtime(mode, 2, 1);
+        // Allow several heartbeat opportunities per lease. Both parked workers must still
+        // renew through three consecutive expirations of equally long lost-owner leases.
+        Duration workerLease = Duration.ofSeconds(6);
+        DefaultDurableProcessEngine engine = runtime(mode, 2, 1, workerLease);
         List<ProcessRunId> blockedRuns = new ArrayList<>();
         for (int slot = 0; slot < 2; slot++) {
             ProcessRunId runId = ProcessRunId.random();
@@ -842,7 +883,7 @@ public abstract class DurableEffectFaultContract {
                         "the independent Turn lane must issue the recovery target");
                 AtomicReference<DurableStore.EffectClaim> lost = new AtomicReference<>();
                 await(() -> store
-                            .claimEffect(new DurableStore.EffectClaimRequest("lost-owner", DISPATCH, LEASE))
+                            .claimEffect(new DurableStore.EffectClaimRequest("lost-owner", DISPATCH, workerLease))
                             .map(claim -> {
                                 lost.set(claim);
                                 return true;
@@ -893,6 +934,11 @@ public abstract class DurableEffectFaultContract {
                 assertThat(store.markEffectUnknown(old.lease(), Duration.ZERO, "late-old-owner")).isFalse();
                 assertThat(Actions.CALLS).hasValue(2);
             }
+            for (ProcessRunId blocked : blockedRuns) {
+                String target = " WHERE run_id = '" + blocked.value() + "'";
+                assertThat(text("SELECT status FROM cf_durable_effect" + target)).isEqualTo("RUNNING");
+                assertThat(number("SELECT reconcile_attempts FROM cf_durable_effect" + target)).isZero();
+            }
             assertThat(Actions.RECONCILES).hasValue(1);
             assertThat(networkDispatches).hasValue(3);
             assertThat(networkQueries).hasValue(1);
@@ -923,7 +969,7 @@ public abstract class DurableEffectFaultContract {
     @ParameterizedTest
     @EnumSource(ProcessRuntimeMode.class)
     void durableTerminalReceiptSurvivesAcknowledgementLossAndRunRetention(ProcessRuntimeMode mode) throws Exception {
-        try (Connection connection = database.getConnection();
+        try (Connection connection = migrationDataSource().getConnection();
                 var statement = connection.createStatement()) {
             statement.execute(
                     "CREATE TABLE cf_test_terminal_receipt"
@@ -1000,12 +1046,13 @@ public abstract class DurableEffectFaultContract {
     }
 
     private DefaultDurableProcessEngine runtime(ProcessRuntimeMode mode) {
-        return runtime(mode, 1, 1);
+        return runtime(mode, 1, 1, LEASE);
     }
 
     private DefaultDurableProcessEngine runtime(ProcessRuntimeMode mode, int dispatchConcurrency,
-            int recoveryConcurrency) {
-        DefaultDurableProcessEngine engine = newRuntime(store, mode, dispatchConcurrency, recoveryConcurrency);
+            int recoveryConcurrency, Duration workerLease) {
+        DefaultDurableProcessEngine engine =
+                newRuntime(store, mode, dispatchConcurrency, recoveryConcurrency, workerLease);
         engines.add(engine);
         manualProcesses.put(engine, processes(store, mode));
         return engine;
@@ -1021,13 +1068,13 @@ public abstract class DurableEffectFaultContract {
     }
 
     private static DefaultDurableProcessEngine newRuntime(DurableStore store, ProcessRuntimeMode mode,
-            int dispatchConcurrency, int recoveryConcurrency) {
+            int dispatchConcurrency, int recoveryConcurrency, Duration workerLease) {
         return (DefaultDurableProcessEngine) DurableProcessEngineFactory.create(DurableProcessEngineConfig
             .builder(store)
             .runtimeMode(mode)
             .shutdownTimeout(Duration.ofMillis(100))
             .worker(
-                    new DurableProcessEngineConfig.Worker(true, null, LEASE, Duration.ofMillis(20),
+                    new DurableProcessEngineConfig.Worker(true, null, workerLease, Duration.ofMillis(20),
                             Duration.ofSeconds(1), 10000, 32, 1, dispatchConcurrency, recoveryConcurrency))
             .build());
     }
@@ -1183,7 +1230,7 @@ public abstract class DurableEffectFaultContract {
         }
     }
 
-    private static void await(BooleanSupplier condition, String description) throws Exception {
+    private static void await(BooleanSupplier condition, String description) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         do {
             if (condition.getAsBoolean()) {

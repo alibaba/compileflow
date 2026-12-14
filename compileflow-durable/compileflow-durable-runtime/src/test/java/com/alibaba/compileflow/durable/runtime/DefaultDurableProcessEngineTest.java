@@ -40,6 +40,7 @@ import com.alibaba.compileflow.durable.runtime.process.DurableProcessRuntimeMana
 import com.alibaba.compileflow.durable.runtime.process.InMemoryDurableProcessRuntimeCache;
 import com.alibaba.compileflow.durable.spi.admission.DurableAliasState;
 import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
+import com.alibaba.compileflow.durable.spi.store.DurableDigests;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import com.alibaba.compileflow.engine.ProcessAliasTarget;
 import com.alibaba.compileflow.engine.ProcessDefinition;
@@ -48,6 +49,7 @@ import com.alibaba.compileflow.engine.ProcessDefinitionDigest;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.AliasRoutingOptions;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.config.ProcessDefinitionConfig;
 import com.alibaba.compileflow.engine.core.routing.DeterministicAliasSelector;
 import com.alibaba.compileflow.engine.spi.routing.ProcessAliasRoute;
@@ -81,6 +83,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.mockito.Mockito;
@@ -410,6 +413,59 @@ public class DefaultDurableProcessEngineTest {
         assertThat(store.started.get()).isNull();
     }
 
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void reservedWaitSourceFailsBeforeRegistrationButExistingDefinitionsRemainLoadable(ProcessRuntimeMode mode) {
+        CapturingStore store = new CapturingStore(false);
+        String xml = new String(DEFINITION, StandardCharsets.UTF_8);
+        String reserved = xml.replace("source=\"approved\"", "source=\"$type\"");
+        var definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "approval", reserved);
+        var valid = ProcessDefinition.inline(ProcessModelType.TBBPM, "approval", xml);
+        var config = DurableProcessEngineConfig
+            .builder(store.proxy())
+            .runtimeMode(mode)
+            .versionDefinitionSource(version -> Optional.of(new DurableVersionDefinitionSource.VersionDefinition(valid)))
+            .build();
+        try (var engine = DurableProcessEngineFactory.create(config)) {
+            for (Runnable admission :
+                    List.<Runnable>of(() -> engine.tooling().prepare(definition), () -> engine.start(RUN_ID, definition,
+                    Map.of()))) {
+                assertThatThrownBy(admission::run).isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+                    assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS);
+                    assertThat(failure.getContext())
+                        .containsEntry("problemCode", "DURABLE_RESERVED_JSON_FIELD")
+                        .containsEntry("nodeId", "approval");
+                    assertThat(failure).hasMessageContaining("$type");
+                });
+            }
+            assertThat(store.process.get()).isNull();
+            assertThat(store.starts).hasValue(0);
+
+            byte[] bytes = reserved.getBytes(StandardCharsets.UTF_8);
+            String digest = ProcessDefinitionDigest.compute(ProcessModelType.TBBPM, "approval", bytes);
+            UUID id = DurableProcessIdentity.fromDefinitionDigest(digest);
+            store.process.set(
+                    new DurableStore.StoredProcess(id, "approval", ProcessModelType.TBBPM, bytes, digest, NOW));
+            var manager = ((DefaultDurableProcessEngine) engine).getProcessRuntimeManager();
+            assertThatThrownBy(() -> manager
+                .loadValueSerializer(id)
+                .encodeWaitPayload("approval", Map.of("$type", true)))
+                .hasMessageContaining("Persisted type identifiers");
+            assertThat(manager.loadRuntime(id).processId()).isEqualTo(id);
+            assertThatThrownBy(() -> engine.start(RUN_ID, definition, Map.of()))
+                .isInstanceOf(DurableProcessException.class)
+                .hasMessageContaining("$type");
+            assertThat(store.starts).hasValue(0);
+
+            store.process.set(null);
+            engine.tooling().prepare(valid);
+            engine.start(RUN_ID, VERSION, Map.of());
+            engine.completeWait(RUN_ID, new WaitToken("valid-output"), Map.of("approved", true));
+            assertThat(store.starts).hasValue(1);
+            assertThat(store.completionCount).hasValue(1);
+        }
+    }
+
     @Test
     void completeWaitValidatesTypedProcessStateBeforeStoreMutation() {
         CapturingStore store = new CapturingStore();
@@ -700,6 +756,48 @@ public class DefaultDurableProcessEngineTest {
             assertThat(retry.getRuntimeCache().size()).isZero();
         }
         assertThat(store.started.get()).isSameAs(retained);
+        assertThat(store.starts).hasValue(1);
+    }
+
+    @Test
+    void aliasDigestPreservesThePreviousSortedJsonEncoding() {
+        var routing = new AliasRoutingOptions("cohort-🟠", Map.of("team", "买家", "site", "x\n\"y", "Ω", "z"));
+        byte[] previous =
+                new DurableKernelJsonCodec()
+            .encode(Map.of("key", routing.routingKey(), "attributes", routing.attributes()));
+        assertThat(DurableCreationIntent.selector(ALIAS, routing))
+            .containsEntry("routingDigest",
+                    DurableDigests.sha256Fields("compileflow.ordinary-start.alias-routing/v1",
+                            Sha256.hexDigest(previous)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"@class", "@type", "$type"})
+    void routingAttributeNamesDoNotBecomeKernelJsonKeys(String name) {
+        CapturingStore store = new CapturingStore();
+        AliasAdmission aliases =
+                new AliasAdmission(alias -> Optional.of(new DurableAliasState(alias, VERSION, null, 0, 7)));
+        Map<String, String> attributes = new LinkedHashMap<>();
+        attributes.put(name, "retail");
+        attributes.put("region", "eu");
+        try (DefaultDurableProcessEngine first = engine(store, aliases)) {
+            first.start(RUN_ID, ALIAS, Map.of(), new AliasRoutingOptions("customer", attributes));
+        }
+        byte[] fact = store.started.get().admissionFact().payload();
+        assertThat(new String(fact, StandardCharsets.UTF_8)).doesNotContain(name, "retail");
+        assertThatThrownBy(() -> new DurableKernelJsonCodec().encode(attributes)).isInstanceOf(
+                IllegalArgumentException.class);
+        attributes.remove(name);
+        attributes.put(name, "retail");
+        try (DefaultDurableProcessEngine retry = engine(store, null, DurableVersionDefinitionSource.empty())) {
+            assertThat(retry.start(RUN_ID, ALIAS, Map.of(), new AliasRoutingOptions("customer", attributes)).runId())
+                .isEqualTo(RUN_ID);
+            attributes.put(name, "business");
+            assertThatThrownBy(() -> retry.start(RUN_ID, ALIAS, Map.of(),
+                    new AliasRoutingOptions("customer", attributes)))
+                .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
+                    .isEqualTo(DurableErrorCode.RUN_ALREADY_EXISTS));
+        }
         assertThat(store.starts).hasValue(1);
     }
 

@@ -13,6 +13,9 @@
  */
 package com.alibaba.compileflow.engine.core.validation;
 
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
+import com.alibaba.compileflow.engine.core.model.DesignTimeElement;
+import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.java.expression.JavaExpressionInspector;
 import com.alibaba.compileflow.engine.core.model.Element;
 import com.alibaba.compileflow.engine.core.model.EndElement;
@@ -64,6 +67,22 @@ public abstract class AbstractFlowModelValidator implements FlowModelValidator {
             .filter(node -> StringUtils.isBlank(node.getId()))
             .forEach(node -> validateMessages.add(ValidationFailure.of(
                     "Flow model contains a node with a blank id, code=" + flowModel.getCode())));
+
+        for (Node node : allNodes) {
+            if (node instanceof DesignTimeElement || StringUtils.isBlank(node.getId())) {
+                continue;
+            }
+            try {
+                ProcessIdentifiers.requireNodeId(node.getId());
+            } catch (IllegalArgumentException invalid) {
+                validateMessages.add(ValidationFailure.of(invalid.getMessage()).at(node.getId(), "id"));
+            }
+            if (ProcessSemanticPlan.ROOT_SCOPE_ID.equals(node.getId())) {
+                validateMessages.add(ValidationFailure
+                    .of("The executable node id '$root' is reserved for the root scope")
+                    .at(node.getId(), "id"));
+            }
+        }
 
         List<String> nodeIds =
                 allNodes.stream().map(Element::getId).filter(StringUtils::isNotBlank).collect(Collectors.toList());

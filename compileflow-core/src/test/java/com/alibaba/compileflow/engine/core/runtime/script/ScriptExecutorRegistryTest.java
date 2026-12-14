@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.core.java.compiler.JavaCompileOptions;
 import com.alibaba.compileflow.engine.core.java.compiler.JavaSource;
@@ -46,6 +47,19 @@ class ScriptExecutorRegistryTest {
         assertThatThrownBy(() -> registry.getScriptExecutor(" MvEl "))
             .isInstanceOf(CompileFlowException.ConfigurationException.class)
             .hasMessageContaining("surrounding whitespace");
+    }
+
+    @Test
+    void exactLookupDistinguishesInvalidNamesFromValidButMissingRegistrations() {
+        NamedExecutor executor = new NamedExecutor("mvel");
+        ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(executor));
+        assertThat(registry.getScriptExecutor(new String("mvel"))).isSameAs(executor);
+        assertThatThrownBy(() -> registry.getScriptExecutor("MVEL"))
+            .isInstanceOfSatisfying(CompileFlowException.ConfigurationException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(ErrorCode.CF_CONFIG_001));
+        assertThatThrownBy(() -> registry.getScriptExecutor("mvel-other"))
+            .isInstanceOfSatisfying(CompileFlowException.ConfigurationException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(ErrorCode.CF_CONFIG_003));
     }
 
     @Test

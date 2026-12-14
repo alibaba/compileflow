@@ -6,24 +6,24 @@ const { lang } = Astro.props
 const zh = lang === 'zh'
 const prefix = zh ? '/zh' : ''
 const features = zh ? [
-  ['Process Engine', '在 Java 应用内直接编排与执行 TBBPM、BPMN 流程。', '/docs/quick-start/'],
-  ['Deploy', '不可变版本、别名与灰度路由。', '/docs/hot-deploy/'],
-  ['Durable', '持久化执行进度，支持等待、恢复与长时间运行。', '/docs/durable-process/'],
+  ['Process Engine', '在应用内编排 TBBPM 和 BPMN 流程，复用编译结果。', '/docs/quick-start/'],
+  ['Deploy', '独立发布流程版本，按流量灰度切换，必要时回滚。', '/docs/hot-deploy/'],
+  ['Durable', '持久化等待、定时器和外部操作的状态，重启后恢复执行。', '/docs/durable-process/'],
   ['Workbench', '可视化设计与校验，在运维沙盒中演练发布、监控与恢复。', '/workbench/'],
 ] : [
-  ['Process Engine', 'Model and execute TBBPM and BPMN workflows inside your Java application.', '/docs/quick-start/'],
-  ['Deploy', 'Immutable versions, aliases, and canary routing.', '/docs/hot-deploy/'],
-  ['Durable', 'Persist progress, wait, resume, and recover long-running work.', '/docs/durable-process/'],
+  ['Process Engine', 'Run TBBPM and BPMN workflows in your application and reuse compiled runtimes.', '/docs/quick-start/'],
+  ['Deploy', 'Release flow versions independently, shift traffic gradually, and roll back.', '/docs/hot-deploy/'],
+  ['Durable', 'Persist waits, timers, and external operations so workflows can resume after a restart.', '/docs/durable-process/'],
   ['Workbench', 'Design and validate workflows. Try a rollout, monitoring and recovery in the sandbox.', '/workbench/'],
 ]
-const title = zh ? '轻量、高性能、可嵌入的 Java 流程引擎' : 'Process execution, built for Java.'
-const description = zh ? '在应用中编排并执行流程，按需接入版本发布与持久化执行。' : 'A high-performance, embeddable process engine with versioned deployment and durable execution.'
+const title = zh ? '流程随业务而变' : 'Workflows that evolve with your business.'
+const description = zh ? '高性能 Java 流程引擎，支持流程独立发布与持久化执行。' : 'A high-performance Java engine for embedded workflows. Release flows independently and resume long-running work after a restart.'
 ---
 <SiteLayout title={title} description={description} lang={lang} alternate={zh ? '/' : '/zh/'}>
   <section class="wrap hero">
     <div>
       <p class="eyebrow">OPEN SOURCE / JAVA / APACHE 2.0</p>
-      <h1>{title}</h1><p class="lead">{description}</p>
+      <h1>{zh ? <>流程随<span class="emphasis">业务而变</span></> : <>Workflows that evolve with <span class="emphasis">your business.</span></>}</h1><p class="lead">{description}</p>
       <div class="actions"><a class="button primary" href={prefix + '/docs/quick-start/'}>{zh ? '快速开始' : 'Get started'} →</a><a class="button" href="/workbench/">{zh ? '在线体验' : 'Try online'} ↗</a><a class="button" href="/workbench/#/operate">{zh ? '运维沙盒' : 'Operations sandbox'} ↗</a></div>
       <p class="muted">JDK 17 · 21 · 25 · {release.version}</p>
       {release.channel === 'preview' && <p class="preview">{zh ? '开发预览 · 与所选源码版本对应' : 'Development preview · built from the selected source revision'}</p>}
@@ -51,3 +51,34 @@ const description = zh ? '在应用中编排并执行流程，按需接入版本
   </section>
   <section class="wrap section final"><div><h2>{zh ? '从一个流程开始' : 'Start with a process.'}</h2><p>{zh ? '阅读真实 Java 示例，或直接打开工作台设计流程。浏览器模拟不等同于 Java 引擎执行。' : 'Read a runnable Java example or design a workflow directly in your browser. Browser simulation is distinct from Java engine execution.'}</p></div><a class="button primary" href={prefix + '/docs/quick-start/'}>{zh ? '阅读快速开始' : 'Read the quick start'} →</a></section>
 </SiteLayout>
+<style>
+  .emphasis { position: relative; white-space: nowrap; }
+  .emphasis::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -0.08em;
+    height: 0.065em;
+    background: var(--accent);
+    border-radius: 1em;
+    transform-origin: left;
+  }
+  :global(html[lang^="zh"]) .hero h1 { font-size: clamp(2rem, 12.5cqi, 4.6rem); }
+  .hero { container-type: inline-size; }
+  .hero .lead { text-wrap: balance; }
+  @container (max-width: 550px) {
+    .actions { display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; }
+    .button { padding-inline: 8px; }
+    .button.primary { grid-column: 1 / -1; }
+    :global(html[lang^="zh"]) .actions { grid-template-columns: 1fr 1fr; }
+  }
+  @container (max-width: 350px) {
+    .button:not(.primary) { font-size: .875rem; padding-inline: 4px; text-align: center; }
+  }
+  @media (min-width: 901px) {
+    :global(html[lang^="zh"]) .hero h1 { font-size: min(6.8cqi, 4.6rem); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .emphasis::after { animation: underline 650ms cubic-bezier(.19, 1, .22, 1) 150ms both; }
+    @keyframes underline { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+  }
+</style>

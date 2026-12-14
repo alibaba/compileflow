@@ -21,6 +21,12 @@ on:
       - 'compileflow-durable/**'
       - 'compileflow-workbench/**'
       - 'examples/spring-boot-durable-postgresql/**'
+      - 'examples/spring-boot-deployment/**'
+      - 'cf'
+      - 'scripts/verify_durable_recovery.py'
+      - 'scripts/recovery_databases.py'
+      - 'scripts/verify_database_contract_evidence.py'
+      - 'scripts/tests/test_verify_durable_recovery.py'
       - 'examples/standalone/**'
       - 'release-baselines.json'
       - 'scripts/check_architecture_boundaries.py'
@@ -91,6 +97,12 @@ on:
       - 'compileflow-durable/**'
       - 'compileflow-workbench/**'
       - 'examples/spring-boot-durable-postgresql/**'
+      - 'examples/spring-boot-deployment/**'
+      - 'cf'
+      - 'scripts/verify_durable_recovery.py'
+      - 'scripts/recovery_databases.py'
+      - 'scripts/verify_database_contract_evidence.py'
+      - 'scripts/tests/test_verify_durable_recovery.py'
       - 'examples/standalone/**'
       - 'release-baselines.json'
       - 'scripts/check_architecture_boundaries.py'
@@ -352,11 +364,11 @@ jobs:
       matrix:
         include:
           - postgres: '16.16'
-            postgres_image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+            postgres_image: postgres:16.16-alpine3.24@sha256:ac201f17237b0d5ef84ca3c8e6a3cc4923d97d11b22a91806f202b2b567291d1
           - postgres: '17.12'
-            postgres_image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+            postgres_image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
           - postgres: '18.7'
-            postgres_image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+            postgres_image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
     services:
       postgres:
         image: ${{ matrix.postgres_image }}
@@ -526,7 +538,7 @@ jobs:
             --metadata commit="${GITHUB_SHA}" \
             --metadata java=17 \
             --metadata mysql=8.4.13 \
-            --metadata declared-image=mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00 \
+            --metadata declared-image=mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378 \
             --output compileflow-durable/mysql-test-evidence.json
 
       - name: Record MySQL image identity
@@ -535,10 +547,10 @@ jobs:
           {
             echo "commit=${GITHUB_SHA}"
             echo "declared_mysql=8.4.13"
-            echo "declared_image=mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00"
+            echo "declared_image=mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378"
             docker image inspect \
               --format='resolved_image={{index .RepoDigests 0}}' \
-              'mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00'
+              'mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378'
           } > compileflow-durable/mysql-environment.txt
 
       - name: Upload MySQL evidence
@@ -562,7 +574,7 @@ jobs:
   durable-example:
     name: Durable PostgreSQL example
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 60 || 20 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -587,6 +599,25 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify deployment and recovery after a worker crash on isolated PostgreSQL
+        run: |
+          python3 -B -m unittest scripts.tests.test_verify_durable_recovery
+          mkdir -p "$RUNNER_TEMP/recovery"
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            options+=(--databases)
+          fi
+          ./cf verify "${options[@]}" --json > "$RUNNER_TEMP/recovery/verified.json"
+          python3 -m json.tool "$RUNNER_TEMP/recovery/verified.json" > /dev/null
+
+      - name: Upload verified recovery case names
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolated-postgres-recovery
+          path: ${{ runner.temp }}/recovery/verified.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Run executable Durable example
         run: |

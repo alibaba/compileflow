@@ -54,6 +54,8 @@ function effect(effectId: string, reviewRevision: string): api.DurableWork {
       frontierId: 'root',
       occurrenceSequence: '1',
       status: 'UNKNOWN',
+      dispatchAttempts: 1,
+      reconcileAttempts: 0,
       unknownSince: createdAt,
       reviewRevision,
       reviewRequiredAt: createdAt,
@@ -87,9 +89,19 @@ function renderReview(children: ReactNode) {
 }
 
 async function chooseDecision(dialog: HTMLElement, decision: string) {
+  if (decision === 'RETRY' || decision === 'ABANDON') {
+    await userEvent.click(
+      within(dialog).getByRole('radio', {
+        name: `durable.outboxDecision.${decision}`,
+      })
+    )
+    return
+  }
   await userEvent.click(within(dialog).getByRole('combobox'))
   fireEvent.click(
-    await screen.findByText(decision, { selector: '.ant-select-item-option-content' })
+    await screen.findByText(`durable.decision.${decision}`, {
+      selector: '.ant-select-item-option-content',
+    })
   )
 }
 
@@ -149,9 +161,11 @@ describe('Run control intent ownership', () => {
     render(<DurableRunDetails runId={runId} capabilities={capabilities} />)
     const pause = await screen.findByRole('button', { name: 'durable.pause' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'durable.refresh' }))
+    await waitFor(() => expect(pause).toBeEnabled())
     fireEvent.click(pause)
     const dialog = await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: 'durable.refresh' }))
+    expect(pause).toBeDisabled()
     await act(async () => {
       refresh.resolve(updated)
     })
@@ -200,6 +214,52 @@ describe('Run control intent ownership', () => {
 })
 
 describe('Effect review form ownership', () => {
+  it.each(['new revision', 'missing occurrence', 'read failure'] as const)(
+    'refuses a previously opened Effect review after %s',
+    async (change) => {
+      vi.mocked(api.listDurableActiveWork).mockResolvedValue({
+        items: [effect('effect-a', firstRevision)],
+        nextCursor: null,
+      })
+      render(
+        <DurableRunDetails
+          runId={runId}
+          capabilities={{
+            target: 'DURABLE',
+            environment: 'PRODUCTION',
+            admissionEnabled: true,
+            previewEnabled: false,
+            resultsEnabled: false,
+            operatorEnabled: true,
+            routeCompletion: 'AUTHORITY_VISIBLE',
+          }}
+        />
+      )
+      const row = await screen.findByRole('row', { name: /effect-a/ })
+      fireEvent.click(await within(row).findByRole('button', { name: 'durable.resolve' }))
+      const dialog = await screen.findByRole('dialog')
+      await chooseDecision(dialog, 'CONFIRM_NOT_EXECUTED_RETRY')
+      fireEvent.change(within(dialog).getByLabelText('durable.reason'), {
+        target: { value: 'Checked external ledger' },
+      })
+      if (change === 'read failure') {
+        vi.mocked(api.listDurableActiveWork).mockRejectedValueOnce(new Error('Work unavailable'))
+      } else {
+        vi.mocked(api.listDurableActiveWork).mockResolvedValueOnce({
+          items: change === 'missing occurrence' ? [] : [effect('effect-a', '9007199254740993')],
+          nextCursor: null,
+        })
+      }
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'durable.refresh' }))
+      })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
+      expect(await screen.findByText('durable.operationViewChanged')).toBeVisible()
+      expect(api.resolveDurableEffect).not.toHaveBeenCalled()
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    }
+  )
+
   it.each([
     { nextId: 'effect-b', nextRevision: '9007199254740993' },
     { nextId: 'effect-a', nextRevision: '9007199254740994' },
@@ -229,7 +289,7 @@ describe('Effect review form ownership', () => {
       fireEvent.click(within(first).getByRole('button', { name: 'durable.resolve' }))
       let dialog = await screen.findByRole('dialog')
       await chooseDecision(dialog, 'CONFIRM_SUCCEEDED')
-      fireEvent.change(within(dialog).getByLabelText('durable.confirmedResult'), {
+      fireEvent.change(await within(dialog).findByLabelText('durable.confirmedResult'), {
         target: { value: '{"receipt":"first"}' },
       })
       fireEvent.change(within(dialog).getByLabelText('durable.reason'), {
@@ -249,8 +309,10 @@ describe('Effect review form ownership', () => {
       dialog = await screen.findByRole('dialog')
       await waitFor(() => expect(within(dialog).getByText(nextRevision)).toBeVisible())
       expect(within(dialog).getByLabelText('durable.reason')).toHaveValue('')
-      expect(within(dialog).getByLabelText('durable.confirmedResult')).toHaveValue('')
-      expect(within(dialog).queryByTitle('CONFIRM_SUCCEEDED')).not.toBeInTheDocument()
+      expect(within(dialog).queryByLabelText('durable.confirmedResult')).not.toBeInTheDocument()
+      expect(
+        within(dialog).queryByTitle('durable.decision.CONFIRM_SUCCEEDED')
+      ).not.toBeInTheDocument()
       await act(async () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
       })
@@ -258,7 +320,8 @@ describe('Effect review form ownership', () => {
 
       const resultJson = '{"receipt":"current"}'
       await chooseDecision(dialog, 'CONFIRM_SUCCEEDED')
-      fireEvent.change(within(dialog).getByLabelText('durable.confirmedResult'), {
+      expect(await within(dialog).findByLabelText('durable.confirmedResult')).toHaveValue('')
+      fireEvent.change(await within(dialog).findByLabelText('durable.confirmedResult'), {
         target: { value: resultJson },
       })
       fireEvent.change(within(dialog).getByLabelText('durable.reason'), {
@@ -279,7 +342,9 @@ describe('Effect review form ownership', () => {
         'Evidence for this review'
       )
       expect(within(dialog).getByLabelText('durable.confirmedResult')).toHaveValue(resultJson)
-      await waitFor(() => expect(within(dialog).getByTitle('CONFIRM_SUCCEEDED')).toBeVisible())
+      await waitFor(() =>
+        expect(within(dialog).getByTitle('durable.decision.CONFIRM_SUCCEEDED')).toBeVisible()
+      )
     }
   )
 })
@@ -321,7 +386,13 @@ describe('Outbox review form ownership', () => {
       fireEvent.click(within(next).getByRole('button', { name: 'durable.resolve' }))
       dialog = await screen.findByRole('dialog')
       expect(within(dialog).getByLabelText('durable.reason')).toHaveValue('')
-      expect(within(dialog).queryByTitle('ABANDON')).not.toBeInTheDocument()
+      expect(
+        within(dialog).getByRole('radio', { name: 'durable.outboxDecision.ABANDON' })
+      ).not.toBeChecked()
+      expect(within(dialog).getAllByText(nextId, { exact: true }).length).toBeGreaterThan(0)
+      await waitFor(() =>
+        expect(within(dialog).getByText(nextRevision, { exact: true })).toBeVisible()
+      )
       await act(async () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
       })
@@ -333,7 +404,7 @@ describe('Outbox review form ownership', () => {
       })
       fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
 
-      expect(await screen.findByText('Outbox review conflict')).toBeVisible()
+      expect(await within(dialog).findByText('Outbox review conflict')).toBeVisible()
       expect(api.resolveDurableOutbox).toHaveBeenCalledOnce()
       expect(api.resolveDurableOutbox).toHaveBeenCalledWith(runId, nextId, {
         expectedRevision: nextRevision,
@@ -342,7 +413,11 @@ describe('Outbox review form ownership', () => {
       })
       dialog = await replayEffects()
       expect(within(dialog).getByLabelText('durable.reason')).toHaveValue('Evidence for this event')
-      await waitFor(() => expect(within(dialog).getByTitle('RETRY')).toBeVisible())
+      await waitFor(() =>
+        expect(
+          within(dialog).getByRole('radio', { name: 'durable.outboxDecision.RETRY' })
+        ).toBeChecked()
+      )
     }
   )
 })

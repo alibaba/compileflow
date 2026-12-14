@@ -1,24 +1,24 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { vi } from 'vitest'
 
 import type { ActionDefinition, VariableMapping } from '@/shared/processes/types/action'
+import { renderWithAntd as render } from '@/test/renderWithAntd'
 
 import { ActionEditor, VariableMappingsEditor } from '../properties/ActionEditor'
 
-vi.mock('@/shared/components/LazyMonacoEditor', () => ({
-  preloadMonacoEditor: vi.fn(),
-  MonacoEditor: ({
+vi.mock('../properties/ScriptSourceEditor', () => ({
+  ScriptSourceEditor: ({
     value,
     onChange,
-    options,
+    ariaLabel,
   }: {
     value: string
     onChange: (value: string) => void
-    options?: { ariaLabel?: string }
+    ariaLabel: string
   }) => (
     <textarea
-      aria-label={options?.ariaLabel}
+      aria-label={ariaLabel}
       value={value}
       onChange={(event) => onChange(event.target.value)}
     />
@@ -70,6 +70,27 @@ function ActionEditorHarness({ onChange }: { onChange: (value: ActionDefinition)
 }
 
 describe('VariableMappingsEditor', () => {
+  it('repairs unsupported process-call fields explicitly without losing the child return name', () => {
+    const onChange = vi.fn()
+    const mapping = {
+      direction: 'output' as const,
+      target: 'result',
+      source: 'receipt',
+      dataType: 'String',
+      unexpected: 'keep until repaired',
+    }
+    render(<VariableMappingsEditor processCall value={[mapping]} onChange={onChange} />)
+    expect(screen.getByText('designer.validation.property.mapping.unsupportedFields')).toBeVisible()
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'designer.props.common.removeUnsupportedMappingFields' })
+    )
+    expect(onChange).toHaveBeenCalledExactlyOnceWith([
+      { direction: 'output', target: 'result', source: 'receipt' },
+    ])
+    expect(mapping.unexpected).toBe('keep until repaired')
+  })
+
   it('uses the process-call contract without a Java type field', () => {
     const onChange = vi.fn()
     render(<ProcessCallMappingsHarness onChange={onChange} />)
@@ -84,12 +105,32 @@ describe('VariableMappingsEditor', () => {
     expect(screen.queryByText('designer.props.col.javaType')).not.toBeInTheDocument()
   })
 
+  it('binds a child output name to a variable of the calling process', () => {
+    const onChange = vi.fn()
+    render(
+      <VariableMappingsEditor
+        value={[{ direction: 'output', source: 'receipt', target: 'result' }]}
+        processCall
+        onChange={onChange}
+      />
+    )
+    const child = screen.getByLabelText('designer.props.col.callOutputSource')
+    expect(child).toHaveValue('receipt')
+    expect(screen.getByRole('combobox', { name: 'designer.props.col.mappingTarget' })).toBeVisible()
+    expect(screen.queryByLabelText('designer.props.col.mappingReference')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('designer.props.col.javaType')).not.toBeInTheDocument()
+    fireEvent.change(child, { target: { value: 'receiptId' } })
+    expect(onChange).toHaveBeenLastCalledWith([
+      { direction: 'output', source: 'receiptId', target: 'result' },
+    ])
+  })
+
   it('exposes editable mapping fields by accessible labels', () => {
     const onChange = vi.fn()
     render(<ProcessCallMappingsHarness onChange={onChange} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'plus designer.props.common.add' }))
-    fireEvent.change(screen.getByLabelText('designer.props.col.localVarName'), {
+    fireEvent.change(screen.getByLabelText('designer.props.col.callInputTarget'), {
       target: { value: 'request' },
     })
     fireEvent.change(screen.getByLabelText('designer.props.col.mappingReference'), {
@@ -103,6 +144,47 @@ describe('VariableMappingsEditor', () => {
 })
 
 describe('ActionEditor', () => {
+  it('uses the single action result without asking for a source field', () => {
+    const onChange = vi.fn()
+    render(
+      <ActionEditor
+        value={{
+          actionType: 'class',
+          mappings: [{ direction: 'output', target: 'result', dataType: 'String' }],
+        }}
+        onChange={onChange}
+      />
+    )
+    expect(screen.getByText('designer.props.common.actionOutputHelp')).toBeVisible()
+    expect(screen.getByRole('combobox', { name: 'designer.props.col.mappingTarget' })).toBeVisible()
+    expect(screen.queryByLabelText('designer.props.col.localVarName')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('designer.props.col.callOutputSource')).not.toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('preserves an unexpected source in a pasted action output until explicitly removed', () => {
+    const onChange = vi.fn()
+    render(
+      <ActionEditor
+        value={{
+          actionType: 'class',
+          mappings: [
+            { direction: 'output', source: 'stale', target: 'result', dataType: 'String' },
+          ],
+        }}
+        onChange={onChange}
+      />
+    )
+    expect(screen.getByText('stale')).toBeVisible()
+    expect(onChange).not.toHaveBeenCalled()
+    fireEvent.click(
+      screen.getByRole('button', { name: 'designer.props.common.removeActionOutputSource' })
+    )
+    expect(onChange.mock.lastCall?.[0].mappings).toEqual([
+      { direction: 'output', target: 'result', dataType: 'String' },
+    ])
+  })
+
   it('writes a literal input value and leaves the variable default contract alone', () => {
     const onChange = vi.fn()
     render(<ProcessCallMappingsHarness onChange={onChange} />)

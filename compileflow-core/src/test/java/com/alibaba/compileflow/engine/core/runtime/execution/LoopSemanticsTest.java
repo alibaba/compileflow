@@ -17,8 +17,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class LoopSemanticsTest {
@@ -32,6 +35,28 @@ class LoopSemanticsTest {
 
         assertThat(snapshot).containsExactly("first", "second", null);
         assertThatThrownBy(() -> snapshot.add("third")).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void cancellationDuringSnapshotStopsBeforeAskingForAnotherItem() {
+        ExecutionCancellation.State state = new ExecutionCancellation.State(null, Duration.ZERO, null);
+        AtomicInteger reads = new AtomicInteger();
+        Iterable<Integer> input =
+                () -> List.of(1, 2, 3).stream().peek(item -> {
+            reads.incrementAndGet();
+            state.fail(new IllegalStateException("sibling failed"));
+        }).iterator();
+
+        ExecutionCancellation.Scope scope = ExecutionCancellation.bind(state);
+        try {
+            assertThatThrownBy(() -> LoopSemantics.snapshot(input, "loop", Integer.class))
+                .isInstanceOf(CancellationException.class);
+            assertThat(reads.get()).isOne();
+            assertThatThrownBy(() -> LoopSemantics.snapshot(new int[] {1}, "array", int.class))
+                .isInstanceOf(CancellationException.class);
+        } finally {
+            scope.close();
+        }
     }
 
     @Test

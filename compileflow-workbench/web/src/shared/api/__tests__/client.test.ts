@@ -35,32 +35,26 @@ test.each(['get', 'post', 'put', 'patch', 'delete'] as const)(
   }
 )
 
-test.each(['getBlob', 'postBlob'] as const)(
-  '%s returns the Blob and keeps the required response type',
-  async (method) => {
-    const body = new Blob(['exported process'], { type: 'application/xml' })
-    const calls: InternalAxiosRequestConfig[] = []
-    const adapter: AxiosAdapter = async (config) => {
-      calls.push(config)
-      return {
-        data: body,
-        status: 200,
-        statusText: 'OK',
-        headers: new AxiosHeaders(),
-        config,
-      }
+test('postBlob returns the Blob and keeps the required response type', async () => {
+  const body = new Blob(['id,status'], { type: 'text/csv' })
+  const calls: InternalAxiosRequestConfig[] = []
+  const adapter: AxiosAdapter = async (config) => {
+    calls.push(config)
+    return {
+      data: body,
+      status: 200,
+      statusText: 'OK',
+      headers: new AxiosHeaders(),
+      config,
     }
-    const config = { adapter, responseType: 'json' as const }
-    const result =
-      method === 'getBlob'
-        ? await apiClient.getBlob('/api/export', config)
-        : await apiClient.postBlob('/api/export', { version: 'published-v1' }, config)
-
-    expect(result).toBe(body)
-    expect(calls).toHaveLength(1)
-    expect(calls[0].responseType).toBe('blob')
   }
-)
+  const config = { adapter, responseType: 'json' as const }
+  const result = await apiClient.postBlob('/api/export', { keyword: 'order' }, config)
+
+  expect(result).toBe(body)
+  expect(calls).toHaveLength(1)
+  expect(calls[0].responseType).toBe('blob')
+})
 
 test('preserves the original Axios failure without retrying the request', async () => {
   const failure = new AxiosError('Response acknowledgement is unknown', 'ECONNRESET')

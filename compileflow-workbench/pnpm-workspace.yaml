@@ -3,7 +3,7 @@ packages:
   - 'dev-gateway'
 
 engineStrict: true
-nodeVersion: 26.13.1
+nodeVersion: 26.15.0
 autoInstallPeers: false
 strictPeerDependencies: true
 overrides:

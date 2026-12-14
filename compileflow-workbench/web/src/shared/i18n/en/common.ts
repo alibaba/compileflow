@@ -36,10 +36,68 @@ const enCommon = {
         'standalone.workbenchMode': 'Workbench mode',
         'standalone.localData':
           'Drafts are saved in this browser. Export backups regularly. Operations use simulated data.',
+        'standalone.javaTab': 'Local Java',
+        'standalone.designerJava.title': 'Run this flow with local Java',
+        'standalone.designerJava.valid': 'Designer checks passed',
+        'standalone.designerJava.warnings': 'Designer checks · {{total}} warnings',
+        'standalone.designerJava.browser':
+          'Browser simulation does not run Java. Download the current canvas XML to get commands using this document’s code.',
+        'standalone.designerJava.download': 'Download current XML',
+        'standalone.designerJava.downloadFailed':
+          'The download could not start. Allow file downloads and try again.',
+        'standalone.designerJava.path':
+          'Check your Downloads folder. If the name or path differs, update both commands.',
+        'standalone.designerJava.runHint':
+          'After both checks pass, run trusted actions with your Java permissions. A waiting flow stops without saving a continuation.',
+        'standalone.designerJava.manualCopy':
+          'Clipboard access is unavailable here. Select the command and copy it manually.',
+        'standalone.designerJava.inputs': 'Optional JSON inputs',
+        'standalone.designerJava.history':
+          'Blank uses defaults. Avoid secrets. Commands can remain in the clipboard and shell history.',
+        'standalone.designerJava.invalidInput':
+          'Enter a JSON object with unique keys. Only the listed input names are allowed.',
+        'standalone.designerJava.diagnostic': 'Find a node from a failed check',
+        'standalone.designerJava.diagnosticHint':
+          'Paste node=ID or a failed check line for this download. Only the node ID is matched.',
+        'standalone.designerJava.missingNode':
+          'No matching node on this canvas. Check the ID and file version.',
+        'standalone.designerJava.invalidCode':
+          'Use a process code of 1–128 letters, digits, dots, hyphens or underscores, starting with an ASCII letter or digit.',
+        'standalone.designerJava.invalidProcess':
+          'Fix the errors in this flow before generating Java commands.',
+        'standalone.designerJava.validate': 'Show validation results',
+        'standalone.designerJava.invalidXml':
+          'Cannot generate XML for this canvas. Resolve the XML error first.',
+        'standalone.designerJava.tooLarge': 'The UTF-8 XML exceeds the 4 MiB limit for ./cf.',
+        'standalone.designerJava.pendingXml':
+          'Apply or discard the XML edits before downloading. The canvas still holds another version.',
+        'standalone.designerJava.pendingFields':
+          'Finish editing the pending fields before downloading.',
+        'standalone.designerJava.changed':
+          'The document changed or is unavailable. Resolve any conflicts and reopen Local Java.',
+        'standalone.javaGuide': 'Java instructions',
+        'standalone.javaSource': 'Get the CompileFlow source',
+        'standalone.javaSetup':
+          'Use a full JDK 17, 21 or 25. Open Bash in the CompileFlow source directory that contains ./cf.',
+        'standalone.javaDownload':
+          'Click Download above to save the XML. If the file name or location differs, update both commands.',
+        'standalone.javaCheck': '1. Check the flow',
+        'standalone.javaTrust':
+          'Use only trusted files. This checks the flow and its dependencies without running process actions. Look for LINT PASS and RUNTIME_CHECK PASS.',
+        'standalone.copyCheck': 'Copy check command',
+        'standalone.javaRun': '2. Run it locally',
+        'standalone.javaRunHint':
+          'After both checks pass, run the flow with its default inputs. Actions run with your local Java permissions.',
+        'standalone.copyRun': 'Copy run command',
+        'standalone.javaExpected': 'Expected output',
+        'standalone.javaNoReturns':
+          'This flow has no return variables. Open Simulation to see which path it takes.',
+        'standalone.javaSimulationLimit':
+          'The browser cannot simulate parallel branches. Use Local Java to run this example and see the output.',
         'standalone.simulationTitle': 'Browser simulation',
         'standalone.tryRouting': 'Try browser simulation',
         'standalone.simulationDescription':
-          'Open the example in the designer and select Debug. Browser simulation does not execute mapped scripts or parallel branches. Try BPMN Branch Selection for a complete local walkthrough.',
+          'Open Debug in the designer. Try the defaults first, then change the initial variables to compare paths and outputs.',
       }
     : {}),
 
@@ -135,21 +193,21 @@ const enCommon = {
   'pageTitle.home': 'Home',
   'pageTitle.learnHome': 'Learn',
 
-  'pageTitle.learn': 'Process Examples',
+  'pageTitle.learn': 'Workflow examples',
 
-  'pageTitle.build': 'Design & Compile',
+  'pageTitle.build': 'Workflow workspace',
 
-  'pageTitle.build.workspace': 'Design & Compile',
+  'pageTitle.build.workspace': 'Workflow workspace',
 
-  'pageTitle.operate': 'Deploy & Operate',
+  'pageTitle.operate': 'Releases & execution',
 
   'pageTitle.operate.processes': 'Processes',
 
   'pageTitle.operate.deployments': 'Deployments',
 
-  'pageTitle.operate.monitoring': 'Runtime Monitoring',
+  'pageTitle.operate.monitoring': 'Runtime monitoring',
 
-  'pageTitle.operate.logs': 'Execution Logs',
+  'pageTitle.operate.logs': 'Execution logs',
 
   'pageTitle.settings': 'Settings',
 
@@ -167,14 +225,13 @@ const enCommon = {
 
   'navigation.main': 'Main navigation',
   'studio.overview': 'Overview',
-  'studio.workspaceTitle': 'Design workflows for execution',
-  'studio.localLibrary': 'Local workflow library',
+  'studio.workspaceTitle': 'Workflow workspace',
+  'studio.localLibrary': 'Local workflows',
   'studio.resume': 'Resume editing',
-  'studio.libraryPending': 'Reading the local workflow library, or storage is unavailable.',
-  'studio.workspaceEmpty':
-    'Create a BPMN or TBBPM definition, or start from a template. Drafts stay in this browser.',
-  'studio.runIdentityHelp': 'Run identity and read semantics',
-  'studio.execution': 'Runs & execution',
+  'studio.libraryPending': 'Local drafts are not loaded yet.',
+  'studio.workspaceEmpty': 'Your most recent draft will appear here.',
+  'studio.runIdentityHelp': 'About run records and IDs',
+  'studio.execution': 'Execution',
   'studio.runtime': 'Execution environment',
   'studio.local': 'Local',
   'studio.process': 'Process',
@@ -183,9 +240,9 @@ const enCommon = {
   'studio.connecting': 'Connecting',
   'studio.preview': 'Preview environment',
   'studio.production': 'Execution host',
-  'studio.localDescription': 'Browser workspace',
-  'studio.connectionDescription': 'Discovering server capabilities',
-  'studio.refreshConnection': 'Refresh connection details',
+  'studio.localDescription': 'Local workspace',
+  'studio.connectionDescription': 'Execution environment not confirmed',
+  'studio.refreshConnection': 'Refresh connection',
 
   'navigation.mainMenu': 'Main menu',
 
@@ -231,8 +288,7 @@ const enCommon = {
 
   'settings.title': 'Settings',
 
-  'settings.subtitle':
-    'Manage language and theme preferences, and inspect the Workbench version, build mode, and runtime mode.',
+  'settings.subtitle': 'Set your language and theme, and view app version and runtime details.',
 
   'settings.eyebrow': 'Preferences',
 
@@ -335,26 +391,25 @@ const enCommon = {
 
   // Features
 
-  'feature.learn.title': 'Execution patterns',
+  'feature.learn.title': 'Workflow examples',
 
-  'feature.learn.desc':
-    'Read actual definitions to understand variable mappings, conditional routing, and parallel branches.',
+  'feature.learn.desc': 'Explore variable mappings, conditional branches, and parallel flows.',
 
   'feature.learn.action': 'Explore examples',
 
-  'feature.workspace.title': 'Design and build',
+  'feature.workspace.title': 'Workflow design',
 
   'feature.workspace.desc':
-    'Edit the canvas and XML, configure tasks and variables, validate definitions, and verify behavior when preview execution is enabled.',
+    'Design workflows in the canvas or XML, validate them, and preview execution when enabled.',
 
   'feature.workspace.action': 'Open workspace',
 
   'feature.ops.title': 'Release and operate',
 
   'feature.ops.desc':
-    'Publish immutable versions, manage alias and canary routing, and inspect invocations or durable runs according to host capabilities.',
+    'Publish versions, configure alias routes, and inspect deployments and executions.',
 
-  'feature.ops.action': 'Open run console',
+  'feature.ops.action': 'Open Operate',
 
   // Example List
 
@@ -394,13 +449,18 @@ const enCommon = {
 
   'error.pageRenderTitle': 'This page could not be displayed',
 
-  'error.pageRenderDescription': 'Refresh the page and try again.',
+  'error.pageRenderDescription': 'Refresh the page to try again.',
 
-  'error.application': 'The application encountered an error. Refresh the page and try again.',
+  'error.application': 'Something went wrong. Refresh the page to try again.',
 
-  'errorBoundary.title': 'Something went wrong',
+  'errorBoundary.title': 'This page could not be displayed',
 
-  'errorBoundary.description': 'Try again, or go back home.',
+  'errorBoundary.description': 'Try again or return home.',
+
+  'errorBoundary.routeLoadDescription':
+    'This page failed to load. Check your connection and try again. If the problem persists, reload this page. Reloading may discard unsaved changes.',
+
+  'errorBoundary.reloadPage': 'Reload this page',
 
   'errorBoundary.retry': 'Try again',
 
@@ -416,7 +476,7 @@ const enCommon = {
 
   'empty.search.title': 'No matches',
 
-  'empty.search.description': 'Adjust or clear filters to see more.',
+  'empty.search.description': 'Try another search term or clear the filters.',
 
   'empty.data.title': 'No data yet',
 
@@ -428,7 +488,9 @@ const enCommon = {
 
   // Mock mode
 
-  'mockBanner.prefix': 'Demo mode displays local sample data rather than engine output. Set',
+  'mockBanner.message': 'Demo mode · Sample data, not actual engine output.',
+  'mockBanner.connection': 'Connection details',
+  'mockBanner.prefix': 'Set',
 
   'mockBanner.suffix':
     'before building or starting the web app, and connect to a backend through the same-origin gateway.',
@@ -437,7 +499,7 @@ const enCommon = {
 
   // Status pages
 
-  'notFound.message': 'The page you requested could not be found.',
+  'notFound.message': 'This page could not be found.',
 
   'notFound.home': 'Go home',
 
@@ -469,45 +531,13 @@ const enCommon = {
 
   'error.exportFailed': 'Could not export',
 
-  // Process extras
-
-  'feedback.helpfulQuestion': 'Was this example helpful?',
-
-  'feedback.quickActions': 'Actions',
-
-  'feedback.helpful': 'Helpful',
-
-  'feedback.notHelpful': 'Not helpful',
-
-  'feedback.bookmark': 'Bookmark',
-
-  'feedback.share': 'Share',
-
-  'feedback.likeSuccess': 'Marked as helpful',
-
-  'feedback.likeCancelled': 'Helpful vote removed',
-
-  'feedback.dislikeSuccess': 'Marked as not helpful',
-
-  'feedback.dislikeCancelled': 'Not-helpful vote removed',
-
-  'feedback.bookmarkAdded': 'Bookmarked',
-
-  'feedback.bookmarkRemoved': 'Bookmark removed',
-
-  'feedback.linkCopied': 'Link copied',
-
-  'feedback.copyFailed': 'Could not copy link',
-
-  'feedback.shareSuccess': 'Shared',
-
   'common.download': 'Download',
 
   // Footer
 
   'footer.copyright': 'Copyright 2026 Alibaba CompileFlow contributors.',
 
-  'footer.subtitle': 'Learn, design, publish, and operate processes with CompileFlow Workbench.',
+  'footer.subtitle': 'Visual design and execution tools for CompileFlow.',
 
   // Workspace Page
 
@@ -520,15 +550,15 @@ const enCommon = {
   'search.dialogTitle': 'Global search',
 
   'search.enterHint': 'Press Enter',
-  'search.loading': 'Opening global search…',
-  'search.indexing': 'Building search index…',
-  'search.sourcesUnavailable': 'Some search sources are temporarily unavailable. Try again later.',
+  'search.loading': 'Opening search…',
+  'search.indexing': 'Loading examples and flows…',
+  'search.sourcesUnavailable': 'Some search results could not be loaded. Try again.',
 
   'search.matchedExamples': 'Examples',
 
   'search.matchedProcesses': 'Local processes',
 
-  'search.noMatch': 'No matches. Try a quick link instead.',
+  'search.noMatch': 'No matches. You can still open a page below.',
 
   'search.quickNav': 'Quick links',
 
@@ -542,10 +572,10 @@ const enCommon = {
 
   'search.quickLink.processesDesc': 'Manage process definitions',
 
-  'search.quickLink.monitoringDesc': 'Live runtime metrics',
+  'search.quickLink.monitoringDesc': 'View execution metrics',
 
   'search.quickLink.logsDesc': 'Search execution logs',
-  'search.quickLink.executionDesc': 'Inspect or execute published workflows',
+  'search.quickLink.executionDesc': 'Run a workflow or view execution records',
 
   // Workspace messages
 } as const

@@ -10,7 +10,7 @@ export class ExclusiveNodeValidator extends GatewayNodeValidator {
     const outgoing = this.outgoing(node.id, ctx)
     const incomingCount = this.effectiveIncomingCount(node, this.incoming(node.id, ctx).length, ctx)
     const split = incomingCount >= 1 && outgoing.length > 1
-    if (outgoing.filter((connection) => !connection.condition?.trim()).length > 1) {
+    if (outgoing.filter((connection) => connection.condition === undefined).length > 1) {
       issues.push(this.issue(node.id, 'exclusive.multipleDefaultBranches', 'error'))
     }
     const conditions = outgoing

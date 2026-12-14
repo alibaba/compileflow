@@ -27,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -316,7 +317,9 @@ public final class LocalRoutingReconciler {
             long expectedGeneration) {
         synchronized (desired) {
             if (desired.generation != expectedGeneration || desired.desired != expected) {
-                return;
+                // A normal return transfers ownership to this route. The manager will instead
+                // reconcile the superseding demand and retain the last route actually installed.
+                throw new CancellationException("Alias publication was superseded");
             }
             boolean applied;
             if (expected.isDeleted()) {

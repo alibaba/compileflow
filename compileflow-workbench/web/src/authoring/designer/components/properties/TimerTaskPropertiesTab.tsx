@@ -1,12 +1,12 @@
-import { Form, Input, Select } from 'antd'
+import { Form, Select } from 'antd'
 import { useTranslation } from 'react-i18next'
 
-import { usePropertyChange } from '../../hooks/usePropertyChange'
 import type { TbbpmNodePropertyTabProps } from '../../types/propertyTabs'
 
 import { ConflictingScheduleValues } from './ConflictingScheduleValues'
 import { PropertiesTabLayout } from './PropertiesTabLayout'
 import { PropertyValueGuard } from './PropertyValueGuard'
+import { XmlValueTextArea } from './XmlValueTextArea'
 
 type ScheduleProperty = 'duration' | 'durationExpression' | 'wakeAt' | 'wakeAtExpression'
 
@@ -19,7 +19,6 @@ const SCHEDULE_PROPERTIES: readonly ScheduleProperty[] = [
 
 export function TimerTaskPropertiesTab({ node, onUpdate }: TbbpmNodePropertyTabProps) {
   const { t } = useTranslation()
-  const { handleInputChange } = usePropertyChange(node.id, onUpdate)
   const declared = SCHEDULE_PROPERTIES.filter((property) => node.properties[property] !== undefined)
   const conflict = declared.length > 1
   const scheduleProperty = conflict ? null : (declared[0] ?? 'duration')
@@ -78,9 +77,9 @@ export function TimerTaskPropertiesTab({ node, onUpdate }: TbbpmNodePropertyTabP
             kind="string"
             onClear={() => onUpdate(node.id, { [scheduleProperty]: undefined })}
           >
-            <Input
+            <XmlValueTextArea
               value={node.properties[scheduleProperty] || ''}
-              onChange={handleInputChange(scheduleProperty)}
+              onChange={(value) => onUpdate(node.id, { [scheduleProperty]: value })}
               aria-label={t(`designer.props.node.timerTask.${scheduleProperty}`)}
             />
           </PropertyValueGuard>

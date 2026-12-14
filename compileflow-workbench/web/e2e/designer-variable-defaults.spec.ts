@@ -27,7 +27,7 @@ async function openVariableEditor(page: Page, create = false) {
 }
 
 async function changeDirection(editor: Locator, value: 'param' | 'return' | 'inner') {
-  const input = editor.getByRole('combobox', { name: '方向', exact: true })
+  const input = editor.getByRole('combobox', { name: '变量角色', exact: true })
   await input.click()
   const listId = await input.getAttribute('aria-controls')
   expect(listId).toBeTruthy()
@@ -41,7 +41,7 @@ async function changeDirection(editor: Locator, value: 'param' | 'return' | 'inn
   await expect(dropdown).not.toHaveClass(/ant-slide-up-(?:appear|enter)/)
   await dropdown
     .locator('.ant-select-item-option-content')
-    .filter({ hasText: new RegExp(`^${value} `) })
+    .filter({ hasText: `(${value})` })
     .click()
   await expect(dropdown).toBeHidden()
 }

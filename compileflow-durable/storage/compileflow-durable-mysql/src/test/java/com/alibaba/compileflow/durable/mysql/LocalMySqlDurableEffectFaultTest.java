@@ -24,6 +24,13 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  */
 @EnabledIfEnvironmentVariable(named = "COMPILEFLOW_DURABLE_MYSQL_URL", matches = ".+")
 class LocalMySqlDurableEffectFaultTest extends DurableEffectFaultContract {
+    private DataSource migration;
+
+    @Override
+    protected DataSource migrationDataSource() {
+        return migration;
+    }
+
     @Override
     protected DataSource resetDatabase() {
         String prefix = environmentPrefix();
@@ -31,8 +38,7 @@ class LocalMySqlDurableEffectFaultTest extends DurableEffectFaultContract {
         String user = System.getenv().getOrDefault(prefix + "_USER", "root");
         String password = System.getenv().getOrDefault(prefix + "_PASSWORD", "");
         DataSource dataSource = new DriverManagerDataSource(url, user, password);
-        DataSource migration = new DriverManagerDataSource(url,
-                System.getenv().getOrDefault(prefix + "_MIGRATION_USER", user),
+        migration = new DriverManagerDataSource(url, System.getenv().getOrDefault(prefix + "_MIGRATION_USER", user),
                 System.getenv().getOrDefault(prefix + "_MIGRATION_PASSWORD", password));
         Flyway flyway = Flyway
             .configure()

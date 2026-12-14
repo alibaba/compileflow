@@ -1,17 +1,8 @@
 const zhOperate = {
-  'executions.browse': '选择',
-  'executions.chooseProcess': '选择已发布流程',
-  'executions.chooseVersion': '选择已发布版本',
-  'executions.publishedOnly': '仅显示已发布的流程，包括草稿已删除的流程。',
-  'executions.catalogSearch': '按前缀搜索',
-  'executions.catalogUnavailable': '无法加载已发布的流程或版本。可以重试，或手动输入准确的标识。',
-  'executions.catalogEmpty': '没有匹配的已发布流程或版本。',
-  'executions.moreChoices': '加载更多',
-  'monitoring.sectionNavigation': '监控页内导航',
-  'monitoring.runtimeListRange': '第 {{start}}–{{end}} 项，共 {{total}} 项',
   'executions.simulateTimeout': '模拟首次执行超时（可在调用账本重试）',
   'executions.simulated': '已记录本次模拟执行',
   'executions.simulationHint': '选择已发布的版本或别名，模拟执行结果会同步到监控和日志。',
+  'process.demoManagementDesc': '编辑流程草稿，查看模拟发布记录，或在浏览器中审查本地对比报告。',
   'process.history': '发布记录',
   'process.unpublished': '未发布',
   'process.snapshot': '已发布的流程定义',
@@ -25,33 +16,112 @@ const zhOperate = {
   'deployment.health.reason.latency': '灰度 P95 耗时已超过阈值。',
   'executions.byAlias': '按别名执行',
   'executions.byVersion': '按版本执行',
-  'executions.title': '已发布流程执行',
-  'executions.description': '执行不可变 Version 或明确指定的 Alias，并查看持久化调用记录。',
+  'operate.hourly': '执行 {{total}} · 失败 {{failed}}',
+  'operate.noSamples': '暂无执行数据',
+  'operate.canaryShare': '灰度 {{share}}%',
+  'executions.demoLedger': '打开调用账本',
+  'deployment.health.demoHealthy': '灰度版本健康',
+  'deployment.health.demoUnhealthy': '灰度版本不健康',
+  'deployment.demoCanaryUpdated': '灰度权重已更新',
+
+  'executions.title': '流程执行',
+  'executions.description':
+    '执行已发布的版本或别名。通过调用 ID 查询请求是否已被接受、调用状态和返回结果。',
   'executions.namespace': 'Workbench 命名空间：default',
   'executions.attempts':
-    '每次提交最多进行一次完整流程调用。显式重投死信前，请在调用账本中核实已有业务副作用。',
+    '每次提交最多尝试一次完整调用。重新入队死信前，请查看调用记录并核实已发生的业务操作。',
   'executions.submit': '执行已发布流程',
-  'executions.ledger': '打开调用账本',
-  'executions.reserved': '已分配调用 ID，尚未确认 Server 已接纳。',
-  'executions.observed': '已找到持久化调用记录',
+  'executions.browse': '选择',
+  'executions.chooseProcess': '选择已发布流程',
+  'executions.chooseVersion': '选择已发布版本',
+  'executions.publishedOnly': '仅显示已发布的流程，包括草稿已删除的流程。',
+  'executions.catalogSearch': '按前缀搜索',
+  'executions.catalogUnavailable': '无法加载已发布的流程或版本。可以重试，或手动输入准确的标识。',
+  'executions.catalogEmpty': '没有匹配的已发布流程或版本。',
+  'executions.moreChoices': '加载更多',
+
+  'executions.ledger': '查看调用记录',
+  'executions.reserved': '已分配调用 ID，尚未确认服务器是否接受请求。',
+  'executions.observed': '已找到调用记录',
   'executions.unknown':
-    '接纳结果尚不确定，请查询同一个调用 ID。暂未找到记录不能证明原请求不会随后被接纳；另建调用可能重复执行原业务。',
-  'executions.readFailed': '尚无法确认调用的最新状态。',
-  'executions.query': '查询此调用',
-  'executions.new': '另建一次执行',
-  'executions.response': '查看精确执行响应',
-  'executions.durable': '当前 Server 使用 Durable，请前往持久化运行创建实例。',
+    '尚未确认服务器是否接受了本次调用。请继续查询原调用 ID；暂时查不到记录，不代表原请求不会被接受。另建调用可能重复执行业务。',
+  'executions.readFailed': '无法确认调用的最新状态。',
+  'executions.query': '查询调用状态',
+  'executions.new': '新建调用',
+  'executions.response': '查看原始执行响应',
+  'executions.durable': '当前服务器使用 Durable，请前往持久化运行页面启动实例。',
 
   'durable.loadingList': '正在加载…',
   'durable.refreshingList': '正在刷新…',
   'durable.noResults': '没有符合条件的记录',
   'durable.listUnavailable': '记录加载失败，请重试。',
-  'durable.workUnavailable': '未完成工作读取失败，当前无法确认完整列表。',
+  'durable.workUnavailable': '无法加载未完成工作，暂未确认完整列表。',
   'durable.timelineUnavailable': '运行事件读取失败。',
-  'durable.lastSuccessfulPage': '下方保留上次成功读取的一页，尚未取得下一页。',
+  'durable.lastSuccessfulPage': '当前显示上次成功加载的内容，尚未取得下一页。',
 
   'durable.dueAt': '计划唤醒 / 截止时间',
   'durable.requiredFields': '请补全必填项',
+  'durable.lensCallAmbiguity':
+    '此流程可能调用其他流程。当前数据无法区分活动实例属于哪个定义，因此不推断节点状态。请以下方未完成工作列表为准。',
+
+  'durable.lensOccurrenceMissing':
+    '所选实例不在当前页，这不代表它已完成或失败。请重新选择要查看的实例。',
+  'durable.lensEffectStatus': 'Effect 状态',
+  'durable.lensSelection': '所选节点的运行详情',
+  'durable.lensNoNodeEvidence': '当前页没有此节点的已确认活动实例。这不代表节点已完成或失败。',
+  'durable.lensWaitReason': '等待回调',
+  'durable.lensTimerReason': '等待定时器',
+  'durable.lensEffectReason': '外部操作',
+  'durable.lensEffectOperations': '处置 Effect 前，请先确认外部操作的实际结果。',
+  'durable.lensFrontier': 'Frontier ID',
+  'durable.lensSequence': '实例序号',
+  'durable.lensCreatedAt': '创建时间',
+  'durable.lensEffectId': 'Effect ID',
+  'durable.lensReadiness': '就绪诊断码',
+  'durable.lensDispatchAttempts': '派发次数',
+  'durable.lensReconcileAttempts': '核实次数',
+  'durable.lensNextAttempt': '下次尝试时间',
+  'durable.lensReviewAt': '需人工核实的时间',
+  'durable.lensTitle': '流程运行图',
+
+  'durable.lensDescription': '本次运行使用的流程定义及当前页确认的活动实例。',
+
+  'durable.lensFrozen': '本次运行的定义',
+
+  'durable.lensTopology': '流程图',
+  'durable.lensContextTopology': '所选节点及相邻节点',
+
+  'durable.lensContextNotice':
+    '当前作用域共 {{total}} 个节点，此图只显示 {{shown}} 个（所选节点及部分直接相邻节点）。',
+
+  'durable.lensLocateNode': '在流程图中定位',
+
+  'durable.lensLocateHint': '选择节点，查看附近的连线和节点。',
+
+  'durable.lensContextEdges': '连线：{{shown}} / {{total}}',
+
+  'durable.lensScope': '作用域',
+
+  'durable.lensRoot': '根作用域',
+
+  'durable.lensGraphUnavailable': '此流程或作用域暂无法显示流程图，可在下方查看原始源码。',
+
+  'durable.lensNeutral': '此图不是历史执行轨迹，未高亮节点的状态不能据此判断。',
+
+  'durable.lensActive': '活动实例',
+
+  'durable.lensRefreshing': '正在刷新运行详情…',
+
+  'durable.lensWorkUnavailable': '无法确认当前未完成的工作，因此不标记节点状态。',
+
+  'durable.lensPageOnly': '选择当前页中的实例，在流程图中定位对应节点。',
+
+  'durable.lensUnmapped': '有 {{count}} 个实例无法定位到本次运行的流程定义。',
+
+  'durable.lensNone': '当前页没有可在图中定位的活动实例。',
+
+  'durable.lensLoading': '正在读取本次运行的定义…',
+
   'studio.runCenter': '发布与运行',
   'studio.durableIntro': '管理流程版本与部署，查看运行进度、等待中的工作及异常。',
   'studio.processIntro': '管理流程版本与部署，查看调用结果、运行指标和日志。',
@@ -59,6 +129,10 @@ const zhOperate = {
   'studio.recentRuns': '运行实例',
   'studio.noRuns': '还没有运行实例',
   'studio.signalUnavailable': '无法读取运行状态，请刷新连接后重试。',
+  'studio.processEvidenceOnly': '当前主机使用 Durable 执行。',
+  'studio.durableEvidenceDescription':
+    '请在运行实例中查看执行事件、等待和结果。普通调用的指标及日志不适用于 Durable。',
+
   'studio.waits': '等待',
   'studio.timers': '定时器',
   'studio.effects': 'Effect',
@@ -71,9 +145,10 @@ const zhOperate = {
   'studio.runStatus.CANCELLED': '已取消',
 
   'durable.title': '持久化运行',
+  'operate.durableRunsDesc': '查看运行状态、未完成的工作、执行事件及本次使用的流程定义。',
   'durable.run': 'Run ID',
   'durable.refresh': '刷新',
-  'durable.start': '创建 Run',
+  'durable.start': '启动运行',
   'durable.code': '流程编码',
   'durable.version': '精确版本',
   'durable.status': '运行状态',
@@ -82,36 +157,36 @@ const zhOperate = {
   'durable.retryReason': '原因',
   'durable.retryCode': '诊断码',
   'durable.retryFaults': '连续故障次数',
-  'durable.retryObservedAt': '观测时间',
+  'durable.retryObservedAt': '记录时间',
   'durable.retryUnavailable': '暂无信息',
   'durable.retryTurnFault': '本轮执行或提交发生故障。',
   'durable.retryContinuationInvalid': '保存的执行状态无法通过校验。',
   'durable.retryOccurrenceResultInvalid': '已提交的 Wait、Timer 或 Effect 结果无法通过校验。',
   'durable.retryPublicationSealUnsupported': '当前存储不支持本轮请求的提前封存发布。',
   'durable.retryPublicationClosed': '发布已封存，本轮执行仍尝试追加发布记录。',
-  'durable.retryUnknown': '服务端报告了执行诊断，请结合诊断码排查原因。',
-  'durable.created': '时间',
+  'durable.retryUnknown': '服务器报告了执行异常，请根据诊断码排查。',
+  'durable.created': '创建时间',
   'durable.more': '下一页',
   'durable.selector': '版本选择方式',
   'durable.target': '版本或 Alias',
-  'durable.params': '输入参数 JSON',
+  'durable.params': '输入参数（JSON）',
   'durable.objectParams': '参数必须是 JSON 对象',
-  'durable.authority': '部署会保存别名路由。可在 Run 列表中查看 Run 是否已启动及其执行进度。',
+  'durable.authority': '部署只修改别名路由，不会自动启动 Run。请在列表中查看运行状态。',
   'durable.retention':
-    '查询只覆盖仍保留的 Run。404 不能证明这个 Run ID 从未执行；请勿重用 Run ID。',
-  'durable.ambiguous': '响应不确定时，查询同一个 Run ID。创建请求不会自动重试。',
-  'durable.unavailable': '当前 Server 使用普通 ProcessEngine。请连接启用 Durable 的 Server。',
-  'durable.loadingCapabilities': '正在读取 Server 执行能力…',
-  'durable.previewTitle': 'Durable 草稿运行',
-  'durable.previewExplanation': '在预览环境中运行当前草稿，并保存执行进度。',
+    '这里只能查询保留的 Run。找不到记录（404）不代表该 Run ID 从未执行，请勿重用。',
+  'durable.ambiguous': '尚未确认创建结果，请查询原 Run ID。系统不会自动重试创建请求。',
+  'durable.unavailable': '当前服务器使用 ProcessEngine。请连接支持 Durable 的服务器。',
+  'durable.loadingCapabilities': '正在确认服务器支持的执行方式…',
+  'durable.previewTitle': 'Durable 草稿预览',
+  'durable.previewExplanation': '在隔离预览环境运行当前草稿，并保存执行进度。',
   'durable.previewDisabled':
-    '当前 Server 未启用 Durable 草稿运行。请连接已启用草稿运行的隔离预览 Server。',
+    '当前服务器未启用 Durable 草稿预览。请连接启用了该功能的独立预览服务器。',
   'durable.previewAdmissionDisabled': '当前预览服务器暂停接收新的 Run。',
-  'durable.startPreview': '创建预览 Run',
+  'durable.startPreview': '启动预览',
   'durable.accepted': '已创建 Run：',
   'durable.reserved': '已分配 Run ID：',
-  'durable.newRun': '另建一个 Run',
-  'durable.backToRuns': '返回 Run 列表',
+  'durable.newRun': '新建预览',
+  'durable.backToRuns': '返回运行列表',
   'durable.readResult': '读取结果',
   'durable.result': '运行结果',
   'durable.pause': '暂停',
@@ -120,52 +195,193 @@ const zhOperate = {
   'durable.inline': '直接定义',
   'durable.termination': '终止意图',
   'durable.active': '未完成工作',
+  'durable.sectionNavigation': '运行详情导航',
+  'durable.reviewCount': '待人工核实 {{count}} 项',
+  'durable.runDetails': '运行详情',
   'durable.stopPolicy': '停止策略',
   'durable.waitConfirmed': '等待结果确认',
   'durable.boundedDrain': '限时等待后结束执行',
   'durable.drainDeadline': '原始等待截止时间',
   'durable.unresolvedAtSeal': '执行结束时的未决操作数',
   'durable.sealHistory':
-    '执行结束时的未决操作数是历史记录。当前结果不确定的操作另行展示，可在核实后减少。',
+    '执行结束时的未决操作数是历史记录。另列的 Effect 是当前结果仍不确定的操作，核实后数量可能减少。',
   'durable.sealedUncertain': '执行已结束，外部结果仍不确定',
   'durable.sealedUncertainExplanation':
     '该状态不能证明外部操作已取消。再次进行相关业务变更前，请核实原操作的实际结果。',
   'durable.unknownEffects': '结果不确定的 Effect',
-  'durable.unknownSince': '外部结果未决起点',
-  'durable.draining': '已记录终止意图，仍在等待已发出的工作收敛。',
+  'durable.unknownSince': '结果不确定的起始时间',
+  'durable.draining': '已请求终止，正在等待已发出工作的结果。',
   'durable.kind': '类型',
   'durable.element': '元素',
   'durable.review': '待人工核实',
   'durable.actions': '操作',
   'durable.resolve': '核实并处置',
   'durable.decision': '处置决定',
+  'durable.decision.CONFIRM_SUCCEEDED': '确认外部操作成功',
+  'durable.decision.CONFIRM_NOT_EXECUTED_RETRY': '确认未执行，允许重试',
+  'durable.decision.FAIL_RUN': '按失败处置',
   'durable.reason': '处置原因',
-  'durable.confirmedResult': '已核实成功的结果 JSON',
+  'durable.confirmedResult': '已确认的成功结果（JSON）',
   'durable.effectExplanation':
-    '先核实外部实际结果。仅在确认未执行时请求重试。该请求不会覆盖 Run 的终止意图；已终止的 Run 只结算 Effect，不会重新执行。处置受当前复核修订号约束。',
-  'durable.controlExplanation':
-    '控制请求按持久化状态收敛。暂停或取消不会撤销已经发生的外部副作用。',
-  'durable.outboxExplanation': '此处仅展示投递状态。Wait 凭证只交给后端集成，不在浏览器中展示。',
+    '先核实外部操作结果。只有确认未执行时才能请求重试。此操作不会撤销终止请求；Run 已终止时，只处理 Effect 的未决结果，不会重新执行 Run。提交时会检查当前复核修订号。',
+  'durable.controlExplanation': '暂停和取消请求可能需要时间生效，不会撤销已经发生的外部操作。',
+  'durable.outboxExplanation':
+    '这里只展示消息投递状态。Wait 凭证仅交给后端集成，不会在浏览器中显示。',
+  'durable.deliveryStatus': '投递状态',
+  'durable.outboxEventId': '事件 ID',
+  'durable.outboxRevision': '投递修订号',
+  'durable.outboxDecision.RETRY': '重试投递',
+  'durable.outboxDecision.ABANDON': '放弃投递',
+  'durable.outboxWaitReview': '此等待通知只能重试投递。重试不会重新执行流程，也不会完成等待。',
+  'durable.outboxDeliveryReview': '仅处理此消息的投递，不会重新启动或取消原运行。',
   'durable.attempts': '投递次数',
   'durable.timeline': '运行事件',
   'durable.event': '事件',
   'durable.timelineExplanation':
-    '这是固定快照中的持久化事件，不是完整节点追踪。刷新可读取较新的快照。',
-  'durable.actualDefinition': '查看已存储的根流程定义和接收来源',
+    '这里展示本次查询的持久化事件，并非完整的节点执行轨迹。刷新可获取更新的快照。',
+  'durable.actualDefinition': '流程定义与来源',
   'durable.rootDefinitionExplanation':
-    '这里展示根流程。子流程可能使用相同的元素名称；请通过执行分支与发生序号，或 Effect ID，识别具体工作项。',
-  'durable.occurrence': '工作项 · 执行分支 / 发生序号',
+    '这里显示本次运行的根流程。不同子流程可能有同名节点，请用 Frontier ID 和实例序号，或 Effect ID，区分具体实例。',
+  'durable.occurrence': '执行分支 / 实例序号',
   'durable.reviewRevision': '复核修订号',
   'durable.controlRevision': '控制修订号',
-  'durable.operationViewChanged': '确认期间运行状态已变化，请查看当前状态后重新发起操作。',
+  'durable.operationViewChanged': '确认期间运行状态发生了变化。请核对最新状态，再发起操作。',
 
   // 流程管理
 
   'process.management': '流程管理',
 
-  'process.managementDesc': '创建、编辑和发布流程定义。',
+  'process.managementDesc': '创建和编辑草稿，检查流程是否可以发布，并查看已发布版本。',
 
   'process.publish': '发布',
+  'comparison.title': '变更审查',
+  'comparison.choose': '选择对比报告',
+  'comparison.replace': '更换报告',
+  'comparison.local': '仅在浏览器读取 JSON（最大 5 MiB）。不会上传文件、执行流程或修改发布。',
+  'comparison.reading': '正在读取对比报告…',
+  'comparison.error': '无法读取对比报告',
+  'comparison.invalid': '请选择 ./cf compare --json 生成的完整 UTF-8 报告。',
+  'comparison.size': '报告超过 5 MiB。请减少样本或省略输出值后重新生成。',
+  'comparison.example': '在本地或 CI 中生成示例报告',
+  'comparison.counterexample':
+    '用下面的规则检查同一批用例。六例都符合预期，但业务验收会发现反例。命令返回退出码 1，仍会写出报告。',
+  'comparison.inputDigests': '输入文件摘要 · SHA-256',
+  'comparison.verify.hint':
+    '请选用独立维护的原始文件，每份不超过 1 MiB。文件仅在浏览器内核对。摘要一致只说明文件与报告所列摘要相符，无法证明报告真实，也不代表已批准发布。',
+  'comparison.verify.unavailable':
+    '请在支持 Web Crypto 的浏览器中通过 HTTPS 或 localhost 打开页面，再核对本地文件。',
+  'comparison.verify.contract': '核对规则文件',
+  'comparison.verify.cases': '核对用例文件',
+  'comparison.verify.idle': '未核对',
+  'comparison.verify.reading': '正在核对…',
+  'comparison.verify.match': '摘要一致',
+  'comparison.verify.mismatch': '摘要不一致',
+  'comparison.verify.oversized': '文件超过 1 MiB',
+  'comparison.verify.error': '无法核对，请重新选择文件。',
+  'comparison.casesDigest': '回归用例',
+  'comparison.overall.PASS': '本次检查通过',
+  'comparison.overall.FAIL': '本次检查未通过',
+  'comparison.overall.INCOMPLETE': '本次检查未完成',
+  'comparison.contract': '独立业务验收',
+  'comparison.noContract': '未提供验收规则，本次未检查业务要求。',
+  'comparison.ruleCounts': '{{passed}} / {{total}} 条规则通过',
+  'comparison.independent': '验收规则使用独立样本。它们不计入回归用例和调用点覆盖统计。',
+  'comparison.rule.PASS': '通过',
+  'comparison.rule.FAIL': '未通过',
+  'comparison.rule.INCOMPLETE': '未完成',
+  'comparison.rule.MAX_INCREASE': '相对变更前的增加值',
+  'comparison.rule.MAX_DECREASE': '相对变更前的减少值',
+  'comparison.rule.NON_DECREASING': '输入递增时，变更后的值不得下降',
+  'comparison.rule.UNCHANGED': '与变更前保持一致',
+  'comparison.samples': '{{total}} 个样本',
+  'comparison.violations': '违反规则 {{total}} 次',
+  'comparison.incomplete': '未完成 {{total}} 次',
+  'comparison.firstViolation': '首个反例 · 样本 #{{sample}}',
+  'comparison.conflictingCases': '用例 {{cases}} 的预期结果与这条规则冲突。请先确认业务要求。',
+  'comparison.firstIncomplete': '首次未完成 · 样本 #{{sample}}',
+  'comparison.baselineAtSample': '当前样本在变更前的值',
+  'comparison.masked': '报告隐藏了具体数值。可在隔离环境中添加 --show-values 重新生成报告。',
+  'comparison.reason.NO_OUTPUT': '未取得两侧的完整输出',
+  'comparison.reason.MISSING_FIELD': '输出缺少指定字段',
+  'comparison.reason.NOT_NUMERIC': '指定字段缺少可比较的数值，或超出了支持的精度范围',
+  'comparison.actions':
+    '内置示例可安全试用。用自己的流程运行 compare 会实际执行动作，请使用隔离的测试环境。',
+  'comparison.root': '主流程源码摘要',
+  'comparison.changedCalls': '变更调用点',
+  'comparison.gaps': '覆盖有缺口',
+  'comparison.changed': '输出变化',
+  'comparison.checks': '两侧均符合预期',
+  'comparison.visible': '含用例名和输出值，分享前请检查',
+  'comparison.hidden': '用例名和输出值已隐藏',
+  'comparison.limits':
+    '结果来自本地预检和同输入双后端对比，仅代表本批样本，无法证明生产覆盖或应用兼容。',
+  'comparison.calls': '子流程调用',
+  'comparison.toCases': '跳到用例',
+  'comparison.noCalls': '两侧均未发现子流程调用点。',
+  'comparison.gateFailed': '未通过调用点覆盖检查，{{total}} 个变更调用点缺少命中证据',
+  'comparison.gapsFound': '{{total}} 个变更调用点缺少命中证据',
+  'comparison.gapExplanation':
+    '变更前后须分别有样本命中对应调用点。新增只看变更后，移除只看变更前。',
+  'comparison.evidence':
+    '按每侧有路径证据的用例统计命中数。命中与输出变化同时出现，不能证明因果关系。',
+  'comparison.search': '搜索调用方、节点或子流程',
+  'comparison.onlyGaps': '只看覆盖缺口',
+  'comparison.gap': '覆盖有缺口',
+  'comparison.hits': '{{verified}} 例已验证，命中 {{hits}} 例',
+  'comparison.unknownPaths': '另有 {{total}} 例路径未验证',
+  'comparison.matching': '查看相关用例',
+  'comparison.cases': '用例结果 · 共 {{total}} 例',
+  'comparison.clear': '清除调用点筛选',
+  'comparison.correlation': '显示任一侧命中此调用点的用例。命中不代表该调用导致输出变化。',
+  'comparison.all': '全部',
+  'comparison.unexpected': '预期不符',
+  'comparison.unverified': '未验证',
+  'comparison.noMatch': '没有符合筛选条件的记录。',
+  'comparison.output.CHANGED': '输出变化',
+  'comparison.output.UNCHANGED': '输出未变',
+  'comparison.output.INCOMPLETE': '输出未验证',
+  'comparison.before': '变更前',
+  'comparison.after': '变更后',
+  'comparison.CHANGED': '已变更',
+  'comparison.UNCHANGED': '未变更',
+  'comparison.ADDED': '新增',
+  'comparison.REMOVED': '移除',
+  'comparison.PASS': '符合预期',
+  'comparison.OUTPUT_MISMATCH': '预期不符',
+  'comparison.EXECUTION_FAILED': '执行失败',
+  'comparison.TRIGGER': '等待触发',
+  'comparison.INVALID_OUTPUT': '输出无效',
+  'comparison.MODES_DISAGREE': '双后端结果不一致',
+  'comparison.hit': '命中',
+  'comparison.notHit': '未命中',
+  'comparison.absent': '无此调用',
+  'comparison.showFields': '查看字段差异',
+  'comparison.hideFields': '收起字段差异',
+  'comparison.missing': '无此字段',
+
+  'publicationCheck.title': '发布检查',
+  'publicationCheck.readOnly': '本次检查不会发布版本，也不会改变路由。',
+  'publicationCheck.revision': '草稿修订',
+  'publicationCheck.pending': '正在检查草稿和引用的子流程版本…',
+  'publicationCheck.passed': '发布检查通过',
+  'publicationCheck.existing': '本次发布请求已有保存的版本。',
+  'publicationCheck.readiness':
+    '请另行确认运行环境是否就绪。本次检查无法确认版本是否已安装或路由是否生效。',
+  'publicationCheck.saved': '已保存版本',
+  'publicationCheck.planned': '拟发布版本',
+  'publicationCheck.noBindings': '该版本没有调用子流程。',
+  'publicationCheck.failed': '暂时无法确认该修订可发布',
+  'publicationCheck.stale': '草稿已更新。请刷新列表后重新检查新修订。',
+  'publicationCheck.exactVersion':
+    '请为子流程指定已发布的精确版本。使用类路径引用的子流程无法随父流程发布。',
+  'publicationCheck.missingDependency':
+    '未找到指定的子流程版本。请先发布子流程，或在当前命名空间中选择已有版本。',
+  'publicationCheck.dependency': '子流程 · {{dependency}}',
+  'publicationCheck.unsupported': '当前服务器不支持发布检查。',
+  'publicationCheck.unverified':
+    '未能核实本次草稿修订的检查结果。请刷新列表后重试。如果问题持续，请确认服务器是否支持发布检查。',
+  'publicationCheck.reload': '刷新草稿列表',
+  'publicationCheck.back': '返回草稿列表',
 
   'process.code': '流程编码',
 
@@ -181,17 +397,17 @@ const zhOperate = {
 
   'process.import': '导入流程',
 
-  'process.deleteSuccess': '可编辑草稿已删除',
+  'process.deleteSuccess': '草稿已删除',
 
   'process.duplicateSuccess': '流程已复制',
 
   'process.createdBy': '创建人',
 
-  'process.deleteError': '删除流程失败，请重试。',
+  'process.deleteError': '未能确认草稿已删除，请刷新列表后再试。',
 
-  'process.duplicateError': '复制流程失败，请重试。',
+  'process.duplicateError': '未能确认复制结果，请刷新列表后再试。',
 
-  'process.createError': '创建流程失败，请重试。',
+  'process.createError': '未能确认创建结果，请刷新列表后再试。',
 
   'process.newProcessDefaultName': '未命名流程',
 
@@ -199,10 +415,13 @@ const zhOperate = {
 
   'process.publishSuccess': '流程已发布',
 
+  'process.projectionPending': '版本已保存，制品投影尚未完成。',
+  'process.projectionRetry':
+    '请在当前页面对同一草稿修订重试发布，系统会沿用已保存的版本。确认投影完成后再调整路由。',
   'process.publishError': '发布失败，请查看诊断信息。',
 
   'process.preflightNextSteps':
-    '先在设计器查看节点、连线和属性校验。若仍无法定位，请让宿主维护者使用失败发布的同一份流程定义、相同引擎配置和依赖，在宿主本地复验以获取详细诊断。',
+    '先在设计器中检查节点、连线和属性。若仍无法定位原因，请让服务器维护者使用发布失败时的同一份定义、引擎配置和依赖，在宿主环境复现。',
 
   'process.importSuccess': '流程已导入',
 
@@ -213,9 +432,9 @@ const zhOperate = {
   'monitoring.partialLoadError': '部分监控数据刷新失败',
 
   'monitoring.partialLoadErrorDescription':
-    '不可用的数据源：{{sources}}。其他面板会继续刷新，受影响的面板显示最近可用数据。',
+    '暂不可用：{{sources}}。其他面板继续刷新，受影响面板保留最近一次成功加载的数据。',
 
-  'monitoring.staleData': '无法刷新，当前显示最近可用数据',
+  'monitoring.staleData': '刷新失败，显示上次加载的数据',
 
   'monitoring.source.metrics': '执行指标',
 
@@ -259,9 +478,9 @@ const zhOperate = {
   'deployment.retireAlias': '下线别名',
   'deployment.retireConfirm': '确认下线此别名？',
   'deployment.retireWarning':
-    '路由收敛后，不再接受通过该别名发起的新执行。已发布版本和已准入的执行不会被删除。',
+    '别名下线生效后，通过它发起的新执行将被拒绝。已发布版本及已接受的执行会保留。',
   'deployment.retireSuccess': '别名下线已提交',
-  'deployment.retireError': '未能确认别名下线结果，请检查当前路由和发布历史。',
+  'deployment.retireError': '尚未确认别名下线结果，请检查当前路由和部署历史。',
 
   'deployment.strategy': '策略',
 
@@ -287,7 +506,7 @@ const zhOperate = {
 
   'deployment.rollback': '回滚',
 
-  'deployment.rollbackSuccess': '已回滚',
+  'deployment.rollbackSuccess': '回滚路由已提交',
 
   'deployment.rollbackConfirm': '确认回滚',
 
@@ -295,7 +514,7 @@ const zhOperate = {
 
   'deployment.routeChanged': '当前路由已变更，部署数据已刷新。',
 
-  'deployment.routeSuperseded': '更新的部署已变更当前路由，不能再修改本次部署。',
+  'deployment.routeSuperseded': '新的部署已修改此路由，不能再操作本次部署。',
 
   'deployment.abortMissingBaseline': '无法中止灰度：基线版本不可用。',
 
@@ -309,7 +528,7 @@ const zhOperate = {
 
   'deployment.abort': '中止灰度',
 
-  'deployment.abortSuccess': '灰度已中止',
+  'deployment.abortSuccess': '灰度中止已提交',
 
   'deployment.abortConfirm': '中止灰度',
 
@@ -363,11 +582,11 @@ const zhOperate = {
   'deployment.canaryControl': '灰度发布',
 
   'deployment.canaryControlHint':
-    '查看流量指标，调整灰度权重，将候选版本全量发布，或恢复稳定版本。',
+    '查看灰度指标，调整候选版本的流量比例，或切换全部流量至候选版本或稳定版本。',
 
   'deployment.updateCanary': '调整权重',
 
-  'deployment.canaryUpdated': '灰度权重已更新',
+  'deployment.canaryUpdated': '灰度权重变更已提交',
 
   'deployment.canaryUpdateError': '更新灰度权重失败。',
 
@@ -375,9 +594,9 @@ const zhOperate = {
 
   'deployment.healthEvaluationError': '灰度健康评估失败。',
 
-  'deployment.health.healthy': '灰度版本健康',
+  'deployment.health.healthy': '灰度评估通过',
 
-  'deployment.health.unhealthy': '灰度版本不健康',
+  'deployment.health.unhealthy': '灰度评估未通过',
 
   'deployment.health.insufficient_data': '灰度样本不足',
 
@@ -409,7 +628,7 @@ const zhOperate = {
 
   'deployment.wizard.title': '部署',
 
-  'deployment.wizard.subtitle': '通过三个步骤，将别名指向已发布的流程版本。',
+  'deployment.wizard.subtitle': '选择已发布的流程版本，为别名配置路由，核对后部署。',
 
   'deployment.wizard.selectProcess': '选择流程',
 
@@ -444,9 +663,9 @@ const zhOperate = {
 
   'deployment.wizard.step1.hint': '部署前请确认流程已完成测试。',
 
-  'deployment.wizard.step2.warningTitle': '变更正在使用的别名前',
+  'deployment.wizard.step2.warningTitle': '此别名可能正在使用',
 
-  'deployment.wizard.step2.warningDesc': '请确认所选版本已可承接该别名的流量。',
+  'deployment.wizard.step2.warningDesc': '确认所选版本可以处理该别名的业务流量。',
 
   'deployment.wizard.confirmTitle': '确认部署',
 
@@ -454,39 +673,68 @@ const zhOperate = {
 
   'deployment.wizard.readyTitle': '准备部署',
 
-  'deployment.wizard.readyDesc': '请核对以上信息，然后开始部署。',
+  'deployment.wizard.readyDesc': '核对版本、别名和流量分配后部署。',
 
-  'deployment.wizard.deployFailed': '未能确认部署结果。请检查当前路由，或保持表单不变后重试。',
+  'deployment.wizard.deployFailed': '尚未确认部署结果。请检查当前路由，或保持表单不变后重试。',
+
+  'process.preflightNode': '节点：{{nodeId}}',
+  'process.preflightLocate': '在设计器中定位 {{nodeId}}',
+  'process.preflightField': '字段：{{fieldPath}}',
+
+  'publishedVersion.review': '审阅版本',
+  'publishedVersion.title': '已发布版本：{{code}} @ {{version}}',
+  'publishedVersion.immutable': '此版本的内容已经固定，之后修改草稿或别名不会影响它。',
+  'publishedVersion.digest': '版本摘要',
+  'publishedVersion.publishedAt': '发布时间',
+  'publishedVersion.publishedBy': '发布人',
+  'publishedVersion.sourceRevision': '发布时的草稿修订号',
+  'publishedVersion.noSourceRevision': '未记录',
+  'publishedVersion.changelog': '发布说明',
+  'publishedVersion.topology': '流程图（只读）',
+  'publishedVersion.callBindings': '已固定的子流程版本',
+  'publishedVersion.source': '已发布 XML 源码',
+  'publishedVersion.unavailable': '无法读取或确认此版本的内容，请重试。',
+  'publishedVersion.demoUnavailable': '演示模式没有真实的发布版本源码。',
+  'deployment.wizard.routeReview': '核对当前路由',
+  'deployment.wizard.routeReading': '正在读取当前路由…',
+  'deployment.wizard.initialRouteFailed': '无法读取当前路由，请重试后再确认部署。',
+  'deployment.wizard.submittedRoute':
+    '以下是请求提交时使用的路由修订号。若未确认部署结果，重试会沿用同一请求。',
+  'deployment.wizard.currentCandidateWeight': '当前候选权重',
+  'deployment.wizard.targetStableVersion': '变更后稳定版本',
+  'deployment.wizard.targetCandidateVersion': '变更后候选版本',
+  'deployment.wizard.targetCandidateWeight': '变更后候选权重',
+  'deployment.wizard.canaryNeedsStable': '灰度发布需要稳定版本。首次部署此别名时，请选择全量切换。',
 
   'deployment.wizard.routeConflict': '当前路由已变更',
   'deployment.wizard.routeConflictDescription':
-    '本次部署未提交。请重新读取当前路由，核对后再次确认部署。',
-  'deployment.wizard.reloadRoute': '重新读取当前路由',
-  'deployment.wizard.routeReloadFailed': '读取路由失败，已保留原部署请求。请重试读取，再确认部署。',
+    '路由已经变化，本次部署未提交。读取并核对最新路由后再部署。',
+  'deployment.wizard.reloadRoute': '刷新路由',
+  'deployment.wizard.routeReloadFailed': '无法读取路由，原请求已保留。请重试读取后再确认部署。',
   'deployment.wizard.refreshedRouteRevision': '当前路由修订号：{{revision}}',
-  'deployment.wizard.reviewRefreshedRoute':
-    '请核对以下当前路由。尚未提交部署，点击“部署”后才会应用变更。',
+  'deployment.wizard.reviewRefreshedRoute': '核对下方最新路由。点击「部署」后才会提交变更。',
   'deployment.wizard.currentStableVersion': '当前稳定版本',
   'deployment.wizard.currentCandidateVersion': '当前候选版本',
   'deployment.wizard.noCandidate': '无候选版本',
-  'deployment.wizard.routeAbsent': '该别名当前没有路由，部署将创建路由。',
+  'deployment.wizard.routeAbsent': '此别名尚未绑定版本，部署时将创建路由。',
 
-  'deployment.wizard.deploySuccess': '部署成功',
+  'deployment.wizard.deploySuccess': '部署已提交',
 
   'deployment.wizard.deploySuccessDesc':
-    '流程「{{process}}」部署到 {{alias}} 的变更已提交，运行时路由可能仍在收敛。',
+    '已提交「{{process}}」到 {{alias}} 的部署变更。执行节点可能尚未全部就绪。',
 
   'deployment.wizard.viewDeployment': '查看部署',
 
-  'deployment.wizard.continueDeploy': '继续部署',
+  'deployment.wizard.continueDeploy': '新建部署',
 
   'deployment.wizard.deploying': '部署中…',
 
   // 监控
 
+  'monitoring.sectionNavigation': '监控页内导航',
   'monitoring.title': '监控',
 
-  'monitoring.subtitle': '当前 Workbench 服务的执行指标和运行状态。',
+  'monitoring.subtitle': '查看调用次数、失败率、任务积压和部署状态。',
 
   'monitoring.totalExecutions': '总执行次数',
 
@@ -542,7 +790,7 @@ const zhOperate = {
 
   'monitoring.asyncInvocationQueue': '异步调用队列',
 
-  'monitoring.asyncInvocationQueueTitle': '异步调用的持久化重试队列',
+  'monitoring.asyncInvocationQueueTitle': '异步调用重试队列（持久化）',
 
   'monitoring.asyncReady': '待执行',
 
@@ -562,28 +810,28 @@ const zhOperate = {
 
   'monitoring.asyncConcurrency': '并发上限',
 
-  'monitoring.asyncDeadLettersRequeued': '所选调用的重驱请求已处理',
+  'monitoring.asyncDeadLettersRequeued': '所选调用的重新入队请求已处理',
 
   'monitoring.requeueAsyncInvocationDeadLetters': '重新入队异步调用死信',
 
   'monitoring.requeueAsyncDeadLettersConfirm': '确认重新入队这 {{count}} 条异步调用死信？',
 
   'monitoring.requeueAsyncDeadLettersWarning':
-    '这些调用可能再次执行业务操作。本次只提交下列调用及其重驱代次，已变化的调用会被跳过。',
+    '这些调用可能再次执行业务操作。本次仅重新入队下列调用及对应的重投代次，状态已变化的调用会被跳过。',
   'monitoring.noAsyncDeadLetters': '当前没有可重新入队的异步调用死信。',
-  'monitoring.asyncRequeuePrepareFailed': '无法加载待审阅调用，尚未提交重驱请求。',
+  'monitoring.asyncRequeuePrepareFailed': '无法读取待核实的调用记录，尚未提交重投请求。',
   'monitoring.asyncRequeueConflicts':
-    '已重新入队 {{requeued}} 条，{{conflicts}} 条状态已变化或不可用。请审阅刷新后的状态，再决定是否提交。',
-  'monitoring.invocationRequeueTarget': '{{id}} · 重驱代次 {{redrive}}',
-  'monitoring.invocationRequeueFailed': '重驱结果未确认，正在刷新状态；请重新审阅后再提交。',
+    '已重新入队 {{requeued}} 条，另有 {{conflicts}} 条状态已变化或不可用。请核对最新状态，再决定是否重试。',
+  'monitoring.invocationRequeueTarget': '{{id}} · 重投代次 {{redrive}}',
+  'monitoring.invocationRequeueFailed': '尚未确认重投结果，正在刷新状态。请核对后再提交。',
 
   'monitoring.invocationLedgerEyebrow': '持久化异步执行',
 
   'monitoring.invocationLedger': '异步调用记录',
 
-  'monitoring.invocationLedgerDescription': '查看每次调用及其执行尝试、重试决策和引擎调用链路。',
+  'monitoring.invocationLedgerDescription': '查看每次调用的执行尝试、重试记录及引擎调用链路。',
 
-  'monitoring.invocationLedgerStale': '调用记录刷新失败，当前显示最近可用数据',
+  'monitoring.invocationLedgerStale': '调用记录刷新失败，显示上次加载的数据',
 
   'monitoring.invocationProcessFilter': '流程编码',
 
@@ -593,7 +841,7 @@ const zhOperate = {
 
   'monitoring.invocationId': '调用 ID',
 
-  'monitoring.invocationTraceId': '追踪 ID',
+  'monitoring.invocationTraceId': '链路 ID',
 
   'monitoring.invocationStatus': '状态',
 
@@ -689,7 +937,7 @@ const zhOperate = {
 
   'monitoring.runtimeDesiredAliases': '目标别名',
 
-  'monitoring.runtimeLocalReadyAliases': '本地就绪的别名',
+  'monitoring.runtimeLocalReadyAliases': '当前节点已就绪的别名',
 
   'monitoring.runtimePendingAliases': '同步中的别名',
 
@@ -699,15 +947,17 @@ const zhOperate = {
 
   'monitoring.runtimeBackedOff': '等待重试的版本',
 
+  'monitoring.runtimeListRange': '第 {{start}}–{{end}} 项，共 {{total}} 项',
+
   'monitoring.runtimeAliases': '别名同步状态',
 
-  'monitoring.runtimeAliasState.local_ready': '本地就绪',
+  'monitoring.runtimeAliasState.local_ready': '当前节点已就绪',
 
   'monitoring.runtimeAliasState.pending': '同步中',
 
   'monitoring.runtimeAliasState.failed': '失败',
 
-  'monitoring.runtimeAliasRevisions': '目标 r{{desired}}，本地就绪 r{{localReady}}',
+  'monitoring.runtimeAliasRevisions': '目标 r{{desired}}，当前节点就绪 r{{localReady}}',
 
   'monitoring.runtimeDemandedList': '所需版本',
 
@@ -734,7 +984,7 @@ const zhOperate = {
 
   'logs.title': '日志',
 
-  'logs.subtitle': '搜索并查看流程执行历史。',
+  'logs.subtitle': '按流程、时间和状态筛选日志，查看执行结果与失败原因。',
 
   'logs.namespace': '命名空间',
 
@@ -786,13 +1036,14 @@ const zhOperate = {
 
   'logs.purgeBefore': '清理此时间之前的日志',
 
-  'logs.purgeWarning': '该操作会永久删除截止时间之前的执行日志，且无法撤销。',
+  'logs.purgeWarning': '此操作将永久删除截止时间之前的执行日志，无法撤销。',
 
   'logs.purgeConfirm': '确认清理',
 
   'logs.purgeSuccess': '已清理 {{count}} 条执行日志',
 
-  'logs.purgeFailed': '日志清理失败',
+  'logs.purgeFailed':
+    '清理中断。本次已确认删除 {{count}} 条，最后一批结果未确认。请核对刷新后的列表再重试。',
 
   'logs.noData': '暂无执行日志',
 
@@ -836,20 +1087,20 @@ const zhOperate = {
 
   'process.searchPlaceholder': '搜索流程…',
 
-  'process.deleteConfirm': '删除此可编辑草稿？已发布版本和部署将保留。',
+  'process.deleteConfirm': '删除此草稿？已发布版本和部署将保留。',
 
   // 部署筛选与校验
 
   'deployment.management': '部署管理',
 
-  'deployment.managementDesc': '管理已发布版本及其路由别名。',
+  'deployment.managementDesc': '查看流程版本、别名和流量分配，追踪部署及路由变化。',
 
   'deployment.canaryRange': '灰度权重必须介于 1–9,999 个基点。',
   'deployment.canaryInteger': '灰度权重必须为整数基点值。',
 
   'deployment.canaryRequired': '请输入灰度流量权重。',
 
-  'deployment.health.reason.withinThresholds': '灰度指标在配置阈值范围内。',
+  'deployment.health.reason.withinThresholds': '灰度指标均符合配置的阈值。',
 
   'deployment.health.metricsScope': '指标范围',
 
@@ -871,18 +1122,15 @@ const zhOperate = {
 
   // 运维概览
 
-  'operate.hourly': '执行 {{total}} · 失败 {{failed}}',
-  'operate.noSamples': '暂无执行数据',
-  'operate.canaryShare': '灰度 {{share}}%',
   'operate.title': '运维',
 
-  'operate.subtitle': '管理流程版本与发布，监控执行状态，并查看运行日志。',
+  'operate.subtitle': '管理流程版本和部署，查看执行记录及运行状态。',
 
   'operate.deploy': '部署流程',
 
   'operate.monitor': '监控',
 
-  'operate.explore': '快捷入口',
+  'operate.explore': '运维工具',
 
   'monitoring.runtimeTopology': '运行时拓扑',
 
@@ -892,19 +1140,19 @@ const zhOperate = {
 
   'operate.processMgmt': '流程管理',
 
-  'operate.processMgmtDesc': '查看并管理流程定义。',
+  'operate.processMgmtDesc': '编辑草稿，检查发布条件，查看已发布版本。',
 
   'operate.deployMgmt': '部署管理',
 
-  'operate.deployMgmtDesc': '管理已发布版本和别名路由。',
+  'operate.deployMgmtDesc': '将已发布版本部署到指定别名，管理灰度流量与版本切换。',
 
   'operate.realtimeMonitor': '监控',
 
-  'operate.realtimeMonitorDesc': '执行状态和性能指标。',
+  'operate.realtimeMonitorDesc': '查看调用指标、任务积压和部署状态。',
 
   'operate.logQuery': '日志',
 
-  'operate.logQueryDesc': '搜索并查看流程执行日志。',
+  'operate.logQueryDesc': '按流程、时间或状态查找执行日志。',
 
   'operate.processesWithAliases': '已配置别名的流程',
 

@@ -209,11 +209,14 @@ Retention must keep every definition referenced by a recoverable or retained Run
     def test_accepts_complete_inherited_store_contract(self) -> None:
         check_store_contract()
 
-    def test_rejects_disconnected_mysql_store_contract_chain(self) -> None:
+    def test_rejects_disconnected_store_contract_chains(self) -> None:
         from scripts import check_durable_delivery as gate
 
         original = gate.read
         for filename, parent in (
+            ("PostgresDurableStoreContract.java", "DurableJdbcWaitContract"),
+            ("PostgresDurableStoreContractTest.java", "PostgresDurableStoreContract"),
+            ("LocalPostgresDurableStoreContractTest.java", "PostgresDurableStoreContract"),
             ("MySqlDurableStoreContract.java", "DurableJdbcWaitContract"),
             ("MySqlDurableStoreContractTest.java", "MySqlDurableStoreContract"),
             ("LocalMySqlDurableStoreContractTest.java", "MySqlDurableStoreContract"),
@@ -226,8 +229,32 @@ Retention must keep every definition referenced by a recoverable or retained Run
                     return changed
                 return source
 
+            provider = "PostgreSQL" if "Postgres" in filename else "MySQL"
             with self.subTest(file=filename), patch.object(gate, "read", side_effect=disconnected), \
-                    self.assertRaisesRegex(DeliveryError, "MySQL Store contract inheritance"):
+                    self.assertRaisesRegex(DeliveryError, f"{provider} Store contract inheritance"):
+                check_store_contract()
+
+    def test_both_postgres_providers_must_check_termination_constraints(self) -> None:
+        from scripts import check_durable_delivery as gate
+
+        original = gate.read
+        method = "schemaRejectsPartialOrContradictoryTerminationIntent"
+
+        def unannotated(path):
+            source = original(path)
+            if str(path).endswith("/PostgresDurableStoreContract.java"):
+                source = source.replace(f"@Test\n    void {method}(", f"void {method}(")
+            return source
+
+        with patch.object(gate, "read", side_effect=unannotated), self.assertRaisesRegex(
+            DeliveryError, "both check termination constraints"
+        ):
+            check_store_contract()
+        for suite, prefix in (("durable-kernel", ""), ("postgres-contract", "Local")):
+            case = f"com.alibaba.compileflow.durable.postgres.{prefix}PostgresDurableStoreContractTest#{method}"
+            with self.subTest(suite=suite), patch.dict(
+                gate.REQUIRED_TEST_CASES, {suite: gate.REQUIRED_TEST_CASES[suite] - {case}}
+            ), self.assertRaisesRegex(DeliveryError, "misses required store or crash cases"):
                 check_store_contract()
 
     def test_rejects_missing_or_disabled_mysql_specific_contracts(self) -> None:

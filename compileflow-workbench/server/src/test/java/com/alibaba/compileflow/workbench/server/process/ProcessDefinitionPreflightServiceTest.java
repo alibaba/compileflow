@@ -66,11 +66,12 @@ public class ProcessDefinitionPreflightServiceTest {
             .formatted(Mailer.class.getName());
         try (ProcessEngine engine = ProcessEngineFactory.create()) {
             var service = new ProcessDefinitionPreflightService(engine);
-            assertThat(service.preflight(code, ProcessModelType.TBBPM, xml).getOverallStatus())
-                .isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+            var report = service.preflight(code, ProcessModelType.TBBPM, xml);
+            assertThat(report.overallStatus()).isEqualTo(PreflightReportResponse.OverallStatus.PASS);
+            assertThat(report.items().get(1).message()).contains("root definition only");
             String unknownTarget = xml.replace("target=\"to\"", "target=\"recipient\"");
-            assertThat(service.preflight(code, ProcessModelType.TBBPM, unknownTarget).getOverallStatus())
-                .isEqualTo(ProcessPreflightReport.OverallStatus.FAIL);
+            assertThat(service.preflight(code, ProcessModelType.TBBPM, unknownTarget).overallStatus())
+                .isEqualTo(PreflightReportResponse.OverallStatus.FAIL);
         }
     }
 
@@ -98,17 +99,54 @@ public class ProcessDefinitionPreflightServiceTest {
                     beans.getBeanProvider(DurableProcessEngine.class), policy, new DurableRequestLimits(policy));
             assertThat(service
                 .preflight("wait.preflight", ProcessModelType.TBBPM, xml.formatted("timeout=\"PT24H\""))
-                .getOverallStatus())
-                .isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+                .overallStatus())
+                .isEqualTo(PreflightReportResponse.OverallStatus.PASS);
             for (String invalid :
                     List.of("timeout=\"PT24H\" deadlineAt=\"2030-01-01T00:00:00Z\"",
                             "deadlineAt=\"2030-01-01T00:00:00\"", "deadlineAt=\"2030-01-01T00:00:00.000001Z\"")) {
                 assertThat(service
                     .preflight("wait.preflight", ProcessModelType.TBBPM, xml.formatted(invalid))
-                    .getOverallStatus())
+                    .overallStatus())
                     .as(invalid)
-                    .isEqualTo(ProcessPreflightReport.OverallStatus.FAIL);
+                    .isEqualTo(PreflightReportResponse.OverallStatus.FAIL);
             }
+        }
+    }
+
+    @Test
+    void durablePreflightKeepsSharedFieldDiagnosticsEvenAtTheNodeLimit() {
+        var policy = new WorkbenchExecutionProperties(WorkbenchExecutionProperties.Target.DURABLE,
+                WorkbenchExecutionProperties.Environment.PREVIEW, true, true, false, 1, 1, 1, 1);
+        var store = mock(DurableStore.class);
+        try (var durable = DurableProcessEngineFactory.create(DurableProcessEngineConfig.builder(store).build())) {
+            var beans = new StaticListableBeanFactory();
+            beans.addBean("durable", durable);
+            var service = new ProcessDefinitionPreflightService(mock(ProcessEngine.class),
+                    beans.getBeanProvider(DurableProcessEngine.class), policy, new DurableRequestLimits(policy));
+            String id = "🚚".repeat(512);
+            String xml = """
+                    <bpm code="root">
+                      <start id="s"><transition to="%1$s"/></start>
+                      <bpmCall id="%1$s" code="child" version="v1">
+                        <input source="(privateVariable)" target="arg"/>
+                        <transition to="end"/>
+                      </bpmCall>
+                      <end id="end"/>
+                    </bpm>
+                    """
+                .formatted(id);
+            var report = service.preflight("root", ProcessModelType.TBBPM, xml);
+            assertThat(report.items())
+                .singleElement()
+                .satisfies(item -> {
+                    assertThat(item.status()).isEqualTo(PreflightItemResponse.ItemStatus.FAIL);
+                    assertThat(item.diagnostic().nodeId()).isEqualTo(id);
+                    assertThat(item.diagnostic().fieldPath()).isEqualTo("input.source");
+                    assertThat(item.diagnostic().problemCode()).isEqualTo("CF_VALIDATION_002");
+                    assertThat(item.diagnostic().safeMessage()).contains("visible variables").doesNotContain(
+                            "privateVariable");
+                    assertThat(item.message()).doesNotContain("privateVariable");
+                });
         }
     }
 
@@ -148,13 +186,15 @@ public class ProcessDefinitionPreflightServiceTest {
 
         var report = service.preflight(definition.code(), definition.modelType(), definition.content());
 
-        assertThat(report.getItems())
+        assertThat(report.items())
             .singleElement()
             .satisfies(item -> {
-                assertThat(item.getStatus()).isEqualTo(ProcessPreflightReport.ItemStatus.FAIL);
-                assertThat(item.getMessage())
+                assertThat(item.status()).isEqualTo(PreflightItemResponse.ItemStatus.FAIL);
+                assertThat(item.message())
                     .contains("UNSUPPORTED_PROCESS", "payment.child", "CF_COMPILE_002")
                     .doesNotContain("private-literal", "Compiler source");
+                assertThat(item.diagnostic().problemCode()).isEqualTo("CF_COMPILE_002");
+                assertThat(item.diagnostic().nodeId()).isNull();
             });
         verify(durableEngine).tooling();
         verifyNoInteractions(engine, unrelatedTooling);
@@ -178,18 +218,18 @@ public class ProcessDefinitionPreflightServiceTest {
         when(tooling.preflight(any(ProcessDefinition.class), any(ProcessPreflightOptions.class))).thenReturn(
                 localReport);
         var report = service.preflight("payment.approve", ProcessModelType.BPMN, "<definitions/>");
-        assertThat(report.getCode()).isEqualTo(localReport.getCode());
-        assertThat(report.getOverallStatus()).isEqualTo(localReport.getOverallStatus());
-        assertThat(report.getTotalDurationMs()).isEqualTo(7L);
-        assertThat(report.getItems())
-            .extracting(ProcessPreflightReport.Item::getType)
-            .containsExactly(ProcessPreflightReport.ItemType.LINT, ProcessPreflightReport.ItemType.RUNTIME_CHECK);
-        assertThat(report.getItems())
-            .extracting(ProcessPreflightReport.Item::getStatus)
-            .containsExactly(ProcessPreflightReport.ItemStatus.PASS, ProcessPreflightReport.ItemStatus.TIMEOUT);
-        assertThat(report.getItems()).extracting(ProcessPreflightReport.Item::getDurationMs).containsExactly(2L, 5L);
-        assertThat(report.getItems())
-            .extracting(ProcessPreflightReport.Item::getMessage)
+        assertThat(report.code()).isEqualTo(localReport.getCode());
+        assertThat(report.overallStatus()).isEqualTo(PreflightReportResponse.OverallStatus.FAIL);
+        assertThat(report.totalDurationMs()).isEqualTo(7L);
+        assertThat(report.items())
+            .extracting(PreflightItemResponse::type)
+            .containsExactly(PreflightItemResponse.ItemType.LINT, PreflightItemResponse.ItemType.RUNTIME_CHECK);
+        assertThat(report.items())
+            .extracting(PreflightItemResponse::status)
+            .containsExactly(PreflightItemResponse.ItemStatus.PASS, PreflightItemResponse.ItemStatus.TIMEOUT);
+        assertThat(report.items()).extracting(PreflightItemResponse::durationMs).containsExactly(2L, 5L);
+        assertThat(report.items())
+            .extracting(PreflightItemResponse::message)
             .containsExactly("Process LINT stage passed.", "Process RUNTIME_CHECK stage timed out.");
 
         ArgumentCaptor<ProcessPreflightOptions> optionsCaptor = ArgumentCaptor.forClass(ProcessPreflightOptions.class);

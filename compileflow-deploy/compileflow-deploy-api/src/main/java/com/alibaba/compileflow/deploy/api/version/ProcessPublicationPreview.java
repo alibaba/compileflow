@@ -1,0 +1,49 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package com.alibaba.compileflow.deploy.api.version;
+
+import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
+import com.alibaba.compileflow.engine.ProcessRef;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Read-only publication check for an exact Version. The result carries no source or release metadata.
+ *
+ * @param ref requested immutable Version
+ * @param artifactDigest lowercase SHA-256 of the definition identity and exact direct call bindings
+ * @param callBindings one entry for each direct call site, including repeated targets
+ * @param alreadyPublished true when the same Version and source were already present in the authoritative Store
+ * @author yusu
+ */
+public record ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest,
+        List<ProcessCallBinding> callBindings, boolean alreadyPublished) {
+    public ProcessPublicationPreview {
+        Objects.requireNonNull(ref, "ref");
+        artifactDigest = ProcessIdentifiers.requireSha256(artifactDigest, "artifactDigest");
+        callBindings = List.copyOf(callBindings);
+        Set<String> sites = new HashSet<>();
+        for (ProcessCallBinding binding : callBindings) {
+            if (!ref.namespace().equals(binding.target().namespace())) {
+                throw new IllegalArgumentException("Call target must inherit the artifact namespace");
+            }
+            if (!sites.add(binding.callSiteId())) {
+                throw new IllegalArgumentException("Call bindings must have unique callSiteId values");
+            }
+        }
+    }
+}

@@ -30,6 +30,9 @@ on:
       - 'scripts/java/**'
       - 'scripts/tests/test_java_source_analysis.py'
       - 'scripts/junit_evidence.py'
+      - 'scripts/evidence_io.py'
+      - 'scripts/verify_durable_test_evidence.py'
+      - 'scripts/verify_durable_release_evidence.py'
       - 'scripts/run_server_targeted_tests.sh'
       - 'scripts/tests/test_verify_workbench_postgres_evidence.py'
       - 'scripts/verify_workbench_postgres_evidence.py'
@@ -37,6 +40,7 @@ on:
       - 'scripts/tests/test_verify_database_contract_evidence.py'
       - 'scripts/verify_spotbugs_reports.py'
       - 'scripts/smoke_test_workbench_server_executable_jar.py'
+      - 'scripts/tests/test_smoke_test_workbench_server_executable_jar.py'
       - 'scripts/fixtures/executable-jar-flow.tbbpm.xml'
       - 'release-baselines.json'
       - 'pom.xml'
@@ -68,6 +72,9 @@ on:
       - 'scripts/java/**'
       - 'scripts/tests/test_java_source_analysis.py'
       - 'scripts/junit_evidence.py'
+      - 'scripts/evidence_io.py'
+      - 'scripts/verify_durable_test_evidence.py'
+      - 'scripts/verify_durable_release_evidence.py'
       - 'scripts/run_server_targeted_tests.sh'
       - 'scripts/tests/test_verify_workbench_postgres_evidence.py'
       - 'scripts/verify_workbench_postgres_evidence.py'
@@ -75,6 +82,7 @@ on:
       - 'scripts/tests/test_verify_database_contract_evidence.py'
       - 'scripts/verify_spotbugs_reports.py'
       - 'scripts/smoke_test_workbench_server_executable_jar.py'
+      - 'scripts/tests/test_smoke_test_workbench_server_executable_jar.py'
       - 'scripts/fixtures/executable-jar-flow.tbbpm.xml'
       - 'release-baselines.json'
       - 'pom.xml'
@@ -93,7 +101,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
         env:
           POSTGRES_DB: compileflow_test
           POSTGRES_USER: compileflow
@@ -131,10 +139,11 @@ jobs:
       - name: Run architecture boundary checks
         run: python3 scripts/check_architecture_boundaries.py
 
-      - name: Test PostgreSQL evidence verifier
+      - name: Test database and executable JAR evidence
         run: |
           python3 -m unittest scripts.tests.test_verify_workbench_postgres_evidence
           python3 -m unittest scripts.tests.test_verify_database_contract_evidence
+          python3 -m unittest scripts.tests.test_smoke_test_workbench_server_executable_jar
 
       - name: Build compileflow-workbench-server dependencies
         run: |
@@ -236,11 +245,11 @@ jobs:
       matrix:
         include:
           - postgres: '16.16'
-            postgres_image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+            postgres_image: postgres:16.16-alpine3.24@sha256:ac201f17237b0d5ef84ca3c8e6a3cc4923d97d11b22a91806f202b2b567291d1
           - postgres: '17.12'
-            postgres_image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+            postgres_image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
           - postgres: '18.7'
-            postgres_image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+            postgres_image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
     services:
       postgres:
         image: ${{ matrix.postgres_image }}
@@ -396,7 +405,7 @@ jobs:
     timeout-minutes: 25
     services:
       mysql:
-        image: mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00
+        image: mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
         env:
           MYSQL_DATABASE: compileflow_test
           MYSQL_USER: compileflow
@@ -445,6 +454,14 @@ jobs:
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
 
+      - name: Verify and isolate the MySQL DDL administrator report
+        run: |
+          python3 scripts/verify_database_contract_evidence.py \
+            --database "MySQL DDL administrator" --require WorkbenchExternalSchemaAdmissionTest
+          target=compileflow-workbench/server/target
+          mkdir -p "$target/mysql-ddl-admin"
+          mv "$target"/surefire-reports/TEST-*WorkbenchExternalSchemaAdmissionTest.xml "$target/mysql-ddl-admin/"
+
       - name: Verify local Deploy Store on an isolated MySQL database
         env:
           MYSQL_CONTAINER: ${{ job.services.mysql.id }}
@@ -457,6 +474,30 @@ jobs:
             -Dtest=LocalMySqlDeployStoreContractTest -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
           python3 scripts/verify_database_contract_evidence.py --database MySQL --require LocalMySqlDeployStoreContractTest
+
+      - name: Verify Durable with separate MySQL migration and runtime accounts
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+          COMPILEFLOW_DURABLE_MYSQL_URL: jdbc:mysql://localhost:3306/compileflow_durable?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+          COMPILEFLOW_DURABLE_MYSQL_USER: cf_runtime
+          COMPILEFLOW_DURABLE_MYSQL_PASSWORD: durable_runtime_password
+          COMPILEFLOW_DURABLE_MYSQL_MIGRATION_USER: root
+          COMPILEFLOW_DURABLE_MYSQL_MIGRATION_PASSWORD: compileflow_root_password
+        run: |
+          docker exec "$MYSQL_CONTAINER" mysql -uroot -pcompileflow_root_password -e "
+            CREATE DATABASE compileflow_durable;
+            CREATE USER 'cf_runtime'@'%' IDENTIFIED BY 'durable_runtime_password';
+            GRANT SELECT, INSERT, UPDATE, DELETE ON compileflow_durable.* TO 'cf_runtime'@'%';
+          "
+          ./mvnw test -pl :compileflow-durable-mysql -am \
+            -Dtest=LocalMySqlDurableStoreContractTest,LocalMySqlDurableWaitBackendTest,LocalMySqlDurableCreationRetryTest,LocalMySqlDurableEffectFaultTest,LocalMySqlEmissionBudgetTest \
+            -Dsurefire.failIfNoSpecifiedTests=false -B -V --no-transfer-progress
+          python3 scripts/verify_database_contract_evidence.py --database MySQL \
+            --require LocalMySqlDurableStoreContractTest \
+            --require LocalMySqlDurableWaitBackendTest \
+            --require LocalMySqlDurableCreationRetryTest \
+            --require LocalMySqlDurableEffectFaultTest \
+            --require LocalMySqlEmissionBudgetTest
 
       - name: Verify native Durable Workbench on an isolated MySQL database
         env:
@@ -511,6 +552,9 @@ jobs:
             --require ProcessDraftServicePersistenceTest \
             --require ProcessDraftSnapshotContractTest \
             --require ExecutionLogAggregationPersistenceTest
+          target=compileflow-workbench/server/target
+          mkdir -p "$target/mysql-dml-application"
+          mv "$target"/surefire-reports/TEST-*WorkbenchExternalSchemaAdmissionTest.xml "$target/mysql-dml-application/"
 
       - name: Upload MySQL contract evidence
         if: always()
@@ -520,11 +564,14 @@ jobs:
           path: |
             compileflow-deploy/storage/compileflow-deploy-mysql/target/surefire-reports/TEST-*MySqlDeployRepositoryContractTest.xml
             compileflow-deploy/storage/compileflow-deploy-mysql/target/surefire-reports/TEST-*LocalMySqlDeployStoreContractTest.xml
+            compileflow-durable/storage/compileflow-durable-mysql/target/surefire-reports/TEST-*LocalMySql*Test.xml
             compileflow-workbench/server/target/surefire-reports/TEST-*MySqlAsyncInvocationClockContractTest.xml
             compileflow-workbench/server/target/surefire-reports/TEST-*DurableWorkbenchMySqlTest.xml
             compileflow-workbench/server/target/surefire-reports/TEST-*AsyncInvocationStoreContractTest.xml
             compileflow-workbench/server/target/surefire-reports/TEST-*AsyncInvocationReadProjectionTest.xml
-            compileflow-workbench/server/target/surefire-reports/TEST-*ExternalSchemaAdmissionTest.xml
+            compileflow-workbench/server/target/mysql-ddl-admin/TEST-*WorkbenchExternalSchemaAdmissionTest.xml
+            compileflow-workbench/server/target/mysql-dml-application/TEST-*WorkbenchExternalSchemaAdmissionTest.xml
+            compileflow-workbench/server/target/surefire-reports/TEST-*WorkbenchExternalSchemaAdmissionTest.xml
             compileflow-workbench/server/target/surefire-reports/TEST-*ProcessDraftServicePersistenceTest.xml
             compileflow-workbench/server/target/surefire-reports/TEST-*ProcessDraftSnapshotContractTest.xml
             compileflow-workbench/server/target/surefire-reports/TEST-*ExecutionLogAggregationPersistenceTest.xml
@@ -547,7 +594,7 @@ jobs:
         java: [ '21', '25' ]
     services:
       postgres:
-        image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
         env:
           POSTGRES_DB: compileflow_smoke
           POSTGRES_USER: compileflow
@@ -593,14 +640,16 @@ jobs:
           SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/compileflow_smoke
           SPRING_DATASOURCE_USERNAME: compileflow
           SPRING_DATASOURCE_PASSWORD: compileflow_test_password
-        run: python3 scripts/smoke_test_workbench_server_executable_jar.py
+        run: |
+          python3 scripts/smoke_test_workbench_server_executable_jar.py \
+            --expected-jdk ${{ matrix.java }} --report compileflow-workbench/server/target/executable-jar-smoke.json
 
-      - name: Upload test reports
-        if: always()
+      - name: Upload executable JAR smoke evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: compileflow-workbench-server-jdk-${{ matrix.java }}-surefire
-          path: compileflow-workbench/server/target/surefire-reports/
+          name: compileflow-workbench-server-jdk-${{ matrix.java }}-executable-jar
+          path: compileflow-workbench/server/target/executable-jar-smoke.json
+          if-no-files-found: error
           retention-days: 7
 
       - name: Save Maven dependencies

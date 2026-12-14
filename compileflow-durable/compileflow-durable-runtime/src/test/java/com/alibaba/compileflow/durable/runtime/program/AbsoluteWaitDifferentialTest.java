@@ -246,13 +246,23 @@ class AbsoluteWaitDifferentialTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(Format.class)
+    void equivalentInstantsHaveIdenticalSemanticAndMachineDigests(Format format) {
+        DurableProcessCompiler compiler = new DurableProcessCompiler();
+        var utc = compiler.lower(validatedSemantics(format, "deadlineAt='2030-06-30T16:00:00.120Z'"));
+        var offset = compiler.lower(validatedSemantics(format, "deadlineAt='2030-07-01T00:00:00.120000+08:00'"));
+        assertThat(offset.semanticPlan().getDigest()).isEqualTo(utc.semanticPlan().getDigest());
+        assertThat(offset.digest()).isEqualTo(utc.digest());
+    }
+
     @Test
     void waitDeadlineFormsHaveDefinedMachineDigests() {
         Map<String, String> expected = Map.of("", "2f7c2dc36d54bc57c09693615447fc5bf308684958f700074f538ebe85129bd3",
                 "timeout=\"PT60S\"", "d37f311aa2dc7a8c10e85109fc74bba574f7753777dab676ebd6fd0b63adf165",
                 "timeoutExpression=\"delay\"", "decc4a95626d84bdaf584ad1eba67e8cdd5645282392a8eadcbb4e7955fa9087",
                 "deadlineAt=\"2030-06-30T16:00:00.120000+00:00\"",
-                "abb3121035406f11b6486aa01469d1743e49d9c46f931307d1cacbe4a3aef687", "deadlineAtExpression=\"dueAt\"",
+                "b9d3b121f6b708077fffa42235d0a7f59b76eb3c43f51e3a9a59652c9b85cea1", "deadlineAtExpression=\"dueAt\"",
                 "3224a9024a1281be74d75e446a4816b13534583ad2bbce9f9f132005b3a802b9");
         var compiler = new DurableProcessCompiler();
         expected.forEach((attributes, digest) -> {

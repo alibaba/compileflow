@@ -1,5 +1,5 @@
 import { CodeOutlined, FunctionOutlined } from '@ant-design/icons'
-import { App, Button, Input, Space, Tabs, Tooltip } from 'antd'
+import { App, Button, Space, Tabs, Tooltip } from 'antd'
 import type { TextAreaRef } from 'antd/es/input/TextArea'
 import type { TFunction } from 'i18next'
 import type { ReactNode } from 'react'
@@ -9,16 +9,12 @@ import { useTranslation } from 'react-i18next'
 import { LocalizedModal as Modal } from '@/shared/components/LocalizedModal'
 import type { ProcessModelType } from '@/shared/contracts'
 import { useEscapeToClose } from '@/shared/hooks/useEscapeToClose'
-import {
-  checkJavaConditionExpression,
-  normalizeJavaConditionExpression,
-} from '@/shared/processes/validation/javaConditionExpression'
+import { checkJavaConditionExpression } from '@/shared/processes/validation/javaConditionExpression'
 
 import type { ExpressionVariable } from './expressionVariables'
+import { replaceXmlSelection, XmlValueTextArea } from './properties/XmlValueTextArea'
 
 import './ConditionExpressionEditor.css'
-
-const { TextArea } = Input
 
 interface ConditionExpressionEditorProps {
   visible: boolean
@@ -136,7 +132,7 @@ function insertTextAtCursor(
 
   const start = textarea.selectionStart
   const end = textarea.selectionEnd
-  const nextExpression = expression.substring(0, start) + insertText + expression.substring(end)
+  const nextExpression = replaceXmlSelection(expression, start, end, insertText)
   onChange(nextExpression)
 
   setTimeout(() => {
@@ -243,11 +239,12 @@ function EditorTab({
         <div className="expression-section-label">
           <CodeOutlined /> {t('designer.condition.content')}
         </div>
-        <TextArea
+        <XmlValueTextArea
           aria-label={t('designer.condition.content')}
           ref={textAreaRef}
           value={expression}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={onChange}
+          autoSize={false}
           placeholder={type === 'BPMN' ? 'amount > 1000' : '"APPROVED".equals(status)'}
           rows={6}
           className="expression-textarea"
@@ -400,7 +397,7 @@ export default function ConditionExpressionEditor({
   const handleOk = useCallback(() => {
     const result = validateConditionExpression(currentExpression, t)
     if (result.valid) {
-      onOk(normalizeJavaConditionExpression(currentExpression))
+      onOk(currentExpression)
     } else if (result.type === 'warning') {
       message.warning(result.message)
     } else {

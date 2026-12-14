@@ -12,11 +12,14 @@ import {
   Tag,
   Typography,
 } from 'antd'
+import type { TFunction } from 'i18next'
+import { lazy, Suspense, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { DurableDefinition, DurableRun, DurableWork } from '@/shared/api/durable'
 import type { ExecutionCapabilities } from '@/shared/api/execution'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import { formatDateTime } from '@/shared/i18n/dateTime'
 
 import {
@@ -27,9 +30,13 @@ import {
   DemoStatus,
   DemoControl,
 } from './DurableDemo'
-import styles from './DurableDemo.module.css'
+import demoStyles from './DurableDemo.module.css'
+import { DurableRecordList, type DurableRecord } from './DurableRecordList'
+import styles from './DurableRunDetails.module.css'
 import { useDurableRunData } from './useDurableRunData'
 import { useDurableRunOperations } from './useDurableRunOperations'
+
+const DurableRunLens = lazy(() => import('./DurableRunLens'))
 
 function useTerminationItems(run: DurableRun, terminal: boolean) {
   const { t } = useTranslation()
@@ -97,10 +104,10 @@ function RunRetryDiagnostic({ retry }: { retry: NonNullable<DurableRun['retry']>
       <Descriptions
         title={t('durable.retryDiagnostic')}
         bordered
-        column={2}
+        column={{ xs: 1, sm: 1, md: 1, lg: 2 }}
         size="small"
         items={[
-          { key: 'reason', label: t('durable.retryReason'), children: t(reason), span: 2 },
+          { key: 'reason', label: t('durable.retryReason'), children: t(reason), span: 'filled' },
           {
             key: 'code',
             label: t('durable.retryCode'),
@@ -123,7 +130,7 @@ function RunRetryDiagnostic({ retry }: { retry: NonNullable<DurableRun['retry']>
               typeof retry.observedAt === 'string' && retry.observedAt.trim()
                 ? retry.observedAt
                 : unavailable,
-            span: 2,
+            span: 'filled',
           },
         ]}
       />
@@ -140,7 +147,7 @@ function RunSummary({ run }: { run: DurableRun }) {
     <>
       <Descriptions
         bordered
-        column={isStandaloneMode() ? { xs: 1, sm: 1, md: 2, lg: 2, xl: 2, xxl: 2 } : 2}
+        column={{ xs: 1, sm: 1, md: 1, lg: 2 }}
         size="small"
         items={[
           { key: 'code', label: t('durable.code'), children: run.processCode },
@@ -181,22 +188,137 @@ function RunSummary({ run }: { run: DurableRun }) {
           },
         ]}
       />
-      {run.retry && <RunRetryDiagnostic retry={run.retry} />}
-      {run.termination && !terminal && <Alert type="warning" title={t('durable.draining')} />}
       {terminal && sealedPending !== undefined && (
         <Typography.Paragraph type="secondary">{t('durable.sealHistory')}</Typography.Paragraph>
+      )}
+    </>
+  )
+}
+
+/** Critical state must be visible before the potentially large execution diagram. */
+function RunDiagnostics({ run }: { run: DurableRun }) {
+  const { t } = useTranslation()
+  const terminal = ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(run.status)
+  return (
+    <>
+      {run.retry && <RunRetryDiagnostic retry={run.retry} />}
+      {run.termination && !terminal && (
+        <Alert type="warning" showIcon title={t('durable.draining')} />
       )}
       {terminal && run.activeWork.unknownEffects > 0 && (
         <Alert
           type="warning"
+          showIcon
           title={t('durable.sealedUncertain')}
           description={t('durable.sealedUncertainExplanation')}
         />
       )}
       {run.errorMessage && (
-        <Alert type="error" title={run.errorCode} description={run.errorMessage} />
+        <Alert type="error" showIcon title={run.errorCode} description={run.errorMessage} />
       )}
     </>
+  )
+}
+
+function workIdentity(row: DurableWork) {
+  const occurrence = row.effect ?? row.waitOccurrence ?? row.timer
+  return `${row.kind}:${occurrence?.frontierId}:${occurrence?.elementId}:${occurrence?.occurrenceSequence}`
+}
+
+type ReviewEffect = (effect: NonNullable<DurableWork['effect']>) => void
+
+function WorkReviewAction({
+  row,
+  onReviewEffect,
+}: {
+  row: DurableWork
+  onReviewEffect?: ReviewEffect
+}) {
+  const { t } = useTranslation()
+  const effect = row.effect
+  if (!effect?.reviewRequiredAt || !onReviewEffect) return null
+  return <Button onClick={() => onReviewEffect(effect)}>{t('durable.resolve')}</Button>
+}
+
+function effectFields(
+  effect: NonNullable<DurableWork['effect']>,
+  t: TFunction
+): DurableRecord['fields'] {
+  return [
+    { key: 'status', label: t('durable.lensEffectStatus'), value: effect.status },
+    ...(effect.unknownSince
+      ? [{ key: 'unknown', label: t('durable.unknownSince'), value: effect.unknownSince }]
+      : []),
+    ...(effect.reviewReason
+      ? [{ key: 'review', label: t('durable.review'), value: effect.reviewReason }]
+      : []),
+  ]
+}
+
+function waitFields(
+  row: Exclude<DurableWork, { kind: 'EFFECT' }>,
+  t: TFunction
+): DurableRecord['fields'] {
+  const dueAt = (row.timer ?? row.waitOccurrence).dueAt
+  return [
+    ...(row.waitOccurrence?.event
+      ? [{ key: 'event', label: t('durable.event'), value: row.waitOccurrence.event }]
+      : []),
+    ...(dueAt ? [{ key: 'due', label: t('durable.dueAt'), value: dueAt }] : []),
+  ]
+}
+
+function workRecord(row: DurableWork, t: TFunction, onReviewEffect?: ReviewEffect): DurableRecord {
+  const occurrence = row.effect ?? row.waitOccurrence ?? row.timer
+  const identity = {
+    key: 'occurrence',
+    label: t('durable.occurrence'),
+    value: (
+      <Typography.Text
+        copyable
+      >{`${occurrence.frontierId} · #${occurrence.occurrenceSequence}`}</Typography.Text>
+    ),
+  }
+  return {
+    key: workIdentity(row),
+    title: occurrence.elementId,
+    status: <Tag>{row.kind}</Tag>,
+    fields:
+      row.kind === 'EFFECT'
+        ? [
+            {
+              key: 'effect',
+              label: 'Effect ID',
+              value: <Typography.Text copyable>{row.effect.effectId}</Typography.Text>,
+            },
+            identity,
+            ...effectFields(row.effect, t),
+          ]
+        : [identity, ...waitFields(row, t)],
+    action:
+      row.effect?.reviewRequiredAt && onReviewEffect ? (
+        <WorkReviewAction row={row} onReviewEffect={onReviewEffect} />
+      ) : undefined,
+  }
+}
+
+function CompactWorkList({
+  rows,
+  loading,
+  onReviewEffect,
+}: {
+  rows: DurableWork[]
+  loading: boolean
+  onReviewEffect?: ReviewEffect
+}) {
+  const { t } = useTranslation()
+  return (
+    <DurableRecordList
+      label={t('durable.active')}
+      loading={loading}
+      emptyText={t('durable.noResults')}
+      records={rows.map((row) => workRecord(row, t, onReviewEffect))}
+    />
   )
 }
 
@@ -204,21 +326,22 @@ function ActiveWork({
   work,
   error,
   loading,
+  refreshing,
   retry,
   more,
-  operatorEnabled,
-  setOperation,
+  onReviewEffect,
 }: {
   work: ReturnType<typeof useDurableRunData>['work']
   error: string | null
   loading: boolean
+  refreshing: boolean
   retry: () => Promise<void>
   more: (kind: 'work' | 'timeline') => Promise<void>
-  operatorEnabled: boolean
-  setOperation: (effect: DurableWork['effect']) => void
+  onReviewEffect?: (effect: NonNullable<DurableWork['effect']>) => void
 }) {
   const { t } = useTranslation()
-  if (isStandaloneMode() && !error && work && !work.items.length) return null
+  const compact = useMediaQuery('(max-width: 767px)')
+
   return (
     <section aria-label={t('durable.active')}>
       <Typography.Title level={4}>{t('durable.active')}</Typography.Title>
@@ -229,7 +352,7 @@ function ActiveWork({
           title={t('durable.workUnavailable')}
           description={error}
           action={
-            <Button loading={loading} onClick={() => void retry()}>
+            <Button loading={loading} disabled={refreshing} onClick={() => void retry()}>
               {t('common.retry')}
             </Button>
           }
@@ -243,67 +366,66 @@ function ActiveWork({
       {!work && loading && error === null && (
         <Typography.Paragraph role="status">{t('durable.loadingList')}</Typography.Paragraph>
       )}
-      {work && (
-        <Table<DurableWork>
-          size="small"
-          pagination={false}
-          dataSource={work.items}
-          loading={loading}
-          scroll={{ x: 'max-content' }}
-          rowKey={(row) => {
-            const occurrence = row.effect ?? row.waitOccurrence ?? row.timer
-            return `${row.kind}:${occurrence?.frontierId}:${occurrence?.elementId}:${occurrence?.occurrenceSequence}`
-          }}
-          columns={[
-            { title: t('durable.kind'), dataIndex: 'kind' },
-            {
-              title: t('durable.occurrence'),
-              render: (_, row) => {
-                const occurrence = row.effect ?? row.waitOccurrence ?? row.timer
-                return (
-                  <Space orientation="vertical" size={0}>
-                    {row.effect && (
-                      <Typography.Text copyable>{row.effect.effectId}</Typography.Text>
-                    )}
-                    <Typography.Text copyable>
-                      {`${occurrence?.frontierId ?? '-'} · #${occurrence?.occurrenceSequence ?? '-'}`}
-                    </Typography.Text>
-                  </Space>
-                )
+      {work &&
+        (compact ? (
+          <CompactWorkList rows={work.items} loading={loading} onReviewEffect={onReviewEffect} />
+        ) : (
+          <Table<DurableWork>
+            size="small"
+            pagination={false}
+            dataSource={work.items}
+            loading={loading}
+            scroll={{ x: 'max-content' }}
+            rowKey={workIdentity}
+            columns={[
+              { title: t('durable.kind'), dataIndex: 'kind' },
+              {
+                title: t('durable.occurrence'),
+                render: (_, row) => {
+                  const occurrence = row.effect ?? row.waitOccurrence ?? row.timer
+                  return (
+                    <Space orientation="vertical" size={0}>
+                      {row.effect && (
+                        <Typography.Text copyable>{row.effect.effectId}</Typography.Text>
+                      )}
+                      <Typography.Text copyable>
+                        {`${occurrence?.frontierId ?? '-'} · #${occurrence?.occurrenceSequence ?? '-'}`}
+                      </Typography.Text>
+                    </Space>
+                  )
+                },
               },
-            },
-            {
-              title: t('durable.element'),
-              render: (_, row) =>
-                String((row.effect ?? row.waitOccurrence ?? row.timer)?.elementId ?? ''),
-            },
-            { title: t('durable.status'), render: (_, row) => row.effect?.status ?? '-' },
-            {
-              title: t('durable.unknownSince'),
-              render: (_, row) => row.effect?.unknownSince ?? '-',
-            },
-            {
-              title: t('durable.event'),
-              render: (_, row) => String(row.waitOccurrence?.event ?? '-'),
-            },
-            {
-              title: t('durable.dueAt'),
-              render: (_, row) => String((row.timer ?? row.waitOccurrence)?.dueAt ?? '-'),
-            },
-            { title: t('durable.review'), render: (_, row) => row.effect?.reviewReason ?? '-' },
-            {
-              title: t('durable.actions'),
-              render: (_, row) =>
-                operatorEnabled &&
-                row.effect?.reviewRequiredAt && (
-                  <Button onClick={() => setOperation(row.effect)}>{t('durable.resolve')}</Button>
-                ),
-            },
-          ]}
-        />
-      )}
+              {
+                title: t('durable.element'),
+                render: (_, row) =>
+                  String((row.effect ?? row.waitOccurrence ?? row.timer)?.elementId ?? ''),
+              },
+              {
+                title: t('durable.lensEffectStatus'),
+                render: (_, row) => row.effect?.status ?? '-',
+              },
+              {
+                title: t('durable.unknownSince'),
+                render: (_, row) => row.effect?.unknownSince ?? '-',
+              },
+              {
+                title: t('durable.event'),
+                render: (_, row) => String(row.waitOccurrence?.event ?? '-'),
+              },
+              {
+                title: t('durable.dueAt'),
+                render: (_, row) => String((row.timer ?? row.waitOccurrence)?.dueAt ?? '-'),
+              },
+              { title: t('durable.review'), render: (_, row) => row.effect?.reviewReason ?? '-' },
+              {
+                title: t('durable.actions'),
+                render: (_, row) => <WorkReviewAction row={row} onReviewEffect={onReviewEffect} />,
+              },
+            ]}
+          />
+        ))}
       {work?.nextCursor && error === null && (
-        <Button disabled={loading} onClick={() => void more('work')}>
+        <Button disabled={loading || refreshing} onClick={() => void more('work')}>
           {t('durable.more')}
         </Button>
       )}
@@ -342,6 +464,51 @@ function DefinitionPanel({ definition }: { definition: DurableDefinition }) {
   )
 }
 
+function OperationReviewDetails({
+  runId,
+  operation,
+}: {
+  runId: string
+  operation: ReturnType<typeof useDurableRunOperations>['operation']
+}) {
+  const { t } = useTranslation()
+  return (
+    <Descriptions
+      column={1}
+      size="small"
+      items={[
+        {
+          key: 'run',
+          label: t('durable.run'),
+          children: <Typography.Text copyable>{runId}</Typography.Text>,
+        },
+        ...(operation?.kind === 'effect'
+          ? [
+              {
+                key: 'effect',
+                label: 'Effect ID',
+                children: <Typography.Text copyable>{operation.effectId}</Typography.Text>,
+              },
+              {
+                key: 'review',
+                label: t('durable.reviewRevision'),
+                children: operation.expectedReviewRevision,
+              },
+            ]
+          : operation?.kind === 'control' && operation.action !== 'cancel'
+            ? [
+                {
+                  key: 'controlRevision',
+                  label: t('durable.controlRevision'),
+                  children: operation.expectedControlRevision,
+                },
+              ]
+            : []),
+      ]}
+    />
+  )
+}
+
 function OperationDialog({
   runId,
   operations,
@@ -351,6 +518,7 @@ function OperationDialog({
 }) {
   const { t } = useTranslation()
   const { operation, setOperation, busy, form, operate } = operations
+  const decision = Form.useWatch('decision', form)
   return (
     <Modal
       open={!!operation}
@@ -361,46 +529,14 @@ function OperationDialog({
       onOk={() => void operate()}
       confirmLoading={busy}
     >
-      <Descriptions
-        column={1}
-        size="small"
-        items={[
-          {
-            key: 'run',
-            label: t('durable.run'),
-            children: <Typography.Text copyable>{runId}</Typography.Text>,
-          },
-          ...(operation?.kind === 'effect'
-            ? [
-                {
-                  key: 'effect',
-                  label: 'Effect ID',
-                  children: <Typography.Text copyable>{operation.effectId}</Typography.Text>,
-                },
-                {
-                  key: 'review',
-                  label: t('durable.reviewRevision'),
-                  children: operation.expectedReviewRevision,
-                },
-              ]
-            : operation?.kind === 'control' && operation.action !== 'cancel'
-              ? [
-                  {
-                    key: 'controlRevision',
-                    label: t('durable.controlRevision'),
-                    children: operation.expectedControlRevision,
-                  },
-                ]
-              : []),
-        ]}
-      />
+      <OperationReviewDetails runId={runId} operation={operation} />
       <Alert
         type="warning"
         title={t(
           operation?.kind === 'control' ? 'durable.controlExplanation' : 'durable.effectExplanation'
         )}
       />
-      <Form form={form} layout="vertical">
+      <Form form={form} layout="vertical" className={styles.operationForm}>
         {operation?.kind === 'effect' && (
           <>
             <Form.Item name="decision" label={t('durable.decision')} rules={[{ required: true }]}>
@@ -408,14 +544,25 @@ function OperationDialog({
                 options={['CONFIRM_SUCCEEDED', 'CONFIRM_NOT_EXECUTED_RETRY', 'FAIL_RUN'].map(
                   (value) => ({
                     value,
-                    label: isStandaloneMode() ? <DemoDecision decision={value} /> : value,
+                    label: isStandaloneMode() ? (
+                      <DemoDecision decision={value} />
+                    ) : (
+                      t(`durable.decision.${value}`)
+                    ),
                   })
                 )}
               />
             </Form.Item>
-            <Form.Item name="result" label={t('durable.confirmedResult')}>
-              <Input.TextArea rows={3} />
-            </Form.Item>
+            {decision === 'CONFIRM_SUCCEEDED' && (
+              <Form.Item name="result" label={t('durable.confirmedResult')} preserve={false}>
+                <Input.TextArea
+                  rows={3}
+                  placeholder="{}"
+                  spellCheck={false}
+                  className={styles.resultInput}
+                />
+              </Form.Item>
+            )}
           </>
         )}
         {(operation?.kind !== 'control' || operation.action !== 'cancel') && (
@@ -432,155 +579,395 @@ function OperationDialog({
   )
 }
 
+function RunLensSection({
+  definition,
+  runId,
+  work,
+  error,
+  loading,
+  onReviewEffect,
+}: {
+  definition: DurableDefinition | null
+  runId: string
+  work: { items: DurableWork[]; nextCursor: string | null } | null
+  error: string | null
+  loading: boolean
+  onReviewEffect?: (effect: NonNullable<DurableWork['effect']>) => void
+}) {
+  const { t } = useTranslation()
+  if (!definition || definition.runId !== runId) return null
+  return (
+    <Suspense
+      fallback={
+        <Typography.Paragraph role="status">{t('durable.lensLoading')}</Typography.Paragraph>
+      }
+    >
+      <DurableRunLens
+        definition={definition}
+        work={work}
+        error={error}
+        loading={loading}
+        onReviewEffect={onReviewEffect}
+      />
+    </Suspense>
+  )
+}
+
+function resolveRunPanelState(
+  runId: string,
+  detail: ReturnType<typeof useDurableRunData>,
+  operations: ReturnType<typeof useDurableRunOperations>,
+  operatorEnabled: boolean
+) {
+  const workLoading = detail.pageLoading.work
+  const onReviewEffect =
+    operatorEnabled &&
+    detail.run?.runId === runId &&
+    !operations.busy &&
+    !detail.loading &&
+    !workLoading &&
+    detail.pageErrors.work === null
+      ? operations.setOperation
+      : undefined
+  return { workLoading, onReviewEffect }
+}
+
+type RunSection = { id: string; label: string; reviewCount?: number }
+
+function RunSectionNavigation({ sections }: { sections: RunSection[] }) {
+  const { t } = useTranslation()
+  return (
+    <nav className={styles.sectionNav} aria-label={t('durable.sectionNavigation')}>
+      {sections.map(({ id, label, reviewCount }) => (
+        <button
+          key={id}
+          type="button"
+          aria-controls={id}
+          onClick={() => {
+            const target = document.getElementById(id)
+            target?.focus({ preventScroll: true })
+            target?.scrollIntoView({ block: 'start', behavior: 'instant' })
+          }}
+        >
+          {label}
+          {reviewCount !== undefined && reviewCount > 0 && (
+            <span className={styles.reviewCount}>
+              {t('durable.reviewCount', { count: reviewCount })}
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+type RunSections = {
+  lens: string
+  work: string
+  events: string
+  result: string
+  details: string
+}
+
+type RunDetailData = ReturnType<typeof useDurableRunData>
+
+function runSectionLinks(
+  sections: RunSections,
+  runId: string,
+  detail: RunDetailData,
+  t: TFunction
+): RunSection[] {
+  const { run, definition, result } = detail
+  return [
+    {
+      id: sections.work,
+      label: t('durable.active'),
+      // Counts describe the fetched run summary, not the currently loaded work page.
+      reviewCount:
+        run?.runId === runId && !detail.loading ? run.activeWork.reviewRequiredEffects : undefined,
+    },
+    { id: sections.events, label: t('durable.timeline') },
+    ...(definition?.runId === runId ? [{ id: sections.lens, label: t('durable.lensTitle') }] : []),
+    ...(result ? [{ id: sections.result, label: t('durable.result') }] : []),
+    ...(run || definition ? [{ id: sections.details, label: t('durable.runDetails') }] : []),
+  ]
+}
+
+function RunHeading({
+  runId,
+  run,
+  sectionLinks,
+  onOpenProcess,
+}: {
+  runId: string
+  run: DurableRun | null
+  sectionLinks: RunSection[]
+  onOpenProcess?: (code: string) => void
+}) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <section className={styles.runHeading}>
+        <div className={styles.runTitle}>
+          <Typography.Title level={3}>{run?.processCode ?? t('durable.run')}</Typography.Title>
+          {run && (
+            <span className={styles.runState} data-status={run.status}>
+              {t(`studio.runStatus.${run.status}`)}
+            </span>
+          )}
+        </div>
+        <Typography.Text type="secondary" className={styles.runId} copyable>
+          {runId}
+        </Typography.Text>
+        {run && (
+          <div className={styles.runIdentity}>
+            <span>
+              {t('durable.version')} · {run.version ?? '—'}
+            </span>
+            {onOpenProcess && (
+              <Button
+                size="small"
+                type="link"
+                title={t('studio.runIdentityHelp')}
+                onClick={() => onOpenProcess(run.processCode)}
+              >
+                {t('process.management')}
+              </Button>
+            )}
+          </div>
+        )}
+        <RunSectionNavigation sections={sectionLinks} />
+      </section>
+      {!run ? (
+        <Alert type="info" title={t('durable.ambiguous')} description={t('durable.retention')} />
+      ) : (
+        <details className={styles.identityHelp}>
+          <summary>{t('studio.runIdentityHelp')}</summary>
+          <p>{t('durable.ambiguous')}</p>
+          <p>{t('durable.retention')}</p>
+        </details>
+      )}
+    </>
+  )
+}
+
+function RunDetailSections({
+  runId,
+  sections,
+  detail,
+  workLoading,
+  onReviewEffect,
+}: {
+  runId: string
+  sections: RunSections
+  detail: RunDetailData
+  workLoading: boolean
+  onReviewEffect?: ReviewEffect
+}) {
+  const { t } = useTranslation()
+  const { run, definition, work, pageErrors, result, retry, more } = detail
+  return (
+    <>
+      {(!isStandaloneMode() || pageErrors.work || !work || work.items.length > 0) && (
+        <div id={sections.work} tabIndex={-1} className={styles.anchorSection}>
+          <ActiveWork
+            work={work}
+            error={pageErrors.work}
+            loading={workLoading}
+            refreshing={detail.loading}
+            retry={() => retry('work')}
+            more={more}
+            onReviewEffect={onReviewEffect}
+          />
+        </div>
+      )}
+      <div id={sections.events} tabIndex={-1} className={styles.anchorSection}>
+        <TimelinePanel detail={detail} />
+      </div>
+      {!isStandaloneMode() && definition?.runId === runId && (
+        <div id={sections.lens} tabIndex={-1} className={styles.anchorSection}>
+          <RunLensSection
+            definition={definition}
+            runId={runId}
+            work={work}
+            error={pageErrors.work}
+            loading={workLoading}
+            onReviewEffect={onReviewEffect}
+          />
+        </div>
+      )}
+      {result && (
+        <div id={sections.result} tabIndex={-1} className={styles.anchorSection}>
+          <Collapse
+            defaultActiveKey={isStandaloneMode() ? ['result'] : undefined}
+            items={[
+              {
+                key: 'result',
+                label: `${t('durable.result')} · ${result.outcome}`,
+                children: (
+                  <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                    {result.json}
+                  </pre>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+      {(run || definition) && (
+        <div id={sections.details} tabIndex={-1} className={styles.anchorSection}>
+          <Typography.Title level={4}>{t('durable.runDetails')}</Typography.Title>
+          {run && <RunSummary run={run} />}
+          {definition && <DefinitionPanel definition={definition} />}
+        </div>
+      )}
+    </>
+  )
+}
+
 export function DurableRunDetails({
   runId,
   capabilities,
+  onOpenProcess,
 }: {
   runId: string
   capabilities: ExecutionCapabilities
+  onOpenProcess?: (code: string) => void
 }) {
   const { t } = useTranslation()
   const detail = useDurableRunData(runId)
   const operations = useDurableRunOperations(runId, detail)
-  const { run, definition, work, pageErrors, result, error, loading, retry, more } = detail
-  const { setOperation } = operations
+  const { run, error } = detail
+  const { workLoading, onReviewEffect } = resolveRunPanelState(
+    runId,
+    detail,
+    operations,
+    capabilities.operatorEnabled
+  )
+  const sectionPrefix = useId()
+  const sections = {
+    lens: `${sectionPrefix}-lens`,
+    work: `${sectionPrefix}-work`,
+    events: `${sectionPrefix}-events`,
+    result: `${sectionPrefix}-result`,
+    details: `${sectionPrefix}-details`,
+  }
+  const demo = isStandaloneMode()
+  const actions = <RunActions detail={detail} operations={operations} capabilities={capabilities} />
   return (
     <Space
-      size={isStandaloneMode() ? 18 : undefined}
-      className={isStandaloneMode() ? styles.detail : undefined}
       orientation="vertical"
       style={{ width: '100%' }}
+      size={demo ? 18 : undefined}
+      className={demo ? demoStyles.detail : undefined}
     >
-      <RunHeading
-        detail={detail}
-        operations={operations}
-        capabilities={capabilities}
-        runId={runId}
-      />
+      {demo ? (
+        <div className={demoStyles.heading}>
+          {run && <DemoRunHeader run={run} />}
+          {actions}
+        </div>
+      ) : (
+        <>
+          <RunHeading
+            runId={runId}
+            run={run}
+            sectionLinks={runSectionLinks(sections, runId, detail, t)}
+            onOpenProcess={onOpenProcess}
+          />
+          {actions}
+        </>
+      )}
       {error && <Alert type="error" title={error} />}
-      {isStandaloneMode() && (
-        <DemoRunPanel
-          detail={detail}
-          enabled={capabilities.operatorEnabled}
-          review={setOperation}
-        />
+      {run && <RunDiagnostics run={run} />}
+      {demo && (
+        <DemoRunPanel detail={detail} enabled={!!onReviewEffect} review={operations.setOperation} />
       )}
-      {run && <RunSummary run={run} />}
-      {result && (
-        <Collapse
-          defaultActiveKey={isStandaloneMode() ? ['result'] : undefined}
-          items={[
-            {
-              key: 'result',
-              label: `${t('durable.result')} · ${result.outcome}`,
-              children: (
-                <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                  {result.json}
-                </pre>
-              ),
-            },
-          ]}
-        />
-      )}
-      <ActiveWork
-        work={work}
-        error={pageErrors.work}
-        loading={loading}
-        retry={() => retry('work')}
-        more={more}
-        operatorEnabled={capabilities.operatorEnabled}
-        setOperation={setOperation}
+      <RunDetailSections
+        runId={runId}
+        sections={sections}
+        detail={detail}
+        workLoading={workLoading}
+        onReviewEffect={onReviewEffect}
       />
-      <RunTimeline detail={detail} />
-      {definition && <DefinitionPanel definition={definition} />}
       <OperationDialog runId={runId} operations={operations} />
     </Space>
   )
 }
 
-function RunHeading({
-  detail,
-  operations,
-  capabilities,
-  runId,
-}: Parameters<typeof RunActions>[0] & { runId: string }) {
+function TimelinePanel({ detail }: { detail: ReturnType<typeof useDurableRunData> }) {
   const { t } = useTranslation()
-  const controls = (
-    <RunActions detail={detail} operations={operations} capabilities={capabilities} />
-  )
-  if (isStandaloneMode())
-    return (
-      <div className={styles.heading}>
-        {detail.run && <DemoRunHeader run={detail.run} />}
-        {controls}
-      </div>
-    )
-  return (
-    <>
-      <Typography.Title level={3}>
-        {t('durable.run')} <Typography.Text copyable>{runId}</Typography.Text>
-      </Typography.Title>
-      <Alert type="info" title={t('durable.ambiguous')} description={t('durable.retention')} />
-      {controls}
-    </>
-  )
-}
-
-function RunTimeline({ detail }: { detail: ReturnType<typeof useDurableRunData> }) {
-  const { t } = useTranslation()
-  const { timeline, loading, retry, more, pageErrors } = detail
+  const { timeline, retry, more, loading: refreshing } = detail
+  const error = detail.pageErrors.timeline
+  const timelineLoading = detail.pageLoading.timeline
+  const eventLabel = (code: string) => (isStandaloneMode() ? <DemoEvent code={code} /> : code)
+  const recordedAt = (time: string) => (isStandaloneMode() ? formatDateTime(time) : time)
+  const compact = useMediaQuery('(max-width: 767px)')
   return (
     <section aria-label={t('durable.timeline')}>
       <Typography.Title level={4}>{t('durable.timeline')}</Typography.Title>
       <Typography.Paragraph type="secondary">
         {t('durable.timelineExplanation')}
       </Typography.Paragraph>
-      {pageErrors.timeline !== null && (
+      {error !== null && (
         <Alert
           type="error"
           showIcon
           title={t('durable.timelineUnavailable')}
-          description={pageErrors.timeline}
+          description={error}
           action={
-            <Button loading={loading} onClick={() => void retry('timeline')}>
+            <Button
+              loading={timelineLoading}
+              disabled={refreshing}
+              onClick={() => void retry('timeline')}
+            >
               {t('common.retry')}
             </Button>
           }
         />
       )}
-      {pageErrors.timeline !== null && timeline && (
+      {error !== null && timeline && (
         <Typography.Paragraph type="secondary">
           {t('durable.lastSuccessfulPage')}
         </Typography.Paragraph>
       )}
-      {!timeline && loading && pageErrors.timeline === null && (
+      {!timeline && timelineLoading && error === null && (
         <Typography.Paragraph role="status">{t('durable.loadingList')}</Typography.Paragraph>
       )}
-      {timeline && (
-        <Table
-          size="small"
-          pagination={false}
-          loading={loading}
-          scroll={isStandaloneMode() ? { x: 510 } : undefined}
-          dataSource={timeline.items}
-          rowKey="sequence"
-          columns={[
-            { title: '#', dataIndex: 'sequence' },
-            {
-              title: t('durable.event'),
-              dataIndex: 'eventCode',
-              render: isStandaloneMode() ? (code: string) => <DemoEvent code={code} /> : undefined,
-            },
-            {
-              title: t('durable.created'),
-              dataIndex: 'recordedAt',
-              render: isStandaloneMode() ? formatDateTime : undefined,
-            },
-          ]}
-        />
-      )}
-      {timeline?.nextCursor && pageErrors.timeline === null && (
-        <Button disabled={loading} onClick={() => void more('timeline')}>
+      {timeline &&
+        (compact ? (
+          <DurableRecordList
+            label={t('durable.timeline')}
+            loading={timelineLoading}
+            emptyText={t('durable.noResults')}
+            records={timeline.items.map((event) => ({
+              key: event.sequence,
+              title: eventLabel(event.eventCode),
+              fields: [
+                { key: 'sequence', label: '#', value: event.sequence },
+                {
+                  key: 'recorded',
+                  label: t('durable.created'),
+                  value: recordedAt(event.recordedAt),
+                },
+              ],
+            }))}
+          />
+        ) : (
+          <Table
+            size="small"
+            pagination={false}
+            loading={timelineLoading}
+            dataSource={timeline.items}
+            rowKey="sequence"
+            columns={[
+              { title: '#', dataIndex: 'sequence' },
+              { title: t('durable.event'), dataIndex: 'eventCode', render: eventLabel },
+              { title: t('durable.created'), dataIndex: 'recordedAt', render: recordedAt },
+            ]}
+          />
+        ))}
+      {timeline?.nextCursor && error === null && (
+        <Button disabled={timelineLoading || refreshing} onClick={() => void more('timeline')}>
           {t('durable.more')}
         </Button>
       )}
@@ -601,6 +988,7 @@ function RunActions({
   const { run, loading, load, readResult } = detail
   const { setOperation } = operations
   const terminal = run && ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(run.status)
+  const controlDisabled = loading || operations.busy
   return (
     <Space wrap>
       <Button loading={loading} onClick={() => void load()}>
@@ -615,11 +1003,12 @@ function RunActions({
         (!isStandaloneMode() || !run.termination) && (
           <>
             <Button
+              disabled={controlDisabled}
               onClick={() => setOperation(run.control.state === 'ACTIVE' ? 'pause' : 'resume')}
             >
               {t(run.control.state === 'ACTIVE' ? 'durable.pause' : 'durable.resume')}
             </Button>
-            <Button danger onClick={() => setOperation('cancel')}>
+            <Button danger disabled={controlDisabled} onClick={() => setOperation('cancel')}>
               {t('durable.cancel')}
             </Button>
           </>

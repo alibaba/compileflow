@@ -15,9 +15,11 @@ package com.alibaba.compileflow.deploy.api.version;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -25,6 +27,24 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class PublishedVersionContractTest {
+    @Test
+    void previewCopiesBindingsAndRequiresUniqueSitesInTheCallerNamespace() {
+        var ref = ProcessRef.version("sales", "order", "v1");
+        var call = new ProcessCallBinding("price", ProcessRef.version("sales", "pricing", "v2"));
+        var foreign = new ProcessCallBinding("price", ProcessRef.version("other", "pricing", "v2"));
+        var calls = new ArrayList<>(List.of(call));
+        var digest = "a".repeat(64);
+        var preview = new ProcessPublicationPreview(ref, digest, calls, false);
+        calls.clear();
+        assertThat(preview.callBindings()).containsExactly(call);
+        assertThatThrownBy(() -> new ProcessPublicationPreview(ref, digest, List.of(call, call), true))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ProcessPublicationPreview(ref, digest, List.of(foreign), false))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ProcessPublicationPreview(ref, "invalid", List.of(), false))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     void queryNormalizesIdentityPrefixAndCarriesTypedCursor() {
         PublishedVersionCursor cursor = new PublishedVersionCursor("opaque-cursor");

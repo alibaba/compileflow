@@ -19,10 +19,9 @@ export const LearningProgressCard: React.FC<LearningProgressCardProps> = ({
   learningProgress,
 }) => {
   const { t } = useTranslation()
-  const { isCompleted, markAsCompleted, getCompletionRate, progress } = learningProgress
+  const { isCompleted, markAsCompleted, progress, storage } = learningProgress
 
   const completed = isCompleted(exampleId)
-  const completionRate = getCompletionRate()
 
   return (
     <section
@@ -44,15 +43,25 @@ export const LearningProgressCard: React.FC<LearningProgressCardProps> = ({
         <div className={styles.progressRow}>
           <span className={styles.progressLabel}>{t('learning.totalProgress')}</span>
           <span className={styles.progressValue}>
-            {progress.completedExamples.length} / {progress.totalExamples}
+            {progress ? `${progress.completed} / ${progress.total}` : '—'}
           </span>
         </div>
-        <Progress
-          percent={completionRate}
-          strokeColor={{ '0%': 'var(--primary-500)', '100%': 'var(--success-main)' }}
-          size="small"
-        />
+        {progress && (
+          <Progress
+            percent={progress.rate}
+            strokeColor={{ '0%': 'var(--primary-500)', '100%': 'var(--success-main)' }}
+            size="small"
+          />
+        )}
       </div>
+
+      {storage !== 'available' && (
+        <p role="status">
+          {t(
+            storage === 'unreadable' ? 'learning.progressUnreadable' : 'learning.progressTemporary'
+          )}
+        </p>
+      )}
 
       {!completed && (
         <Button
@@ -64,8 +73,6 @@ export const LearningProgressCard: React.FC<LearningProgressCardProps> = ({
           {t('learning.markComplete')}
         </Button>
       )}
-
-      {completed && <span className={styles.congrats}>{t('learning.congrats')}</span>}
     </section>
   )
 }

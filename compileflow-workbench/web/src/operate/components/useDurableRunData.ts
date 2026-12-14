@@ -11,17 +11,28 @@ import {
   type DurableRun,
   type DurableTimeline,
 } from '@/shared/api/durable'
-import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { toError } from '@/shared/errors'
 
 type WorkPage = Awaited<ReturnType<typeof listDurableActiveWork>>
 
-function available<T>(result: PromiseSettledResult<T>, fallback: T): T {
-  return result.status === 'fulfilled' ? result.value : fallback
+/** Publish each resource as soon as it settles, fenced by the Run read generation. */
+async function publishRead<T>(
+  request: () => Promise<T>,
+  isCurrent: () => boolean,
+  publish: (value: T | null, error: string | null) => void
+): Promise<void> {
+  let value: T | null = null
+  let error: string | null = null
+  try {
+    value = await request()
+  } catch (failure) {
+    error = toError(failure).message
+  }
+  if (isCurrent()) publish(value, error)
 }
 
-function readError(result: PromiseSettledResult<unknown>): string | null {
-  return result.status === 'rejected' ? toError(result.reason).message : null
+function joinErrors(...errors: (string | null)[]): string | null {
+  return [...new Set(errors.filter(Boolean))].join(' · ') || null
 }
 
 export function useDurableRunData(runId: string) {
@@ -34,9 +45,14 @@ export function useDurableRunData(runId: string) {
     work: null,
   })
   const [result, setResult] = useState<DurableResultDocument | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [commandError, setError] = useState<string | null>(null)
+  const [readErrors, setReadErrors] = useState<{ run: string | null; definition: string | null }>({
+    run: null,
+    definition: null,
+  })
   const [resultError, setResultError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [pageLoading, setPageLoading] = useState({ timeline: true, work: true })
   const loadPending = useRef(false)
   const generation = useRef(0)
   const resultRequest = useRef(0)
@@ -45,30 +61,50 @@ export function useDurableRunData(runId: string) {
     const current = ++generation.current
     loadPending.current = true
     setLoading(true)
+    // A result is an explicit, potentially privileged read from a single generation.
+    // Never carry it (or its failure) into a newer Run view or fetch it implicitly.
+    setResult(null)
+    setResultError(null)
+    setError(null)
+    setPageLoading({ timeline: true, work: true })
+    const isCurrent = () => current === generation.current
     try {
-      const reads = await Promise.allSettled([
-        getDurableRun(runId),
-        getDurableDefinition(runId),
-        listDurableTimelineEvents(runId),
-        listDurableActiveWork(runId),
+      await Promise.all([
+        publishRead(
+          () => getDurableRun(runId),
+          isCurrent,
+          (value, error) => {
+            setRun(value)
+            setReadErrors((errors) => ({ ...errors, run: error }))
+          }
+        ),
+        publishRead(
+          () => getDurableDefinition(runId),
+          isCurrent,
+          (value, error) => {
+            setDefinition(value)
+            setReadErrors((errors) => ({ ...errors, definition: error }))
+          }
+        ),
+        publishRead(
+          () => listDurableTimelineEvents(runId),
+          isCurrent,
+          (value, error) => {
+            setTimeline(value)
+            setPageErrors((errors) => ({ ...errors, timeline: error }))
+            setPageLoading((pending) => ({ ...pending, timeline: false }))
+          }
+        ),
+        publishRead(
+          () => listDurableActiveWork(runId),
+          isCurrent,
+          (value, error) => {
+            setWork(value)
+            setPageErrors((errors) => ({ ...errors, work: error }))
+            setPageLoading((pending) => ({ ...pending, work: false }))
+          }
+        ),
       ])
-      if (current !== generation.current) return
-      const [next, source, events, active] = reads
-      const nextRun = available<DurableRun | null>(next, null)
-      setRun(nextRun)
-      if (isStandaloneMode() && nextRun?.completedAt)
-        setResult((current) => (current?.outcome === 'NOT_COMPLETED' ? null : current))
-      setDefinition(available<DurableDefinition | null>(source, null))
-      setTimeline(available<DurableTimeline | null>(events, null))
-      setWork(available<WorkPage | null>(active, null))
-      setPageErrors({ timeline: readError(events), work: readError(active) })
-      const failures = [next, source].flatMap((read) => {
-        const failure = readError(read)
-        return failure === null ? [] : [failure]
-      })
-      setError(failures.length ? [...new Set(failures)].join(' · ') : null)
-    } catch (failure) {
-      if (current === generation.current) setError(toError(failure).message)
     } finally {
       if (current === generation.current) {
         loadPending.current = false
@@ -80,10 +116,9 @@ export function useDurableRunData(runId: string) {
     setRun(null)
     setDefinition(null)
     setTimeline(null)
-    setResult(null)
-    setResultError(null)
     setWork(null)
     setPageErrors({ timeline: null, work: null })
+    setReadErrors({ run: null, definition: null })
     setError(null)
     void load()
     return () => {
@@ -96,6 +131,7 @@ export function useDurableRunData(runId: string) {
     const current = generation.current
     const request = ++pageRequests.current[kind]
     const isCurrent = () => current === generation.current && request === pageRequests.current[kind]
+    setPageLoading((pending) => ({ ...pending, [kind]: true }))
     try {
       if (kind === 'timeline') {
         const next = await listDurableTimelineEvents(runId, cursor)
@@ -107,6 +143,8 @@ export function useDurableRunData(runId: string) {
       if (isCurrent()) setPageErrors((errors) => ({ ...errors, [kind]: null }))
     } catch (failure) {
       if (isCurrent()) setPageErrors((errors) => ({ ...errors, [kind]: toError(failure).message }))
+    } finally {
+      if (isCurrent()) setPageLoading((pending) => ({ ...pending, [kind]: false }))
     }
   }
   const more = async (kind: 'timeline' | 'work') => {
@@ -135,8 +173,9 @@ export function useDurableRunData(runId: string) {
     timeline,
     work,
     pageErrors,
+    pageLoading,
     result,
-    error: [...new Set([error, resultError].filter(Boolean))].join(' · ') || null,
+    error: joinErrors(readErrors.run, readErrors.definition, commandError, resultError),
     loading,
     load,
     more,

@@ -4,6 +4,7 @@ import { type MouseEvent, useCallback, useLayoutEffect, useMemo, useRef } from '
 import { useTranslation } from 'react-i18next'
 
 import { useAppSelector } from '@/app/hooks'
+import { unsupportedMappingFields } from '@/shared/processes/serialization/actionXml'
 import {
   type ActionDefinition,
   type ActionInvocationDefinition,
@@ -24,6 +25,7 @@ import { selectCurrentProcess } from '../../store/editorSlice'
 
 import { MappedVariableTargetEditor } from './MappedVariableTargetEditor'
 import { ScriptSourceEditor } from './ScriptSourceEditor'
+import { XmlValueTextArea } from './XmlValueTextArea'
 
 import './ActionEditor.css'
 
@@ -284,11 +286,44 @@ function MappingCard({
   onDelete: () => void
 }) {
   const labels = usePropertyLabels()
+  const { t } = useTranslation()
   const groupLabel =
     methodInput && variable.target
       ? `${labels.methodParameter} · ${variable.target}`
       : `${labels.varParams} ${index + 1}`
-  const nameLabel = methodInput ? labels.methodParameter : labels.colLocalVarName
+
+  const unsupported = unsupportedMappingFields(variable, processCall)
+  if (unsupported.length) {
+    // Rebuilding a mapping while editing another field would silently drop invalid data.
+    const loneSource = unsupported.length === 1 && unsupported[0] === 'source'
+    return (
+      <div className="action-mapping-card" role="group" aria-label={groupLabel}>
+        <Form.Item
+          label={groupLabel}
+          validateStatus="error"
+          help={
+            loneSource ? (
+              <code>{variable.source}</code>
+            ) : (
+              t('designer.validation.property.mapping.unsupportedFields', {
+                fields: unsupported.join(', '),
+              })
+            )
+          }
+        >
+          <Button
+            danger
+            size="small"
+            onClick={() => onUpdate(Object.fromEntries(unsupported.map((key) => [key, undefined])))}
+          >
+            {loneSource
+              ? labels.removeActionOutputSource
+              : t('designer.props.common.removeUnsupportedMappingFields')}
+          </Button>
+        </Form.Item>
+      </div>
+    )
+  }
 
   return (
     <div className="action-mapping-card" role="group" aria-label={groupLabel}>
@@ -336,29 +371,22 @@ function MappingCard({
           onChange={onDirectionChange}
           aria-label={labels.colDirection}
           options={[
-            { value: 'input', label: 'input' },
-            { value: 'output', label: 'output' },
+            { value: 'input', label: labels.mappingInput },
+            { value: 'output', label: labels.mappingOutput },
           ]}
         />
       </Form.Item>
-      <Form.Item label={nameLabel}>
-        <Input
-          size="small"
-          value={variable.direction === 'input' ? variable.target : variable.source || ''}
-          disabled={!processCall && variable.direction === 'output'}
-          onChange={(event) =>
-            onUpdate(
-              variable.direction === 'input'
-                ? { target: event.target.value }
-                : { source: event.target.value }
-            )
-          }
-          placeholder={labels.phVarName}
-          aria-label={nameLabel}
-        />
-      </Form.Item>
+      <MappingBindingName
+        variable={variable}
+        methodInput={methodInput}
+        processCall={processCall}
+        onUpdate={onUpdate}
+      />
       {!processCall && (
-        <Form.Item label={labels.colJavaType}>
+        <Form.Item
+          label={labels.colJavaType}
+          help={variable.direction === 'output' ? labels.actionOutputHelp : undefined}
+        >
           <Input
             size="small"
             value={variable.dataType || ''}
@@ -376,6 +404,42 @@ function MappingCard({
         onUpdate={onUpdate}
       />
     </div>
+  )
+}
+
+function MappingBindingName({
+  variable,
+  methodInput,
+  processCall,
+  onUpdate,
+}: {
+  variable: VariableMapping
+  methodInput: boolean
+  processCall: boolean
+  onUpdate: (updates: VariableMappingUpdate) => void
+}) {
+  const labels = usePropertyLabels()
+  const input = variable.direction === 'input'
+  if (!processCall && variable.direction === 'output') return null
+  const label = processCall
+    ? input
+      ? labels.colCallInputTarget
+      : labels.colCallOutputSource
+    : methodInput
+      ? labels.methodParameter
+      : labels.colLocalVarName
+  return (
+    <Form.Item label={label}>
+      <Input
+        size="small"
+        value={input ? variable.target : variable.source || ''}
+        onChange={(event) =>
+          onUpdate(input ? { target: event.target.value } : { source: event.target.value })
+        }
+        placeholder={labels.phVarName}
+        aria-label={label}
+      />
+    </Form.Item>
   )
 }
 
@@ -490,12 +554,12 @@ function MappingReferenceFields({
           variable.source === undefined &&
           variable.value !== undefined && (
             <Form.Item label={labels.colValue} className="action-mapping-card-last-field">
-              <Input
+              <XmlValueTextArea
                 size="small"
                 value={variable.value}
                 placeholder={labels.phValue}
                 aria-label={labels.colValue}
-                onChange={(event) => onUpdate(mappingValueUpdate(variable, event.target.value))}
+                onChange={(value) => onUpdate(mappingValueUpdate(variable, value))}
               />
             </Form.Item>
           )}
@@ -504,7 +568,7 @@ function MappingReferenceFields({
   }
 
   return (
-    <Form.Item label={labels.colMappingReference} className="action-mapping-card-last-field">
+    <Form.Item label={labels.colMappingTarget} className="action-mapping-card-last-field">
       <MappedVariableTargetEditor
         variable={variable}
         processVariableNames={processVariableNames}

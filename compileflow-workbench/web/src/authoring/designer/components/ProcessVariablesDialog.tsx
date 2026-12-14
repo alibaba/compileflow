@@ -229,6 +229,7 @@ function VariableTable({ rows, onDelete, onEdit }: VariableTableProps) {
 function VariableEditModal({ editingIndex, form, open, onCancel, onSave }: VariableEditModalProps) {
   const { t } = useTranslation()
   const defaultValue = Form.useWatch('defaultValue', form)
+  const role = Form.useWatch('inOutType', form)
   useEscapeToClose(open, onCancel)
 
   return (
@@ -295,12 +296,17 @@ function VariableEditModal({ editingIndex, form, open, onCancel, onSave }: Varia
         <Form.Item
           label={t('designer.variableManager.field.direction')}
           name="inOutType"
+          extra={
+            DIRECTION_VALUES.includes(role)
+              ? t(`designer.variableManager.roleHelp.${role}`)
+              : undefined
+          }
           rules={[{ required: true }]}
         >
           <Select aria-label={t('designer.variableManager.field.direction')}>
             {DIRECTION_VALUES.map((value) => (
               <Select.Option key={value} value={value}>
-                {value} ({t(`designer.variableManager.dir.${value}`)})
+                {t(`designer.variableManager.dir.${value}`)} ({value})
               </Select.Option>
             ))}
           </Select>

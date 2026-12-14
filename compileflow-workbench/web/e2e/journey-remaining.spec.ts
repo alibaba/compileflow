@@ -99,10 +99,10 @@ test.describe('Remaining details — Settings / mobile / designer tools', () => 
       page.getByRole('button', { name: /已保存|保存更改|Saved|Save changes/i })
     ).toBeVisible()
     await page.getByRole('button', { name: /更多操作|More actions/i }).click()
-    await page.getByRole('menuitem', { name: /工具|Tools/i }).click()
-    await expect(page.getByRole('menuitem', { name: /验证流程|Validate flow/i })).toBeVisible()
+    const commands = page.getByRole('dialog', { name: /更多操作|More actions/i })
+    await expect(commands.getByRole('button', { name: /验证流程|Validate flow/i })).toBeVisible()
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
+    await expect(commands).toBeHidden()
 
     await expect
       .poll(() =>

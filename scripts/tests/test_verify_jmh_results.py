@@ -80,11 +80,23 @@ def sample_time_result() -> dict:
 
 class VerifyJmhResultsTest(unittest.TestCase):
 
-    def verify(self, payload: object) -> list[str]:
+    def verify(self, payload: object, *, require_allocation: bool = False) -> list[str]:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "results.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
-            return verify_results(path, {BENCHMARK}, 2, 3, 4)
+            return verify_results(path, {BENCHMARK}, 2, 3, 4, require_allocation=require_allocation)
+
+    def test_required_allocation_covers_every_iteration_and_checks_units_and_score(self) -> None:
+        entry = result([[40, 42, 44], [42, 42, 42]])
+        self.assertTrue(self.verify([entry], require_allocation=True))
+        allocation = {**entry["primaryMetric"], "scoreUnit": "B/op"}
+        entry["secondaryMetrics"]["gc.alloc.rate.norm"] = allocation
+        self.assertEqual([], self.verify([entry], require_allocation=True))
+        for change in ({"scoreUnit": "MB/sec"}, {"score": 43},
+                       {"rawData": [[40, 44], [42, 42, 42]]}, {"rawData": [[-1, 85, 42], [42, 42, 42]]}):
+            with self.subTest(change=change):
+                entry["secondaryMetrics"]["gc.alloc.rate.norm"] = {**allocation, **change}
+                self.assertTrue(self.verify([entry], require_allocation=True))
 
     def test_accepts_complete_finite_results(self) -> None:
         errors = self.verify([result([[40.0, 41.0, 42.0], [43.0, 44.0, 45.0]])])

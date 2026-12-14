@@ -39,12 +39,41 @@ async function submitIntent(
   })
 }
 
+function intentIsCurrent(
+  operation: OperationIntent,
+  detail: ReturnType<typeof useDurableRunData>
+): boolean {
+  if (detail.loading || detail.run?.runId !== operation.runId) return false
+  if (operation.kind === 'control') {
+    const terminal = ['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(detail.run.status)
+    return (
+      !terminal &&
+      (operation.action === 'cancel' ||
+        operation.expectedControlRevision === detail.run.control.revision)
+    )
+  }
+  if (detail.pageLoading.work || detail.pageErrors.work !== null) return false
+  return (
+    detail.work?.items.some(
+      (row) =>
+        row.kind === 'EFFECT' &&
+        row.effect.effectId === operation.effectId &&
+        row.effect.reviewRevision === operation.expectedReviewRevision &&
+        Boolean(row.effect.reviewRequiredAt)
+    ) ?? false
+  )
+}
+
 export function useDurableRunOperations(
   runId: string,
   detail: ReturnType<typeof useDurableRunData>
 ) {
   const { t } = useTranslation()
   const { run, generation, load, setError } = detail
+  const latestDetail = useRef(detail)
+  useLayoutEffect(() => {
+    latestDetail.current = detail
+  }, [detail])
   const [intent, setIntent] = useState<OperationIntent>()
   const operation = intent?.runId === runId ? intent : undefined
   const [busy, setBusy] = useState(false)
@@ -72,7 +101,7 @@ export function useDurableRunOperations(
       setIntent(undefined)
       return
     }
-    if (!run || run.runId !== runId) return
+    if (!run || run.runId !== runId || detail.loading) return
     // Capture the observed revision when the operator selects the command, not
     // when a later read happens to finish.
     setIntent(
@@ -93,12 +122,8 @@ export function useDurableRunOperations(
   }
 
   const operate = async () => {
-    if (!selection.active || !run || run.runId !== runId || !operation || mutation.current) return
-    if (
-      operation.kind === 'control' &&
-      operation.action !== 'cancel' &&
-      operation.expectedControlRevision !== run.control.revision
-    ) {
+    if (!selection.active || !operation || mutation.current) return
+    if (!intentIsCurrent(operation, latestDetail.current)) {
       invalidateIntent()
       return
     }
@@ -108,7 +133,7 @@ export function useDurableRunOperations(
     try {
       const values = await form.validateFields()
       if (!selection.active) return
-      if (current !== generation.current) {
+      if (current !== generation.current || !intentIsCurrent(operation, latestDetail.current)) {
         invalidateIntent()
         return
       }

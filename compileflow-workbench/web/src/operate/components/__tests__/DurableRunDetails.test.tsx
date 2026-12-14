@@ -59,6 +59,7 @@ it('displays the original result JSON without rounding numeric output', async ()
 
 it.each([
   { decision: 'CONFIRM_NOT_EXECUTED_RETRY', resultJson: '{}' },
+  { decision: 'FAIL_RUN', resultJson: '{}' },
   {
     decision: 'CONFIRM_SUCCEEDED',
     resultJson: '{"negativeZero":-0.0,"amount":1.00,"largeInteger":9007199254740993}',
@@ -102,6 +103,8 @@ it.each([
           frontierId: `i${index}:root`,
           occurrenceSequence: String(index + 1),
           status: index === 0 ? 'PENDING' : 'UNKNOWN',
+          dispatchAttempts: 1,
+          reconcileAttempts: 0,
           ...(index === 0 ? {} : { unknownSince: '2026-10-13T20:30:00Z' }),
           reviewRevision: (9007199254740992n + BigInt(index)).toString(),
           reviewRequiredAt: '2026-10-14T00:00:00Z',
@@ -136,9 +139,10 @@ it.each([
     expect(within(dialog).getByText('effect-second')).toBeVisible()
     expect(within(dialog).queryByText('effect-first')).not.toBeInTheDocument()
     expect(within(dialog).getByText('9007199254740993')).toBeVisible()
+    expect(within(dialog).queryByLabelText('durable.confirmedResult')).not.toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('combobox'))
     fireEvent.click(
-      await screen.findByText(decision, {
+      await screen.findByText(`durable.decision.${decision}`, {
         selector: '.ant-select-item-option-content',
       })
     )
@@ -146,9 +150,11 @@ it.each([
       target: { value: 'Checked external ledger' },
     })
     if (decision === 'CONFIRM_SUCCEEDED') {
-      fireEvent.change(within(dialog).getByLabelText('durable.confirmedResult'), {
+      fireEvent.change(await within(dialog).findByLabelText('durable.confirmedResult'), {
         target: { value: resultJson },
       })
+    } else {
+      expect(within(dialog).queryByLabelText('durable.confirmedResult')).not.toBeInTheDocument()
     }
     fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
     await waitFor(() =>
@@ -436,7 +442,17 @@ it.each([
       value: string,
       nextCursor: string | null
     ): Awaited<ReturnType<typeof api.listDurableActiveWork>> => ({
-      items: [{ kind: 'WAIT', waitOccurrence: { elementId: value, occurrenceSequence: '1' } }],
+      items: [
+        {
+          kind: 'WAIT',
+          waitOccurrence: {
+            elementId: value,
+            occurrenceSequence: '1',
+            frontierId: 'root',
+            createdAt: '2026-11-15T00:00:00Z',
+          },
+        },
+      ],
       nextCursor,
     })
     const read = kind === 'timeline' ? api.listDurableTimelineEvents : api.listDurableActiveWork
@@ -504,7 +520,17 @@ it.each([
       value: string,
       nextCursor: string | null
     ): Awaited<ReturnType<typeof api.listDurableActiveWork>> => ({
-      items: [{ kind: 'WAIT', waitOccurrence: { elementId: value, occurrenceSequence: '1' } }],
+      items: [
+        {
+          kind: 'WAIT',
+          waitOccurrence: {
+            elementId: value,
+            occurrenceSequence: '1',
+            frontierId: 'root',
+            createdAt: '2026-11-15T00:00:00Z',
+          },
+        },
+      ],
       nextCursor,
     })
     if (kind === 'work') {

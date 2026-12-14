@@ -128,8 +128,8 @@ class ProcessRuntimeModeDifferentialTest {
             } else {
                 assertThat(result.compiled().isSuccess()).isFalse();
                 assertThat(result.interpreted().isSuccess()).isFalse();
-                assertThat(result.compiled().getError().getCode()).isEqualTo("CF_COMPILE_001");
-                assertThat(result.interpreted().getError().getCode()).isEqualTo("CF_COMPILE_001");
+                assertThat(result.compiled().getError().getCode()).isEqualTo("CF_VALIDATION_002");
+                assertThat(result.interpreted().getError().getCode()).isEqualTo("CF_VALIDATION_002");
             }
         }
     }

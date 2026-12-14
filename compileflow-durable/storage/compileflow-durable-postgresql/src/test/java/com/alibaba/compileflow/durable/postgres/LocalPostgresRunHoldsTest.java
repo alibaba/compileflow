@@ -70,7 +70,7 @@ class LocalPostgresRunHoldsTest {
         database = new DriverManagerDataSource(System.getenv("COMPILEFLOW_DURABLE_POSTGRES_URL"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_USER", "postgres"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_PASSWORD", "postgres"));
-        PostgresDurableStoreContractTest.migrate(database);
+        PostgresDurableStoreContract.migrate(database);
         store = new PostgresDurableStore(database);
     }
 
@@ -311,12 +311,12 @@ class LocalPostgresRunHoldsTest {
             assertThat(store.completeOutbox(delivery.lease())).isTrue();
             assertThat(store.acknowledgeEmissions(run, 0)).isTrue();
 
-            long remaining = PostgresDurableStoreContractTest.countRunRows(database, run);
+            long remaining = PostgresDurableStoreContract.countRunRows(database, run);
             int slices = 0;
             while (remaining > 0 && slices < 32) {
                 var reopened = new PostgresDurableStore(database);
                 assertThat(reopened.purgeTerminalRunRows(Duration.ZERO, 1)).isOne();
-                long after = PostgresDurableStoreContractTest.countRunRows(database, run);
+                long after = PostgresDurableStoreContract.countRunRows(database, run);
                 assertThat(after).isEqualTo(remaining - 1);
                 assertThat(reopened.findRun(run)).isEmpty();
                 remaining = after;

@@ -551,9 +551,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
             throw new IllegalArgumentException(
                     "Runtime request does not contain a resolvable process definition: " + supplied);
         }
-        ProcessRef.Version binding = supplied.getVersion() == null
-                ? null
-                : ProcessRef.version(supplied.getNamespace(), supplied.getCode(), supplied.getVersion());
+        ProcessRef.Version binding = supplied.getVersionRef();
         return Objects.requireNonNull(definitionLoader.load(supplied.getDefinition(), binding, classLoader),
                 "ProcessDefinitionLoader must return a definition");
     }

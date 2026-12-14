@@ -162,7 +162,7 @@ async function exerciseSpecificProperties(page: Page, label: string) {
       )
       break
     case '集合遍历':
-      await selectOption(page, '执行方式', '并行执行')
+      await selectOption(page, '迭代方式', '并行执行')
       await page.getByRole('textbox', { name: '集合变量名' }).fill('orders')
       await page.getByRole('textbox', { name: '元素变量名' }).fill('order')
       await page.getByRole('combobox', { name: '元素类型', exact: true }).fill('com.example.Order')

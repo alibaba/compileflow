@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { APP_BUILD_CONFIG } from '@/shared/config/buildConfig'
 
 import {
-  devLog,
+  devError,
   resolveBuildConfig,
   resolveOperateMode,
   sanitizeDiagnosticValue,
@@ -145,9 +145,9 @@ describe('buildConfig singleton invariants', () => {
 
 describe('buildConfig diagnostic redaction', () => {
   it('keeps diagnostic logging disabled when the explicit debug option is false', () => {
-    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    devLog('disabled diagnostic')
+    devError('disabled diagnostic')
 
     expect(APP_BUILD_CONFIG.enableDebug).toBe(false)
     expect(log).not.toHaveBeenCalled()

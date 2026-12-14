@@ -33,6 +33,7 @@ public final class DurableProcessCompiler {
     private final StructuredControlFlowAnalyzer analyzer = new StructuredControlFlowAnalyzer();
     private final ScriptExecutorRegistry scriptExecutors;
     private final DurableProcessEligibilityChecker eligibilityChecker;
+    private final DurableProcessEligibilityChecker recoveryChecker;
     private final DurableMachineLowerer machineLowerer;
     private final boolean deploymentCapabilities;
 
@@ -47,7 +48,8 @@ public final class DurableProcessCompiler {
     DurableProcessCompiler(ScriptExecutorRegistry scriptExecutors, DurableExpressionValidator expressionValidator,
             boolean deploymentCapabilities) {
         this.scriptExecutors = Objects.requireNonNull(scriptExecutors, "scriptExecutors");
-        eligibilityChecker = new DurableProcessEligibilityChecker(this.scriptExecutors, expressionValidator);
+        eligibilityChecker = new DurableProcessEligibilityChecker(this.scriptExecutors, expressionValidator, true);
+        recoveryChecker = new DurableProcessEligibilityChecker(this.scriptExecutors, expressionValidator, false);
         machineLowerer = new DurableMachineLowerer(expressionValidator);
         this.deploymentCapabilities = deploymentCapabilities;
     }
@@ -103,22 +105,31 @@ public final class DurableProcessCompiler {
                             new DurableProcessEligibility.Problem("DURABLE_CONTROL_FLOW_INVALID", null,
                                     Objects.toString(failure.getMessage(), "Invalid control flow")))));
         }
-        DurableProcessEligibility eligibility = deploymentCapabilities
-                ? eligibilityChecker.checkForLowering(semantics, structure)
-                : eligibilityChecker.checkStructure(semantics, structure);
-        eligibility.requireEligible();
-        return machineLowerer.lower(semantics, structure);
+        return lower(semantics, structure);
     }
 
     /**
      * Lowers one eligible semantic plan using the shared structure analyzed by the source compiler.
      */
     public DurableMachinePlan lower(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
+        return lower(semanticPlan, structuredPlan, eligibilityChecker);
+    }
+
+    /**
+     * Reconstructs an already pinned definition under its original structural constraints.
+     * New admissions must pass the current checks before registration, even on a cache hit.
+     */
+    public DurableMachinePlan lowerStored(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan) {
+        return lower(semanticPlan, structuredPlan, recoveryChecker);
+    }
+
+    private DurableMachinePlan lower(ProcessSemanticPlan semanticPlan, StructuredControlFlowPlan structuredPlan,
+            DurableProcessEligibilityChecker checker) {
         ProcessSemanticPlan semantics = Objects.requireNonNull(semanticPlan, "semanticPlan");
         StructuredControlFlowPlan structure = Objects.requireNonNull(structuredPlan, "structuredPlan");
         DurableProcessEligibility eligibility = deploymentCapabilities
-                ? eligibilityChecker.checkForLowering(semantics, structure)
-                : eligibilityChecker.checkStructure(semantics, structure);
+                ? checker.checkForLowering(semantics, structure)
+                : checker.checkStructure(semantics, structure);
         eligibility.requireEligible();
         return machineLowerer.lower(semantics, structure);
     }

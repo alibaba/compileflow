@@ -155,7 +155,7 @@ public final class ActionExecutor {
         while (true) {
             checkCancellation();
             attempt++;
-            ActionExecutionContext actionContext = attempt == 1 ? invocation : actionAttempt(invocation, attempt);
+            ActionExecutionContext actionContext = invocation.withAttemptNumber(attempt);
             Throwable failure = null;
             Attempt progress = new Attempt();
 
@@ -164,7 +164,7 @@ public final class ActionExecutor {
             if (invocationBudgetNanos > 0L && remainingNanos <= 0L) {
                 if (attempt > 1) {
                     attempt--;
-                    actionContext = attempt == 1 ? invocation : actionAttempt(invocation, attempt);
+                    actionContext = invocation.withAttemptNumber(attempt);
                 }
                 failure = invocationTimeout(timeoutMs, null);
             }
@@ -555,12 +555,6 @@ public final class ActionExecutor {
         long invocationOrdinal = engineContext.nextActionInvocationOrdinal(exactNodeId);
         return new ActionExecutionContext(processInvocationId, engineContext.namespace(), engineContext.processCode(),
                 engineContext.modelType(), sourceDigest, exactNodeId, invocationOrdinal, 1);
-    }
-
-    private static ActionExecutionContext actionAttempt(ActionExecutionContext invocation, int attemptNumber) {
-        return new ActionExecutionContext(invocation.getProcessInvocationId(), invocation.getNamespace(),
-                invocation.getProcessCode(), invocation.getModelType(), invocation.getSourceDigest(),
-                invocation.getNodeId(), invocation.getInvocationOrdinal(), attemptNumber);
     }
 
     private static String requireExecutionIdentity(String value, String name) {

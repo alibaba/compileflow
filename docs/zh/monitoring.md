@@ -115,7 +115,8 @@ Effect 的执行和对账上报结果后，根据 Store 返回的处理结果记
 这些计数反映本实例收到的 Store 返回结果，不决定业务状态，也不等于去重后的业务完成数。
 `result_retained` 不表示 Effect 已完成，`result_different` 和 `result_conflict` 不表示已设置人工处理标记。
 `review_required` 统计人工处理标记写入成功的操作，不是当前待处理数量。
-计数随运行时实例重建而清零；需要核对当前状态、已确认的结果或原执行尝试的证据时，使用 Durable 查询与运维接口。
+计数随运行时实例重建而清零。使用 Durable 查询与运维接口核对当前状态和已确认的结果。
+如需核实某次 Effect 尝试的原始证据，需由获得存储访问授权的集成方使用原 `EffectLease` 调用 `DurableEffectStore.findEffectResultEvidence`。
 
 exporter 可能按指标后端规则转换名称。配置 Micrometer 过滤器时使用上表名称，查询监控后端时使用 exporter 导出的名称。
 

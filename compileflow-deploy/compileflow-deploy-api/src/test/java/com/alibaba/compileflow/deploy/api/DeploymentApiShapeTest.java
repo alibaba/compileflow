@@ -45,9 +45,9 @@ class DeploymentApiShapeTest {
             Map.entry(API_PACKAGE + ".runtime", Set.of("ProcessVersionRuntime", "VersionRuntimeLease")),
             Map.entry(API_PACKAGE + ".spi", Set.of("ProcessArtifactSource")),
             Map.entry(API_PACKAGE + ".version",
-                    Set.of("PublishedProcessCursor", "PublishedProcessPage", "PublishedProcessQuery",
-                            "PublishedProcessVersion", "PublishedVersionCursor", "PublishedVersionPage",
-                            "PublishedVersionQuery")));
+                    Set.of("ProcessPublicationPreview", "PublishedProcessCursor", "PublishedProcessPage",
+                            "PublishedProcessQuery", "PublishedProcessVersion", "PublishedVersionCursor",
+                            "PublishedVersionPage", "PublishedVersionQuery")));
 
     @Test
     void keepsSupportedTopLevelTypesExplicitlyAllowlisted() throws Exception {

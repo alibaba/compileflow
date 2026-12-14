@@ -13,6 +13,7 @@ import { MAX_LOOP_ITERATIONS } from '@/shared/processes/types/loopLimits'
 import { selectCurrentProcess } from '../../store/editorSlice'
 
 import { InvalidPropertyValue } from './InvalidPropertyValue'
+import { OptionalConditionField } from './OptionalConditionField'
 import { PropertyValueGuard } from './PropertyValueGuard'
 
 interface BpmnLoopCharacteristicsFieldsProps {
@@ -127,11 +128,10 @@ function StandardLoopFields({
           kind="string"
           onClear={() => update({ loopCondition: undefined })}
         >
-          <Input.TextArea
-            value={value.loopCondition || ''}
-            onChange={(event) => update({ loopCondition: event.target.value || undefined })}
-            aria-label={t('designer.props.node.loop.whileExpr')}
-            rows={3}
+          <OptionalConditionField
+            value={value.loopCondition}
+            onChange={(loopCondition) => update({ loopCondition })}
+            label={t('designer.props.node.loop.whileExpr')}
           />
         </PropertyValueGuard>
       </Form.Item>
