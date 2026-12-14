@@ -3,7 +3,10 @@ WORKDIR /workbench
 COPY compileflow-workbench/package.json compileflow-workbench/pnpm-lock.yaml compileflow-workbench/pnpm-workspace.yaml ./
 COPY compileflow-workbench/patches patches
 COPY compileflow-workbench/web/package.json web/
-RUN npm install --global --ignore-scripts pnpm@11.11.0
+COPY compileflow-workbench/docker/pnpm-bootstrap/ /opt/pnpm-bootstrap/
+# npm ci verifies the committed pnpm artifact integrity before execution.
+RUN npm ci --prefix /opt/pnpm-bootstrap --ignore-scripts --no-audit --no-fund
+ENV PATH="/opt/pnpm-bootstrap/node_modules/.bin:${PATH}"
 RUN pnpm install --frozen-lockfile --filter @compileflow/workbench-web
 COPY compileflow-workbench/web web
 COPY compileflow-workbench/scripts/check-web-bundle-budget.mjs scripts/
