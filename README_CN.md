@@ -60,6 +60,34 @@ CompileFlow Durable 是可嵌入的持久化执行引擎，适用于跨系统业
 使用包含 `jdk.compiler` 的完整 JDK 17、21 或 25，生成的字节码以 Java 17 为目标。
 检查 `java -version` 和 `./mvnw -version` 是否使用同一个受支持的 JDK；如不一致，参照[工具链配置](docs/zh/quick-start.md#前置条件)调整。
 
+在 macOS 或 Linux 的源码仓库根目录运行一个完整报价流程。它先检查主流程和定价子流程，再调用 Java 引擎计算金卡会员折扣，无需 Spring 或数据库。
+
+```bash
+./cf demo
+./cf demo --input '{"customerTier":"PLATINUM"}'
+```
+
+用 `./cf --help` 查看全部六个命令，用 `./cf test --help` 查看用例和报告选项。
+
+同一笔 1500 分的订单，金卡实付 1350 分，换成白金卡后实付 1200 分。首次运行会通过 Maven Wrapper 构建所需模块。
+[本地运行指南](examples/flow-runner/README.zh-CN.md)介绍如何修改输入、检查子流程依赖，以及运行从 Workbench 下载的 XML。
+
+独立版设计器可以下载流程和回归用例。用 `./cf test` 对照预期输出，分别验证编译和解释两种模式。加 `--junit` 可将结果交给 CI。要[在设计器中核对失败用例](examples/flow-runner/README.zh-CN.md#在设计器中核对-java-测试结果)，勾选“保存并回读报告”，执行一次生成的命令。
+
+用 `./cf verify` 在临时数据库中演练[发布与回滚](examples/spring-boot-deployment/README.md)和[进程崩溃恢复](examples/spring-boot-durable-postgresql/README.md)。验证需要 Python 和本机 PostgreSQL 服务端工具，结束后会清理临时数据库。运行 [`./cf verify --databases`](examples/flow-runner/README.zh-CN.md#验证部署恢复和数据库) 可额外验证 PostgreSQL 和 MySQL 存储。
+
+**六笔订单都符合预期，优惠还会超出上限吗？** 用[独立业务规则](examples/flow-runner/README.zh-CN.md#独立验收业务规则)逐分检查金卡订单的优惠门槛，再验一笔百元订单。
+
+```bash
+./cf compare --demo --contract examples/flow-runner/compare/limits.json --html > quote.html
+```
+
+命令返回 1，报告保留在 `quote.html`。六例全部通过，报告却指出两个不同的问题。用例 #1 和 #2 要求订单从 14.99 元增到 15 元时实付下降，这与“实付不得下降”冲突。另一个问题出现在用例没覆盖的 15.05 元，新增优惠第一次超过 1.50 元。前者需要确认业务要求，后者可以修改定价公式。
+
+将最后的输出选项换成 `--json > review.json`，可在 Workbench 的「运维 → 流程管理 → 变更审查」核对原始规则和用例文件。文件仅在浏览器本地读取。
+
+### 接入 Spring Boot
+
 使用已发布的开发快照时，先配置[快照仓库](docs/zh/quick-start.md#开发快照)。
 如果快照尚未发布，或需要使用某个特定源码版本，可从源码构建并安装所需模块：
 

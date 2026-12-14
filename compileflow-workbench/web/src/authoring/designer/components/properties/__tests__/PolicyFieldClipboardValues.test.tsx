@@ -68,6 +68,24 @@ function mountClipboardPolicy(kind: PolicyKind, rawPolicy: Record<string, unknow
   return { clipboard, original, onChange, toggle }
 }
 
+test.each(['retry', 'reconcile'] as const)(
+  'only explains the independent query budget for %s when applicable',
+  (recovery) => {
+    mountClipboardPolicy('effectPolicy', {
+      recovery,
+      maxAttempts: 2,
+      recoveryDelay: 'PT1S',
+      ...(recovery === 'reconcile' ? { maxReconcileAttempts: 3 } : {}),
+    })
+    expect(
+      screen.getByRole('spinbutton', { name: 'designer.props.common.effectMaxAttempts' })
+    ).toHaveValue('2')
+    const hint = screen.queryByText('designer.props.common.maxReconcileAttemptsHelp')
+    if (recovery === 'reconcile') expect(hint).toBeVisible()
+    else expect(hint).not.toBeInTheDocument()
+  }
+)
+
 const malformedFields = [
   ...[
     'timeout',

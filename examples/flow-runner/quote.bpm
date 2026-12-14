@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="example.quote" name="Quote">
+    <var name="subtotalCents" dataType="java.lang.Integer" inOutType="param" defaultValue="1500"/>
+    <var name="customerTier" dataType="java.lang.String" inOutType="param" defaultValue="GOLD"/>
+    <var name="discountCents" dataType="java.lang.Integer" inOutType="return"/>
+    <var name="payableCents" dataType="java.lang.Integer" inOutType="return"/>
+    <start id="start" name="Start" g="20,80,32,32">
+        <transition to="priceOrder"/>
+    </start>
+    <bpmCall id="priceOrder" code="example.order.pricing" name="Calculate discount"
+             classpath="flows/order-pricing.bpm" g="100,70,140,48">
+        <input source="subtotalCents" target="subtotalCents"/>
+        <input source="customerTier" target="customerTier"/>
+        <output source="discountCents" target="discountCents"/>
+        <output source="payableCents" target="payableCents"/>
+        <transition to="end"/>
+    </bpmCall>
+    <end id="end" name="End" g="300,80,32,32"/>
+</bpm>

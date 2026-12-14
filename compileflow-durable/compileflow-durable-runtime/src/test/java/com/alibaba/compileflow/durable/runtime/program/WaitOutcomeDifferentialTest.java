@@ -36,6 +36,7 @@ import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
 import com.alibaba.compileflow.engine.bpmn.semantic.BpmnSemanticFrontend;
 import com.alibaba.compileflow.engine.bpmn.validation.BpmnModelValidator;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
+import com.alibaba.compileflow.engine.core.controlflow.StructuredControlFlowAnalyzer;
 import com.alibaba.compileflow.engine.core.runtime.script.ScriptExecutorRegistry;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
@@ -161,6 +162,25 @@ class WaitOutcomeDifferentialTest {
             FrontierStepResult.Completed completed = (FrontierStepResult.Completed) done.outcome();
             assertThat(completed.output()).containsEntry("result", timedOut ? "TIMED_OUT" : "allow");
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Format.class)
+    void pinnedWaitWithAReservedSourceCanStillRecoverItsTimeout(Format format) throws Exception {
+        String xml = withChoiceOutput(format, source(format)).replace("decision", "$type");
+        ProcessSemanticPlan semantics = validatedSemantics(format, xml);
+        var compiler = new DurableProcessCompiler();
+        assertThat(compiler.check(semantics).isEligible()).isFalse();
+        var machine = compiler.lowerStored(semantics, new StructuredControlFlowAnalyzer().analyze(semantics));
+        var serializer = new DurableValueSerializer(machine);
+        MachineTurnResult waiting =
+                programs(machine).advance(ContinuationSnapshot.start(Map.of("choice", "old")), List.of(), false);
+        ContinuationSnapshot recovered = serializer.decode(serializer.encode(waiting.continuation()));
+        var timeout = fact(new BoundaryCompletion.WaitTimedOut(7, "approval", DEADLINE, DEADLINE));
+        MachineTurnResult done = programs(machine).advance(recovered, List.of(timeout), false);
+        assertThat(done.outcome())
+            .isInstanceOfSatisfying(FrontierStepResult.Completed.class, completed -> assertThat(completed.output())
+                .containsEntry("result", "TIMED_OUT"));
     }
 
     @ParameterizedTest

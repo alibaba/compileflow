@@ -296,8 +296,7 @@ Durable 保存精确目标和调用点标识，恢复时不重新读取当前定
 `cf:index` 可选；迭代内的变量名不能与流程变量或外层作用域的变量冲突。
 `cf:itemType` 必填，必须显式声明元素的 Java 类型；解析和语义分析不会自动补为 `java.lang.Object`。
 
-`cf:collection` 引用的变量必须声明为 `Iterable` 或数组。如果声明恰好有一个直接类型参数，该参数必须与 `cf:itemType` 兼容；
-其他声明在运行时逐个检查元素。并行模式还要求输入声明兼容 `java.util.List`。
+`cf:collection` 引用的变量必须声明为 `Iterable` 或数组。引擎沿继承关系解析 `Iterable<E>`，可确定的元素类型必须能赋给 `cf:itemType`。通配符按上界检查。运行时仍会逐个检查元素。并行模式还要求输入声明兼容 `java.util.List`。
 
 需要收集输出时，同时设置 `cf:target` 和 `cf:source`；同时省略则不收集迭代结果。
 目标必须是声明为 `java.util.List` 的流程变量，不能使用具体 List 实现。
@@ -394,6 +393,7 @@ Timer 捕获事件拒绝这些 Wait 属性及输出映射。
 
 `messageRef` 及 `incoming`/`outgoing` 引用允许使用本文件 ID 简写，或指向当前 `definitions.targetNamespace` 的已绑定 QName。
 未绑定前缀、外部命名空间和跨文档 import 不受支持。
+Wait 引用的 `message` 必须有非空白的 `name`，它是事件选择名，最多 512 个 Unicode 码点，不得有首尾空白、控制字符或格式字符。无效时诊断定位到引用节点的 `messageRef`。
 `sequenceFlow` 的 `sourceRef` 和 `targetRef` 是必填的本地 XML IDREF；网关可选的 `default` 属性一旦声明也必须是本地 IDREF。
 这些属性不接受命名空间前缀或首尾空白。流程连线以 `sequenceFlow` 为准；
 `incoming`/`outgoing` 可以省略；列出某个方向时必须完整、无重复且与源/目标一致。

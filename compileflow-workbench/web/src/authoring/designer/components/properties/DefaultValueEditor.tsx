@@ -1,4 +1,6 @@
-import { Flex, Input, Switch } from 'antd'
+import { Flex, Switch } from 'antd'
+
+import { XmlValueTextArea } from './XmlValueTextArea'
 
 interface DefaultValueEditorProps {
   value: string | undefined
@@ -30,13 +32,12 @@ export function DefaultValueEditor({
         onChange={(checked) => onChange(checked ? '' : undefined)}
         aria-label={enabledLabel}
       />
-      <Input.TextArea
+      <XmlValueTextArea
         size={size}
-        autoSize={{ minRows: 1, maxRows: 6 }}
         style={{ flex: 1, minWidth: 0 }}
         disabled={disabled || !enabled}
         value={value ?? ''}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={onChange}
         placeholder={placeholder}
         aria-label={inputLabel ?? placeholder}
       />

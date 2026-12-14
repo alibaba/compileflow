@@ -146,4 +146,70 @@ test('a published version remains discoverable and deployable in the browser aft
     }
   )
   expect(result).toMatchObject({ success: true, result: { version_marker: 'retained' } })
+
+  // The same published identity must remain discoverable from the execution form.
+  // Browsing, searching with Enter, and selecting must never admit a new invocation.
+  const admissions: string[] = []
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname.endsWith('/async-invocations')) {
+      admissions.push(req.url())
+    }
+  })
+  await page.goto(
+    `${browserUrl}/operate/executions?${new URLSearchParams({ processCode: code, version: version.version })}`
+  )
+  const main = page.getByRole('main')
+  const submit = main.getByRole('button', { name: '执行已发布流程', exact: true })
+  await expect(submit).toBeEnabled()
+  await main.getByRole('button', { name: '选择已发布流程' }).click()
+  const processPicker = page.getByRole('dialog', { name: '选择已发布流程' })
+  const search = processPicker.getByLabel('按前缀搜索')
+  await search.fill(code)
+  const catalogResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      url.pathname === '/api/published-processes' && url.searchParams.get('codePrefix') === code
+    )
+  })
+  await search.press('Enter')
+  expect((await catalogResponse).ok()).toBeTruthy()
+  await processPicker.getByRole('button', { name: code, exact: true }).click()
+  await expect(main.getByLabel('流程编码', { exact: true })).toHaveValue(code)
+  await expect(main.getByLabel('版本或 Alias', { exact: true })).toHaveValue(version.version)
+  expect(admissions).toEqual([])
+  // Switching selector domains explicitly invalidates the previous target.
+  await main.getByRole('radio', { name: 'Alias', exact: true }).check()
+  await expect(main.getByLabel('版本或 Alias', { exact: true })).toHaveValue('')
+  await main.getByRole('radio', { name: '精确版本', exact: true }).check()
+  await main.getByRole('button', { name: '选择已发布版本' }).click()
+  const versionPicker = page.getByRole('dialog', { name: '选择已发布版本' })
+  await versionPicker.getByRole('button', { name: version.version, exact: true }).click()
+  await expect(main.getByLabel('版本或 Alias', { exact: true })).toHaveValue(version.version)
+  expect(admissions).toEqual([])
+  const admission = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === `/api/processes/${code}/async-invocations`
+  )
+  await submit.click()
+  const admitted = await expectJson<{ invocationId: string }>(await admission)
+  expect(admissions).toHaveLength(1)
+  await expect(page).toHaveURL(new RegExp(`invocationId=${admitted.invocationId}`))
+  await expect
+    .poll(
+      async () =>
+        expectJson(
+          await request.get(`${serverUrl}/api/async-invocations/${admitted.invocationId}`, {
+            headers: apiHeaders(),
+          })
+        ),
+      { timeout: 15000 }
+    )
+    .toMatchObject({
+      invocationId: admitted.invocationId,
+      processCode: code,
+      status: 'succeeded',
+      routing: { requestedVersion: version.version, effectiveVersion: version.version },
+      response: { success: true, result: { version_marker: 'retained' } },
+    })
 })

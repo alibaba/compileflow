@@ -252,6 +252,37 @@ class DefaultProcessDeploymentServiceTest {
     }
 
     @Test
+    void repairsACommittedArtifactWithoutRepublishingOrChangingTheVersion() {
+        VersionPublicationService publication = mock(VersionPublicationService.class);
+        ArtifactProjectionCoordinator artifacts = mock(ArtifactProjectionCoordinator.class);
+        ProcessVersionStore versions = mock(ProcessVersionStore.class);
+        ProcessRef.Version ref = ProcessRef.version("default", "order.process", "v1");
+        ProcessVersionRecord record = mock(ProcessVersionRecord.class);
+        when(record.getRef()).thenReturn(ref);
+        when(versions.find(ref.namespace(), ref.code(), ref.version())).thenReturn(Optional.of(record));
+        DefaultProcessDeploymentService service = new DefaultProcessDeploymentService(publication, artifacts,
+                new DeploymentOperationMetrics(), mock(RolloutService.class), versions, mock(ProcessAliasStore.class),
+                Optional.empty());
+
+        service.ensureArtifactProjected(ref);
+        Mockito.verifyNoInteractions(versions);
+        when(artifacts.isProjectionRequired()).thenReturn(true);
+        Mockito
+            .doThrow(DeploymentException.of(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED, "offline"))
+            .doNothing()
+            .when(artifacts)
+            .ensureProjected(record);
+        assertThatThrownBy(() -> service.ensureArtifactProjected(ref))
+            .isInstanceOfSatisfying(DeploymentException.class, error -> {
+                assertThat(error.getErrorCode()).isEqualTo(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED);
+                assertThat(error.getCommitOutcome()).isEqualTo(DeploymentException.CommitOutcome.COMMITTED);
+            });
+        service.ensureArtifactProjected(ref);
+        verify(artifacts, Mockito.times(2)).ensureProjected(record);
+        Mockito.verifyNoInteractions(publication);
+    }
+
+    @Test
     void publishesAndProjectsThroughTheFacade() {
         VersionPublicationService publication = mock(VersionPublicationService.class);
         ArtifactProjectionCoordinator artifacts = mock(ArtifactProjectionCoordinator.class);

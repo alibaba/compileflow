@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.codec;
 
+import com.alibaba.compileflow.durable.runtime.state.DurableJsonFields;
 import com.alibaba.compileflow.durable.api.validation.DurablePayload;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.StateOutputBinding;
@@ -48,6 +49,7 @@ import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
+import com.alibaba.compileflow.engine.core.type.DataTypeException;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
 import java.lang.reflect.Array;
 import java.lang.reflect.Modifier;
@@ -69,6 +71,7 @@ import java.util.Objects;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import tools.jackson.core.JsonParser;
@@ -132,7 +135,6 @@ public final class DurableValueSerializer {
     private static final Set<Class<? extends JsonNode>> STANDARD_NODE_TYPES = Set.of(ObjectNode.class, ArrayNode.class,
             StringNode.class, BinaryNode.class, ShortNode.class, IntNode.class, LongNode.class, BigIntegerNode.class,
             FloatNode.class, DoubleNode.class, DecimalNode.class, BooleanNode.class, NullNode.class);
-    private static final Set<String> TYPE_ID_NAMES = Set.of("@class", "@type", "$type");
     private final ProcessStateSchema schema;
     private final Map<String, ResumeDescriptor> resumes;
     private final Map<String, JavaType> variableTypes;
@@ -1152,11 +1154,7 @@ public final class DurableValueSerializer {
             throw invalid("Process call source input does not match the admitted mapping", null);
         }
         Map<String, Object> normalized = new LinkedHashMap<>();
-        input.forEach((name, value) -> {
-            JavaType type = variableTypes.get(name);
-            Object converted = value == null ? null : DataTypes.transfer(value, boxed(type.getRawClass()));
-            normalized.put(name, converted);
-        });
+        input.forEach((name, value) -> normalized.put(name, convertProcessCallValue(name, value)));
         call
             .inputs()
             .stream()
@@ -1166,6 +1164,36 @@ public final class DurableValueSerializer {
                 normalized.put(binding.target(), DataTypes.parseInputLiteral(type.getRawClass(), binding.value()));
             });
         return Collections.unmodifiableMap(normalized);
+    }
+
+    /**
+     * Check erased containers at the call boundary even if the child never reaches a checkpoint.
+     * Only the top-level value is eligible for scalar conversion.
+     */
+    public Object convertProcessCallValue(String target, Object value) {
+        JavaType type = Objects.requireNonNull(variableTypes.get(target), "Unknown Process call target");
+        Class<?> raw = DataTypes.getWrapperClass(type.getRawClass());
+        final Object converted;
+        try {
+            converted = DataTypes.transfer(value, raw);
+        } catch (DataTypeException.SourceReadException failure) {
+            // The application did not supply a value. Preserve ordinary turn-fault handling.
+            throw failure;
+        } catch (DataTypeException.ConversionException failure) {
+            throw new InvalidProcessCallValueException(
+                    "Cannot convert value for '" + target + "' to " + type.toCanonical());
+        }
+        requireDeclaredValue(converted, type, ignored -> new InvalidProcessCallValueException(
+                "Value for '" + target + "' does not match the declared type " + type.toCanonical()));
+        return converted;
+    }
+
+    public static final class InvalidProcessCallValueException extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+
+        private InvalidProcessCallValueException(String message) {
+            super(message);
+        }
     }
 
     private Map<String, Object> decodeProcessVariables(JsonNode source, String location) {
@@ -1365,7 +1393,8 @@ public final class DurableValueSerializer {
     private static JsonNode applicationTree(ObjectMapper mapper, Limits limits, Object value, JavaType type,
             String location) {
         try {
-            requireDeclaredValue(value, type, location);
+            requireDeclaredValue(value, type, mismatch -> invalid(location + " does not match declared type " + mismatch,
+                    null));
         } catch (DurableEncodingLimitException failure) {
             throw invalid(location + " could not be read", failure);
         }
@@ -1401,27 +1430,28 @@ public final class DurableValueSerializer {
         }
     }
 
-    private static void requireDeclaredValue(Object value, JavaType type, String location) {
+    private static void requireDeclaredValue(Object value, JavaType type,
+            Function<JavaType, IllegalArgumentException> mismatch) {
         if (value == null) {
             return;
         }
-        if (!boxed(type.getRawClass()).isInstance(value)) {
-            throw invalid(location + " does not match declared type " + type, null);
+        if (!DataTypes.getWrapperClass(type.getRawClass()).isInstance(value)) {
+            throw mismatch.apply(type);
         }
         // Erased containers must obey the same declared-value rule as a scalar variable.
         // Stop at application objects; their structure is validated by the existing typed read.
         if (type.isMapLikeType()) {
             for (Map.Entry<?, ?> entry : ((Map<?, ?>) value).entrySet()) {
-                requireDeclaredValue(entry.getKey(), type.getKeyType(), location);
-                requireDeclaredValue(entry.getValue(), type.getContentType(), location);
+                requireDeclaredValue(entry.getKey(), type.getKeyType(), mismatch);
+                requireDeclaredValue(entry.getValue(), type.getContentType(), mismatch);
             }
         } else if (type.isCollectionLikeType()) {
             for (Object item : (Collection<?>) value) {
-                requireDeclaredValue(item, type.getContentType(), location);
+                requireDeclaredValue(item, type.getContentType(), mismatch);
             }
         } else if (type.isArrayType() && !type.getContentType().isPrimitive()) {
             for (int index = 0; index < Array.getLength(value); index++) {
-                requireDeclaredValue(Array.get(value, index), type.getContentType(), location);
+                requireDeclaredValue(Array.get(value, index), type.getContentType(), mismatch);
             }
         }
     }
@@ -1832,7 +1862,7 @@ public final class DurableValueSerializer {
             ObjectNode copy = mapper.createObjectNode();
             for (Map.Entry<String, JsonNode> property : node.properties()) {
                 String name = property.getKey();
-                if (TYPE_ID_NAMES.contains(name)) {
+                if (DurableJsonFields.isTypeIdentifier(name)) {
                     throw invalid("Persisted type identifiers are not supported", null);
                 }
                 copy.set(name, copyEncodingTree(mapper, property.getValue(), maxDepth, depth + 1));
@@ -1861,7 +1891,7 @@ public final class DurableValueSerializer {
         requireStandardNode(node);
         if (node.isObject()) {
             for (Map.Entry<String, JsonNode> property : node.properties()) {
-                if (TYPE_ID_NAMES.contains(property.getKey())) {
+                if (DurableJsonFields.isTypeIdentifier(property.getKey())) {
                     throw invalid("Persisted type identifiers are not supported", null);
                 }
                 rejectUnsafeTree(property.getValue());
@@ -1893,37 +1923,6 @@ public final class DurableValueSerializer {
             throw invalid(name + " must be a 32-bit integer", null);
         }
         return value.intValue();
-    }
-
-    private static Class<?> boxed(Class<?> type) {
-        if (!type.isPrimitive()) {
-            return type;
-        }
-        if (type == int.class) {
-            return Integer.class;
-        }
-        if (type == long.class) {
-            return Long.class;
-        }
-        if (type == boolean.class) {
-            return Boolean.class;
-        }
-        if (type == double.class) {
-            return Double.class;
-        }
-        if (type == float.class) {
-            return Float.class;
-        }
-        if (type == short.class) {
-            return Short.class;
-        }
-        if (type == byte.class) {
-            return Byte.class;
-        }
-        if (type == char.class) {
-            return Character.class;
-        }
-        return type;
     }
 
     private static ClassLoader contextClassLoader() {

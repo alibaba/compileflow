@@ -1073,11 +1073,20 @@
         <profile>
             <id>examples</id>
             <modules>
+                <module>examples/flow-runner</module>
                 <module>examples/spring-boot-basic</module>
                 <module>examples/spring-boot-order-fulfillment</module>
                 <module>examples/spring-boot-deployment</module>
                 <module>examples/spring-boot-durable-postgresql</module>
             </modules>
+        </profile>
+
+        <!-- Isolate CLI compilation from classes in use by a running application or test suite. -->
+        <profile>
+            <id>local-runner</id>
+            <build>
+                <directory>target/local-runner</directory>
+            </build>
         </profile>
 
         <!--

@@ -56,6 +56,9 @@ final class PostgresAdmissionTransaction<T> {
             phase = PostgresAdmissionPhase.BODY;
             bodyEntered = true;
             value = work.execute(connection);
+            // PostgreSQL can answer COMMIT with ROLLBACK after a swallowed statement failure.
+            // Surface an aborted transaction while it is still safe to confirm rollback.
+            executeStatements("SELECT 1");
             phase = PostgresAdmissionPhase.COMMIT;
             commitAttempted = true;
             connection.commit();
@@ -102,17 +105,18 @@ final class PostgresAdmissionTransaction<T> {
         // The setter itself may have changed state before throwing, so ownership starts before the call.
         transactionTouched = true;
         connection.setAutoCommit(false);
-        configureLocalSettings();
+        executeStatements("SET LOCAL search_path = public",
+                "SELECT " + PostgresExecutionProtocol.SYNCHRONOUS_COMMIT_SETTING, "SET LOCAL lock_timeout = '5s'",
+                "SET LOCAL statement_timeout = '30s'");
     }
 
-    private void configureLocalSettings() throws SQLException {
+    private void executeStatements(String... commands) throws SQLException {
         Statement statement = connection.createStatement();
         Throwable failure = null;
         try {
-            statement.execute("SET LOCAL search_path = public");
-            statement.execute("SELECT " + PostgresExecutionProtocol.SYNCHRONOUS_COMMIT_SETTING);
-            statement.execute("SET LOCAL lock_timeout = '5s'");
-            statement.execute("SET LOCAL statement_timeout = '30s'");
+            for (String command : commands) {
+                statement.execute(command);
+            }
         } catch (SQLException | RuntimeException | Error problem) {
             failure = problem;
         } finally {

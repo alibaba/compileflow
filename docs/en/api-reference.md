@@ -282,6 +282,8 @@ Preflight options and reports use these APIs:
 | --- | --- | --- |
 | `ProcessPreflightOptions` | `static ProcessPreflightOptions fast();` | Select `LINT` |
 | `ProcessPreflightOptions` | `static ProcessPreflightOptions strict();` | Select `LINT` and `RUNTIME_CHECK` |
+| `ProcessPreflightOptions.Builder` | `ProcessPreflightOptions.Builder includeProcessCalls(boolean enabled);` | Include transitive calls in `RUNTIME_CHECK` |
+| `ProcessPreflightOptions` | `boolean includesProcessCalls();` | Read the call graph setting (default `false`) |
 | `ProcessPreflightReport` | `ProcessPreflightReport.OverallStatus getOverallStatus();` | Read the overall `PASS` or `FAIL` result |
 
 `LINT` checks process structure and the semantic rules shared by execution modes. `RUNTIME_CHECK` checks whether the selected `ProcessEngine`
@@ -293,9 +295,13 @@ installed in the cache, bound to a Version, or retained for execution. Preflight
 To check a Durable process and its complete static dependency graph, use `DurableProcessEngine.tooling()`;
 a successful `ProcessEngine` preflight does not establish Durable support.
 
-`fast()` and `strict()` both default to a one-minute deadline. The builder accepts another positive, whole-millisecond `Duration`.
-Read the settings with `isLintEnabled()`, `isRuntimeCheckEnabled()`, and `getTimeout()`.
-Preflight checks only the supplied root definition, not its transitive process-call dependencies. Each definition produces a `ProcessPreflightReport`. Its `getItems()` method lists stage diagnostics, with `PASS`, `FAIL`, or `TIMEOUT`
+`fast()` and `strict()` check only the supplied definition. With `includeProcessCalls(true)`, `LINT` still checks the root,
+and `RUNTIME_CHECK` follows all declared calls. Combining this option with `runtimeCheckEnabled(false)` causes `build()`
+to throw `IllegalArgumentException`. See [Check the call graph at startup](advanced-features.md#check-the-call-graph-at-startup).
+
+The entire operation shares a one-minute timeout by default. The builder accepts another positive, whole-millisecond
+`Duration`. Read the stages and timeout with `isLintEnabled()`, `isRuntimeCheckEnabled()`, and `getTimeout()`.
+Each request produces one `ProcessPreflightReport`. Its `getItems()` method lists stage diagnostics, with `PASS`, `FAIL`, or `TIMEOUT`
 from each item's `getStatus()`. A failed or timed-out stage makes the overall result `FAIL`.
 
 Use `warmUp` or `load` when you need runtimes ready for execution; successful preflight does not perform either operation.
@@ -356,6 +362,12 @@ The application manages this dependency, which is not declared in the extension 
 Use `compileflow-deploy-api` to manage process versions and routes. `ProcessDeploymentService` publishes immutable versions
 and changes traffic through rollout commands that check revisions. Publishing a version does not install its runtime or route traffic to it.
 Rollback creates a new rollout and preserves the existing history. `retireAlias` records a completed `RETIRE` rollout with no target Version; the captured baseline can be restored through rollback. Promote or abort an active canary before retirement. `getAlias` returns the retired state with its positive revision and no stable Version; an empty result means the Alias has never been created. To reactivate it, create an all-at-once rollout using that revision.
+
+`previewPublication(PublishProcessVersionCommand)` checks publication without writing and returns a
+`ProcessPublicationPreview`. Inspect `ref()`, `artifactDigest()`, `callBindings()` and `alreadyPublished()`
+for the proposed version, artifact, direct calls and prior publication. For binding failures,
+`DeploymentException.getCallSiteId()` and `getDependency()` provide optional context. Either can be null.
+Custom services that do not implement the check throw `UnsupportedOperationException`. Invoke `publish` separately.
 
 Create rollout commands with `CreateRolloutCommand.allAtOnce(alias, target, expectedAliasRevision)` or
 `canary(alias, target, initialWeightBps, expectedAliasRevision)`, followed by `.idempotencyKey(...)`, `.actor(...)`,

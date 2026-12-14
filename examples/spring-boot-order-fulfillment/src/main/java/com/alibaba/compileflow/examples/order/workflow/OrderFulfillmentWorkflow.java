@@ -40,7 +40,8 @@ public class OrderFulfillmentWorkflow {
 
     public OrderFulfillmentWorkflow(ProcessEngine processEngine) {
         this.processEngine = processEngine;
-        ProcessPreflightReport report = processEngine.tooling().preflight(PROCESS, ProcessPreflightOptions.strict());
+        ProcessPreflightOptions options = ProcessPreflightOptions.builder().includeProcessCalls(true).build();
+        ProcessPreflightReport report = processEngine.tooling().preflight(PROCESS, options);
         if (report.getOverallStatus() != ProcessPreflightReport.OverallStatus.PASS) {
             String diagnostics = report
                 .getItems()

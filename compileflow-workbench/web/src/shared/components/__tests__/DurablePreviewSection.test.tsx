@@ -40,7 +40,7 @@ describe('Durable preview identity', () => {
         />
       </MemoryRouter>
     )
-    const button = screen.getByRole('button', { name: '创建预览 Run' })
+    const button = screen.getByRole('button', { name: '启动预览' })
     fireEvent.click(button)
     fireEvent.click(button)
     expect(startDurablePreview).toHaveBeenCalledOnce()
@@ -75,7 +75,7 @@ describe('Durable preview identity', () => {
         />
       </MemoryRouter>
     )
-    expect(screen.getByRole('button', { name: '创建预览 Run' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '启动预览' })).toBeDisabled()
     expect(startDurablePreview).not.toHaveBeenCalled()
   })
 
@@ -92,7 +92,7 @@ describe('Durable preview identity', () => {
         />
       </MemoryRouter>
     )
-    expect(screen.getByRole('button', { name: '创建预览 Run' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '启动预览' })).toBeDisabled()
     expect(screen.getByText('当前预览服务器暂停接收新的 Run。')).toBeInTheDocument()
   })
 })

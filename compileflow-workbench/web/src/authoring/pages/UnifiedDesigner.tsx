@@ -1,7 +1,7 @@
 import { ApartmentOutlined, CodeOutlined, SplitCellsOutlined } from '@ant-design/icons'
 import type { Graph } from '@antv/x6'
 import { Alert, App, Button, Result, Skeleton, Tabs } from 'antd'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'react-redux'
@@ -32,6 +32,7 @@ import {
 } from '@/authoring/designer/store/uiSlice'
 import { type DesignerViewMode, isDesignerViewMode } from '@/authoring/designer/types/designerView'
 import { preloadMonacoEditor } from '@/shared/components/LazyMonacoEditor'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { createLogger } from '@/shared/logging/logger'
 import {
@@ -45,10 +46,12 @@ import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefi
 import { revealGraphCell } from '../designer/canvas/graphViewport'
 import BpmnDesigner from '../designer/components/BpmnDesigner'
 import DesignerHeader from '../designer/components/DesignerHeader'
+import { DesignerJavaAction } from '../designer/components/DesignerJavaAction'
 import DesignerStatusBar from '../designer/components/DesignerStatusBar'
 import { DocumentSessionBar } from '../designer/components/DocumentSessionBar'
 import LocalSnapshotsModal from '../designer/components/LocalSnapshotsModal'
 import { ProcessConflictAlert } from '../designer/components/ProcessConflictAlert'
+import { PublicationDiagnosticNotice } from '../designer/components/PublicationDiagnosticNotice'
 import TbbpmDesigner from '../designer/components/TbbpmDesigner'
 import { XmlCodeEditorPanel } from '../designer/components/XmlCodeEditorPanel'
 import { useAutoSave } from '../designer/hooks/useAutoSave'
@@ -66,6 +69,10 @@ import { useProcessInitialization } from '../hooks/useProcessInitialization'
 
 import './UnifiedDesigner.css'
 import './DesignerPage.css'
+
+declare const __COMPILEFLOW_STANDALONE__: boolean
+const standalone =
+  typeof __COMPILEFLOW_STANDALONE__ === 'boolean' ? __COMPILEFLOW_STANDALONE__ : isStandaloneMode()
 
 const log = createLogger('UnifiedDesigner')
 
@@ -294,10 +301,12 @@ function DesignerViewTabs({
 }
 
 function StudioDocumentChrome({
+  action,
   dirty,
   viewMode,
   onChange,
 }: {
+  action?: ReactNode
   dirty: boolean
   viewMode: DesignerViewMode
   onChange: (mode: DesignerViewMode) => void
@@ -306,6 +315,7 @@ function StudioDocumentChrome({
     <div className="studio-document-chrome">
       <DocumentSessionBar dirty={dirty} />
       <DesignerViewTabs viewMode={viewMode} onChange={onChange} />
+      {action}
     </div>
   )
 }
@@ -714,7 +724,24 @@ function UnifiedDesignerContent({ entryPayload }: { entryPayload: DesignerEntryD
       />
       <DesignerWarnings warnings={warnings} onDismiss={() => dispatch(clearWarnings())} />
       <XmlGenerationErrorAlert error={xmlGenerationError} />
+      <PublicationDiagnosticNotice
+        processCode={entryPayload.processCode}
+        graph={graph}
+        dirty={hasUnsavedChanges}
+      />
       <StudioDocumentChrome
+        action={
+          standalone && (
+            <DesignerJavaAction
+              key={documentId}
+              flow={currentProcess}
+              graph={graph}
+              dirtyXml={xmlDraft.isDirty}
+              blocked={persistenceBlocked}
+              onValidate={() => inspectDocument(actions.onValidate)}
+            />
+          )
+        }
         dirty={hasUnsavedChanges}
         viewMode={viewMode}
         onChange={(nextViewMode) => dispatch(switchView(nextViewMode))}

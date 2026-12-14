@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
         env:
           POSTGRES_DB: compileflow_benchmark
           POSTGRES_USER: compileflow_benchmark
@@ -67,6 +67,11 @@ jobs:
               -rf json \
               -rff "compileflow-benchmarks/target/jmh-steady-state-${runtime_mode}.json" \
               -wi 3 -i 3 -f 3 -p "runtimeMode=${runtime_mode}" \
+              'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'
+            # Keep the profiler out of the historical throughput measurement.
+            java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar \
+              -rf json -rff "compileflow-benchmarks/target/jmh-allocation-${runtime_mode}.json" \
+              -wi 3 -w 1s -i 4 -r 1s -f 2 -t 1 -prof gc -p "runtimeMode=${runtime_mode}" \
               'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'
             java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar \
               -rf json \
@@ -138,6 +143,13 @@ jobs:
               "compileflow-benchmarks/target/jmh-steady-state-${runtime_mode}.json" \
               --expected-mode thrpt --expected-threads 1 \
               --expected-forks 3 --expected-iterations 3 \
+              --expected-param "runtimeMode=${runtime_mode}" \
+              --expected-benchmark com.alibaba.compileflow.benchmarks.TbbpmExecuteBenchmark.execute \
+              --expected-benchmark com.alibaba.compileflow.benchmarks.BpmnExecuteBenchmark.execute
+            python3 scripts/verify_jmh_results.py \
+              "compileflow-benchmarks/target/jmh-allocation-${runtime_mode}.json" \
+              --expected-mode thrpt --expected-threads 1 --require-allocation \
+              --expected-forks 2 --expected-iterations 4 \
               --expected-param "runtimeMode=${runtime_mode}" \
               --expected-benchmark com.alibaba.compileflow.benchmarks.TbbpmExecuteBenchmark.execute \
               --expected-benchmark com.alibaba.compileflow.benchmarks.BpmnExecuteBenchmark.execute
@@ -237,6 +249,7 @@ jobs:
             echo "runner_image=${ImageOS:-unknown}-${ImageVersion:-unknown}"
             echo "java_baseline_command=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-java-baseline.json -wi 3 -i 3 -f 3 BaselineJavaBenchmark"
             echo "runtime_modes=COMPILED,INTERPRETED"
+            echo "allocation_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-allocation-MODE.json -wi 3 -w 1s -i 4 -r 1s -f 2 -t 1 -prof gc -p runtimeMode=MODE 'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'"
             echo "steady_state_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-steady-state-MODE.json -wi 3 -i 3 -f 3 -p runtimeMode=MODE 'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'"
             echo "first_execution_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-first-execution-MODE.json -p runtimeMode=MODE CompileFlowFirstExecutionBenchmark"
             echo "process_call_depths=0,1,4"
@@ -245,7 +258,7 @@ jobs:
             echo "durable_machine_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-durable-machine-SCENARIO.json -t 1 -wi 3 -i 3 -w 1s -r 2s -f 3 -p scenario=SCENARIO DurableMachineAdvanceBenchmark"
             echo "contention_threads=1,4,16,32,64"
             echo "contention_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-contention-THREADS-threads.json -t THREADS -wi 2 -i 3 -w 1s -r 2s -f 1 'CompileFlowConcurrentExecuteBenchmark|CompileFlowAliasExecuteBenchmark'"
-            echo "durable_postgres_image=postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+            echo "durable_postgres_image=postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a"
             echo "durable_snapshot_bytes=16384,65536,262144,1048576"
             echo "durable_contention_threads=1,4,16,32"
             echo "durable_postgres_command=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-durable-postgres.json -t 1 -wi 2 -i 3 -w 1s -r 2s -f 1 -p snapshotBytes=16384 DurablePostgresBoundaryBenchmark"
@@ -269,6 +282,7 @@ jobs:
           path: |
             compileflow-benchmarks/target/jmh-java-baseline.json
             compileflow-benchmarks/target/jmh-steady-state-*.json
+            compileflow-benchmarks/target/jmh-allocation-*.json
             compileflow-benchmarks/target/jmh-first-execution-*.json
             compileflow-benchmarks/target/jmh-process-call-*.json
             compileflow-benchmarks/target/jmh-durable-machine-*.json

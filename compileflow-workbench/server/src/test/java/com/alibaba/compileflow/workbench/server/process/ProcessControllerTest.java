@@ -17,7 +17,9 @@ import static com.alibaba.compileflow.workbench.server.api.ApiProblemAssertions.
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -30,6 +32,7 @@ import com.alibaba.compileflow.deploy.api.command.PublishProcessVersionCommand;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.api.release.ReleaseMetadataKeys;
+import com.alibaba.compileflow.deploy.api.version.ProcessPublicationPreview;
 import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionPage;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionQuery;
@@ -242,6 +245,50 @@ class ProcessControllerTest {
     }
 
     @Test
+    void previewOfAnExistingVersionCannotRepairOrPublish() {
+        var drafts = mock(ProcessDraftService.class);
+        var deployments = mock(ProcessDeploymentService.class);
+        var preflight = mock(ProcessDefinitionPreflightService.class);
+        when(drafts.getProcess("order.approve")).thenReturn(Optional.of(flow("order.approve")));
+        when(preflight.preflight(any(), any(), any())).thenReturn(PreflightReportResponse.from(passingPreflight()));
+        var controller = new ProcessController(null, preflight, drafts, deployments, serverIdentity());
+        var winner = new AtomicReference<PublishedProcessVersion>();
+        when(deployments.previewPublication(any())).thenAnswer(invocation -> {
+            var stored = publishResult(invocation.getArgument(0));
+            winner.set(stored);
+            return new ProcessPublicationPreview(stored.getRef(), stored.getArtifactDigest(), List.of(), true);
+        });
+        when(deployments.getVersion(any())).thenAnswer(invocation -> Optional.of(winner.get()));
+
+        var body = new PublishProcessRequest(null, revision(7));
+        var response = controller.previewProcessPublication("order.approve", "key", body).getBody();
+        assertThat(response.alreadyPublished()).isTrue();
+        assertThat(response.version()).isEqualTo(winner.get().getRef().version());
+        when(drafts.getProcess("order.approve")).thenReturn(Optional.empty());
+        assertProblem(() -> controller.previewProcessPublication("order.approve", "key", body), HttpStatus.NOT_FOUND,
+                "RESOURCE_NOT_FOUND", "Process 'order.approve' was not found");
+        verify(deployments).previewPublication(any());
+        verify(deployments).getVersion(winner.get().getRef());
+        verifyNoMoreInteractions(deployments);
+    }
+
+    @Test
+    void unavailablePreviewNeverFallsBackToPublication() {
+        var drafts = mock(ProcessDraftService.class);
+        var deployments = mock(ProcessDeploymentService.class);
+        var preflight = mock(ProcessDefinitionPreflightService.class);
+        when(drafts.getProcess("order.approve")).thenReturn(Optional.of(flow("order.approve")));
+        when(preflight.preflight(any(), any(), any())).thenReturn(PreflightReportResponse.from(passingPreflight()));
+        when(deployments.previewPublication(any())).thenThrow(new UnsupportedOperationException("internal detail"));
+        var controller = new ProcessController(null, preflight, drafts, deployments, serverIdentity());
+        assertProblem(() -> controller.previewProcessPublication("order.approve", "key",
+                        new PublishProcessRequest(null, revision(7))), HttpStatus.NOT_IMPLEMENTED,
+                "PUBLICATION_PREVIEW_UNAVAILABLE", "This deployment service does not support publication preview");
+        verify(deployments).previewPublication(any());
+        verifyNoMoreInteractions(deployments);
+    }
+
+    @Test
     void publishProcessUsesStableVersionIdentityAndPersistsChangelog() {
         ProcessDraftService flowDraftService = mock(ProcessDraftService.class);
         ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
@@ -257,7 +304,7 @@ class ProcessControllerTest {
         PublishedProcessExecutionService executionService = mock(PublishedProcessExecutionService.class);
         ProcessDefinitionPreflightService preflightService = mock(ProcessDefinitionPreflightService.class);
         when(preflightService.preflight(any(String.class), any(ProcessModelType.class), any(String.class)))
-            .thenReturn(passingPreflight());
+            .thenReturn(PreflightReportResponse.from(passingPreflight()));
         ProcessController controller = new ProcessController(executionService, preflightService, flowDraftService,
                 deploymentService, serverIdentity());
         PublishProcessRequest body = new PublishProcessRequest("Add approval limit", revision(7));
@@ -265,8 +312,18 @@ class ProcessControllerTest {
         ResponseEntity<ProcessVersionResponse> first =
                 controller.publishProcess("order.approve", "publish-request-1", body);
         when(flowDraftService.getProcess("order.approve")).thenReturn(Optional.empty());
+        doThrow(DeploymentException
+            .of(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED, "offline")
+            .withCommitOutcome(DeploymentException.CommitOutcome.COMMITTED))
+            .doNothing()
+            .when(deploymentService)
+            .ensureArtifactProjected(stored.get().getRef());
+        assertThatThrownBy(() -> controller.publishProcess("order.approve", "publish-request-1", body))
+            .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED));
         ResponseEntity<ProcessVersionResponse> replay =
                 controller.publishProcess("order.approve", "publish-request-1", body);
+        verify(deploymentService, times(2)).ensureArtifactProjected(stored.get().getRef());
 
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(first.getBody().version()).isEqualTo(replay.getBody().version());
@@ -298,7 +355,7 @@ class ProcessControllerTest {
         PublishedProcessExecutionService executionService = mock(PublishedProcessExecutionService.class);
         ProcessDefinitionPreflightService preflightService = mock(ProcessDefinitionPreflightService.class);
         when(preflightService.preflight(any(String.class), any(ProcessModelType.class), any(String.class)))
-            .thenReturn(passingPreflight());
+            .thenReturn(PreflightReportResponse.from(passingPreflight()));
         ProcessController controller = new ProcessController(executionService, preflightService, flowDraftService,
                 deploymentService, serverIdentity());
 
@@ -314,6 +371,7 @@ class ProcessControllerTest {
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DeploymentErrorCode.IDEMPOTENCY_CONFLICT));
         verify(deploymentService).publish(any(PublishProcessVersionCommand.class));
+        verify(deploymentService, never()).ensureArtifactProjected(any(ProcessRef.Version.class));
         verify(flowDraftService).getProcess("order.approve");
     }
 
@@ -341,7 +399,7 @@ class ProcessControllerTest {
         PublishedProcessExecutionService executionService = mock(PublishedProcessExecutionService.class);
         ProcessDefinitionPreflightService preflightService = mock(ProcessDefinitionPreflightService.class);
         when(preflightService.preflight(any(String.class), any(ProcessModelType.class), any(String.class)))
-            .thenReturn(failingPreflight());
+            .thenReturn(PreflightReportResponse.from(failingPreflight()));
         ProcessDeploymentService deploymentService = mock(ProcessDeploymentService.class);
         ProcessController controller = new ProcessController(executionService, preflightService, flowDraftService,
                 deploymentService, serverIdentity());
@@ -536,7 +594,8 @@ class ProcessControllerTest {
         ProcessDefinitionPreflightService preflightService = mock(ProcessDefinitionPreflightService.class);
         ProcessController controller = controller(executionService, preflightService, mock(ProcessDraftService.class));
         ProcessPreflightReport report = passingPreflight();
-        when(preflightService.preflight("order.approve", ProcessModelType.TBBPM, "<bpm/>")).thenReturn(report);
+        when(preflightService.preflight("order.approve", ProcessModelType.TBBPM, "<bpm/>"))
+            .thenReturn(PreflightReportResponse.from(report));
 
         ResponseEntity<PreflightReportResponse> response = controller.preflightProcessDefinition(
                 new ProcessPreflightRequest("order.approve", ProcessModelType.TBBPM, "<bpm/>"));

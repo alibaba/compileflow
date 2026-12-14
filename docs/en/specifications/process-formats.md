@@ -72,9 +72,14 @@ on every incoming Sequence Flow ([BPMN 2.0.2, §13.4.1](https://www.omg.org/spec
 accepts a BPMN parallel region only when each logical branch reaches its matching parallel join through one incoming
 flow. If exclusive alternatives inside one branch would enter that join through different flows, first merge those
 alternatives with an `exclusiveGateway`, then connect that merge to the parallel join. The compiler rejects the ambiguous
-shape before runtime preparation. Two outgoing flows from the split cannot enter the same nonempty branch. Separate
+shape before runtime preparation. Within such a BPMN parallel split and matching parallel join, two flows cannot share one nonempty branch. Separate
 direct flows from the split to its join are allowed: each represents an empty branch and supplies its own incoming flow.
 This restriction does not turn an inclusive join into an all-incoming parallel join.
+
+Other valid concurrent regions activate each selected outgoing flow. If two true inclusive flows both target Review, Review runs twice.
+Preparation logs `CONCURRENT_BRANCH_REENTRY` for repeated non-default targets other than the convergence point.
+Direct empty branches and the mutually exclusive fallback do not trigger the warning.
+To run Review once, combine the conditions on one flow or use an exclusive split if the business rule allows it.
 
 A TBBPM branch may merge its exclusive alternatives directly at its matching parallel join. Converting that shape to
 BPMN requires the explicit exclusive merge described above; renaming the nodes alone would change the synchronization rule.
@@ -222,6 +227,11 @@ public protocol. Changing the meaning of a valid definition or rejecting a previ
 Such evolution requires an explicit version boundary, migration guidance, and cross-format and cross-runtime regression
 tests, rather than silently changing parser defaults. Definition digests pin the original source; semantic fingerprints and
 Durable persistence formats have their own version and recovery contracts, and do not substitute for language versioning.
+
+Semantic fingerprints use the actual duration or instant for Wait and Timer literals. For example, `PT60S` and `PT1M` match,
+as do different offsets representing the same instant. A redundant default on the sole unconditional exit of an exclusive
+or inclusive gateway has no effect. Expression text, branch order, schedule kind and policy settings still participate.
+Changing the XML spelling changes its source digest. Use the exact artifact identity for publication.
 
 Release checks should run the [schema and implementation parity check](../../../scripts/check_spec_impl_parity.py),
 Engine/Workbench [shared protocol fixtures](../../specs/fixtures/engine-workbench-protocol-golden-v1.json), and cross-runtime

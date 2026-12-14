@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { listDurableRuns, startDurableRun } from '@/shared/api/durable'
@@ -12,12 +12,16 @@ vi.mock('@/shared/api/durable', () => ({
   listDurableRuns: vi.fn(),
   startDurableRun: vi.fn(),
 }))
+const host = vi.hoisted(() => ({
+  target: 'DURABLE' as 'DURABLE' | 'PROCESS',
+  admissionEnabled: true,
+}))
 vi.mock('@/shared/hooks/useExecutionCapabilities', () => ({
   useExecutionCapabilities: () => ({
     capabilities: {
-      target: 'DURABLE',
+      target: host.target,
       environment: 'PRODUCTION',
-      admissionEnabled: true,
+      admissionEnabled: host.admissionEnabled,
       previewEnabled: false,
       resultsEnabled: false,
       operatorEnabled: true,
@@ -36,12 +40,19 @@ const runId = '5296dccf-5a13-4aef-929c-271f5dce4872'
 
 function Location() {
   const location = useLocation()
-  return <output aria-label="location">{location.search}</output>
+  const navigate = useNavigate()
+  return (
+    <>
+      <output aria-label="location">{location.search}</output>
+      <button onClick={() => navigate(-1)}>history back</button>
+      <button onClick={() => navigate(1)}>history forward</button>
+    </>
+  )
 }
 
-function renderRuns() {
+function renderRuns(query = '?code=order&version=1.0') {
   render(
-    <MemoryRouter initialEntries={['/operate/durable-runs?code=order&version=1.0']}>
+    <MemoryRouter initialEntries={['/operate/durable-runs' + query]}>
       <DurableRuns />
       <Location />
     </MemoryRouter>
@@ -51,6 +62,8 @@ function renderRuns() {
 describe('Durable Run JSON input', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    host.target = 'DURABLE'
+    host.admissionEnabled = true
     vi.mocked(listDurableRuns).mockResolvedValue({ items: [], nextCursor: null })
     vi.spyOn(crypto, 'randomUUID').mockReturnValue(runId)
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
@@ -58,6 +71,50 @@ describe('Durable Run JSON input', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('links to Process execution without loading Durable records on a Process host', () => {
+    host.target = 'PROCESS'
+    renderRuns()
+    expect(screen.getByText('PROCESS · PRODUCTION')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'executions.title' })).toHaveAttribute(
+      'href',
+      '/operate/executions?processCode=order&version=1.0'
+    )
+    expect(screen.queryByRole('button', { name: 'durable.start' })).not.toBeInTheDocument()
+    expect(listDurableRuns).not.toHaveBeenCalled()
+  })
+
+  it('does not admit a Run through form submission when the host disables admission', async () => {
+    host.admissionEnabled = false
+    renderRuns()
+    expect(screen.getByText('DURABLE · PRODUCTION')).toBeVisible()
+    const button = screen.getByRole('button', { name: 'durable.start' })
+    expect(button).toBeDisabled()
+    await act(async () => {
+      fireEvent.submit(button.closest('form')!)
+    })
+    expect(startDurableRun).not.toHaveBeenCalled()
+    expect(crypto.randomUUID).not.toHaveBeenCalled()
+  })
+
+  it('uses a valid UUID on ordinary HTTP and retains its reservation', async () => {
+    const original = globalThis.crypto
+    vi.stubGlobal('crypto', { getRandomValues: original.getRandomValues.bind(original) })
+    try {
+      renderRuns()
+      fireEvent.click(screen.getByRole('button', { name: 'durable.start' }))
+      await waitFor(() => expect(startDurableRun).toHaveBeenCalledOnce())
+      const generated = vi.mocked(startDurableRun).mock.calls[0][0].runId
+      expect(generated).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      )
+      await waitFor(() =>
+        expect(screen.getByLabelText('location')).toHaveTextContent('runId=' + generated)
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('submits the original JSON and retains the reserved identity after an ambiguous response', async () => {
@@ -138,6 +195,9 @@ describe('Durable Run JSON input', () => {
       expect(screen.getByLabelText('location')).toHaveTextContent(`?runId=${runId}`)
 
       fireEvent.click(screen.getByRole('button', { name: 'durable.backToRuns' }))
+      expect(screen.getByLabelText('location')).toHaveTextContent('?code=order&version=1.0')
+      expect(screen.getByLabelText('durable.code', { selector: 'input[id]' })).toHaveValue('order')
+      expect(screen.getByLabelText('durable.target')).toHaveValue('1.0')
       fireEvent.change(screen.getByLabelText('durable.code', { selector: 'input[id]' }), {
         target: { value: 'order' },
       })
@@ -150,6 +210,38 @@ describe('Durable Run JSON input', () => {
       expect(await screen.findByText(`Run: ${nextRunId}`)).toBeVisible()
     }
   )
+
+  it('does not attribute a pending or rejected admission to a different Run after history navigation', async () => {
+    const previousRunId = '7296dccf-5a13-4aef-929c-271f5dce4872'
+    let reject!: (error: Error) => void
+    vi.mocked(startDurableRun).mockImplementation(
+      () =>
+        new Promise((_resolve, rejected) => {
+          reject = rejected
+        })
+    )
+    renderRuns(`?runId=${previousRunId}&code=order&version=1.0`)
+    await screen.findByText(`Run: ${previousRunId}`)
+    fireEvent.click(screen.getByRole('button', { name: 'durable.backToRuns' }))
+    fireEvent.click(screen.getByRole('button', { name: 'durable.start' }))
+    await waitFor(() => expect(startDurableRun).toHaveBeenCalledOnce())
+    await screen.findByText('durable.reserved')
+    fireEvent.click(screen.getByRole('button', { name: 'history back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'history back' }))
+    expect(screen.getByLabelText('location')).toHaveTextContent(`runId=${previousRunId}`)
+    const detailVisibleWhilePending = screen.queryByText(`Run: ${previousRunId}`) !== null
+    const wronglyReserved = screen.queryByText('durable.reserved') !== null
+    await act(async () => reject(new Error('different Run response lost')))
+    expect(screen.getByText(`Run: ${previousRunId}`)).toBeVisible()
+    expect(detailVisibleWhilePending).toBe(true)
+    expect(wronglyReserved).toBe(false)
+    expect(screen.queryByText(/different Run response lost/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'history forward' }))
+    fireEvent.click(screen.getByRole('button', { name: 'history forward' }))
+    expect(await screen.findByText('different Run response lost · durable.ambiguous')).toBeVisible()
+    expect(screen.getByText(`Run: ${runId}`)).toBeVisible()
+    expect(startDurableRun).toHaveBeenCalledOnce()
+  })
 
   it.each(['null', '[]', '1', '{"incomplete":'])(
     'rejects %s before reserving a Run ID',

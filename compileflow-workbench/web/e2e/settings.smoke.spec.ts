@@ -12,9 +12,9 @@ test.describe('Settings smoke', () => {
     await expect(page.getByText(/Build Information|构建信息/).first()).toBeVisible()
     await expect(
       page
+        .getByRole('main')
         .locator('code')
-        .filter({ hasText: /mock|real/ })
-        .first()
+        .filter({ hasText: /^(mock|real)$/ })
     ).toBeVisible()
   })
 })

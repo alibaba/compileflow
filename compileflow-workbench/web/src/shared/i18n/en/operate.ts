@@ -1,20 +1,10 @@
 const enOperate = {
-  'executions.browse': 'Choose',
-  'executions.chooseProcess': 'Choose a published flow',
-  'executions.chooseVersion': 'Choose a published version',
-  'executions.publishedOnly':
-    'Only published flows are listed, including flows whose draft has been deleted.',
-  'executions.catalogSearch': 'Search by prefix',
-  'executions.catalogUnavailable':
-    'Could not load published flows or versions. Try again or enter the exact identifier.',
-  'executions.catalogEmpty': 'No matching published flows or versions.',
-  'executions.moreChoices': 'Load more',
-  'monitoring.sectionNavigation': 'Monitoring sections',
-  'monitoring.runtimeListRange': '{{start}}–{{end}} of {{total}}',
   'executions.simulateTimeout': 'Simulate a timeout on the first attempt (retry in the ledger)',
   'executions.simulated': 'Simulation recorded',
   'executions.simulationHint':
     'Choose a published version or alias. Simulated results appear in monitoring and logs.',
+  'process.demoManagementDesc':
+    'Edit drafts, explore simulated releases, or review a local comparison report in your browser.',
   'process.history': 'Version history',
   'process.unpublished': 'Unpublished',
   'process.snapshot': 'Published definition',
@@ -28,35 +18,120 @@ const enOperate = {
   'deployment.health.reason.latency': 'Canary P95 latency exceeds the threshold.',
   'executions.byAlias': 'Execute by alias',
   'executions.byVersion': 'Execute by version',
-  'executions.title': 'Published executions',
+  'operate.hourly': '{{total}} calls · {{failed}} failed',
+  'operate.noSamples': 'No execution data',
+  'operate.canaryShare': '{{share}}% canary',
+  'executions.demoLedger': 'Open invocation ledger',
+  'deployment.health.demoHealthy': 'Canary is healthy',
+  'deployment.health.demoUnhealthy': 'Canary is unhealthy',
+  'deployment.demoCanaryUpdated': 'Canary weight updated',
+
+  'executions.title': 'Execute published workflows',
   'executions.description':
-    'Execute an immutable Version or an explicit Alias and inspect its persisted invocation.',
+    'Run a published version or alias. Use the invocation ID to check whether the request was accepted and inspect its status and result.',
   'executions.namespace': 'Workbench namespace: default',
   'executions.attempts':
-    'Each submission allows one whole-process attempt. Review side effects before explicitly requeueing a dead letter in the invocation ledger.',
+    'Each submission allows one whole-flow attempt. Before requeueing a dead letter, check its invocation record and verify any business side effects.',
   'executions.submit': 'Execute published flow',
-  'executions.ledger': 'Open invocation ledger',
-  'executions.reserved': 'Invocation ID allocated. Server acceptance has not yet been confirmed.',
-  'executions.observed': 'Persisted invocation found',
+  'executions.browse': 'Choose',
+  'executions.chooseProcess': 'Choose a published flow',
+  'executions.chooseVersion': 'Choose a published version',
+  'executions.publishedOnly':
+    'Only published flows are listed, including flows whose draft has been deleted.',
+  'executions.catalogSearch': 'Search by prefix',
+  'executions.catalogUnavailable':
+    'Could not load published flows or versions. Try again or enter the exact identifier.',
+  'executions.catalogEmpty': 'No matching published flows or versions.',
+  'executions.moreChoices': 'Load more',
+
+  'executions.ledger': 'View invocation records',
+  'executions.reserved': 'Invocation ID assigned. Server acceptance is not yet confirmed.',
+  'executions.observed': 'Invocation record found',
   'executions.unknown':
-    'Acceptance is uncertain. Query this same invocation ID. A missing record does not prove the original request cannot still be accepted; creating another invocation may repeat its work.',
-  'executions.readFailed': 'The latest invocation state could not be confirmed.',
-  'executions.query': 'Query this invocation',
-  'executions.new': 'Create another execution',
-  'executions.response': 'View exact execution response',
+    'Server acceptance is uncertain. Keep querying the same invocation ID. A missing record does not rule out later acceptance; creating another invocation may repeat business operations.',
+  'executions.readFailed': 'Could not confirm the latest invocation status.',
+  'executions.query': 'Check invocation status',
+  'executions.new': 'New invocation',
+  'executions.response': 'View execution response',
   'executions.durable': 'This Server uses Durable. Start a persistent Run from Durable Runs.',
 
   'durable.loadingList': 'Loading…',
   'durable.refreshingList': 'Refreshing…',
   'durable.noResults': 'No matching records',
   'durable.listUnavailable': 'Could not load records. Please retry.',
-  'durable.workUnavailable': 'Could not read active work. The full list is unavailable.',
+  'durable.workUnavailable': 'Could not load active work. The full list is not confirmed.',
   'durable.timelineUnavailable': 'Could not read run events.',
   'durable.lastSuccessfulPage':
-    'The last successfully read page is shown below. The next page is unavailable.',
+    'Showing the last loaded page. The next page has not been retrieved yet.',
 
   'durable.dueAt': 'Wake / deadline time',
   'durable.requiredFields': 'Complete the required fields',
+  'durable.lensCallAmbiguity':
+    'This flow can call other processes. The current data does not identify which definition owns each occurrence, so node states are not inferred. Use the Active work list below.',
+
+  'durable.lensOccurrenceMissing':
+    'The selected occurrence is no longer on this page. That does not establish its outcome. Select another occurrence to inspect.',
+  'durable.lensEffectStatus': 'Effect status',
+  'durable.lensSelection': 'Selected node details',
+  'durable.lensNoNodeEvidence':
+    'No confirmed active occurrence for this node on the current page. This does not establish success or failure.',
+  'durable.lensWaitReason': 'Active wait',
+  'durable.lensTimerReason': 'Active timer',
+  'durable.lensEffectReason': 'Active effect',
+  'durable.lensEffectOperations': 'Verify the external outcome before resolving an Effect.',
+  'durable.lensFrontier': 'Frontier ID',
+  'durable.lensSequence': 'Occurrence sequence',
+  'durable.lensCreatedAt': 'Created at',
+  'durable.lensEffectId': 'Effect ID',
+  'durable.lensReadiness': 'Readiness diagnostic',
+  'durable.lensDispatchAttempts': 'Dispatch attempts',
+  'durable.lensReconcileAttempts': 'Reconciliation attempts',
+  'durable.lensNextAttempt': 'Next attempt at',
+  'durable.lensReviewAt': 'Review required at',
+  'durable.lensTitle': 'Execution view',
+
+  'durable.lensDescription':
+    'The definition used by this run and the active occurrences confirmed on this page.',
+
+  'durable.lensFrozen': 'Run definition',
+
+  'durable.lensTopology': 'Workflow diagram',
+  'durable.lensContextTopology': 'Selected node and neighbors',
+
+  'durable.lensContextNotice':
+    'Showing {{shown}} of {{total}} nodes in this scope: the selected node and some of its immediate neighbors.',
+
+  'durable.lensLocateNode': 'Locate in diagram',
+
+  'durable.lensLocateHint': 'Select a node to inspect its immediate connections.',
+
+  'durable.lensContextEdges': 'Connections: {{shown}} of {{total}}',
+
+  'durable.lensScope': 'Scope',
+
+  'durable.lensRoot': 'Root scope',
+
+  'durable.lensGraphUnavailable':
+    'The diagram is unavailable for this definition or scope. The original source is still available below.',
+
+  'durable.lensNeutral':
+    'This is not a historical trace. Unhighlighted nodes do not establish an execution outcome.',
+
+  'durable.lensActive': 'Active occurrences',
+
+  'durable.lensRefreshing': 'Refreshing run details…',
+
+  'durable.lensWorkUnavailable':
+    'Could not confirm active work, so no node states are highlighted.',
+
+  'durable.lensPageOnly': 'Select an occurrence on this page to locate its node in the diagram.',
+
+  'durable.lensUnmapped': '{{count}} occurrences could not be located in the run definition.',
+
+  'durable.lensNone': 'No active occurrences to locate on this page.',
+
+  'durable.lensLoading': 'Loading the run definition…',
+
   'studio.runCenter': 'Releases & execution',
   'studio.durableIntro':
     'Manage versions and deployments, and inspect run progress, active work, and failures.',
@@ -66,6 +141,10 @@ const enOperate = {
   'studio.recentRuns': 'Runs',
   'studio.noRuns': 'No runs yet',
   'studio.signalUnavailable': 'Could not load run status. Refresh the connection to try again.',
+  'studio.processEvidenceOnly': 'This host uses Durable.',
+  'studio.durableEvidenceDescription':
+    'Open Durable Runs to inspect events, waits, and results. ProcessEngine invocation metrics and logs do not describe Durable runs.',
+
   'studio.waits': 'Waits',
   'studio.timers': 'Timers',
   'studio.effects': 'Effects',
@@ -80,7 +159,7 @@ const enOperate = {
   'durable.title': 'Durable Runs',
   'durable.run': 'Run ID',
   'durable.refresh': 'Refresh',
-  'durable.start': 'Start Run',
+  'durable.start': 'Start run',
   'durable.code': 'Process code',
   'durable.version': 'Exact version',
   'durable.status': 'Run status',
@@ -89,7 +168,7 @@ const enOperate = {
   'durable.retryReason': 'Cause',
   'durable.retryCode': 'Diagnostic code',
   'durable.retryFaults': 'Consecutive faults',
-  'durable.retryObservedAt': 'Observed at',
+  'durable.retryObservedAt': 'Recorded at',
   'durable.retryUnavailable': 'Unavailable',
   'durable.retryTurnFault': 'This execution turn or its commit encountered a fault.',
   'durable.retryContinuationInvalid': 'The saved execution state could not be validated.',
@@ -100,32 +179,33 @@ const enOperate = {
   'durable.retryPublicationClosed':
     'This execution attempted to append publication records after publication was sealed.',
   'durable.retryUnknown':
-    'The server reported an execution diagnostic. Use the diagnostic code to investigate.',
-  'durable.created': 'Time',
+    'The server reported an execution fault. Check the diagnostic code for details.',
+  'durable.created': 'Created at',
   'durable.more': 'Next page',
   'durable.selector': 'Version selector',
   'durable.target': 'Version or Alias',
-  'durable.params': 'Input JSON',
+  'durable.params': 'Input parameters (JSON)',
   'durable.objectParams': 'Input must be a JSON object',
   'durable.authority':
-    'Deployment saves the Alias route. Check the Runs page to see whether a Run started and how far it progressed.',
+    'Deployment updates the alias route; it does not start a Run. Use the list to check execution status.',
   'durable.retention':
-    'Queries cover retained Runs. A 404 does not prove an ID was never executed; never reuse Run IDs.',
+    'Only retained Runs can be queried. A missing record (404) does not mean the ID was never executed. Do not reuse Run IDs.',
   'durable.ambiguous':
-    'If the response is uncertain, query the same Run ID. Start requests are never automatically retried.',
+    'The start result is uncertain. Query the same Run ID; start requests are not retried automatically.',
   'durable.unavailable':
-    'This Server uses ProcessEngine. Connect to a Server configured for Durable.',
-  'durable.loadingCapabilities': 'Reading Server execution capabilities…',
-  'durable.previewTitle': 'Durable draft Run',
-  'durable.previewExplanation': 'Run this draft and save its progress in the preview environment.',
+    'This server uses ProcessEngine. Connect to a server configured for Durable.',
+  'durable.loadingCapabilities': 'Checking server execution capabilities…',
+  'durable.previewTitle': 'Durable draft preview',
+  'durable.previewExplanation':
+    'Run the current draft in the isolated preview environment and persist its progress.',
   'durable.previewDisabled':
-    'Durable draft Runs are disabled here. Connect to a separate preview Server with draft Runs enabled.',
+    'Durable draft preview is disabled here. Connect to a separate preview server with it enabled.',
   'durable.previewAdmissionDisabled': 'This preview Server is not accepting new Runs.',
-  'durable.startPreview': 'Start preview Run',
+  'durable.startPreview': 'Start preview run',
   'durable.accepted': 'Run created:',
   'durable.reserved': 'Allocated Run ID:',
-  'durable.newRun': 'Create another Run',
-  'durable.backToRuns': 'Back to Runs',
+  'durable.newRun': 'New preview',
+  'durable.backToRuns': 'Back to runs',
   'durable.readResult': 'Read result',
   'durable.result': 'Run result',
   'durable.pause': 'Pause',
@@ -134,54 +214,205 @@ const enOperate = {
   'durable.inline': 'Inline definition',
   'durable.termination': 'Termination intent',
   'durable.active': 'Active work',
+  'durable.sectionNavigation': 'Run detail navigation',
+  'durable.reviewCount': '{{count}} to review',
+  'durable.runDetails': 'Run details',
   'durable.stopPolicy': 'Stop policy',
   'durable.waitConfirmed': 'Wait for confirmed outcomes',
   'durable.boundedDrain': 'Bounded wait, then end execution',
   'durable.drainDeadline': 'Original drain deadline',
   'durable.unresolvedAtSeal': 'Unresolved operations at execution end',
   'durable.sealHistory':
-    'The unresolved count at execution end is historical. Current uncertain outcomes are shown separately and may decrease after verification.',
+    'The unresolved count at execution end is historical. Current uncertain Effects are listed separately and may decrease after reconciliation.',
   'durable.sealedUncertain': 'Execution ended; external outcomes remain uncertain',
   'durable.sealedUncertainExplanation':
     'This status does not prove that external operations were cancelled. Verify the original operations before making related business changes.',
   'durable.unknownEffects': 'Effects with uncertain outcomes',
-  'durable.unknownSince': 'External outcome uncertain since',
-  'durable.draining': 'Termination is requested; previously issued work is still settling.',
+  'durable.unknownSince': 'Outcome uncertain since',
+  'durable.draining': 'Termination requested. Waiting for previously dispatched work to settle.',
   'durable.kind': 'Kind',
   'durable.element': 'Element',
   'durable.review': 'Review required',
   'durable.actions': 'Actions',
   'durable.resolve': 'Reconcile and resolve',
   'durable.decision': 'Resolution decision',
+  'durable.decision.CONFIRM_SUCCEEDED': 'Confirm external success',
+  'durable.decision.CONFIRM_NOT_EXECUTED_RETRY': 'Confirm not executed and retry',
+  'durable.decision.FAIL_RUN': 'Resolve as failed',
   'durable.reason': 'Reason',
-  'durable.confirmedResult': 'Confirmed successful result JSON',
+  'durable.confirmedResult': 'Confirmed successful result (JSON)',
   'durable.effectExplanation':
-    'Verify the external outcome first. Request retry only after confirming non-execution. This does not override Run termination; a terminated Run settles the Effect without re-executing it. The current review revision guards the decision.',
+    'Verify the external outcome first. Retry only after confirming non-execution. This does not override termination. A terminated Run settles the Effect without running again. The review revision must still match when you submit.',
   'durable.controlExplanation':
-    'Control requests converge through persisted state. Pause and cancellation do not undo external effects.',
+    'Pause and cancellation may take time to apply. They do not undo external effects.',
   'durable.outboxExplanation':
-    'Only delivery state is shown. Wait capabilities are delivered to backend integrations, never to this browser.',
+    'This shows delivery status only. Wait credentials go to backend integrations, not the browser.',
+  'durable.deliveryStatus': 'Delivery status',
+  'durable.outboxEventId': 'Event ID',
+  'durable.outboxRevision': 'Delivery revision',
+  'durable.outboxDecision.RETRY': 'Retry delivery',
+  'durable.outboxDecision.ABANDON': 'Abandon delivery',
+  'durable.outboxWaitReview':
+    'This wait notification can only be retried. Retrying neither reruns the workflow nor completes the wait.',
+  'durable.outboxDeliveryReview':
+    'This changes message delivery only. It does not restart or cancel the original run.',
   'durable.attempts': 'Delivery attempts',
   'durable.timeline': 'Run events',
   'durable.event': 'Event',
   'durable.timelineExplanation':
-    'Persisted events in a frozen snapshot, not a complete node trace. Refresh to read a newer snapshot.',
-  'durable.actualDefinition': 'Inspect stored root definition and admission origin',
+    'These are persisted events from this query, not a complete node trace. Refresh to load a newer snapshot.',
+  'durable.actualDefinition': 'Run definition and source',
   'durable.rootDefinitionExplanation':
-    'This is the stored root Process. Work in called Processes can reuse the same element names; identify an occurrence by its frontier and sequence, or its Effect ID.',
-  'durable.occurrence': 'Occurrence · frontier / sequence',
+    'This is the root definition used by the run. Called workflows may reuse node names. Identify an occurrence by its Frontier ID and sequence, or by its Effect ID.',
+  'durable.occurrence': 'Frontier / occurrence sequence',
   'durable.reviewRevision': 'Review revision',
   'durable.controlRevision': 'Control revision',
   'durable.operationViewChanged':
-    'Run details changed during confirmation. Review the current state and open the operation again.',
+    'Run state changed during confirmation. Review the latest state before trying again.',
 
   // Process management
 
   'process.management': 'Processes',
 
-  'process.managementDesc': 'Create, edit, and publish process definitions.',
+  'process.managementDesc':
+    'Create and edit drafts, check release readiness, and inspect published versions.',
 
   'process.publish': 'Publish',
+  'comparison.title': 'Review changes',
+  'comparison.choose': 'Choose report',
+  'comparison.replace': 'Replace report',
+  'comparison.local':
+    'Read JSON locally in this browser (up to 5 MiB). No uploads, workflow runs or publishing changes.',
+  'comparison.reading': 'Reading comparison report…',
+  'comparison.error': 'Could not read comparison report',
+  'comparison.invalid': 'Choose a complete UTF-8 report generated with ./cf compare --json.',
+  'comparison.size':
+    'The file exceeds 5 MiB. Regenerate it with fewer cases or omit output values.',
+  'comparison.example': 'Generate a sample report locally or in CI',
+  'comparison.counterexample':
+    'Try the same six cases with stricter rules. All six meet expectations, but the business checks find a counterexample. The command writes the report and exits with code 1.',
+  'comparison.inputDigests': 'Input file digests · SHA-256',
+  'comparison.verify.hint':
+    'Choose independently maintained originals (up to 1 MiB each). Files stay in this browser. A match only confirms the digest shown here and does not authenticate the report or approve publication.',
+  'comparison.verify.unavailable':
+    'To compare local files, use a browser with Web Crypto over HTTPS or on localhost.',
+  'comparison.verify.contract': 'Check rules file',
+  'comparison.verify.cases': 'Check cases file',
+  'comparison.verify.idle': 'Not checked',
+  'comparison.verify.reading': 'Checking…',
+  'comparison.verify.match': 'Digest matches',
+  'comparison.verify.mismatch': 'Digest differs',
+  'comparison.verify.oversized': 'File exceeds 1 MiB',
+  'comparison.verify.error': 'Could not check file. Select it again.',
+  'comparison.casesDigest': 'Regression cases',
+  'comparison.overall.PASS': 'Checks passed',
+  'comparison.overall.FAIL': 'Checks failed',
+  'comparison.overall.INCOMPLETE': 'Checks incomplete',
+  'comparison.contract': 'Independent business checks',
+  'comparison.noContract':
+    'No acceptance rules were provided. Business requirements were not checked.',
+  'comparison.ruleCounts': '{{passed}} / {{total}} rules passed',
+  'comparison.independent':
+    'These checks use separate samples. They do not count toward regression cases or call coverage.',
+  'comparison.rule.PASS': 'Passed',
+  'comparison.rule.FAIL': 'Failed',
+  'comparison.rule.INCOMPLETE': 'Incomplete',
+  'comparison.rule.MAX_INCREASE': 'Increase from baseline',
+  'comparison.rule.MAX_DECREASE': 'Decrease from baseline',
+  'comparison.rule.NON_DECREASING': 'As input increases, the new output must not decrease',
+  'comparison.rule.UNCHANGED': 'Must match the baseline',
+  'comparison.samples': 'Samples · {{total}}',
+  'comparison.violations': 'Violations · {{total}}',
+  'comparison.incomplete': 'Incomplete checks · {{total}}',
+  'comparison.firstViolation': 'First counterexample · Sample #{{sample}}',
+  'comparison.conflictingCases':
+    'Case expectations ({{cases}}) conflict with this rule. Confirm the business requirement first.',
+  'comparison.firstIncomplete': 'First incomplete check · Sample #{{sample}}',
+  'comparison.baselineAtSample': 'Baseline for the current sample',
+  'comparison.masked':
+    'Values are hidden. To inspect them, rerun with --show-values in an isolated environment.',
+  'comparison.reason.NO_OUTPUT': 'Could not get complete output from both versions',
+  'comparison.reason.MISSING_FIELD': 'The field is missing from the output',
+  'comparison.reason.NOT_NUMERIC': 'The value is nonnumeric or exceeds the supported decimal range',
+  'comparison.actions':
+    'The built-in demo is safe to try. Comparing your own workflows executes their actions. Use an isolated test environment.',
+  'comparison.root': 'Root source digest',
+  'comparison.changedCalls': 'Changed call sites',
+  'comparison.gaps': 'Coverage gaps',
+  'comparison.changed': 'Changed outputs',
+  'comparison.checks': 'Passed on both sides',
+  'comparison.visible': 'Check names and values before sharing',
+  'comparison.hidden': 'Case names and values hidden',
+  'comparison.limits':
+    'Local preflight and dual-backend runs used the same inputs. These cases cannot establish production coverage or application compatibility.',
+  'comparison.calls': 'Child process calls',
+  'comparison.toCases': 'Jump to cases',
+  'comparison.noCalls': 'No child process calls on either side.',
+  'comparison.gateFailed': 'Call coverage check failed. Changed sites missing evidence: {{total}}',
+  'comparison.gapsFound': 'Changed sites missing coverage evidence: {{total}}',
+  'comparison.gapExplanation':
+    'Each changed call site needs a hit on both sides. Added sites only need a hit after the change, removed sites only before.',
+  'comparison.evidence':
+    'Hits count only cases with verified paths on that side. A hit and an output change in the same case do not establish cause.',
+  'comparison.search': 'Search caller, node or child process',
+  'comparison.onlyGaps': 'Only coverage gaps',
+  'comparison.gap': 'Coverage gap',
+  'comparison.hits': 'Hits among verified cases · {{hits}} / {{verified}}',
+  'comparison.unknownPaths': 'Unverified paths · {{total}}',
+  'comparison.matching': 'Show matching cases',
+  'comparison.cases': 'Case results · {{total}} total',
+  'comparison.clear': 'Clear call filter',
+  'comparison.correlation':
+    'Showing cases that hit this call site on either side. A hit does not prove this call caused an output change.',
+  'comparison.all': 'All',
+  'comparison.unexpected': 'Unexpected results',
+  'comparison.unverified': 'Unverified',
+  'comparison.noMatch': 'No matches for this filter.',
+  'comparison.output.CHANGED': 'Output changed',
+  'comparison.output.UNCHANGED': 'Output unchanged',
+  'comparison.output.INCOMPLETE': 'Output unverified',
+  'comparison.before': 'Before',
+  'comparison.after': 'After',
+  'comparison.CHANGED': 'Changed',
+  'comparison.UNCHANGED': 'Unchanged',
+  'comparison.ADDED': 'Added',
+  'comparison.REMOVED': 'Removed',
+  'comparison.PASS': 'Passed',
+  'comparison.OUTPUT_MISMATCH': 'Output mismatch',
+  'comparison.EXECUTION_FAILED': 'Execution failed',
+  'comparison.TRIGGER': 'Awaiting trigger',
+  'comparison.INVALID_OUTPUT': 'Invalid output',
+  'comparison.MODES_DISAGREE': 'Backends disagree',
+  'comparison.hit': 'Hit',
+  'comparison.notHit': 'Not hit',
+  'comparison.absent': 'No call',
+  'comparison.showFields': 'View field changes',
+  'comparison.hideFields': 'Hide field changes',
+  'comparison.missing': 'Field absent',
+
+  'publicationCheck.title': 'Publication check',
+  'publicationCheck.readOnly': 'This check does not publish a version or change any routes.',
+  'publicationCheck.revision': 'Draft revision',
+  'publicationCheck.pending': 'Checking the draft and its child process versions…',
+  'publicationCheck.passed': 'Publication check passed',
+  'publicationCheck.existing': 'This publication request already has a saved version.',
+  'publicationCheck.readiness':
+    'Verify runtime readiness separately. This check does not confirm installation or routing.',
+  'publicationCheck.saved': 'Saved version',
+  'publicationCheck.planned': 'Proposed version',
+  'publicationCheck.noBindings': 'This version has no child process calls.',
+  'publicationCheck.failed': 'Could not confirm publication readiness',
+  'publicationCheck.stale': 'The draft has changed. Refresh the list and check the new revision.',
+  'publicationCheck.exactVersion':
+    'Select an exact published version for the child process. A classpath reference cannot be published.',
+  'publicationCheck.missingDependency':
+    'The specified child process version was not found. Publish the child first or select an existing version in this namespace.',
+  'publicationCheck.dependency': 'Child process · {{dependency}}',
+  'publicationCheck.unsupported': 'This server does not support publication checks.',
+  'publicationCheck.unverified':
+    'No verified result is available for this revision. Refresh the list and try again. If this persists, check that the server supports publication checks.',
+  'publicationCheck.reload': 'Refresh draft list',
+  'publicationCheck.back': 'Back to drafts',
 
   'process.code': 'Code',
 
@@ -197,17 +428,19 @@ const enOperate = {
 
   'process.import': 'Import',
 
-  'process.deleteSuccess': 'Editable draft deleted',
+  'process.deleteSuccess': 'Draft deleted',
 
   'process.duplicateSuccess': 'Process duplicated',
 
   'process.createdBy': 'Created by',
 
-  'process.deleteError': 'Could not delete the process. Try again.',
+  'process.deleteError':
+    'Draft deletion could not be confirmed. Refresh the list before trying again.',
 
-  'process.duplicateError': 'Could not duplicate the process. Try again.',
+  'process.duplicateError':
+    'Could not confirm the duplicate. Refresh the list before trying again.',
 
-  'process.createError': 'Could not create the process. Try again.',
+  'process.createError': 'Could not confirm creation. Refresh the list before trying again.',
 
   'process.newProcessDefaultName': 'Untitled process',
 
@@ -215,10 +448,13 @@ const enOperate = {
 
   'process.publishSuccess': 'Process published',
 
+  'process.projectionPending': 'Version saved. Artifact projection is incomplete.',
+  'process.projectionRetry':
+    'Retry publication of this draft revision on this page to reuse the saved version. Wait for projection to complete before changing the route.',
   'process.publishError': 'Publication failed. Review the diagnostics.',
 
   'process.preflightNextSteps':
-    'First review node, connection and property checks in the Designer. If the cause is still unclear, ask the host maintainer to reproduce the failure locally with the exact rejected definition, engine configuration and dependencies to obtain detailed diagnostics.',
+    'Check nodes, connections, and properties in the designer. If the cause is unclear, ask the host maintainer to reproduce it using the same rejected definition, engine configuration, and dependencies.',
 
   'process.importSuccess': 'Process imported',
 
@@ -229,9 +465,9 @@ const enOperate = {
   'monitoring.partialLoadError': 'Some monitoring sources could not be refreshed',
 
   'monitoring.partialLoadErrorDescription':
-    'Unavailable sources: {{sources}}. Other panels will continue to refresh; affected panels show their latest available data.',
+    'Unavailable: {{sources}}. Other panels continue to refresh. Affected panels retain their last loaded data.',
 
-  'monitoring.staleData': 'Could not refresh; showing the latest available data',
+  'monitoring.staleData': 'Refresh failed. Showing the last loaded data.',
 
   'monitoring.source.metrics': 'execution metrics',
 
@@ -275,10 +511,10 @@ const enOperate = {
   'deployment.retireAlias': 'Retire Alias',
   'deployment.retireConfirm': 'Retire this Alias?',
   'deployment.retireWarning':
-    'New executions by this Alias will be rejected after routing converges. Published versions and already admitted executions are retained.',
+    'Once retirement takes effect, new executions through this alias are rejected. Published versions and admitted executions are retained.',
   'deployment.retireSuccess': 'Alias retirement committed',
   'deployment.retireError':
-    'Alias retirement could not be confirmed. Review the current route and rollout history.',
+    'Alias retirement is not confirmed. Check the current route and deployment history.',
 
   'deployment.strategy': 'Strategy',
 
@@ -304,7 +540,7 @@ const enOperate = {
 
   'deployment.rollback': 'Rollback',
 
-  'deployment.rollbackSuccess': 'Rolled back',
+  'deployment.rollbackSuccess': 'Rollback route committed',
 
   'deployment.rollbackConfirm': 'Confirm rollback',
 
@@ -313,7 +549,7 @@ const enOperate = {
   'deployment.routeChanged': 'The active route changed. Deployment data has been refreshed.',
 
   'deployment.routeSuperseded':
-    'A newer deployment changed this route. Further changes are disabled.',
+    'A newer deployment changed the route. This deployment can no longer be changed.',
 
   'deployment.abortMissingBaseline':
     'Cannot abort the canary because its baseline version is unavailable.',
@@ -331,7 +567,7 @@ const enOperate = {
 
   'deployment.abort': 'Abort canary',
 
-  'deployment.abortSuccess': 'Canary aborted',
+  'deployment.abortSuccess': 'Canary abort committed',
 
   'deployment.abortConfirm': 'Abort canary',
 
@@ -385,11 +621,11 @@ const enOperate = {
   'deployment.canaryControl': 'Canary release',
 
   'deployment.canaryControlHint':
-    'Review traffic metrics, adjust the canary weight, promote the candidate, or restore the stable version.',
+    'Review canary metrics, adjust candidate traffic, or move all traffic to the candidate or stable version.',
 
   'deployment.updateCanary': 'Adjust weight',
 
-  'deployment.canaryUpdated': 'Canary weight updated',
+  'deployment.canaryUpdated': 'Canary weight change committed',
 
   'deployment.canaryUpdateError': 'Could not update the canary weight.',
 
@@ -397,11 +633,11 @@ const enOperate = {
 
   'deployment.healthEvaluationError': 'Could not evaluate canary health.',
 
-  'deployment.health.healthy': 'Canary is healthy',
+  'deployment.health.healthy': 'Canary health check passed',
 
-  'deployment.health.unhealthy': 'Canary is unhealthy',
+  'deployment.health.unhealthy': 'Canary health check failed',
 
-  'deployment.health.insufficient_data': 'More canary samples are required',
+  'deployment.health.insufficient_data': 'Insufficient canary samples',
 
   'deployment.health.candidateSamples': 'Candidate samples',
 
@@ -413,7 +649,7 @@ const enOperate = {
 
   'deployment.promoteCanary': 'Promote to full traffic',
 
-  'deployment.canaryPromoted': 'Full traffic route committed for candidate',
+  'deployment.canaryPromoted': 'Full-traffic route committed for the candidate',
 
   'deployment.canaryPromoteError': 'Could not promote the candidate.',
 
@@ -435,7 +671,8 @@ const enOperate = {
 
   'deployment.wizard.title': 'Deploy',
 
-  'deployment.wizard.subtitle': 'Route an alias to a published process version in three steps.',
+  'deployment.wizard.subtitle':
+    'Choose a published version, configure its alias route, then review and deploy.',
 
   'deployment.wizard.selectProcess': 'Select process',
 
@@ -470,10 +707,10 @@ const enOperate = {
 
   'deployment.wizard.step1.hint': 'Make sure the process has been tested before deployment.',
 
-  'deployment.wizard.step2.warningTitle': 'Before changing an active alias',
+  'deployment.wizard.step2.warningTitle': 'This alias may be in use',
 
   'deployment.wizard.step2.warningDesc':
-    'Confirm that the selected version is ready for traffic on this alias.',
+    'Make sure this version is ready to handle the alias traffic.',
 
   'deployment.wizard.confirmTitle': 'Confirm deployment',
 
@@ -481,29 +718,62 @@ const enOperate = {
 
   'deployment.wizard.readyTitle': 'Ready to deploy',
 
-  'deployment.wizard.readyDesc': 'Review the details above, then deploy.',
+  'deployment.wizard.readyDesc':
+    'Review the version, alias, and traffic allocation before deploying.',
 
   'deployment.wizard.deployFailed':
-    'Deployment could not be confirmed. Check the current route or retry without changing the form.',
+    'Deployment result is uncertain. Check the current route or retry without changing the form.',
+
+  'process.preflightNode': 'Node: {{nodeId}}',
+  'process.preflightLocate': 'Locate {{nodeId}} in designer',
+  'process.preflightField': 'Field: {{fieldPath}}',
+
+  'publishedVersion.review': 'Review version',
+  'publishedVersion.title': 'Published version: {{code}} @ {{version}}',
+  'publishedVersion.immutable':
+    'This published version is immutable. Later draft or alias changes do not affect it.',
+  'publishedVersion.digest': 'Artifact digest',
+  'publishedVersion.publishedAt': 'Published at',
+  'publishedVersion.publishedBy': 'Published by',
+  'publishedVersion.sourceRevision': 'Draft revision at publication',
+  'publishedVersion.noSourceRevision': 'Not recorded',
+  'publishedVersion.changelog': 'Release notes',
+  'publishedVersion.topology': 'Workflow diagram (read-only)',
+  'publishedVersion.callBindings': 'Pinned child process calls',
+  'publishedVersion.source': 'Published XML source',
+  'publishedVersion.unavailable': 'Could not load or verify this version. Try again.',
+  'publishedVersion.demoUnavailable': 'Published source is not available in demo mode.',
+  'deployment.wizard.routeReview': 'Review current route',
+  'deployment.wizard.routeReading': 'Loading current route…',
+  'deployment.wizard.initialRouteFailed':
+    'Could not read the current route. Retry before confirming deployment.',
+  'deployment.wizard.submittedRoute':
+    'This is the route revision used for the submitted request. If the outcome is uncertain, retrying uses the same request.',
+  'deployment.wizard.currentCandidateWeight': 'Current candidate weight',
+  'deployment.wizard.targetStableVersion': 'Stable version after change',
+  'deployment.wizard.targetCandidateVersion': 'Candidate version after change',
+  'deployment.wizard.targetCandidateWeight': 'Candidate weight after change',
+  'deployment.wizard.canaryNeedsStable':
+    'Canary rollout requires a stable version. For the first deployment to this alias, choose All at once.',
 
   'deployment.wizard.routeConflict': 'The active route changed',
   'deployment.wizard.routeConflictDescription':
-    'This deployment was not committed. Read the latest route, review it, then confirm deployment again.',
-  'deployment.wizard.reloadRoute': 'Read latest route',
+    'The route changed, so this deployment was not committed. Load and review the latest route before deploying.',
+  'deployment.wizard.reloadRoute': 'Refresh route',
   'deployment.wizard.routeReloadFailed':
-    'Could not read the route. The original deployment request is retained. Retry reading before confirming.',
+    'Could not load the route. The original request is retained. Retry before confirming deployment.',
   'deployment.wizard.refreshedRouteRevision': 'Current route revision: {{revision}}',
   'deployment.wizard.reviewRefreshedRoute':
-    'Review the current route below. No deployment has been submitted; click Deploy to confirm this change.',
+    'Review the latest route below. The change is submitted only when you click Deploy.',
   'deployment.wizard.currentStableVersion': 'Current stable version',
   'deployment.wizard.currentCandidateVersion': 'Current candidate version',
   'deployment.wizard.noCandidate': 'No candidate version',
-  'deployment.wizard.routeAbsent': 'This alias has no current route. Deployment will create it.',
+  'deployment.wizard.routeAbsent': 'This alias has no route yet. Deployment will create one.',
 
-  'deployment.wizard.deploySuccess': 'Deployed',
+  'deployment.wizard.deploySuccess': 'Deployment submitted',
 
   'deployment.wizard.deploySuccessDesc':
-    'The deployment of {{process}} to {{alias}} was committed. Runtime routing may still be converging.',
+    'The route change for {{process}} to {{alias}} is committed. Execution nodes may not all be ready yet.',
 
   'deployment.wizard.viewDeployment': 'View deployment',
 
@@ -511,9 +781,11 @@ const enOperate = {
 
   'deployment.wizard.deploying': 'Deploying…',
 
+  'monitoring.sectionNavigation': 'Monitoring sections',
   'monitoring.title': 'Monitoring',
 
-  'monitoring.subtitle': 'Execution metrics and runtime health for this Workbench server.',
+  'monitoring.subtitle':
+    'Inspect invocation counts, failure rates, task backlog, and deployment status.',
 
   'monitoring.totalExecutions': 'Executions',
 
@@ -570,7 +842,7 @@ const enOperate = {
 
   'monitoring.asyncInvocationQueue': 'Async invocation queue',
 
-  'monitoring.asyncInvocationQueueTitle': 'Persistent queue for async invocation retries',
+  'monitoring.asyncInvocationQueueTitle': 'Persistent async invocation retry queue',
 
   'monitoring.asyncReady': 'Ready',
 
@@ -590,7 +862,7 @@ const enOperate = {
 
   'monitoring.asyncConcurrency': 'Concurrency limit',
 
-  'monitoring.asyncDeadLettersRequeued': 'Selected redrive requests processed',
+  'monitoring.asyncDeadLettersRequeued': 'Requeue requests processed for the selected invocations',
 
   'monitoring.requeueAsyncInvocationDeadLetters': 'Requeue dead-lettered async invocations',
 
@@ -598,25 +870,25 @@ const enOperate = {
     'Requeue these {{count}} async invocation dead letters?',
 
   'monitoring.requeueAsyncDeadLettersWarning':
-    'These invocations may execute business actions again. Only the listed invocations and redrive generations will be submitted. Changed invocations will be skipped.',
+    'These invocations may repeat business operations. Only the listed invocations and redrive generations are submitted. Changed invocations are skipped.',
   'monitoring.noAsyncDeadLetters': 'No dead-lettered invocations to requeue.',
   'monitoring.asyncRequeuePrepareFailed':
-    'Could not load the invocations to review. No redrive was submitted.',
+    'Could not load the invocations for review. No requeue request has been submitted.',
   'monitoring.asyncRequeueConflicts':
-    '{{requeued}} requeued; {{conflicts}} changed or unavailable. Review the refreshed state before trying again.',
+    '{{requeued}} requeued; {{conflicts}} changed or unavailable. Review the current state before trying again.',
   'monitoring.invocationRequeueTarget': '{{id}} · redrive generation {{redrive}}',
   'monitoring.invocationRequeueFailed':
-    'Redrive was not confirmed. State is being refreshed; review it before submitting again.',
+    'Requeue result is uncertain. Refreshing state; review it before submitting again.',
 
   'monitoring.invocationLedgerEyebrow': 'Persistent async execution',
 
   'monitoring.invocationLedger': 'Async invocation history',
 
   'monitoring.invocationLedgerDescription':
-    'Review each invocation, its execution attempts, retry decisions, and engine traces.',
+    'Inspect invocation attempts, retry decisions, and engine traces.',
 
   'monitoring.invocationLedgerStale':
-    'Could not refresh invocations; showing the latest available data',
+    'Could not refresh invocations. Showing the last loaded data.',
 
   'monitoring.invocationProcessFilter': 'Process code',
 
@@ -641,7 +913,7 @@ const enOperate = {
   'monitoring.invocationAttempts': 'Execution attempts',
 
   'monitoring.invocationAttemptSummary':
-    '{{total}} total · {{current}}/{{maximum}} this run · {{redrives}} requeues',
+    '{{total}} attempts · {{current}}/{{maximum}} this generation · {{redrives}} requeues',
 
   'monitoring.invocationVersion': 'Effective version',
 
@@ -722,7 +994,7 @@ const enOperate = {
 
   'monitoring.runtimeDesiredAliases': 'Target aliases',
 
-  'monitoring.runtimeLocalReadyAliases': 'Aliases ready locally',
+  'monitoring.runtimeLocalReadyAliases': 'Aliases ready on this node',
 
   'monitoring.runtimePendingAliases': 'Aliases syncing',
 
@@ -732,15 +1004,17 @@ const enOperate = {
 
   'monitoring.runtimeBackedOff': 'Versions waiting to retry',
 
+  'monitoring.runtimeListRange': '{{start}}–{{end}} of {{total}}',
+
   'monitoring.runtimeAliases': 'Alias sync status',
 
-  'monitoring.runtimeAliasState.local_ready': 'Local ready',
+  'monitoring.runtimeAliasState.local_ready': 'Ready on this node',
 
   'monitoring.runtimeAliasState.pending': 'Syncing',
 
   'monitoring.runtimeAliasState.failed': 'Failed',
 
-  'monitoring.runtimeAliasRevisions': 'target r{{desired}}, local ready r{{localReady}}',
+  'monitoring.runtimeAliasRevisions': 'Target r{{desired}}, ready on this node r{{localReady}}',
 
   'monitoring.runtimeDemandedList': 'Required versions',
 
@@ -767,7 +1041,7 @@ const enOperate = {
 
   'logs.title': 'Logs',
 
-  'logs.subtitle': 'Search and review process execution history.',
+  'logs.subtitle': 'Filter logs by flow, time, and status to inspect results and failures.',
 
   'logs.namespace': 'Namespace',
 
@@ -819,13 +1093,15 @@ const enOperate = {
 
   'logs.purgeBefore': 'Purge logs before this time',
 
-  'logs.purgeWarning': 'Execution logs before the cutoff will be permanently deleted.',
+  'logs.purgeWarning':
+    'This permanently deletes execution logs before the cutoff and cannot be undone.',
 
   'logs.purgeConfirm': 'Purge logs',
 
   'logs.purgeSuccess': 'Purged {{count}} execution logs',
 
-  'logs.purgeFailed': 'Failed to purge logs',
+  'logs.purgeFailed':
+    'Cleanup interrupted. Confirmed deletions in this attempt: {{count}}. The last batch is unconfirmed. Check the refreshed list before retrying.',
 
   'logs.noData': 'No execution logs',
 
@@ -869,22 +1145,21 @@ const enOperate = {
 
   'process.searchPlaceholder': 'Search processes…',
 
-  'process.deleteConfirm':
-    'Delete this editable draft? Published versions and deployments will remain.',
+  'process.deleteConfirm': 'Delete this draft? Published versions and deployments will remain.',
 
   // Deployment filters and validation
 
   'deployment.management': 'Deployments',
 
-  'deployment.managementDesc': 'Manage published versions and their route aliases.',
+  'deployment.managementDesc':
+    'Review versions, aliases, and traffic allocation. Track deployments and route changes.',
 
   'deployment.canaryRange': 'Canary weight must be between 1 and 9,999 basis points.',
   'deployment.canaryInteger': 'Canary weight must be a whole number of basis points.',
 
   'deployment.canaryRequired': 'Enter a canary traffic weight.',
 
-  'deployment.health.reason.withinThresholds':
-    'Canary metrics are within the configured thresholds.',
+  'deployment.health.reason.withinThresholds': 'Canary metrics meet the configured thresholds.',
 
   'deployment.health.metricsScope': 'Metrics scope',
 
@@ -904,19 +1179,15 @@ const enOperate = {
 
   // Operate overview
 
-  'operate.hourly': '{{total}} calls · {{failed}} failed',
-  'operate.noSamples': 'No execution data',
-  'operate.canaryShare': '{{share}}% canary',
   'operate.title': 'Operate',
 
-  'operate.subtitle':
-    'Manage process versions and releases, monitor execution health, and review logs.',
+  'operate.subtitle': 'Manage versions and deployments, and inspect execution records and status.',
 
   'operate.deploy': 'Deploy process',
 
   'operate.monitor': 'Monitoring',
 
-  'operate.explore': 'Quick access',
+  'operate.explore': 'Operations',
 
   'monitoring.runtimeTopology': 'Runtime topology',
 
@@ -926,19 +1197,20 @@ const enOperate = {
 
   'operate.processMgmt': 'Processes',
 
-  'operate.processMgmtDesc': 'Browse and manage process definitions.',
+  'operate.processMgmtDesc': 'Edit drafts, check release readiness, and view published versions.',
 
   'operate.deployMgmt': 'Deployments',
 
-  'operate.deployMgmtDesc': 'Manage published versions and alias routing.',
+  'operate.deployMgmtDesc':
+    'Deploy published versions to aliases, manage canary traffic, and switch versions.',
 
   'operate.realtimeMonitor': 'Monitoring',
 
-  'operate.realtimeMonitorDesc': 'Execution status and performance metrics.',
+  'operate.realtimeMonitorDesc': 'View invocation metrics, task backlog, and deployment status.',
 
   'operate.logQuery': 'Logs',
 
-  'operate.logQueryDesc': 'Search and review execution logs.',
+  'operate.logQueryDesc': 'Find execution logs by flow, time, or status.',
 
   'operate.processesWithAliases': 'Processes with aliases',
 

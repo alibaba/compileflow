@@ -17,6 +17,10 @@
       "defaultValue": false
     },
     {
+      "name": "compileflow.deploy.require-release-policy",
+      "defaultValue": false
+    },
+    {
       "name": "compileflow.deploy.runtime-worker-enabled",
       "defaultValue": false
     },

@@ -18,6 +18,48 @@
     "callMappings": [
       "input:result:input",
       "output:output:result"
+    ],
+    "authoringCases": [
+      {
+        "name": "default-by-omission",
+        "valid": true,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\"g\"/></start><exclusive id=\"g\"><transition to=\"a\" condition=\"true\"/><transition to=\"e\"/></exclusive><waitTask id=\"a\"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      },
+      {
+        "name": "empty-is-not-default",
+        "valid": false,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\"g\"/></start><exclusive id=\"g\"><transition to=\"a\" condition=\"true\"/><transition to=\"e\" condition=\"\"/></exclusive><waitTask id=\"a\"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      },
+      {
+        "name": "whitespace-is-not-default",
+        "valid": false,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\"g\"/></start><exclusive id=\"g\"><transition to=\"a\" condition=\"true\"/><transition to=\"e\" condition=\" &#x9; \"/></exclusive><waitTask id=\"a\"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      },
+      {
+        "name": "localized",
+        "valid": true,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\"复核🚚\"/></start><waitTask id=\"复核🚚\" event=\"订单.创建\"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      },
+      {
+        "name": "reserved",
+        "valid": false,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\"$root\"/></start><waitTask id=\"$root\" event=\"review\"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      },
+      {
+        "name": "padded-id",
+        "valid": false,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\" 审批\"/></start><waitTask id=\" 审批\" event=\"review\"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      },
+      {
+        "name": "padded-event",
+        "valid": false,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\"审批\"/></start><waitTask id=\"审批\" event=\"review \"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      },
+      {
+        "name": "format-character",
+        "valid": false,
+        "xml": "<bpm code=\"authoring\"><start id=\"s\"><transition to=\"审&#x200B;批\"/></start><waitTask id=\"审&#x200B;批\" event=\"review\"><transition to=\"e\"/></waitTask><end id=\"e\"/></bpm>"
+      }
     ]
   },
   "bpmn": {

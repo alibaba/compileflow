@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.apache.commons.lang3.StringUtils;
 
 /**
@@ -583,8 +584,12 @@ public final class DataTypes {
         if (common.getTypeParameters().length == 0) {
             return true;
         }
-        Map<TypeVariable<?>, Type> sourceArguments = TypeUtils.getTypeArguments(declaredType(source, loader), common);
-        Map<TypeVariable<?>, Type> targetArguments = TypeUtils.getTypeArguments(declaredType(target, loader), common);
+        return declaredArgumentsMayOverlap(declaredType(source, loader), declaredType(target, loader), common);
+    }
+
+    private static boolean declaredArgumentsMayOverlap(Type source, Type target, Class<?> common) {
+        Map<TypeVariable<?>, Type> sourceArguments = TypeUtils.getTypeArguments(source, common);
+        Map<TypeVariable<?>, Type> targetArguments = TypeUtils.getTypeArguments(target, common);
         if (sourceArguments == null || targetArguments == null) {
             return true;
         }
@@ -686,9 +691,8 @@ public final class DataTypes {
         if (TypeUtils.equals(left, right)) {
             return true;
         }
-        if (left instanceof WildcardType && right instanceof WildcardType) {
-            // Different bounds can intersect; do not reject a value-dependent overlap.
-            return true;
+        if (left instanceof WildcardType first && right instanceof WildcardType second) {
+            return wildcardBoundsMayOverlap(first, second);
         }
         if (left instanceof WildcardType) {
             return TypeUtils.isAssignable(right, left);
@@ -697,6 +701,30 @@ public final class DataTypes {
             return TypeUtils.isAssignable(left, right);
         }
         return false;
+    }
+
+    private static boolean wildcardBoundsMayOverlap(WildcardType first, WildcardType second) {
+        // A Java wildcard has a single explicit bound. A common type argument must be
+        // above each lower bound and below both upper bounds. No scalar conversions apply.
+        Type left = TypeUtils.getImplicitUpperBounds(first)[0];
+        Type right = TypeUtils.getImplicitUpperBounds(second)[0];
+        if (first.getLowerBounds().length > 0) {
+            return TypeUtils.isAssignable(first.getLowerBounds()[0], right);
+        }
+        if (second.getLowerBounds().length > 0) {
+            return TypeUtils.isAssignable(second.getLowerBounds()[0], left);
+        }
+        Class<?> a = TypeUtils.getRawType(left, null);
+        Class<?> b = TypeUtils.getRawType(right, null);
+        if (a == null || b == null) {
+            return true;
+        }
+        // Unrelated open interfaces may still have a common implementation.
+        if (!a.isAssignableFrom(b) && !b.isAssignableFrom(a)) {
+            return typesOverlap(a, b);
+        }
+        Class<?> common = a.isAssignableFrom(b) ? a : b;
+        return common.getTypeParameters().length == 0 || declaredArgumentsMayOverlap(left, right, common);
     }
 
     private static boolean typesOverlap(Class<?> first, Class<?> second) {
@@ -720,6 +748,8 @@ public final class DataTypes {
         if (conversionType != null) {
             try {
                 return (T) conversionType.convert(value);
+            } catch (SourceReadFailure failure) {
+                throw new DataTypeException.SourceReadException(value.getClass().getName(), targetType.getName());
             } catch (DataTypeException failure) {
                 throw failure;
             } catch (RuntimeException failure) {
@@ -728,6 +758,20 @@ public final class DataTypes {
         }
 
         throw new DataTypeException.ConversionException(value.getClass().getName(), targetType.getName());
+    }
+
+    // Conversion failures do not imply that an application accessor returned an invalid value.
+    // Keep this marker private and never retain the callback exception or its potentially sensitive text.
+    private static final class SourceReadFailure extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private static <T> T readSource(Supplier<T> read) {
+        try {
+            return read.get();
+        } catch (RuntimeException failure) {
+            throw new SourceReadFailure();
+        }
     }
 
     private static Object safeShortValue(Object value) {
@@ -779,7 +823,7 @@ public final class DataTypes {
         double converted;
         try {
             converted = value instanceof Number
-                    ? ((Number) value).doubleValue()
+                    ? readSource(((Number) value)::doubleValue)
                     : Double.parseDouble(requireText(value));
         } catch (NumberFormatException failure) {
             throw conversionFailure(value, Double.class);
@@ -793,7 +837,9 @@ public final class DataTypes {
     private static Object safeFloatValue(Object value) {
         float converted;
         try {
-            converted = value instanceof Number ? ((Number) value).floatValue() : Float.parseFloat(requireText(value));
+            converted = value instanceof Number
+                    ? readSource(((Number) value)::floatValue)
+                    : Float.parseFloat(requireText(value));
         } catch (NumberFormatException failure) {
             throw conversionFailure(value, Float.class);
         }
@@ -819,7 +865,7 @@ public final class DataTypes {
             if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
                 return BigInteger.valueOf(((Number) value).longValue());
             }
-            return toBigDecimal(value).toBigIntegerExact();
+            return integralSource(value).toBigIntegerExact();
         } catch (ArithmeticException | NumberFormatException failure) {
             throw conversionFailure(value, BigInteger.class);
         }
@@ -832,7 +878,16 @@ public final class DataTypes {
         if (value instanceof BigInteger integer) {
             return integer.longValueExact();
         }
-        return toBigDecimal(value).longValueExact();
+        return integralSource(value).longValueExact();
+    }
+
+    private static BigDecimal integralSource(Object value) {
+        // A shortest round-trip decimal may denote a different integer. Widening a float to
+        // double is exact. Keep the usual decimal spelling for BigDecimal targets only.
+        if (value instanceof Double || value instanceof Float) {
+            return new BigDecimal(((Number) value).doubleValue());
+        }
+        return toBigDecimal(value);
     }
 
     private static BigDecimal toBigDecimal(Object value) {
@@ -877,48 +932,58 @@ public final class DataTypes {
         if (value instanceof Character) {
             return value;
         }
-        if (value instanceof CharSequence sequence && sequence.length() == 1) {
-            return sequence.charAt(0);
+        if (value instanceof CharSequence sequence && readSource(sequence::length) == 1) {
+            return readSource(() -> sequence.charAt(0));
         }
         throw conversionFailure(value, Character.class);
     }
 
     private static Object safeStringValue(Object value) {
-        return value instanceof String ? value : String.valueOf(value);
+        return value instanceof String ? value : readSource(value::toString);
     }
 
     private static Object safeLocalDateValue(Object value) {
         if (value instanceof java.sql.Date date) {
-            return date.toLocalDate();
+            return readSource(date::toLocalDate);
         }
-        return parseLocalDate(requireText(value));
+        return parseLocalDate(temporalText(value));
     }
 
     private static Object safeLocalTimeValue(Object value) {
         if (value instanceof Time time) {
-            return time.toLocalTime();
+            return readSource(time::toLocalTime);
         }
-        return parseLocalTime(requireText(value));
+        return parseLocalTime(temporalText(value));
     }
 
     private static Object safeLocalDateTimeValue(Object value) {
         if (value instanceof Timestamp timestamp) {
-            return timestamp.toLocalDateTime();
+            return readSource(timestamp::toLocalDateTime);
         }
-        return parseLocalDateTime(requireText(value));
+        return parseLocalDateTime(temporalText(value));
+    }
+
+    private static Instant readInstant(Date date) {
+        // These two JDBC types deliberately do not implement Date.toInstant().
+        if (date instanceof java.sql.Date || date instanceof Time) {
+            throw conversionFailure(date, Instant.class);
+        }
+        return readSource(date::toInstant);
     }
 
     private static Object safeInstantValue(Object value) {
         if (value instanceof Date date) {
-            return date.toInstant();
+            return readInstant(date);
         }
-        return parseInstant(requireText(value));
+        return parseInstant(temporalText(value));
     }
 
     private static Object safeSqlDateValue(Object value) {
         try {
-            LocalDate date = value instanceof LocalDate localDate ? localDate : parseLocalDate(requireText(value));
+            LocalDate date = value instanceof LocalDate localDate ? localDate : parseLocalDate(temporalText(value));
             return toSqlDateExact(date, value);
+        } catch (SourceReadFailure failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             throw conversionFailure(value, java.sql.Date.class);
         }
@@ -926,11 +991,13 @@ public final class DataTypes {
 
     private static Object safeSqlTimeValue(Object value) {
         try {
-            LocalTime time = value instanceof LocalTime localTime ? localTime : parseLocalTime(requireText(value));
+            LocalTime time = value instanceof LocalTime localTime ? localTime : parseLocalTime(temporalText(value));
             if (time.getNano() != 0) {
                 throw conversionFailure(value, Time.class);
             }
             return Time.valueOf(time);
+        } catch (SourceReadFailure failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             throw conversionFailure(value, Time.class);
         }
@@ -945,14 +1012,16 @@ public final class DataTypes {
                 return toSqlTimestampExact(instant, value);
             }
             if (value instanceof Date date) {
-                return toSqlTimestampExact(date.toInstant(), value);
+                return toSqlTimestampExact(readInstant(date), value);
             }
-            String text = requireText(value);
+            String text = temporalText(value);
             try {
                 return toSqlTimestampExact(parseLocalDateTime(text), value);
             } catch (DataTypeException.ConversionException localFailure) {
                 return toSqlTimestampExact(parseInstant(text), value);
             }
+        } catch (SourceReadFailure failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             throw conversionFailure(value, Timestamp.class);
         }
@@ -996,8 +1065,10 @@ public final class DataTypes {
 
     private static Object safeUtilDateValue(Object value) {
         try {
-            Instant instant = value instanceof Instant source ? source : parseInstant(requireText(value));
+            Instant instant = value instanceof Instant source ? source : parseInstant(temporalText(value));
             return toUtilDateExact(instant, value);
+        } catch (SourceReadFailure failure) {
+            throw failure;
         } catch (RuntimeException failure) {
             throw conversionFailure(value, Date.class);
         }
@@ -1049,11 +1120,18 @@ public final class DataTypes {
         }
     }
 
+    private static String temporalText(Object value) {
+        if (!(value instanceof CharSequence)) {
+            throw new IllegalArgumentException("Expected ISO temporal text");
+        }
+        return requireText(value);
+    }
+
     private static String requireText(Object value) {
         if (!(value instanceof CharSequence) && !(value instanceof Number)) {
             throw new IllegalArgumentException("Value is not textual or numeric");
         }
-        String text = value.toString().trim();
+        String text = readSource(value::toString).trim();
         if (text.isEmpty()) {
             throw new IllegalArgumentException("Value is blank");
         }
@@ -1076,18 +1154,16 @@ public final class DataTypes {
         BOOLEAN(Boolean.class, boolean.class, DataTypes::safeBooleanValue, CharSequence.class),
         CHARACTER(Character.class, char.class, DataTypes::safeCharValue, CharSequence.class),
         STRING(String.class, null, DataTypes::safeStringValue, Object.class),
-        SQL_DATE(java.sql.Date.class, null, DataTypes::safeSqlDateValue, Number.class, CharSequence.class,
-                LocalDate.class),
-        SQL_TIME(Time.class, null, DataTypes::safeSqlTimeValue, Number.class, CharSequence.class, LocalTime.class),
-        SQL_TIMESTAMP(Timestamp.class, null, DataTypes::safeSqlTimestampValue, Number.class, CharSequence.class,
-                Date.class, LocalDateTime.class, Instant.class),
-        UTIL_DATE(Date.class, null, DataTypes::safeUtilDateValue, Number.class, CharSequence.class, Instant.class),
-        LOCAL_DATE(LocalDate.class, null, DataTypes::safeLocalDateValue, Number.class, CharSequence.class,
-                java.sql.Date.class),
-        LOCAL_TIME(LocalTime.class, null, DataTypes::safeLocalTimeValue, Number.class, CharSequence.class, Time.class),
-        LOCAL_DATE_TIME(LocalDateTime.class, null, DataTypes::safeLocalDateTimeValue, Number.class, CharSequence.class,
+        SQL_DATE(java.sql.Date.class, null, DataTypes::safeSqlDateValue, CharSequence.class, LocalDate.class),
+        SQL_TIME(Time.class, null, DataTypes::safeSqlTimeValue, CharSequence.class, LocalTime.class),
+        SQL_TIMESTAMP(Timestamp.class, null, DataTypes::safeSqlTimestampValue, CharSequence.class, Date.class,
+                LocalDateTime.class, Instant.class),
+        UTIL_DATE(Date.class, null, DataTypes::safeUtilDateValue, CharSequence.class, Instant.class),
+        LOCAL_DATE(LocalDate.class, null, DataTypes::safeLocalDateValue, CharSequence.class, java.sql.Date.class),
+        LOCAL_TIME(LocalTime.class, null, DataTypes::safeLocalTimeValue, CharSequence.class, Time.class),
+        LOCAL_DATE_TIME(LocalDateTime.class, null, DataTypes::safeLocalDateTimeValue, CharSequence.class,
                 Timestamp.class),
-        INSTANT(Instant.class, null, DataTypes::safeInstantValue, Number.class, CharSequence.class, Date.class),
+        INSTANT(Instant.class, null, DataTypes::safeInstantValue, CharSequence.class, Date.class),
         BIG_DECIMAL(BigDecimal.class, null, DataTypes::safeBigDecimalValue, Number.class, CharSequence.class),
         BIG_INTEGER(BigInteger.class, null, DataTypes::safeBigIntegerValue, Number.class, CharSequence.class);
         private final Class<?> wrapperType;
@@ -1104,6 +1180,11 @@ public final class DataTypes {
         }
 
         boolean acceptsSource(Class<?> source) {
+            // JDBC date-only and time-only values do not implement Date.toInstant().
+            if ((this == INSTANT || this == SQL_TIMESTAMP)
+                    && (java.sql.Date.class.isAssignableFrom(source) || Time.class.isAssignableFrom(source))) {
+                return false;
+            }
             for (Class<?> accepted : sourceTypes) {
                 if (typesOverlap(source, accepted)) {
                     return true;

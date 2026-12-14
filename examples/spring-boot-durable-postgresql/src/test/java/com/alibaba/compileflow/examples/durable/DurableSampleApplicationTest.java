@@ -36,6 +36,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
@@ -111,19 +112,30 @@ class DurableSampleApplicationTest {
         }
     }
 
-    private static String postgresUrl() {
+    static SpringApplicationBuilder application(Class<?>... sources) {
+        return new SpringApplicationBuilder(sources)
+            .initializers(context -> context
+                .getEnvironment()
+                .getPropertySources()
+                .addFirst(
+                        new MapPropertySource("exampleDatabase",
+                                Map.of("spring.datasource.url", postgresUrl(), "spring.datasource.username",
+                                        postgresUsername(), "spring.datasource.password", postgresPassword()))));
+    }
+
+    static String postgresUrl() {
         return POSTGRES_CONTAINER == null
                 ? System.getenv("COMPILEFLOW_DURABLE_EXAMPLE_TEST_POSTGRES_URL")
                 : POSTGRES_CONTAINER.getJdbcUrl();
     }
 
-    private static String postgresUsername() {
+    static String postgresUsername() {
         return POSTGRES_CONTAINER == null
                 ? System.getenv("COMPILEFLOW_DURABLE_EXAMPLE_TEST_POSTGRES_USERNAME")
                 : POSTGRES_CONTAINER.getUsername();
     }
 
-    private static String postgresPassword() {
+    static String postgresPassword() {
         return POSTGRES_CONTAINER == null
                 ? System.getenv("COMPILEFLOW_DURABLE_EXAMPLE_TEST_POSTGRES_PASSWORD")
                 : POSTGRES_CONTAINER.getPassword();
@@ -134,7 +146,7 @@ class DurableSampleApplicationTest {
             return null;
         }
         return new PostgreSQLContainer(DockerImageName
-            .parse("postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71")
+            .parse("postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a")
             .asCompatibleSubstituteFor("postgres"));
     }
 
@@ -183,7 +195,7 @@ class DurableSampleApplicationTest {
                 .extracting(ProcessRun::status)
                 .isEqualTo(ProcessRunStatus.WAITING));
 
-        processEngine.completeWait(new WaitToken(waitToken), Map.of("approved", true));
+        processEngine.completeWait(started.runId(), new WaitToken(waitToken), Map.of("approved", true));
 
         await()
             .atMost(Duration.ofSeconds(20))
@@ -202,11 +214,9 @@ class DurableSampleApplicationTest {
                 Duration.ofSeconds(20)));
         awaitWaiting(started.runId());
         processEngine.stopWorkers();
-        try (ConfigurableApplicationContext recovered = new SpringApplicationBuilder(DurableSampleApplication.class,
+        try (ConfigurableApplicationContext recovered = application(DurableSampleApplication.class,
                 PublicationRecoveryTestConfiguration.class)
-            .run("--spring.main.web-application-type=none", "--spring.datasource.url=" + postgresUrl(),
-                    "--spring.datasource.username=" + postgresUsername(),
-                    "--spring.datasource.password=" + postgresPassword(), "--compileflow.durable.database.migrate=false")) {
+            .run("--spring.main.web-application-type=none", "--compileflow.durable.database.migrate=false")) {
             DurableProcessEngine recoveredEngine = recovered.getBean(DurableProcessEngine.class);
             var service = recovered.getBean("publicationService",
                     PublicationRecoveryTestConfiguration.LostReplyPublicationService.class);
@@ -216,8 +226,8 @@ class DurableSampleApplicationTest {
             assertThat(recoveredEngine).isNotSameAs(processEngine);
             assertThat(processEngine.workerState()).isIn(WorkerState.DISABLED, WorkerState.STOPPED);
 
-            recoveredEngine.completeWait(token, Map.of("approved", true));
-            recoveredEngine.completeWait(token, Map.of("approved", true));
+            recoveredEngine.completeWait(started.runId(), token, Map.of("approved", true));
+            recoveredEngine.completeWait(started.runId(), token, Map.of("approved", true));
             await()
                 .atMost(Duration.ofSeconds(20))
                 .untilAsserted(() -> {
@@ -228,7 +238,7 @@ class DurableSampleApplicationTest {
                             assertThat((String) result.output().get("publicationId")).startsWith("publication-");
                         });
                 });
-            assertThat(recoveredEngine.completeWait(token, Map.of("approved", true)).status())
+            assertThat(recoveredEngine.completeWait(started.runId(), token, Map.of("approved", true)).status())
                 .isEqualTo(ProcessRunStatus.SUCCEEDED);
             assertThat(service.draftAttempts()).isZero();
             assertThat(service.publishAttempts()).isGreaterThanOrEqualTo(2);
@@ -252,7 +262,7 @@ class DurableSampleApplicationTest {
         WaitToken token = new WaitToken(DurableSampleApplication.DemoWaitNotifications.awaitWaitToken(started.runId(),
                 Duration.ofSeconds(20)));
         awaitWaiting(started.runId());
-        processEngine.completeWait(token, Map.of("approved", false));
+        processEngine.completeWait(started.runId(), token, Map.of("approved", false));
 
         await()
             .atMost(Duration.ofSeconds(20))
@@ -297,10 +307,8 @@ class DurableSampleApplicationTest {
 
     @Test
     void validatesExternallyMigratedSchemaWithoutDdl() {
-        try (ConfigurableApplicationContext context = new SpringApplicationBuilder(DurableSampleApplication.class)
-            .run("--spring.main.web-application-type=none", "--spring.datasource.url=" + postgresUrl(),
-                    "--spring.datasource.username=" + postgresUsername(),
-                    "--spring.datasource.password=" + postgresPassword(), "--compileflow.durable.database.migrate=false",
+        try (ConfigurableApplicationContext context = application(DurableSampleApplication.class)
+            .run("--spring.main.web-application-type=none", "--compileflow.durable.database.migrate=false",
                     "--compileflow.durable.worker.enabled=false")) {
             assertThat(context.isActive()).isTrue();
             assertThat(context.getEnvironment().getProperty("compileflow.durable.database.migrate", Boolean.class)).isFalse();

@@ -368,6 +368,8 @@ jobs:
           source_root="$(find "$extraction" -mindepth 1 -maxdepth 1 -type d -print -quit)"
           test -n "$source_root" || { echo "Release source archive has no root directory" >&2; exit 1; }
           cd "$source_root"
+          launcher_help="$(./cf --help)"
+          grep -Fq './cf demo' <<< "$launcher_help"
           ./mvnw -version
           ./mvnw clean verify -B -V --no-transfer-progress
 

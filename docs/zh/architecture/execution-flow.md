@@ -192,6 +192,7 @@ Trigger 开始事件还记录触发信息。所有事件都有链路追踪 ID �
 预热与其他加载任务共用引擎的容量限制，没有单独的并发开关。加载和预热都不会写入持久化的发布版本或修改别名；需要发布版本时，使用 `ProcessDeploymentService.publish`。
 
 `ProcessTooling.preflight(...)` 校验根定义。启用 `runtimeCheckEnabled` 后，预检通过 `prepareForPreflight` 检查所选的 `COMPILED` 或 `INTERPRETED` 后端，并报告 `RUNTIME_CHECK` 结果。
+启用 `includeProcessCalls(true)` 后，同一阶段会复用执行时的调用图解析逻辑，逐层检查所有声明的调用。引擎通过 `prepareForPreflight` 准备类路径中的子流程，并在默认命名空间中查找已安装的精确 Version。
 它可以复用匹配的运行时缓存；未命中时会尝试准备运行时，但不缓存结果、不绑定 Version，也不持有运行时。预检不会执行业务动作、发布版本或修改路由。
 
 ## 13. 敏感数据边界

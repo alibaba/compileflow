@@ -16,21 +16,16 @@ package com.alibaba.compileflow.workbench.server.process;
 import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.engine.AliasRoutingOptions;
-import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.ProcessDeploymentService;
-import com.alibaba.compileflow.deploy.api.command.PublishProcessVersionCommand;
-import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.api.release.ReleaseMetadataKeys;
-import com.alibaba.compileflow.deploy.api.rollout.RolloutConstraints;
 import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionCursor;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionPage;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionQuery;
-import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import com.alibaba.compileflow.workbench.server.execution.ExecutionRoutingRequest;
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionRequest;
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionResponse;
@@ -48,10 +43,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import org.apache.commons.lang3.StringUtils;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -89,14 +81,12 @@ public class ProcessController {
     private static final String MAX_PAGE_SIZE = "" + RequestValueParser.MAX_LIST_PAGE_SIZE;
     private static final String DEFAULT_SORT_BY = "updatedAt";
     private static final String DEFAULT_SORT_ORDER = "desc";
-    private static final String PUBLICATION_REQUEST_FINGERPRINT = "workbench.publish.requestFingerprint";
-    private static final String PUBLICATION_SOURCE_REVISION = "workbench.publish.sourceRevision";
     private static final ProcessImportParser PROCESS_IMPORT_PARSER = new ProcessImportParser();
     private final PublishedProcessExecutionService executionService;
     private final ProcessDefinitionPreflightService preflightService;
     private final ProcessDraftService processDraftService;
     private final ProcessDeploymentService deploymentService;
-    private final ServerIdentity identity;
+    private final DraftPublication publication;
 
     @Autowired
     public ProcessController(@Nullable PublishedProcessExecutionService executionService,
@@ -106,7 +96,7 @@ public class ProcessController {
         this.preflightService = preflightService;
         this.processDraftService = processDraftService;
         this.deploymentService = deploymentService;
-        this.identity = identity;
+        this.publication = new DraftPublication(preflightService, processDraftService, deploymentService, identity);
     }
 
     private static ProcessModelType normalizeOptionalProcessType(String type) {
@@ -176,22 +166,6 @@ public class ProcessController {
         return new ProcessVersionResponse(version.getRef().code(), version.getRef().version(), version.getModelType(),
                 version.getCreatedAt().toString(), version.getMetadata().get(ReleaseMetadataKeys.CHANGELOG),
                 version.getActor());
-    }
-
-    private static String publishVersion(String code, String idempotencyKey) {
-        return PublicationDigests.version(ProcessRef.DEFAULT_NAMESPACE, code, idempotencyKey);
-    }
-
-    private static String publicationRequestFingerprint(String code, String expectedRevision, String changelog) {
-        return PublicationDigests.request(code, expectedRevision, StringUtils.defaultString(changelog));
-    }
-
-    private static void requireMatchingPublicationRequest(PublishedProcessVersion published, String requestFingerprint) {
-        if (requestFingerprint.equals(published.getMetadata().get(PUBLICATION_REQUEST_FINGERPRINT))) {
-            return;
-        }
-        throw DeploymentException.fromRef(DeploymentErrorCode.IDEMPOTENCY_CONFLICT,
-                "Idempotency-Key was reused for a different publication request", published.getRef());
     }
 
     /**
@@ -393,76 +367,21 @@ public class ProcessController {
     @PostMapping("/{code}/publish")
     public ResponseEntity<ProcessVersionResponse> publishProcess(@PathVariable String code,
             @RequestHeader(name = "Idempotency-Key") String idempotencyKey, @RequestBody PublishProcessRequest body) {
-        if (body == null) {
-            throw ApiProblemException.invalidRequest("request body is required");
-        }
-        String expectedRevision;
-        try {
-            expectedRevision = body.requireExpectedRevision();
-        } catch (IllegalArgumentException failure) {
-            throw ApiProblemException.invalidRequest(failure.getMessage());
-        }
-        String changelog = body.changelog();
-        if (StringUtils.isBlank(idempotencyKey)) {
-            throw ApiProblemException.invalidRequest("Idempotency-Key is required");
-        }
-        ProcessRef.Version ref;
-        try {
-            String publicationKey = RolloutConstraints.requireIdempotencyKey(idempotencyKey);
-            ref = ProcessRef.version(ProcessRef.DEFAULT_NAMESPACE, code, publishVersion(code, publicationKey));
-        } catch (IllegalArgumentException failure) {
-            throw ApiProblemException.invalidRequest(failure.getMessage());
-        }
-        String requestFingerprint = publicationRequestFingerprint(code, expectedRevision, changelog);
-        if (preflightService.isDurable()) {
-            requestFingerprint = PublicationDigests.request(requestFingerprint, "DURABLE", "host-validation-v1");
-        }
-        Optional<PublishedProcessVersion> replay = deploymentService.getVersion(ref);
-        if (replay.isPresent()) {
-            PublishedProcessVersion published = replay.get();
-            requireMatchingPublicationRequest(published, requestFingerprint);
-            return ResponseEntity.ok(toVersionResponse(published));
-        }
-        ProcessDraftService.ProcessRecord process = processDraftService
-            .getProcess(code)
-            .orElseThrow(() -> ApiProblemException.notFound("Process '" + code + "' was not found"));
-        if (!process.revision().equals(expectedRevision)) {
-            throw ApiProblemException.of(HttpStatus.CONFLICT, "PROCESS_REVISION_CONFLICT", "Process revision conflict",
-                    "Process revision mismatch: code=" + code + ", expected=" + expectedRevision + ", current=" + process.revision());
-        }
-        ProcessPreflightReport preflight;
-        try {
-            preflight = preflightService.preflight(code, process.type(), process.xml());
-        } catch (ProcessDefinitionPreflightService.InvalidProcessDefinitionException invalidDefinition) {
-            // Draft storage permits unfinished source, including blank XML. Only a rejected
-            // inline definition is a preflight failure; unexpected tooling failures remain 500.
-            preflight = ProcessPreflightReport
-                .builder()
-                .code(code)
-                .totalDurationMs(0L)
-                .addItem(ProcessPreflightReport.ItemType.LINT, ProcessPreflightReport.ItemStatus.FAIL, 0L,
-                        "Process definition is invalid.")
-                .build();
-        }
-        if (preflight.getOverallStatus() != ProcessPreflightReport.OverallStatus.PASS) {
-            ApiProblemException failure = ApiProblemException.of(HttpStatus.UNPROCESSABLE_CONTENT,
-                    "PROCESS_PREFLIGHT_FAILED", "Process preflight failed",
-                    "Process preflight failed; no version was published");
-            failure.getBody().setProperty("preflight", PreflightReportResponse.from(preflight));
-            throw failure;
-        }
-        ProcessDefinition.Inline definition = ProcessDefinition.inline(process.type(), code, process.xml());
-        Map<String, String> metadata = new LinkedHashMap<>();
-        metadata.put(PUBLICATION_REQUEST_FINGERPRINT, requestFingerprint);
-        metadata.put(PUBLICATION_SOURCE_REVISION, expectedRevision);
-        if (StringUtils.isNotBlank(changelog)) {
-            metadata.put(ReleaseMetadataKeys.CHANGELOG, changelog);
-        }
-        PublishedProcessVersion published =
-                deploymentService.publish(
-                        new PublishProcessVersionCommand(ref, definition, identity.principal(), metadata));
-        requireMatchingPublicationRequest(published, requestFingerprint);
-        return ResponseEntity.ok(toVersionResponse(published));
+        return ResponseEntity.ok(toVersionResponse(publication.publish(code, idempotencyKey, body)));
+    }
+
+    /**
+     * Checks the saved draft against publication rules without creating or projecting a Version.
+     *
+     * @param code process code
+     * @param idempotencyKey identity to reuse if the reviewed request is published
+     * @param body same revision and optional changelog as the intended publication
+     * @return proposed identity, executable digest and exact child bindings
+     */
+    @PostMapping("/{code}/publication-preview")
+    public ResponseEntity<ProcessPublicationPreviewResponse> previewProcessPublication(@PathVariable String code,
+            @RequestHeader(name = "Idempotency-Key") String idempotencyKey, @RequestBody PublishProcessRequest body) {
+        return ResponseEntity.ok(publication.preview(code, idempotencyKey, body));
     }
 
     /**
@@ -590,8 +509,6 @@ public class ProcessController {
         try {
             ProcessExecutionResponse result = executionService.execute(selector, body.params(), options);
             return ResponseEntity.ok(result);
-        } catch (PublishedProcessExecutionService.InvalidExecutionRequestException failure) {
-            throw ApiProblemException.invalidRequest(failure.getMessage());
         } catch (DeploymentException failure) {
             throw failure;
         } catch (Exception failure) {
@@ -618,8 +535,7 @@ public class ProcessController {
             throw ApiProblemException.invalidRequest(failure.getMessage());
         }
         try {
-            ProcessPreflightReport report = preflightService.preflight(body.code(), body.modelType(), body.xml());
-            return ResponseEntity.ok(PreflightReportResponse.from(report));
+            return ResponseEntity.ok(preflightService.preflight(body.code(), body.modelType(), body.xml()));
         } catch (ProcessDefinitionPreflightService.InvalidProcessDefinitionException failure) {
             throw ApiProblemException.invalidRequest(failure.getMessage());
         } catch (ApiProblemException failure) {

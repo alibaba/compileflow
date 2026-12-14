@@ -23,6 +23,7 @@ import {
 import { InvalidPropertyValue } from './InvalidPropertyValue'
 import { PropertiesTabLayout } from './PropertiesTabLayout'
 import { PropertyValueGuard } from './PropertyValueGuard'
+import { XmlValueTextArea } from './XmlValueTextArea'
 
 type LoopUpdates = Partial<TbbpmNode['properties']>
 
@@ -48,11 +49,9 @@ function ExampleBox({ examples }: { examples: string[] }) {
 
 function WhileSection({
   node,
-  onInputChange,
   onUpdate,
 }: {
   node: TbbpmNode
-  onInputChange: ReturnType<typeof usePropertyChange>['handleInputChange']
   onUpdate: LoopPropertiesTabProps['onUpdate']
 }) {
   const { t } = useTranslation()
@@ -70,9 +69,10 @@ function WhileSection({
           kind="string"
           onClear={() => onUpdate(node.id, { condition: undefined })}
         >
-          <Input.TextArea
+          <XmlValueTextArea
+            autoSize={false}
             value={node.properties.condition || ''}
-            onChange={onInputChange('condition')}
+            onChange={(condition) => onUpdate(node.id, { condition })}
             placeholder={labels.phLoopWhile}
             aria-label={t('designer.props.node.loop.whileExpr')}
             rows={3}
@@ -432,7 +432,7 @@ export function LoopPropertiesTab({ node, onUpdate }: LoopPropertiesTabProps) {
       )}
     >
       {isWhile ? (
-        <WhileSection node={node} onInputChange={handleInputChange} onUpdate={onUpdate} />
+        <WhileSection node={node} onUpdate={onUpdate} />
       ) : (
         <ForEachSection node={node} onInputChange={handleInputChange} onUpdate={onUpdate} />
       )}

@@ -56,35 +56,52 @@ export const durableRunSchema = z.object({
 export type DurableRun = z.infer<typeof durableRunSchema>
 const page = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), nextCursor: z.string().nullable() })
+const occurrenceIdentity = {
+  frontierId: z.string().min(1),
+  elementId: z.string().min(1),
+  occurrenceSequence: decimalLongSchema(1n),
+}
 const workSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('WAIT'),
-    waitOccurrence: z.object({ occurrenceSequence: decimalLongSchema(1n) }).passthrough(),
+    waitOccurrence: z.object({
+      ...occurrenceIdentity,
+      event: z.string().optional(),
+      createdAt: z.string(),
+      dueAt: z.string().optional(),
+    }),
     timer: z.never().optional(),
     effect: z.never().optional(),
   }),
   z.object({
     kind: z.literal('TIMER'),
     waitOccurrence: z.never().optional(),
-    timer: z.object({ occurrenceSequence: decimalLongSchema(1n) }).passthrough(),
+    timer: z.object({
+      ...occurrenceIdentity,
+      createdAt: z.string(),
+      dueAt: z.string(),
+    }),
     effect: z.never().optional(),
   }),
   z.object({
     kind: z.literal('EFFECT'),
     waitOccurrence: z.never().optional(),
     timer: z.never().optional(),
-    effect: z
-      .object({
-        effectId: z.string(),
-        occurrenceSequence: decimalLongSchema(1n),
-        elementId: z.string(),
-        status: z.string(),
-        unknownSince: z.string().optional(),
-        reviewRevision: decimalLongSchema(0n),
-        reviewRequiredAt: z.string().optional(),
-        reviewReason: z.string().optional(),
-      })
-      .passthrough(),
+    effect: z.object({
+      ...occurrenceIdentity,
+      effectId: z.string().min(1),
+      status: z.enum(['PENDING', 'RUNNING', 'UNKNOWN', 'COMPLETED', 'CANCELLED']),
+      dispatchAttempts: z.number().int().nonnegative(),
+      reconcileAttempts: z.number().int().nonnegative(),
+      readinessCode: z
+        .enum(['PROCESS_RUNTIME_NOT_READY', 'ACTION_NOT_READY', 'RECONCILE_ACTION_NOT_READY'])
+        .optional(),
+      nextAttemptAt: z.string().optional(),
+      unknownSince: z.string().optional(),
+      reviewRevision: decimalLongSchema(0n),
+      reviewRequiredAt: z.string().optional(),
+      reviewReason: z.string().optional(),
+    }),
   }),
 ])
 const outboxSchema = z

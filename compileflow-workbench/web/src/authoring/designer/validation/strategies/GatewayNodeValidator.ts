@@ -62,7 +62,7 @@ export class GatewayNodeValidator extends BaseNodeValidator {
     }
     if (
       node.type === 'inclusive' &&
-      outgoing.filter((connection) => !connection.condition?.trim()).length > 1
+      outgoing.filter((connection) => connection.condition === undefined).length > 1
     ) {
       issues.push(this.issue(node.id, 'gateway.multipleDefaultBranches', 'error'))
     }
@@ -71,5 +71,5 @@ export class GatewayNodeValidator extends BaseNodeValidator {
 }
 
 function hasCondition(connection: { condition?: string }): boolean {
-  return Boolean(connection.condition?.trim())
+  return connection.condition !== undefined
 }

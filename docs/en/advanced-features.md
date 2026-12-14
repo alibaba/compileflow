@@ -64,13 +64,56 @@ Choose the operation according to what you need:
 | `runtime().warmUp(definition)` | Reduce preparation during the first execution | Caches the prepared runtime for the supplied definition in this engine without binding a process code or Version |
 
 `strict()` enables `LINT` and `RUNTIME_CHECK`. For semantic validation alone, use `fast()` or set
-`runtimeCheckEnabled(false)` on the builder. Preflight and warmup handle only the supplied definitions; they do not
-recursively check or prepare referenced child processes. Warmup affects only this engine: it does not publish a definition,
-change an Alias, or warm up other application instances.
+`runtimeCheckEnabled(false)` on the builder. Both presets check only the supplied definition. To warm up classpath
+children, pass their definitions explicitly to `warmUp`. Warmup affects only this engine. It does not publish a
+definition, change an Alias, or warm up other application instances.
 
 The preflight timeout defaults to one minute and covers the whole operation, not each stage separately. Use `ProcessPreflightOptions.builder().timeout(duration)` to change it; the duration must be positive and a whole number of milliseconds. At least one check must remain enabled. In strict mode, a failed lint check does not by itself suppress the runtime check, so inspect both stage results.
 
 A preflight timeout returns a failed report whose current check stage has `TIMEOUT` status and requests cancellation of the background check. It does not guarantee that an uninterruptible preparation operation has already stopped. Errors thrown by a check (such as an AssertionError) propagate rather than becoming a failed report. If the calling thread is interrupted, preflight requests cancellation, preserves the interrupt flag, and throws instead of returning a normal report. If the preflight executor rejects the submission, the call throws rather than returning a report.
+
+### Check the call graph at startup
+
+The [order fulfillment example](../../examples/spring-boot-order-fulfillment/README.md) calls a pricing process at
+`priceOrder`. The order definition can pass `strict()` even if the application is missing `flows/order-pricing.bpm`.
+Check the dependencies before accepting orders.
+
+```java
+var order = ProcessDefinition.classpath(ProcessModelType.TBBPM,
+        "example.order.fulfillment", "flows/order-fulfillment.bpm");
+var options = ProcessPreflightOptions.builder().includeProcessCalls(true).build();
+var report = engine.tooling().preflight(order, options);
+if (report.getOverallStatus() != ProcessPreflightReport.OverallStatus.PASS) {
+    throw new IllegalStateException("Order flow preflight failed");
+}
+var graph = report.callGraph().orElseThrow();
+var dependencies = graph.calls().stream()
+    .map(call -> "%s / %s -> %s @ %s".formatted(call.caller().code(), call.nodeId(),
+            call.target().code(), call.target().sourceDigest()))
+    .toList();
+```
+
+With the pricing file missing, the root `LINT` can pass while `RUNTIME_CHECK` fails. The failed item's
+`getDiagnostic().nodeId()` points to `priceOrder`. The runtime check follows declared calls transitively, even
+on conditional paths. It checks input and output mappings, cycles, and call limits without running actions.
+All stages and dependencies share one timeout.
+
+With `includeProcessCalls(true)`, keep the runtime check enabled. When every enabled stage passes,
+`report.callGraph()` returns an `Optional` containing an immutable `ProcessPreflightGraph` with the submitted `root()` and its
+transitive `calls()`. A root with no calls has an empty list. If you omit the graph check or a stage
+fails or times out, the method returns `Optional.empty()`.
+
+Compare the target digest at `priceOrder` across two builds to see whether the pricing file changed
+even if the order file stayed the same. Each `sourceDigest()` is the lowercase hexadecimal SHA-256
+of the exact UTF-8 source bytes. Even line endings matter. Compare the process code, model type and
+Version separately. A target's `version()` is `null` for a classpath resource.
+
+Identify each site by its caller definition and `nodeId()`. Two sites calling the same child each
+have an entry. The graph records declared dependencies, so it cannot tell you which path an order
+took or whether a Java implementation changed. It contains no XML, resource paths or runtime handles.
+
+The engine prepares classpath children for this check only. Load any referenced exact Versions in the current
+engine's default namespace before checking. Preflight does not install or pin dependencies for later execution.
 
 ### Call the same version repeatedly
 

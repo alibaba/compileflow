@@ -32,6 +32,17 @@ JSON Schema 的 `uniqueItems` 拒绝完全相同的条目，Server 进一步按 
 名称、标签和 XML。尚未完成的草稿允许 XML 为空，但预检要求非空白源码。发布必须提交已观察到的草稿修订号，
 可选的变更说明（`changelog`）在去除首尾空白后最多为 2,048 个 Unicode 码点。
 
+在已连接的 Workbench 中，从草稿列表的「更多」选择「发布检查」。对应的
+`POST /api/processes/{code}/publication-preview` 与 `POST /api/processes/{code}/publish`
+使用相同的 `Idempotency-Key`、`expectedRevision` 和可选的 `changelog`。检查当前已保存的修订，
+返回拟发布版本、制品摘要、直接调用绑定和 `alreadyPublished`。检查不会保存版本、修复制品投递或切换路由。
+实际发布新版本时仍会重新校验。已提交请求的发布重试可在草稿修改或删除后恢复投递。
+
+草稿已修改时，检查返回 409 `PROCESS_REVISION_CONFLICT`。主流程预检失败返回 422 `PROCESS_PREFLIGHT_FAILED`。
+默认控制面的非精确引用和子版本缺失分别返回 422 `PUBLICATION_EXACT_VERSION_REQUIRED` 和
+`PUBLICATION_DEPENDENCY_NOT_FOUND`。核对 `processCode`、`revision` 后，可用响应中的可选 `nodeId` 定位根流程调用点。
+自定义部署服务不支持检查时返回 501 `PUBLICATION_PREVIEW_UNAVAILABLE`。检查结果不能证明执行节点已就绪或应用兼容。
+
 普通执行和预览允许省略 `invocationId` 或显式传入 null。如果提供该 ID，长度必须为 1 至 128 个 ASCII 字符，
 以字母或数字开头，且只能包含字母、数字、点、下划线、冒号、@ 或连字符。校验时不裁剪原值，空字符串不等同于省略。
 失败的 `ProcessExecutionResponse` 包含 `errorCode` 和 `error`，不包含 `result`；成功响应不包含这两个错误字段。

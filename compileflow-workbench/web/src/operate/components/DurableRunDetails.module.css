@@ -1,0 +1,155 @@
+.runHeading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  padding: clamp(12px, 2vw, 20px);
+  background: var(--bg-elevated);
+}
+.runId {
+  font-family: var(--font-family-code);
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs);
+}
+.runTitle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.runTitle :global(.ant-typography) {
+  margin: 0;
+  font-family: var(--font-family-display);
+  font-size: clamp(21px, 2.5vw, 30px);
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.runState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  background: var(--bg-panel);
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+}
+.runState::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.runState[data-status='WAITING'] {
+  color: var(--warning-dark);
+}
+.runState[data-status='RUNNING'],
+.runState[data-status='RUNNABLE'] {
+  color: var(--color-primary);
+}
+.runState[data-status='SUCCEEDED'] {
+  color: var(--success-dark);
+}
+.runState[data-status='FAILED'] {
+  color: var(--error-dark);
+}
+.runIdentity {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.identityHelp {
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 0 6px;
+}
+.identityHelp summary {
+  cursor: pointer;
+}
+.identityHelp p {
+  margin: 7px 0;
+}
+
+.operationForm {
+  margin-top: var(--spacing-4);
+}
+
+.resultInput {
+  font-family: var(--font-family-code);
+}
+
+.sectionNav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--spacing-2);
+  padding-top: var(--spacing-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sectionNav button {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 4px 8px;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 6px 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.sectionNav button:hover,
+.sectionNav button:focus-visible {
+  border-color: var(--primary-400);
+  color: var(--text-primary);
+}
+
+.sectionNav button:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: 2px;
+}
+
+.reviewCount {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--warning-dark);
+}
+
+.anchorSection {
+  min-width: 0;
+  scroll-margin-top: calc(var(--header-height, 88px) + 16px);
+}
+
+.anchorSection:focus {
+  outline: none;
+}
+
+.anchorSection > :global(.ant-descriptions) + :global(.ant-collapse) {
+  margin-top: var(--spacing-3);
+}
+
+@media (max-width: 575px) {
+  .sectionNav button {
+    min-height: 44px;
+  }
+
+  .anchorSection {
+    /* Leave room for the compact shell's floating navigation trigger. */
+    scroll-margin-top: calc(var(--header-height, 88px) + 60px);
+  }
+}

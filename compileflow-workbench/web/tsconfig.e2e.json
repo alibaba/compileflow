@@ -5,6 +5,7 @@
     "noEmit": true,
     "strict": true,
     "target": "ES2022",
+    "paths": { "@/*": ["./src/*"] },
     "types": ["node", "@playwright/test"]
   },
   "include": ["e2e/**/*.ts", "playwright*.config.ts"]

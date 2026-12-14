@@ -19,6 +19,7 @@ from scripts.verify_durable_test_evidence import (
 )
 
 from scripts.verify_durable_release_evidence import (
+    MAXIMUM_MANIFEST_BYTES,
     REQUIRED_TEST_CASES,
     FRONTEND_REQUIRED_TEST_CASES,
     WORKBENCH_REQUIRED_TEST_CASES,
@@ -45,6 +46,7 @@ def manifest(
     *,
     skipped: int = 0,
     failures: int = 0,
+    filler_class: str | None = None,
 ) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     (
@@ -55,13 +57,16 @@ def manifest(
     ) = SUITE_POLICIES[suite]
     report_count = expected_reports or 1
     required = sorted(REQUIRED_TEST_CASES[suite])
+    # Missing or skipped critical cases must be rejected even above the count floor.
+    surplus = 2 if suite in ("postgres-contract", "mysql-contract") else 0
     tests = max(
-        minimum_tests,
-        minimum_passed + skipped + failures,
+        minimum_tests + surplus,
+        minimum_passed + skipped + failures + surplus,
         len(required) + skipped + failures,
     )
+    filler_class = filler_class or f"example.{filename}.FillerTest"
     identities = required + [
-        f"example.{filename}.FillerTest#case{index}"
+        f"{filler_class}#case{index}"
         for index in range(tests - len(required))
     ]
     statuses = ["PASSED"] * len(identities)
@@ -286,29 +291,53 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
             if ".LocalPostgresDurableStoreContractTest#" in identity
         }
         self.assertSetEqual(set(SHARED_STORE_REQUIRED_METHODS), postgres_shared)
+        self.assertEqual(186, len(postgres_shared))
+        self.assertIn("schemaRejectsPartialOrContradictoryTerminationIntent", postgres_shared)
+        postgres_container = {
+            identity.split("#", 1)[1]
+            for identity in REQUIRED_TEST_CASES["durable-kernel"]
+            if ".PostgresDurableStoreContractTest#" in identity
+        }
+        self.assertSetEqual(postgres_shared, postgres_container)
         mysql_store = {identity.split("#", 1)[1] for identity in mysql
                        if ".MySqlDurableStoreContractTest#" in identity}
         mysql_only = {
             "authorityTimesMatchTheDatabaseUtcClockDespiteNonUtcSessions",
+            "repeatedOutboxDecisionReturnsTheLockedStateAfterAnOlderRepeatableReadSnapshot(long)[1]",
+            "repeatedOutboxDecisionReturnsTheLockedStateAfterAnOlderRepeatableReadSnapshot(long)[2]",
             "schemaRejectsResolvedOccurrenceWithoutResolutionKind",
             "schemaRejectsTimerResolutionBeforeDueTime",
-            "schemaRejectsPartialOrContradictoryTerminationIntent",
             "rejectsUnsupportedPublicationSealUnderCurrentLeaseWithoutCommitting",
         }
         self.assertTrue(postgres_shared.isdisjoint(mysql_only))
         self.assertSetEqual(postgres_shared | mysql_only, mysql_store)
-        for suffix in ("EffectFaultTest", "WaitBackendTest"):
+        for suffix, count in (("CreationRetryTest", 8), ("EffectFaultTest", 34), ("WaitBackendTest", 57)):
             pg_runtime = {identity.split("#", 1)[1] for identity in postgres
                           if f".LocalPostgresDurable{suffix}#" in identity}
             mysql_runtime = {identity.split("#", 1)[1] for identity in mysql
                              if f".MySqlDurable{suffix}#" in identity}
-            self.assertTrue(pg_runtime)
+            self.assertEqual(count, len(pg_runtime))
             self.assertSetEqual(pg_runtime, mysql_runtime)
         postgres_only = {identity for identity in postgres
                          if ".LocalPostgresDurableBpmnCrashMatrixTest#" in identity
                          or ".LocalPostgresDurableOutboxAckLossTest#" in identity}
-        self.assertEqual(7, len(postgres_only))
+        self.assertEqual(9, len(postgres_only))
         self.assertTrue(postgres_shared.isdisjoint(identity.split("#", 1)[1] for identity in postgres_only))
+
+    def test_database_floors_are_fully_covered_by_named_invocations(self) -> None:
+        for suite in ("postgres-contract", "mysql-contract"):
+            required = REQUIRED_TEST_CASES[suite]
+            reports, minimum, passed, _ = SUITE_POLICIES[suite]
+            self.assertEqual(reports, len({identity.split("#", 1)[0] for identity in required}), suite)
+            self.assertEqual(minimum, len(required), suite)
+            self.assertEqual(passed, len(required), suite)
+            invocations = {}
+            for identity in required:
+                match = re.fullmatch(r"(.+\))\[(\d+)\]", identity)
+                if match:
+                    invocations.setdefault(match[1], set()).add(int(match[2]))
+            for signature, indices in invocations.items():
+                self.assertEqual(set(range(1, len(indices) + 1)), indices, signature)
 
     def test_postgres_report_policy_covers_all_local_provider_contract_classes(self) -> None:
         repository = Path(__file__).resolve().parents[2]
@@ -366,8 +395,8 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
     def test_release_policy_retains_reviewed_minimums(self) -> None:
         minimums = {
             "durable-kernel": (None, 250, 165, False),
-            "postgres-contract": (16, 50, 50, True),
-            "mysql-contract": (5, 45, 45, True),
+            "postgres-contract": (16, 401, 401, True),
+            "mysql-contract": (5, 296, 296, True),
             "durable-postgres-example": (1, 5, 5, True),
         }
         self.assertSetEqual(set(minimums), set(SUITE_POLICIES))
@@ -394,6 +423,7 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
                 )
                 self.assertEqual(0, result.returncode, result.stderr)
                 output = path.parent / "generated-test-evidence.json"
+                self.assertLessEqual(output.stat().st_size, MAXIMUM_MANIFEST_BYTES, suite)
                 actual = json.loads(output.read_text(encoding="utf-8"))
                 self.assertEqual(expected["policy"], actual["policy"])
                 self.assertEqual(expected["summary"], actual["summary"])
@@ -592,6 +622,57 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
                         self.assertEqual(1, release_main(suite_arguments(path)))
                     self.assertIn("Durable test evidence failed:", error.getvalue())
                     self.assertFalse((path.parent / "generated-test-evidence.json").exists())
+
+    def test_kernel_requires_the_postgres_container_even_when_local_skips_are_allowed(self) -> None:
+        classname = "com.alibaba.compileflow.durable.postgres.PostgresDurableStoreContractTest"
+        for mutation in ("skip", "replace-with-local"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as directory:
+                path = manifest(Path(directory), "kernel", "durable-kernel", {"java": "17"})
+                raw = path.parent / json.loads(path.read_text(encoding="utf-8"))["reports"][0]["file"]
+                suite = ET.parse(raw).getroot()
+                cases = [case for case in suite if case.get("classname") == classname]
+                if mutation == "skip":
+                    for case in cases:
+                        ET.SubElement(case, "skipped")
+                    suite.set("skipped", str(len(cases)))
+                else:
+                    for case in cases:
+                        case.set("classname", "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest")
+                raw.write_bytes(ET.tostring(suite))
+                self.assertGreater(parse_report(raw)["passed"], SUITE_POLICIES["durable-kernel"][2])
+                error = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(error):
+                    self.assertEqual(1, release_main(suite_arguments(path)))
+                self.assertIn(f"{classname}#", error.getvalue())
+                self.assertFalse((path.parent / "generated-test-evidence.json").exists())
+
+    def test_kernel_requires_the_same_mysql_container_contracts_as_the_provider_job(self) -> None:
+        self.assertLessEqual(REQUIRED_TEST_CASES["mysql-contract"], REQUIRED_TEST_CASES["durable-kernel"])
+
+    def test_kernel_rechecks_unlisted_container_skips_but_allows_local_skips(self) -> None:
+        for provider in ("Postgres", "LocalPostgres", "MySql", "LocalMySql"):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as directory:
+                package = "mysql" if provider.endswith("MySql") else "postgres"
+                classname = f"com.alibaba.compileflow.durable.{package}.{provider}DurableStoreContractTest"
+                path = manifest(
+                    Path(directory), "kernel", "durable-kernel", {"java": "17"},
+                    skipped=1, filler_class=classname,
+                )
+                document = json.loads(path.read_text(encoding="utf-8"))
+                error = io.StringIO()
+                with redirect_stdout(io.StringIO()), redirect_stderr(error):
+                    result = release_main(suite_arguments(path))
+                if provider.startswith("Local"):
+                    self.assertEqual(0, result, error.getvalue())
+                    validate_test_manifest(path, document, DIGEST, COMMIT)
+                else:
+                    with self.subTest(stage="build"):
+                        self.assertEqual(1, result)
+                        self.assertIn(f"{classname}#case0", error.getvalue())
+                    with self.subTest(stage="aggregate"):
+                        with self.assertRaises(ReleaseEvidenceError) as failure:
+                            validate_test_manifest(path, document, DIGEST, COMMIT)
+                        self.assertIn(f"{classname}#case0", str(failure.exception))
 
     def test_spring_physical_shutdown_cases_cannot_be_replaced_or_skipped(self) -> None:
         prefix = "com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresSpringLifecycleTest#"
@@ -884,14 +965,14 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
                 "parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults",
                 "parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume",
             )
-            for invocation in (1, 2, 3)
+            for invocation in (1, 2, 3, 4)
         } | {"boundedStopCanSettleARejectedPublicationWithoutResumingBusinessExecution"}
         for name, classname in (
                 ("postgres-contract", "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest"),
                 ("mysql-contract", "com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest")):
             required = REQUIRED_TEST_CASES[name]
             critical_cases = {f"{classname}#{method}" for method in methods}
-            self.assertEqual(10, len(critical_cases))
+            self.assertEqual(13, len(critical_cases))
             self.assertEqual(critical_cases, required & critical_cases)
             for critical in sorted(critical_cases):
                 for mutation in ("replace", "skip"):
@@ -967,7 +1048,8 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
             "#returnOutcomeVariableIsProjectedWithoutCopyAction(",
             "#frozenWaitOutcomeInputSurvivesEffectRetries",
         )
-        for name, expected_count in (("durable-kernel", 58), ("postgres-contract", 8), ("mysql-contract", 8)):
+        # The kernel also verifies all eight MySQL container invocations.
+        for name, expected_count in (("durable-kernel", 66), ("postgres-contract", 8), ("mysql-contract", 8)):
             required = REQUIRED_TEST_CASES[name]
             critical_cases = {case for case in required if any(marker in case for marker in markers)}
             self.assertEqual(expected_count, len(critical_cases), name)
@@ -1008,9 +1090,10 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
     def test_postgres_admission_publication_and_control_contracts_cannot_be_replaced_or_skipped(self) -> None:
         required = REQUIRED_TEST_CASES["postgres-contract"]
         classes = {
-            ".LocalPostgresDurableAdmissionTest#": 7,
+            ".LocalPostgresDurableAdmissionTest#": 8,
             ".LocalPostgresDurablePublicationSealTest#": 8,
-            ".LocalPostgresAdmissionTransactionTest#": 8,
+            ".LocalPostgresAdmissionTransactionTest#": 10,
+            ".LocalPostgresCommitDurabilityTest#": 13,
             ".LocalPostgresExecutionRequirementsTest#": 4,
             ".LocalPostgresRunHoldsTest#": 6,
             ".LocalPostgresDurableStoreRegressionTest#": 39,

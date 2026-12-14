@@ -261,6 +261,31 @@ class BpmnClosedContractTest(unittest.TestCase):
                 guard.main()
             self.assertEqual(1, failure.exception.code)
             self.assertIn("does not document cf:outcomeVariable", output.getvalue())
+            self.assertNotIn("OK    CompileFlow BPMN extension", output.getvalue())
+
+    def test_failed_registration_does_not_also_report_success(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        element, parser = next(iter(guard.NODE_CONTRACT.items()))
+        original = Path.read_text
+
+        def remove_registration(path, *args, **kwargs):
+            text = original(path, *args, **kwargs)
+            if path.name == "TbbpmElementParserRegistry.java":
+                return text.replace(f"new {parser}()", "null")
+            return text
+
+        output = io.StringIO()
+        with (
+            patch("sys.argv", ["parity", "--src", str(root)]),
+            patch.object(Path, "read_text", remove_registration),
+            redirect_stdout(output),
+            self.assertRaises(SystemExit) as failure,
+        ):
+            guard.main()
+        self.assertEqual(1, failure.exception.code)
+        self.assertIn(f"{parser} is not registered", output.getvalue())
+        self.assertNotIn(f"OK    {element}: {parser}", output.getvalue())
+        self.assertIn("OK    Workbench codecs", output.getvalue())
 
     def test_rejects_specification_names_outside_the_current_contract(self) -> None:
         root = Path(__file__).resolve().parents[2]

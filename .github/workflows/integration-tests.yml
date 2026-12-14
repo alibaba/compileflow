@@ -2,6 +2,10 @@ name: Integration Tests
 
 on:
   workflow_call:
+    inputs:
+      release-candidate:
+        required: true
+        type: boolean
   push:
     branches: [ master ]
     paths:
@@ -21,10 +25,16 @@ on:
       - 'compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**'
       - 'docs/*/specifications/tbbpm.md'
       - 'docs/*/quick-start.md'
+      - 'cf'
+      - 'scripts/tests/test_cf_launcher.py'
+      - 'examples/flow-runner/**'
+      - 'compileflow-workbench/server/src/main/resources/learn/examples-catalog.json'
       - 'examples/standalone/**'
       - 'examples/spring-boot-basic/**'
       - 'examples/spring-boot-order-fulfillment/**'
       - '.github/workflows/integration-tests.yml'
+      - 'scripts/junit_evidence.py'
+      - 'scripts/verify_engine_test_evidence.py'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
@@ -49,10 +59,16 @@ on:
       - 'compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**'
       - 'docs/*/specifications/tbbpm.md'
       - 'docs/*/quick-start.md'
+      - 'cf'
+      - 'scripts/tests/test_cf_launcher.py'
+      - 'examples/flow-runner/**'
+      - 'compileflow-workbench/server/src/main/resources/learn/examples-catalog.json'
       - 'examples/standalone/**'
       - 'examples/spring-boot-basic/**'
       - 'examples/spring-boot-order-fulfillment/**'
       - '.github/workflows/integration-tests.yml'
+      - 'scripts/junit_evidence.py'
+      - 'scripts/verify_engine_test_evidence.py'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
@@ -81,6 +97,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Check CLI help and argument handling before building the engine
+        run: python3 -B -m unittest scripts.tests.test_cf_launcher
 
       - name: Restore Maven dependencies
         id: maven-cache
@@ -119,18 +138,91 @@ jobs:
       - name: Run storage-free Spring Boot examples
         run: |
           ./mvnw test \
-            -pl examples/spring-boot-basic,examples/spring-boot-order-fulfillment \
+            -pl examples/spring-boot-basic,examples/spring-boot-order-fulfillment,examples/flow-runner \
             -Pexamples -am \
-            -Dtest=SampleApplicationTest,OrderFulfillmentApplicationTest \
+            -Dtest=SampleApplicationTest,OrderFulfillmentApplicationTest,FlowRunnerTest,FlowComparisonTest,FlowCaseReportTest,CallCoverageTest,BusinessContractTest,AcceptanceContractTest \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
+
+          test -s examples/flow-runner/target/surefire-reports/TEST-com.alibaba.compileflow.examples.runner.FlowRunnerTest.xml
+          test -s examples/flow-runner/target/surefire-reports/TEST-com.alibaba.compileflow.examples.runner.FlowComparisonTest.xml
+          test -s examples/flow-runner/target/surefire-reports/TEST-com.alibaba.compileflow.examples.runner.FlowCaseReportTest.xml
+          test -s examples/flow-runner/target/surefire-reports/TEST-com.alibaba.compileflow.examples.runner.CallCoverageTest.xml
+          test -s examples/flow-runner/target/surefire-reports/TEST-com.alibaba.compileflow.examples.runner.BusinessContractTest.xml
+          test -s examples/flow-runner/target/surefire-reports/TEST-com.alibaba.compileflow.examples.runner.AcceptanceContractTest.xml
+
+      - name: Check the local Java runner with the order pricing dependency
+        run: |
+          marker="$(mktemp)"
+          result="$(./cf demo)"
+          test -s examples/flow-runner/target/local-runner/runtime-classpath.txt
+          test -z "$(find compileflow-core/target/classes -name '*.class' -newer "$marker" -print -quit)"
+          test "$result" = '{"discountCents":150,"payableCents":1350}'
+          export CF_CLASSPATH=examples/spring-boot-order-fulfillment/src/main/resources
+          result="$(./cf test TBBPM example.quote examples/flow-runner/quote.bpm \
+            --cases examples/flow-runner/quote.cases.json)"
+          test "$result" = '{"passed":4,"failed":0}'
+          ./cf test TBBPM example.quote examples/flow-runner/quote.bpm \
+            --cases examples/flow-runner/quote.cases.json --junit > "examples/flow-runner/target/quote-tests.xml"
+          python3 - "examples/flow-runner/target/quote-tests.xml" <<'PY'
+          import sys
+          from pathlib import Path
+          from scripts.junit_evidence import parse_junit_report
+
+          cases, errors = parse_junit_report(Path(sys.argv[1]))
+          expected = [("CompileFlow", f"case-{index}") for index in range(1, 5)]
+          if errors or [case.identity for case in cases] != expected or any(
+              case.failed or case.errored or case.skipped for case in cases
+          ):
+              raise SystemExit(f"Invalid pricing case report: {errors}")
+          PY
+          ./cf compare --demo --require-call-coverage --json | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin)
+          assert report["passed"] == 6 and report["changed"] == 2 and report["failed"] == 0
+          assert report["beforeDigest"] == report["afterDigest"]
+          assert report["calls"][0]["status"] == "CHANGED"
+          assert report["schemaVersion"] == 1 and report["requireCallCoverage"]
+          assert report["verdict"] == report["contract"]["status"] == "PASS"
+          assert sum(p["samples"] for p in report["contract"]["probes"]) == 24
+          assert report["coverageGaps"] == 0
+          for side in ("beforeCalls", "afterCalls"):
+              assert [case[side] for case in report["cases"]] == [[0], [0], [0], [0], [0], []]
+          '
+          result=0
+          ./cf compare --demo --contract examples/flow-runner/compare/limits.json --json \
+            > examples/flow-runner/target/limits.json || result=$?
+          test "$result" -eq 1
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          runner = Path("examples/flow-runner")
+          report = json.loads((runner / "target/limits.json").read_bytes())
+          assert report["passed"] == 6 and report["failed"] == 0
+          assert report["verdict"] == report["contract"]["status"] == "FAIL"
+          assert report["contract"]["sha256"] == hashlib.sha256((runner / "compare/limits.json").read_bytes()).hexdigest()
+          probes = report["contract"]["probes"]
+          assert [(p["id"], p["samples"]) for p in probes] == [("gold-threshold", 12), ("gold-large-order", 1)]
+          rules = probes[0]["rules"]
+          assert [r["firstViolation"]["at"] for r in rules] == ["1500", "1505"]
+          assert [r["firstViolation"]["conflictingCases"] for r in rules] == [[1, 2], []]
+          assert [r["violations"] for r in rules] == [1, 6]
+          large, = probes[1]["rules"]
+          assert large["kind"] == "MAX_DECREASE" and large["violations"] == 1
+          first = large["firstViolation"]
+          assert first["sample"] == 1 and first["at"] is None
+          assert (first["before"], first["after"]) == ("9000", "8000")
+          PY
 
       - name: Upload Test Results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-test-results
-          path: compileflow-integration-tests/target/surefire-reports/
+          path: |
+            compileflow-integration-tests/target/surefire-reports/
+            examples/flow-runner/target/quote-tests.xml
+            examples/flow-runner/target/limits.json
 
       - name: Save Maven dependencies
         if: (github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && steps.maven-cache.outputs.key != '' && steps.maven-cache.outputs.cache-hit != 'true'
@@ -147,12 +239,13 @@ jobs:
     needs: smoke-tests
     env:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      RELEASE_CANDIDATE: ${{ inputs.release-candidate }}
+      JDK: ${{ matrix.java }}
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        # Build every supported LTS runtime. The full integration suite proves
-        # the Java 17 baseline; Java 25 runs the one cross-mode runtime smoke.
+        # Tags also run the slow baseline and both newer-runtime Core contracts.
         java: [ '17', '21', '25' ]
     steps:
       - name: Checkout code
@@ -182,8 +275,11 @@ jobs:
       - name: Verify integration tests
         if: matrix.java == '17'
         run: |
-          ./mvnw verify \
-            -DexcludedGroups=slow \
+          filters=()
+          if [[ "$RELEASE_CANDIDATE" != true ]]; then
+            filters+=(-DexcludedGroups=slow)
+          fi
+          ./mvnw verify "${filters[@]}" \
             -pl compileflow-integration-tests -am \
             -B -V --no-transfer-progress
 
@@ -195,14 +291,28 @@ jobs:
             -DskipTests \
             -B -V --no-transfer-progress
 
-      - name: Run Java 25 runtime compatibility smoke
-        if: matrix.java == '25'
+      - name: Run Java 21 and 25 runtime compatibility smoke and release contracts
+        if: matrix.java == '21' || matrix.java == '25'
         run: |
+          engine_tests=ProcessRuntimeModeDifferentialTest
+          if [[ "$RELEASE_CANDIDATE" == true ]]; then
+            engine_tests=$(python3 scripts/verify_engine_test_evidence.py --java "$JDK" --selector)
+          fi
           ./mvnw test \
             -pl compileflow-integration-tests -am \
-            -Dtest=ProcessRuntimeModeDifferentialTest \
+            -Dtest="$engine_tests" \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
+
+      - name: Verify newer-runtime smoke reports
+        if: matrix.java != '17' && !inputs.release-candidate
+        run: python3 scripts/verify_engine_test_evidence.py --java "$JDK" --mode-only
+
+      - name: Verify same-commit Engine release reports
+        if: inputs.release-candidate
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          python3 scripts/verify_engine_test_evidence.py --java "$JDK"
 
       - name: Verify aggregate coverage report
         if: matrix.java == '17'
@@ -239,11 +349,13 @@ jobs:
           token: ${{ env.CODECOV_TOKEN }}
 
       - name: Upload Test Results
-        if: always() && matrix.java == '17'
+        if: always() && (matrix.java == '17' || inputs.release-candidate)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: integration-test-results-jdk-${{ matrix.java }}
           path: |
+            compileflow-common/target/surefire-reports/
+            compileflow-core/target/surefire-reports/
             compileflow-integration-tests/target/surefire-reports/
             compileflow-integration-tests/target/site/jacoco-aggregate/
 

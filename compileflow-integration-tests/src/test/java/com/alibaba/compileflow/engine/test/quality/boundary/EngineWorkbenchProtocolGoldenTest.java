@@ -14,6 +14,11 @@
 package com.alibaba.compileflow.engine.test.quality.boundary;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessEngineFactory;
+import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightOptions;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
 import com.alibaba.compileflow.engine.bpmn.semantic.BpmnSemanticFrontend;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
@@ -43,6 +48,22 @@ class EngineWorkbenchProtocolGoldenTest {
         assertThat(golden.path("formatVersion").asInt()).isEqualTo(1);
         assertFixture(golden.path("tbbpm"), true);
         assertFixture(golden.path("bpmn"), false);
+    }
+
+    @Test
+    void sharesAcceptedAndRejectedDraftsWithDesignerValidation() throws Exception {
+        var cases = new ObjectMapper().readTree(Files.readString(GOLDEN)).path("tbbpm").path("authoringCases");
+        assertThat(cases.size()).isPositive();
+        try (var engine = ProcessEngineFactory.create()) {
+            for (var example : cases) {
+                var definition =
+                        ProcessDefinition.inline(ProcessModelType.TBBPM, "authoring", example.required("xml").asText());
+                var report = engine.tooling().preflight(definition, ProcessPreflightOptions.fast());
+                assertThat(report.getOverallStatus() == ProcessPreflightReport.OverallStatus.PASS)
+                    .as(example.required("name").asText())
+                    .isEqualTo(example.required("valid").asBoolean());
+            }
+        }
     }
 
     private static void assertFixture(JsonNode fixture, boolean tbbpm) throws IOException {

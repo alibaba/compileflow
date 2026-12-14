@@ -49,10 +49,12 @@ class CheckProjectVersionsTest(unittest.TestCase):
         unchanged = "\n".join((other, managed, property_version))
         guide.write_text(sdk + "\n" + unchanged, encoding="utf-8")
         wb = Path(versions.WORKBENCH_GUIDES[0])
-        wb.write_text("target/compileflow-workbench-server-2.0.0.jar", encoding="utf-8")
+        wb.write_text("target/compileflow-workbench-server-2.0.0.jar\n"
+                      "target/compileflow-workbench-all-in-one-2.0.0.jar", encoding="utf-8")
         changes = versions.document_version_changes("2.1.0-SNAPSHOT")
         self.assertEqual(sdk.replace("2.0.0", "2.1.0-SNAPSHOT") + "\n" + unchanged, changes[guide])
         self.assertIn("server-2.1.0-SNAPSHOT.jar", changes[wb])
+        self.assertIn("all-in-one-2.1.0-SNAPSHOT.jar", changes[wb])
         self.assertIn("## 2.1.0-SNAPSHOT (Unreleased)\n\n## 2.0.0", changes[Path("CHANGELOG.md")])
         for path, value in changes.items():
             path.write_text(value, encoding="utf-8")
@@ -101,7 +103,10 @@ class CheckProjectVersionsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version"):
             versions.document_version_changes("2.0.0")
         guide.write_text(original, encoding="utf-8")
-        Path(versions.WORKBENCH_GUIDES[0]).write_text("compileflow-workbench-server-<version>.jar", encoding="utf-8")
+        Path(versions.WORKBENCH_GUIDES[0]).write_text(
+            "compileflow-workbench-server-<version>.jar\ncompileflow-workbench-all-in-one-2.0.0.jar",
+            encoding="utf-8",
+        )
         with self.assertRaisesRegex(ValueError, "missing versioned Workbench server JAR"):
             versions.document_version_changes("2.0.0")
 

@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.preflight;
 
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphResolver;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,6 +45,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ProcessPreflightServiceTest {
+    private static final ProcessCallGraphResolver CALLS =
+            new ProcessCallGraphResolver(new ProcessCallGraphPreparer.Limits(8, 64), version -> null);
     private ExecutorService coordinator;
 
     private static ProcessSemanticCompilation compilation() {
@@ -93,7 +97,7 @@ class ProcessPreflightServiceTest {
                 throw new IllegalArgumentException("lint failed");
             }
             return prepared;
-        }, coordinator);
+        }, coordinator, CALLS);
         ProcessPreflightReport report = service.preflight(requested,
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
                 ProcessPreflightOptions.builder().lintEnabled(true).runtimeCheckEnabled(true).build());
@@ -120,7 +124,7 @@ class ProcessPreflightServiceTest {
         ProcessPreflightService service =
                 new ProcessPreflightService(new NoOpProcessRuntimeLoader(), source -> {
             throw fatal;
-        }, coordinator);
+        }, coordinator, CALLS);
 
         assertThatThrownBy(() -> service.preflight(requested,
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
@@ -137,7 +141,7 @@ class ProcessPreflightServiceTest {
         ProcessPreflightService service =
                 new ProcessPreflightService(new NoOpProcessRuntimeLoader(), source -> {
             throw new IllegalStateException("credential=do-not-expose");
-        }, coordinator);
+        }, coordinator, CALLS);
 
         ProcessPreflightReport report = service.preflight(getClass().getClassLoader(),
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
@@ -155,7 +159,7 @@ class ProcessPreflightServiceTest {
         ProcessPreflightService service =
                 new ProcessPreflightService(new NoOpProcessRuntimeLoader(), source -> {
             throw new CompileFlowException(ErrorCode.CF_VALIDATION_005, "Start node is missing");
-        }, coordinator);
+        }, coordinator, CALLS);
 
         ProcessPreflightReport report = service.preflight(getClass().getClassLoader(),
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
@@ -181,7 +185,7 @@ class ProcessPreflightServiceTest {
                 throw new IllegalStateException("lint interrupted", interrupted);
             }
             return compilation();
-        }, coordinator);
+        }, coordinator, CALLS);
         ProcessPreflightOptions options = ProcessPreflightOptions
             .builder()
             .lintEnabled(true)
@@ -224,7 +228,7 @@ class ProcessPreflightServiceTest {
                 throw new CompileFlowException(ErrorCode.CF_VALIDATION_005, "Start node is missing");
             }
             return prepared;
-        }, coordinator);
+        }, coordinator, CALLS);
 
         ProcessPreflightReport report = service.preflight(getClass().getClassLoader(),
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),
@@ -251,7 +255,7 @@ class ProcessPreflightServiceTest {
     void rejectedCoordinatorWorkUsesTheStableExecutorOverloadCode() {
         coordinator.shutdown();
         ProcessPreflightService service =
-                new ProcessPreflightService(new NoOpProcessRuntimeLoader(), source -> compilation(), coordinator);
+                new ProcessPreflightService(new NoOpProcessRuntimeLoader(), source -> compilation(), coordinator, CALLS);
 
         assertThatThrownBy(() -> service.preflight(getClass().getClassLoader(),
                 ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<flow/>"),

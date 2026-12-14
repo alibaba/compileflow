@@ -1,4 +1,4 @@
-import { CloseCircleOutlined, InboxOutlined, SearchOutlined } from '@ant-design/icons'
+import { HeartFilled, HeartOutlined, InboxOutlined, SearchOutlined } from '@ant-design/icons'
 import { Alert, Button, Input, Row, Select } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,6 +23,7 @@ import {
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 
 import ExampleCard from '../components/ExampleCard'
+import { useExampleBookmarks } from '../hooks/useExampleBookmarks'
 import { type ExampleSort, useExampleFilter } from '../hooks/useExampleFilter'
 import { getLevelLabel } from '../presentation/exampleMetadata'
 
@@ -30,6 +31,7 @@ import styles from './ExampleList.module.css'
 import '@/shared/components/skeletons/SkeletonStyles.css'
 
 interface ExampleFilterState {
+  bookmarked: '1' | undefined
   level: number | undefined
   category: Example['category'] | undefined
   modelType: ProcessModelType | undefined
@@ -38,6 +40,7 @@ interface ExampleFilterState {
 }
 
 const EXAMPLE_FILTER_DEFAULTS: ExampleFilterState = {
+  bookmarked: undefined,
   level: undefined,
   category: undefined,
   modelType: undefined,
@@ -46,6 +49,7 @@ const EXAMPLE_FILTER_DEFAULTS: ExampleFilterState = {
 }
 
 const EXAMPLE_FILTER_PARSERS: FilterParsers<ExampleFilterState> = {
+  bookmarked: (raw) => (raw === '1' ? '1' : undefined),
   level: (raw) => {
     const level = Number(raw)
     return Number.isInteger(level) && level >= 0 && level <= 3 ? level : undefined
@@ -68,7 +72,6 @@ interface ExampleListFiltersProps {
   activeFilters: ActiveFilter[] | undefined
   clearAllFilters: () => void
   filterState: ExampleFilterState
-  hasActiveFilters: boolean
   onRemoveFilter: (key: string) => void
   updateFilter: FilterUpdater<ExampleFilterState>
 }
@@ -119,7 +122,11 @@ function categoryLabel(category: string, t: ReturnType<typeof useTranslation>['t
   return labels[category] ?? category
 }
 
-function useExampleListState(examples: Example[], sourceExamples: Example[]) {
+function useExampleListState(
+  examples: Example[],
+  sourceExamples: Example[],
+  bookmarkedIds: ReadonlySet<string> | null
+) {
   const { t } = useTranslation()
   const [filterState, updateFilter, clearAllFilters] = useFilterState(
     EXAMPLE_FILTER_DEFAULTS,
@@ -131,7 +138,9 @@ function useExampleListState(examples: Example[], sourceExamples: Example[]) {
   const selectedProcessType = filterState.modelType
   const searchText = filterState.search
   const sortBy = filterState.sortBy
+  const onlyBookmarked = filterState.bookmarked === '1'
   const hasActiveFilters =
+    onlyBookmarked ||
     selectedLevel !== undefined ||
     selectedCategory !== undefined ||
     selectedProcessType !== undefined ||
@@ -139,6 +148,7 @@ function useExampleListState(examples: Example[], sourceExamples: Example[]) {
 
   const filteredExamples = useExampleFilter({
     examples,
+    bookmarkedIds: onlyBookmarked ? bookmarkedIds : undefined,
     sourceExamples,
     selectedLevel,
     selectedCategory,
@@ -149,6 +159,9 @@ function useExampleListState(examples: Example[], sourceExamples: Example[]) {
 
   const activeFilters = useMemo((): ActiveFilter[] => {
     const filters: ActiveFilter[] = []
+    if (onlyBookmarked) {
+      filters.push({ key: 'bookmarked', label: t('examples.bookmarkedOnly') })
+    }
     if (selectedLevel !== undefined) {
       filters.push({
         key: 'level',
@@ -174,11 +187,12 @@ function useExampleListState(examples: Example[], sourceExamples: Example[]) {
       })
     }
     return filters
-  }, [searchText, selectedCategory, selectedProcessType, selectedLevel, t])
+  }, [onlyBookmarked, searchText, selectedCategory, selectedProcessType, selectedLevel, t])
 
   const handleRemoveFilter = useCallback(
     (key: string) => {
-      if (key === 'level') updateFilter('level', undefined)
+      if (key === 'bookmarked') updateFilter('bookmarked', undefined)
+      else if (key === 'level') updateFilter('level', undefined)
       else if (key === 'category') updateFilter('category', undefined)
       else if (key === 'modelType') updateFilter('modelType', undefined)
       else if (key === 'search') updateFilter('search', '')
@@ -279,7 +293,7 @@ function ExampleMetrics({
   filteredCount,
 }: {
   examples: Example[]
-  filteredCount: number
+  filteredCount: number | null
 }) {
   const { t } = useTranslation()
   const metrics = useMemo(
@@ -299,8 +313,11 @@ function ExampleMetrics({
       },
       {
         key: 'shown',
-        label: t('filters.resultCount', { count: filteredCount }),
-        value: filteredCount,
+        label:
+          filteredCount === null
+            ? t('examples.resultsUnavailable')
+            : t('filters.resultCount', { count: filteredCount }),
+        value: filteredCount ?? '—',
       },
     ],
     [examples, filteredCount, t]
@@ -313,7 +330,6 @@ function ExampleListFilters({
   activeFilters,
   clearAllFilters,
   filterState,
-  hasActiveFilters,
   onRemoveFilter,
   updateFilter,
 }: ExampleListFiltersProps) {
@@ -326,6 +342,16 @@ function ExampleListFilters({
       activeLabel={t('filters.active')}
       clearLabel={t('filters.clear')}
     >
+      <Button
+        type={filterState.bookmarked === '1' ? 'primary' : 'default'}
+        icon={filterState.bookmarked === '1' ? <HeartFilled /> : <HeartOutlined />}
+        className={styles.bookmarkFilter}
+        aria-label={t('examples.bookmarkedOnly')}
+        aria-pressed={filterState.bookmarked === '1'}
+        onClick={() => updateFilter('bookmarked', filterState.bookmarked === '1' ? undefined : '1')}
+      >
+        {t('examples.bookmarkedOnly')}
+      </Button>
       <Select
         placeholder={t('examples.difficulty')}
         aria-label={t('examples.difficulty')}
@@ -380,11 +406,6 @@ function ExampleListFilters({
         onChange={(event) => updateFilter('search', event.target.value)}
         allowClear
       />
-      {hasActiveFilters && (
-        <Button onClick={clearAllFilters} icon={<CloseCircleOutlined />}>
-          {t('filters.clear')}
-        </Button>
-      )}
     </FilterBar>
   )
 }
@@ -392,10 +413,12 @@ function ExampleListFilters({
 function ExampleGrid({
   examples,
   hasActiveFilters,
+  noBookmarks,
   onClearFilters,
 }: {
   examples: Example[]
   hasActiveFilters: boolean
+  noBookmarks: boolean
   onClearFilters: () => void
 }) {
   const { t } = useTranslation()
@@ -403,9 +426,12 @@ function ExampleGrid({
   if (examples.length === 0) {
     return (
       <EmptyState
-        icon={<InboxOutlined />}
-        title={t('examples.notFound')}
-        actionLabel={hasActiveFilters ? t('filters.clear') : undefined}
+        icon={noBookmarks ? <HeartOutlined /> : <InboxOutlined />}
+        title={t(noBookmarks ? 'examples.noBookmarks' : 'examples.notFound')}
+        description={noBookmarks ? t('examples.noBookmarksHint') : undefined}
+        actionLabel={
+          noBookmarks ? t('examples.browseAll') : hasActiveFilters ? t('filters.clear') : undefined
+        }
         onAction={hasActiveFilters ? onClearFilters : undefined}
       />
     )
@@ -424,6 +450,8 @@ function ExampleList() {
   usePageTitle('pageTitle.learn')
   const { i18n, t } = useTranslation()
   const { error, examples, loading, reload } = useExamplesCatalog()
+  const exampleIds = useMemo(() => examples.map((example) => example.id), [examples])
+  const { bookmarkedIds, refresh: refreshBookmarks } = useExampleBookmarks(exampleIds)
   const language = i18n.resolvedLanguage || i18n.language
   const localizedExamples = useMemo(
     () => examples.map((example) => localizeExample(example, t, language)),
@@ -437,7 +465,13 @@ function ExampleList() {
     hasActiveFilters,
     handleRemoveFilter,
     updateFilter,
-  } = useExampleListState(localizedExamples, examples)
+  } = useExampleListState(localizedExamples, examples, bookmarkedIds)
+  const onlyBookmarked = filterState.bookmarked === '1'
+  const bookmarksFailed = onlyBookmarked && bookmarkedIds === null
+  const noBookmarks =
+    onlyBookmarked &&
+    bookmarkedIds !== null &&
+    !examples.some((example) => bookmarkedIds.has(example.id))
 
   if (loading) return <ExampleListLoading />
   if (error) return <ExampleListError error={error} onRetry={() => void reload()} />
@@ -450,20 +484,33 @@ function ExampleList() {
         title={t('examples.title')}
         subtitle={t('examples.subtitle')}
       />
-      <ExampleMetrics examples={localizedExamples} filteredCount={filteredExamples.length} />
+      <ExampleMetrics
+        examples={localizedExamples}
+        filteredCount={bookmarksFailed ? null : filteredExamples.length}
+      />
       <ExampleListFilters
         activeFilters={activeFilters}
         clearAllFilters={clearAllFilters}
         filterState={filterState}
-        hasActiveFilters={hasActiveFilters}
         onRemoveFilter={handleRemoveFilter}
         updateFilter={updateFilter}
       />
-      <ExampleGrid
-        examples={filteredExamples}
-        hasActiveFilters={hasActiveFilters}
-        onClearFilters={clearAllFilters}
-      />
+      {bookmarksFailed ? (
+        <Alert
+          type="warning"
+          showIcon
+          title={t('examples.bookmarksUnavailable')}
+          description={t('examples.bookmarksUnavailableHint')}
+          action={<Button onClick={refreshBookmarks}>{t('common.retry')}</Button>}
+        />
+      ) : (
+        <ExampleGrid
+          examples={filteredExamples}
+          hasActiveFilters={hasActiveFilters}
+          noBookmarks={noBookmarks}
+          onClearFilters={clearAllFilters}
+        />
+      )}
     </div>
   )
 }

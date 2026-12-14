@@ -1,0 +1,22 @@
+[
+  {
+    "name": "gold-default",
+    "input": {},
+    "expected": {"discountCents": 150, "payableCents": 1350}
+  },
+  {
+    "name": "platinum",
+    "input": {"customerTier": "PLATINUM"},
+    "expected": {"discountCents": 300, "payableCents": 1200}
+  },
+  {
+    "name": "basic",
+    "input": {"customerTier": "BASIC", "subtotalCents": 999},
+    "expected": {"discountCents": 0, "payableCents": 999}
+  },
+  {
+    "name": "gold-whole-cents",
+    "input": {"customerTier": "GOLD", "subtotalCents": 109},
+    "expected": {"discountCents": 10, "payableCents": 99}
+  }
+]

@@ -170,7 +170,9 @@ An execution failure can also follow earlier successful business actions. Do not
 
 Use `engine.tooling().preflight(...)` to check a definition without executing business actions. For frequently used definitions, `engine.runtime().warmUp(...)` prepares and caches runtimes in that engine.
 
-Both preflight and warmup operate on the supplied root definition; they do not recursively check or prepare child processes. `fast()` preflight does not prepare a runtime. `strict()` can reuse a matching cached runtime; a new runtime prepared only for a strict check is not added to the cache. Warmup does not bind a Version or change an Alias. See [Check and prepare a process](advanced-features.md#check-and-prepare-a-process) for the complete calls.
+`fast()` checks the root definition's semantics. `strict()` also checks runtime preparation for that definition. If the process calls other processes, use `ProcessPreflightOptions.builder().includeProcessCalls(true).build()` to [check the entire call graph at startup](advanced-features.md#check-the-call-graph-at-startup).
+
+Preflight can reuse an exact cached runtime without caching newly prepared runtimes. `warmUp` caches only the definitions you supply. It does not follow calls, bind a Version, or change an Alias. See [Check and prepare a process](advanced-features.md#check-and-prepare-a-process).
 
 ## Direct, Deploy Managed, and Durable
 

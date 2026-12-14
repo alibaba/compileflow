@@ -20,6 +20,26 @@ import org.junit.jupiter.api.Test;
 
 class ProcessPreflightOptionsTest {
     @Test
+    void processCallsAreOptInAndRequireRuntimePreparation() {
+        assertThat(ProcessPreflightOptions.strict().includesProcessCalls()).isFalse();
+        assertThat(ProcessPreflightOptions.fast().includesProcessCalls()).isFalse();
+        assertThat(ProcessPreflightOptions
+            .builder()
+            .lintEnabled(false)
+            .includeProcessCalls(true)
+            .build()
+            .includesProcessCalls())
+            .isTrue();
+        assertThatThrownBy(() -> ProcessPreflightOptions
+            .builder()
+            .includeProcessCalls(true)
+            .runtimeCheckEnabled(false)
+            .build())
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("runtimeCheckEnabled");
+    }
+
+    @Test
     void rejectsConfigurationWithoutAnyStage() {
         assertThatThrownBy(() -> ProcessPreflightOptions
             .builder()

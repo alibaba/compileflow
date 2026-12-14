@@ -18,9 +18,12 @@ Use the shared styles and components below to keep Workbench pages consistent. T
 Do not copy token values into documentation or component-local variables. Add a semantic token to
 [`variables.css`](../../web/src/shared/styles/variables.css) when a value has meaning across multiple components.
 
+`StudioStage` is a deliberately dark branded surface in both application themes. Its title, text, inset, focus, and accent colors use the shared `--studio-stage-*` tokens; do not substitute ordinary light-theme text tokens inside that surface.
+
 ## Visual Principles
 
-- Keep navigation and toolbars visually consistent across Learn, Build, and Operate.
+- Keep navigation visually consistent across Home, Learn, Build, and Operate.
+- Give Home a distinctive product introduction through real workflow definitions and purposeful, bounded motion. Distinguish illustrative topology from runtime state; never present fabricated operational evidence.
 - Use full-width page sections and stable layout regions instead of nested decorative cards.
 - Reserve cards for repeated records, metrics, or dedicated work areas.
 - Keep panel headings concise; use display type only for page-level introductions.

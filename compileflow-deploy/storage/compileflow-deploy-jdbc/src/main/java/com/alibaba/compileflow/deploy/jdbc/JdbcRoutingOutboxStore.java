@@ -16,6 +16,8 @@ package com.alibaba.compileflow.deploy.jdbc;
 import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException.CommitOutcome;
+import com.alibaba.compileflow.deploy.protocol.RoutingStateCodec;
+import com.alibaba.compileflow.deploy.protocol.RoutingStateUpdate;
 import com.alibaba.compileflow.deploy.spi.store.DeploymentPersistentDigests;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxRecord;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxStore;
@@ -308,25 +310,125 @@ final class JdbcRoutingOutboxStore implements RoutingOutboxStore {
         if (validatedPayload.isBlank()) {
             throw new IllegalArgumentException("payload must not be blank");
         }
+        TargetedPayload targeted = targetedPayload(validatedPayload);
+        String deliveryPayload = targeted == null ? validatedPayload : targeted.canonical();
         String deliveryKey = DeploymentPersistentDigests.routingOutbox(ref.namespace(), ref.code(), ref.alias(),
-                validatedRoutingKey, validatedPayload);
+                validatedRoutingKey, deliveryPayload);
 
         try {
-            try {
-                JdbcTransactionExecutor.execute(dataSource, connection -> insertPending(connection, ref.namespace(),
-                        ref.code(), ref.alias(), validatedRoutingKey, validatedPayload));
-                return true;
-            } catch (SQLException failure) {
-                if (JdbcTransactionExecutor.commitOutcome(failure) != CommitOutcome.NOT_COMMITTED
-                        || !isUniqueConstraintViolation(failure)) {
-                    throw failure;
+            // Retention can delete a delivered duplicate between the conflict rollback and reactivation.
+            // Allow one more insert in that case. Concurrent repairs still compete on the unique key.
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    return JdbcTransactionExecutor.execute(dataSource, connection -> {
+                        if (targeted != null) {
+                            DeliveryState state = ensureTargetedDelivery(connection, ref, validatedRoutingKey, targeted);
+                            if (state != DeliveryState.MISSING) {
+                                return state == DeliveryState.REACTIVATED;
+                            }
+                        }
+                        insertPending(connection, ref.namespace(), ref.code(), ref.alias(), validatedRoutingKey,
+                                deliveryPayload);
+                        return true;
+                    });
+                } catch (SQLException failure) {
+                    if (JdbcTransactionExecutor.commitOutcome(failure) != CommitOutcome.NOT_COMMITTED
+                            || !isUniqueConstraintViolation(failure)) {
+                        throw failure;
+                    }
+                }
+                DeliveryState state =
+                        JdbcTransactionExecutor.execute(dataSource, connection -> reactivateIfPresent(connection,
+                        deliveryKey));
+                if (state != DeliveryState.MISSING) {
+                    return state == DeliveryState.REACTIVATED;
                 }
             }
-            // A unique conflict has rolled back before a new transaction may reactivate the delivery.
-            return JdbcTransactionExecutor.execute(dataSource, connection -> reactivateDelivered(connection, deliveryKey));
+            return false;
         } catch (SQLException failure) {
             throw outboxError("Failed to ensure pending standalone outbox record", failure);
         }
+    }
+
+    private enum DeliveryState {
+        MISSING,
+        UNCHANGED,
+        REACTIVATED
+    }
+
+    private DeliveryState reactivateIfPresent(Connection connection, String deliveryKey) throws SQLException {
+        String sql = "SELECT status FROM " + OUTBOX_TABLE + " WHERE delivery_key = ? FOR UPDATE";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, deliveryKey);
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) {
+                    return DeliveryState.MISSING;
+                }
+                if (!"DELIVERED".equals(rows.getString(1))) {
+                    return DeliveryState.UNCHANGED;
+                }
+            }
+        }
+        return reactivateDelivered(connection, deliveryKey) ? DeliveryState.REACTIVATED : DeliveryState.UNCHANGED;
+    }
+
+    private record TargetedPayload(String canonical, long revision) {}
+
+    // Older writers emitted targeting parameters in encounter order. Compare complete validated states,
+    // never just a revision. Opaque standalone records keep their byte-for-byte delivery identity.
+    private static TargetedPayload targetedPayload(String payload) {
+        if (!payload.contains("\"targetingParameters\"")) {
+            return null;
+        }
+        RoutingStateUpdate update;
+        try {
+            update = RoutingStateCodec.parse(payload);
+        } catch (DeploymentException invalid) {
+            return null;
+        }
+        if (update.getTargeting() == null || update.getTargeting().parameters().size() < 2) {
+            return null;
+        }
+        String canonical = RoutingStateCodec.aliasStateJson(update.getNamespace(), update.getCode(), update.getAlias(),
+                update.getStableVersion(), update.getCandidateVersion(), update.getCandidateWeightBps(),
+                update.getTargeting(), update.getAliasRevision(), update.getActor(), update.getUpdatedAt());
+        if (!canonical.equals(payload) && !RoutingStateCodec.matchesOriginalTargetingEncoding(payload, update)) {
+            return null;
+        }
+        return new TargetedPayload(canonical, update.getAliasRevision());
+    }
+
+    private DeliveryState ensureTargetedDelivery(Connection connection, ProcessRef.Alias ref, String routingKey,
+            TargetedPayload targeted) throws SQLException {
+        // A parameter permutation preserves both the length and the compact revision field.
+        // Filter historical revisions before transferring their payloads to the JDBC driver.
+        String sql = "SELECT delivery_key, status, payload FROM " + OUTBOX_TABLE
+                + " WHERE namespace = ? AND code = ? AND alias = ? AND routing_key = ?"
+                + " AND CHAR_LENGTH(payload) = CHAR_LENGTH(?) AND payload LIKE ? ORDER BY id";
+        String delivered = null;
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, ref.namespace());
+            statement.setString(2, ref.code());
+            statement.setString(3, ref.alias());
+            statement.setString(4, routingKey);
+            statement.setString(5, targeted.canonical());
+            statement.setString(6, "%\"revision\":" + targeted.revision() + "%");
+            try (ResultSet rows = statement.executeQuery()) {
+                while (rows.next()) {
+                    String payload = rows.getString("payload");
+                    if (targeted.canonical().equals(payload) || targeted.equals(targetedPayload(payload))) {
+                        // Never reactivate a delivered duplicate alongside an active row or a dead letter.
+                        if (!"DELIVERED".equals(rows.getString("status"))) {
+                            return DeliveryState.UNCHANGED;
+                        }
+                        if (delivered == null) {
+                            delivered = rows.getString("delivery_key");
+                        }
+                    }
+                }
+            }
+        }
+        return delivered == null ? DeliveryState.MISSING : reactivateIfPresent(connection, delivered);
     }
 
     @Override

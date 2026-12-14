@@ -52,7 +52,13 @@ it.each(['start', 'continue', 'step'])(
     await engine.start({ charge_result: null })
     if (mode === 'step') await engine.stepNext()
     if (mode !== 'start') await engine.continue()
-    expect(engine.getState()).toBe(ExecutionState.COMPLETED)
+    expect(engine.getState()).toBe(ExecutionState.TRACED)
+    expect(
+      engine
+        .getEvents()
+        .filter((e) => e.serviceTrace)
+        .map((e) => e.nodeId)
+    ).toEqual(['charge', 'A'])
     expect([...engine.getContext().variables.entries()]).toEqual([['charge_result', null]])
     const edges = engine
       .getEvents()
@@ -60,6 +66,33 @@ it.each(['start', 'continue', 'step'])(
       .map((e) => e.connectionId)
     expect(edges).toContain('edgeA')
     expect(edges).not.toContain('edgeB')
+  }
+)
+
+it.each(['start', 'continue', 'stepNext'] as const)(
+  'stops before a downstream branch can consume a default instead of a service output on %s',
+  async (mode) => {
+    const parsed = parseBpmnXml(
+      xml('charge')
+        .replace('inOutType="param"', 'inOutType="inner" defaultValue="pending"')
+        .replace(
+          'class="example.Charge" method="run"/>',
+          'class="example.Charge" method="run"><cf:output target="charge_result" dataType="String"/></cf:action>'
+        )
+    )
+    expect(validateDesignerProcess(parsed.data!).valid).toBe(true)
+    const engine = createSimulationEngine(parsed.data!)
+    if (mode !== 'start') engine.addBreakpoint('charge')
+    const result = await engine.start()
+    const error = 'SIM_ERROR_SERVICE_SEMANTICS_UNSUPPORTED:charge'
+    if (mode === 'start') expect(result.error).toBe(error)
+    else await expect(engine[mode]()).rejects.toThrow(error)
+    expect(engine.getState()).toBe(ExecutionState.ERROR)
+    expect(engine.getContext().path).toEqual(['start', 'charge'])
+    expect(engine.getContext().variables.get('charge_result')).toBe('pending')
+    expect(engine.getEvents().some((e) => e.serviceTrace || e.type === 'variable-change')).toBe(
+      false
+    )
   }
 )
 

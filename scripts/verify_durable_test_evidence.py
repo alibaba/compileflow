@@ -11,7 +11,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 try:
     from scripts.evidence_io import read_bounded_bytes
@@ -179,6 +179,19 @@ def normalize_required_testcases(values: Iterable[str]) -> tuple[str, ...]:
             f"duplicate required testcase identities: {duplicates}"
         )
     return tuple(sorted(result))
+
+
+def unpassed_required_testcases(
+    suite: str, required: Iterable[str], observed: Mapping[str, str],
+) -> list[str]:
+    """Require every reported case in a mandatory kernel class to run."""
+    expected = set(required)
+    if suite == "durable-kernel":
+        classes = {identity.partition("#")[0] for identity in expected}
+        expected.update(
+            identity for identity in observed if identity.partition("#")[0] in classes
+        )
+    return sorted(identity for identity in expected if observed.get(identity) != "PASSED")
 
 
 def parse_report(path: Path) -> dict[str, object]:
@@ -381,11 +394,7 @@ def build_evidence(
         raise EvidenceError(f"JUnit evidence contains failures: {summary}")
     if reject_skips and summary["skipped"]:
         raise EvidenceError(f"JUnit evidence contains skipped tests: {summary}")
-    missing = [
-        identity
-        for identity in required
-        if observed_testcases.get(identity) != "PASSED"
-    ]
+    missing = unpassed_required_testcases(suite, required, observed_testcases)
     if missing:
         raise EvidenceError(
             "required testcases are missing or not passed: "

@@ -40,6 +40,7 @@ import com.alibaba.compileflow.deploy.api.rollout.RolloutPage;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutQuery;
 import com.alibaba.compileflow.deploy.api.routing.ProcessAliasState;
 import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
+import com.alibaba.compileflow.deploy.api.version.ProcessPublicationPreview;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionCursor;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionPage;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionQuery;
@@ -103,6 +104,23 @@ public final class DefaultProcessDeploymentService implements ProcessDeploymentS
         return DeploymentStoreResults
             .version(versionStore, versionRef)
             .map(DefaultProcessDeploymentService::toPublishedVersion);
+    }
+
+    @Override
+    public void ensureArtifactProjected(ProcessRef.Version ref) {
+        ProcessRef.Version versionRef = Objects.requireNonNull(ref, "ref");
+        if (!artifactProjectionCoordinator.isProjectionRequired()) {
+            return;
+        }
+        ProcessVersionRecord committed = DeploymentStoreResults
+            .version(versionStore, versionRef)
+            .orElseThrow(() -> DeploymentException.fromRef(DeploymentErrorCode.VERSION_NOT_FOUND,
+                    "Published Process Version not found", versionRef));
+        try {
+            artifactProjectionCoordinator.ensureProjected(committed);
+        } catch (DeploymentException failure) {
+            throw failure.withCommitOutcome(CommitOutcome.COMMITTED);
+        }
     }
 
     @Override
@@ -230,6 +248,11 @@ public final class DefaultProcessDeploymentService implements ProcessDeploymentS
     @Override
     public ProcessRollout rollbackRollout(RollbackRolloutCommand command) {
         return propagateCommittedAlias(rolloutService.rollback(command));
+    }
+
+    @Override
+    public ProcessPublicationPreview previewPublication(PublishProcessVersionCommand command) {
+        return publicationService.preview(Objects.requireNonNull(command, "command"));
     }
 
     @Override

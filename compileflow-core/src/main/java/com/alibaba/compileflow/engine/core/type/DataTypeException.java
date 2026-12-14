@@ -35,6 +35,18 @@ public class DataTypeException extends RuntimeException {
         }
     }
 
+    /**
+     * Reading an application value failed before conversion could determine whether it was valid.
+     * Keep the same redacted message as other conversion failures.
+     */
+    public static final class SourceReadException extends ConversionException {
+        private static final long serialVersionUID = 1L;
+
+        SourceReadException(String fromType, String toType) {
+            super(fromType, toType);
+        }
+    }
+
     public static class UnsupportedTypeException extends DataTypeException {
         private static final long serialVersionUID = 1L;
 

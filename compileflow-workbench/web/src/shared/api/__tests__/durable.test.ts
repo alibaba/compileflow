@@ -7,6 +7,7 @@ import {
   listDurableActiveWork,
   startDurableRun,
 } from '@/shared/api/durable'
+import activeWorkFixture from '@/shared/contracts/fixtures/durable-active-work.json'
 import timelineFixture from '@/shared/contracts/fixtures/durable-timeline.json'
 
 vi.mock('@/shared/api/client', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
@@ -108,6 +109,11 @@ describe('Durable transport boundaries', () => {
     })
   })
 
+  it('consumes the actual Controller/Jackson Active Work response at the native long boundary', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue(activeWorkFixture)
+    await expect(listDurableActiveWork('run-1')).resolves.toEqual(activeWorkFixture)
+  })
+
   it('does not retry admission or replace the caller Run ID after a lost response', async () => {
     vi.mocked(apiClient.post).mockReset().mockRejectedValue(new Error('connection lost'))
     const request = {
@@ -124,6 +130,44 @@ describe('Durable transport boundaries', () => {
     )
   })
 
+  const occurrence = {
+    elementId: 'charge',
+    frontierId: 'root',
+    occurrenceSequence: '9007199254740993',
+  }
+  const createdAt = '2026-10-13T20:30:00Z'
+  const effect = {
+    ...occurrence,
+    effectId: 'effect-1',
+    status: 'UNKNOWN',
+    dispatchAttempts: 1,
+    reconcileAttempts: 0,
+    readinessCode: 'RECONCILE_ACTION_NOT_READY',
+    reviewRevision: '9007199254740997',
+  }
+
+  it('validates and preserves the declared Wait, Timer and Effect evidence', async () => {
+    const items = [
+      { kind: 'WAIT', waitOccurrence: { ...occurrence, createdAt, event: 'reviewed' } },
+      { kind: 'TIMER', timer: { ...occurrence, createdAt, dueAt: createdAt } },
+      { kind: 'EFFECT', effect },
+    ]
+    vi.mocked(apiClient.get).mockResolvedValue({ items, nextCursor: null })
+    await expect(listDurableActiveWork('run-1')).resolves.toEqual({ items, nextCursor: null })
+  })
+
+  it.each([
+    { kind: 'WAIT', waitOccurrence: { ...occurrence, createdAt, frontierId: undefined } },
+    { kind: 'TIMER', timer: { ...occurrence, createdAt } },
+    { kind: 'EFFECT', effect: { ...effect, dispatchAttempts: -1 } },
+    { kind: 'EFFECT', effect: { ...effect, reconcileAttempts: '0' } },
+    { kind: 'EFFECT', effect: { ...effect, readinessCode: 'REVIEW_REQUIRED' } },
+    { kind: 'EFFECT', effect: { ...effect, status: 'INVENTED' } },
+  ])('rejects invalid execution evidence: %j', async (item) => {
+    vi.mocked(apiClient.get).mockResolvedValue({ items: [item], nextCursor: null })
+    await expect(listDurableActiveWork('run-1')).rejects.toThrow()
+  })
+
   it('preserves the uncertainty timestamp independently of the Effect queue status', async () => {
     const unknownSince = '2026-10-13T20:30:00Z'
     const effects = [undefined, unknownSince].map((since, index) => ({
@@ -132,6 +176,9 @@ describe('Durable transport boundaries', () => {
         effectId: `effect-${index}`,
         occurrenceSequence: String(index + 1),
         elementId: 'charge',
+        frontierId: 'root',
+        dispatchAttempts: 1,
+        reconcileAttempts: 0,
         status: 'PENDING',
         reviewRevision: '0',
         ...(since === undefined ? {} : { unknownSince: since }),
@@ -156,6 +203,9 @@ describe('Durable transport boundaries', () => {
               effectId: 'effect-1',
               occurrenceSequence: '1',
               elementId: 'charge',
+              frontierId: 'root',
+              dispatchAttempts: 1,
+              reconcileAttempts: 0,
               status: 'PENDING',
               reviewRevision: '0',
               [field]: null,

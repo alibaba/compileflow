@@ -1,0 +1,164 @@
+.guide {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.guide h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-primary);
+}
+
+.guide p {
+  margin: 4px 0 8px;
+  color: var(--text-secondary);
+}
+
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.source {
+  border: 1px solid var(--border-color);
+  background: var(--bg-panel);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+}
+
+.guide pre {
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+}
+
+.guide pre code {
+  white-space: inherit !important;
+}
+
+.guide details > summary {
+  cursor: pointer;
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+.input {
+  margin-bottom: 8px;
+}
+
+.input :global(textarea) {
+  font-family: var(--font-family-code);
+}
+
+@media (max-width: 575px) {
+  .guide {
+    gap: 12px;
+  }
+}
+
+.caseForm {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.caseForm :global(textarea) {
+  font-family: var(--font-family-code);
+}
+
+.caseList {
+  max-height: 180px;
+  overflow-y: auto;
+  padding-inline-start: 36px;
+  margin: 8px 0;
+}
+
+.caseList li {
+  padding-block: 4px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.caseRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+
+.reportChoice {
+  margin-block: 10px;
+}
+
+.report {
+  margin-block: 8px;
+  padding: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+}
+
+.report .caseList {
+  margin-bottom: 0;
+}
+
+.report li:last-child {
+  border-bottom: 0;
+}
+
+.report li::marker {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.reportSummary,
+.caseModes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+
+.reportSummary {
+  justify-content: space-between;
+  font-size: 15px;
+  outline-offset: 3px;
+}
+
+.caseModes {
+  font-size: 13px;
+}
+
+.passed {
+  color: var(--color-success);
+}
+
+.failed {
+  color: var(--color-error);
+}
+
+.casePanel > button {
+  margin-inline-end: 8px;
+  margin-bottom: 8px;
+}
+
+.inspection {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+  outline-offset: 3px;
+}
+
+.inspection pre {
+  margin: 4px 0 8px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  max-height: 16dvh;
+  overflow: auto;
+  font-family: var(--font-family-code);
+}

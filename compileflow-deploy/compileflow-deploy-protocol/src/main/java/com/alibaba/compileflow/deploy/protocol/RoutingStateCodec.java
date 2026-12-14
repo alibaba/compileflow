@@ -16,6 +16,7 @@ package com.alibaba.compileflow.deploy.protocol;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.release.DeploymentAuditConstraints;
 import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
+import java.util.TreeMap;
 import tools.jackson.core.JacksonException;
 
 /**
@@ -87,8 +88,30 @@ public final class RoutingStateCodec {
         }
         AliasStatePayload payload = new AliasStatePayload(ref.namespace(), ref.code(), ref.alias(), stable, candidate,
                 candidateWeightBps, targeting == null ? null : targeting.policy(),
-                targeting == null ? null : targeting.parameters(), null, revision, effectiveActor, updatedAt);
+                targeting == null ? null : new TreeMap<>(targeting.parameters()), null, revision, effectiveActor,
+                updatedAt);
         return writeJson(payload);
+    }
+
+    /**
+     * Checks the compact Alias encoding used before targeting parameters were sorted.
+     * The parser preserves the encountered parameter order. Re-encoding in that order
+     * keeps other valid JSON representations distinct during outbox reconciliation.
+     *
+     * @param json stored payload
+     * @param update routing state parsed from that payload
+     * @return whether the payload exactly matches a targeted Alias emitted by the original writer
+     */
+    public static boolean matchesOriginalTargetingEncoding(String json, RoutingStateUpdate update) {
+        AliasTargeting targeting = update.getTargeting();
+        if (targeting == null) {
+            return false;
+        }
+        var original = new AliasStatePayload(update.getNamespace(), update.getCode(), update.getAlias(),
+                update.getStableVersion(), update.getCandidateVersion(), update.getCandidateWeightBps(),
+                targeting.policy(), targeting.parameters(), null, update.getAliasRevision(), update.getActor(),
+                update.getUpdatedAt());
+        return writeJson(original).equals(json);
     }
 
     /**

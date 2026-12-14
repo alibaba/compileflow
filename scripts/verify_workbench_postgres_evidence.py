@@ -9,9 +9,11 @@ from collections.abc import Mapping
 from pathlib import Path
 
 if __package__:
-    from .junit_evidence import parse_junit_report, status_counts
+    from .junit_evidence import index_surefire_reports, parse_junit_report, status_counts
+    from .verify_database_contract_evidence import DEPLOY_CONTRACTS
 else:
-    from junit_evidence import parse_junit_report, status_counts
+    from junit_evidence import index_surefire_reports, parse_junit_report, status_counts
+    from verify_database_contract_evidence import DEPLOY_CONTRACTS
 
 
 REQUIRED_METHODS: dict[str, frozenset[str]] = {
@@ -82,18 +84,7 @@ REQUIRED_METHODS: dict[str, frozenset[str]] = {
             "routesCanaryAndExecutesThePromotedLocalReadyVersion",
         }
     ),
-    "PostgreSqlDeployRepositoryContractTest": frozenset(
-        {
-            "concurrentImmutableVersionWritesPreserveOneExactIdentity",
-            "concurrentRolloutsApplyCasAndKeepIdempotentReplayStable",
-            "competingCanaryMutationAndCreateDoNotDeadlock",
-            "concurrentOutboxClaimsSkipLockedRowsAndMakeParallelProgress",
-            "expiredOutboxClaimIsReclaimedAndFencesThePreviousWorker",
-            "successfulDeliveryBeforeCrashIsReplayedIdempotentlyAfterLeaseExpiry",
-            "deliveredOutboxRetentionIsBoundedAndUsesOrderedIndex",
-            "concurrentReconciliationEnsuresCoalesceToOneDelivery",
-        }
-    ),
+    "PostgreSqlDeployRepositoryContractTest": DEPLOY_CONTRACTS["deploy.postgres.PostgreSqlDeployRepositoryContractTest"],
 }
 
 
@@ -102,10 +93,9 @@ def verify_reports(
 ) -> list[str]:
     """Verify one clean, complete JUnit report for every required contract class."""
     errors: list[str] = []
+    by_class = index_surefire_reports(root)
     for test_class, required_methods in sorted(requirements.items()):
-        matches = sorted(
-            root.glob(f"**/target/surefire-reports/TEST-*{test_class}.xml")
-        )
+        matches = by_class.get(test_class, [])
         if len(matches) != 1:
             errors.append(
                 f"expected one JUnit report for {test_class}, found {len(matches)}"

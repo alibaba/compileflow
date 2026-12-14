@@ -37,6 +37,7 @@ from scripts.check_repository_hygiene import (
     markdown_structure_errors,
     workflow_fragment_present,
 )
+from scripts.verify_engine_test_evidence import required_tests as required_engine_tests
 
 
 class TrackedLocalMaterialTest(unittest.TestCase):
@@ -549,6 +550,64 @@ class WorkflowTestSelectorsTest(unittest.TestCase):
         errors = self.check_selectors("ExistingTest,GeneratedOnlyTest")
         self.assertEqual(1, len(errors))
         self.assertIn("matches no source: GeneratedOnlyTest", errors[0])
+
+    def test_unknown_shell_selectors_do_not_bypass_source_checks(self) -> None:
+        for selector in ('"$tests"', '"$other_tests"', '"$engine_tests"'):
+            with self.subTest(selector=selector):
+                self.assertTrue(self.check_selectors(selector))
+
+    def engine_workflow(self, root: Path, filename: str) -> Path:
+        repository = Path(__file__).resolve().parents[2]
+        script = Path("scripts/verify_engine_test_evidence.py")
+        (root / "scripts").mkdir()
+        (root / script).write_bytes((repository / script).read_bytes())
+        relative = Path(".github/workflows") / filename
+        workflow = root / relative
+        workflow.parent.mkdir(parents=True)
+        steps = (repository / relative).read_text(encoding="utf-8").split("\n      - name: ")
+        step, = (step for step in steps if '-Dtest="$engine_tests"' in step)
+        workflow.write_text("      - name: " + step, encoding="utf-8")
+        for java in ("17", "21", "25"):
+            tests = required_engine_tests(java, core_only=filename == "java-core-ci.yml")
+            for module, classes in tests.items():
+                for name in classes:
+                    source = root / module / "src/test/java" / (name.replace(".", "/") + ".java")
+                    source.parent.mkdir(parents=True, exist_ok=True)
+                    source.touch()
+        return workflow
+
+    def test_engine_selector_requires_source_in_declared_module_and_package(self) -> None:
+        for filename, missing in (("java-core-ci.yml", "OperationGateTest"),
+                                  ("integration-tests.yml", "ConcurrentExecutionTest"),
+                                  ("integration-tests.yml", "ProcessRuntimeModeDifferentialTest")):
+            with self.subTest(filename=filename, missing=missing), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                self.engine_workflow(root, filename)
+                self.assertEqual([], find_missing_workflow_tests(root))
+                source, = root.rglob(missing + ".java")
+                copy = root / "unrelated" / source.relative_to(root)
+                copy.parent.mkdir(parents=True)
+                source.rename(copy)
+                errors = find_missing_workflow_tests(root)
+                self.assertEqual(1, len(errors))
+                self.assertIn(str(source.relative_to(root)), errors[0])
+
+    def test_engine_selector_requires_its_own_producer_in_the_same_step(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workflow = self.engine_workflow(root, "java-core-ci.yml")
+            step = workflow.read_text(encoding="utf-8")
+            for original, replacement in (
+                ("verify_engine_test_evidence.py", "other.py"),
+                ("--core-only --selector", "--core-only"),
+                ("engine_tests=$(", "# engine_tests=$("),
+                ("./mvnw test", "engine_tests=OtherTest\n          ./mvnw test"),
+                ("./mvnw test", "echo done\n      - run: |\n          ./mvnw test"),
+            ):
+                with self.subTest(replacement=replacement):
+                    self.assertIn(original, step)
+                    workflow.write_text(step.replace(original, replacement), encoding="utf-8")
+                    self.assertIn("$engine_tests must come from", find_missing_workflow_tests(root)[0])
 
     def test_rejects_empty_glob(self) -> None:
         self.assertIn("matches no source: Missing*Test", self.check_selectors("'Missing*Test'")[0])

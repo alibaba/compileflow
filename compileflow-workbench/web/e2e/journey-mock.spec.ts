@@ -176,7 +176,7 @@ test.describe('Workbench mock browser journeys', () => {
     await expect(deployButton).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '18-deploy-confirm')
     await deployButton.click()
-    await expect(page.getByText(/部署成功/)).toBeVisible({ timeout: TIMEOUT })
+    await expect(page.getByText(/部署已提交/)).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '19-deploy-success')
 
     await page.getByRole('button', { name: /查看部署/ }).click()

@@ -7,7 +7,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listLogs, purgeLogs } from '@/operate/api/logs'
 import { mockLogs } from '@/operate/api/mockLogData'
 import Logs from '@/operate/pages/Logs'
+import { getExecutionCapabilities } from '@/shared/api/execution'
 import i18n from '@/shared/i18n'
+
+vi.mock('@/shared/api/execution', () => ({ getExecutionCapabilities: vi.fn() }))
 
 vi.mock('@/operate/api/logs', () => ({
   exportLogs: vi.fn(),
@@ -51,7 +54,37 @@ describe('Logs purge dialog', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     await i18n.changeLanguage('zh')
+    vi.mocked(getExecutionCapabilities).mockResolvedValue({
+      target: 'PROCESS',
+      environment: 'PRODUCTION',
+      admissionEnabled: true,
+      previewEnabled: false,
+      resultsEnabled: false,
+      operatorEnabled: false,
+      routeCompletion: 'LOCAL_EXECUTABLE',
+    })
     vi.mocked(listLogs).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
+  })
+
+  it('never mounts log data or cleanup controls on a Durable host', async () => {
+    vi.mocked(getExecutionCapabilities).mockResolvedValue({
+      target: 'DURABLE',
+      environment: 'PRODUCTION',
+      admissionEnabled: true,
+      previewEnabled: false,
+      resultsEnabled: true,
+      operatorEnabled: true,
+      routeCompletion: 'AUTHORITY_VISIBLE',
+    })
+    renderLogs()
+    expect(await screen.findByText('当前主机使用 Durable 执行。')).toBeVisible()
+    expect(screen.getByRole('link', { name: '执行与运行' })).toHaveAttribute(
+      'href',
+      '/operate/durable-runs'
+    )
+    expect(listLogs).not.toHaveBeenCalled()
+    expect(purgeLogs).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /清理日志/ })).not.toBeInTheDocument()
   })
 
   it('keeps fixed twenty-row requests when more than fifty logs exist', async () => {
@@ -105,13 +138,14 @@ describe('Logs purge dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /确认清理/ }))
 
     await waitFor(() => expect(screen.queryByText(source.processCode)).not.toBeInTheDocument())
-    expect(screen.getByTitle('1')).toHaveClass('ant-pagination-item-active')
     await waitFor(() =>
       expect(listLogs).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 1, keyword: 'flow' })
       )
     )
+    // The obsolete page can disappear before the recovered page has rendered.
     expect(await screen.findByText(retained[0].processCode)).toBeInTheDocument()
+    expect(screen.getByTitle('1')).toHaveClass('ant-pagination-item-active')
   })
 
   it('cannot be dismissed while an irreversible purge is running', async () => {
@@ -130,6 +164,22 @@ describe('Logs purge dialog', () => {
 
     request.resolve({ deletedCount: 1, hasMore: false, purgedAt: '2026-09-08T00:00:00Z' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('reports committed batches and refreshes after an unconfirmed batch', async () => {
+    vi.mocked(purgeLogs)
+      .mockResolvedValueOnce({ deletedCount: 100, hasMore: true, purgedAt: '2026-09-08T00:00:00Z' })
+      .mockRejectedValueOnce(new Error('response lost'))
+    renderLogs()
+    fireEvent.click(await screen.findByRole('button', { name: /清理日志/ }))
+    fireEvent.click(screen.getByRole('button', { name: /确认清理/ }))
+    await waitFor(() =>
+      expect(message.error).toHaveBeenCalledWith(expect.stringContaining('已确认删除 100 条'), 8)
+    )
+    expect(listLogs).toHaveBeenCalledTimes(2)
+    expect(purgeLogs).toHaveBeenCalledTimes(2)
+    expect(message.success).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   it('keeps the dialog open when the purge fails', async () => {

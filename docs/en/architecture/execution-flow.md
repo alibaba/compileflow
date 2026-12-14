@@ -215,6 +215,7 @@ process-instance persistence, resume, external message correlation, or crash rec
 Warm-up shares the engine's bounded runtime-load capacity; it has no separate parallelism setting. Loading or warming a local runtime neither writes a published version nor changes an Alias. Publish through `ProcessDeploymentService.publish` to save a published version.
 
 `ProcessTooling.preflight(...)` validates the root definition. With `runtimeCheckEnabled`, it calls `prepareForPreflight` and reports a `RUNTIME_CHECK` result for the selected `COMPILED` or `INTERPRETED` backend.
+With `includeProcessCalls(true)`, the same stage uses the execution graph resolver to check all declared calls. It prepares classpath targets through `prepareForPreflight` and looks up exact Versions already installed in the default namespace.
 It may reuse a matching cached runtime. On a cache miss, it prepares the runtime for checking but does not cache the result, bind a Version, or retain ownership. It does not run actions, publish a version, or change a route.
 
 ## 13. Sensitive Data Boundary

@@ -19,6 +19,7 @@ import {
 
 import { requeueDeploymentDeadLetters } from '@/operate/api/deployments'
 import { AsyncInvocationOperations } from '@/operate/components/AsyncInvocationOperations'
+import { ProcessObservabilityBoundary } from '@/operate/components/ProcessObservabilityBoundary'
 import { type MonitoringSource, useMonitoringData } from '@/operate/hooks/useMonitoringData'
 import { listAsyncInvocations, requeueAsyncInvocationDeadLetters } from '@/shared/api/processes'
 import { FilterBar, MetricGrid, PageHeader } from '@/shared/components/page'
@@ -36,9 +37,7 @@ import type {
   VersionDistributionStats,
 } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
-import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { type FilterParsers, useFilterState } from '@/shared/hooks/useFilterState'
-import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { formatDateTime } from '@/shared/i18n/dateTime'
 import { createLogger } from '@/shared/logging/logger'
 import { MONITORING_SECTIONS, ROUTES } from '@/shared/navigation/routes'
@@ -1030,13 +1029,7 @@ function formatErrorMeta(error: ErrorSummary, t: TFunction) {
   return `${error.errorCode} | ${version}${t('monitoring.errorCount')}: ${error.count} | ${t('monitoring.lastOccurred')}: ${formatDateTime(error.lastOccurred)}`
 }
 
-function MonitoringSections({
-  processRuntimeEnabled,
-  loading,
-}: {
-  processRuntimeEnabled: boolean
-  loading: boolean
-}) {
+function MonitoringSections({ loading }: { loading: boolean }) {
   const { t } = useTranslation()
   const { pathname, search, hash, key } = useLocation()
   const lastLocatedNavigation = useRef<string | null>(null)
@@ -1067,25 +1060,21 @@ function MonitoringSections({
       <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.trends }}>
         {t('monitoring.executionTrends')}
       </Link>
-      {processRuntimeEnabled && (
-        <>
-          <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.queues }}>
-            {t('monitoring.opsControlPlane')}
-          </Link>
-          <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.invocations }}>
-            {t('monitoring.invocationLedger')}
-          </Link>
-          <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.runtime }}>
-            {t('monitoring.deployRuntime')}
-          </Link>
-        </>
-      )}
+
+      <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.queues }}>
+        {t('monitoring.opsControlPlane')}
+      </Link>
+      <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.invocations }}>
+        {t('monitoring.invocationLedger')}
+      </Link>
+      <Link to={{ pathname, search, hash: '#' + MONITORING_SECTIONS.runtime }}>
+        {t('monitoring.deployRuntime')}
+      </Link>
     </nav>
   )
 }
 
-const Monitoring: React.FC = () => {
-  usePageTitle('pageTitle.operate.monitoring')
+function ProcessMonitoring() {
   const { t } = useTranslation()
   const { theme } = useTheme()
   const [filters, updateFilter] = useFilterState(
@@ -1093,16 +1082,10 @@ const Monitoring: React.FC = () => {
     MONITORING_FILTER_PARSERS
   )
   const timeRange = filters.timeRange
-  const {
-    capabilities,
-    error: capabilityError,
-    refresh: refreshCapabilities,
-  } = useExecutionCapabilities()
-  const processRuntimeEnabled = capabilities?.target === 'PROCESS'
   const [asyncLedgerRevision, setAsyncLedgerRevision] = useState(0)
   const { data, failedSources, loading, reloadAllData, reloadOpsData } = useMonitoringData(
     timeRange,
-    capabilities?.target
+    'PROCESS'
   )
   const refreshAsyncLedger = useCallback(
     () => setAsyncLedgerRevision((revision) => revision + 1),
@@ -1115,19 +1098,6 @@ const Monitoring: React.FC = () => {
 
   return (
     <div className={styles.page}>
-      {capabilityError && (
-        <Alert
-          type="warning"
-          showIcon
-          title={capabilityError.message}
-          action={
-            <Button size="small" onClick={() => void refreshCapabilities()}>
-              {t('common.retry')}
-            </Button>
-          }
-          className={styles.loadError}
-        />
-      )}
       {failedSources.length > 0 && (
         <Alert
           type="warning"
@@ -1165,10 +1135,10 @@ const Monitoring: React.FC = () => {
           <Option value="7d">{t('monitoring.timeRange.7d')}</Option>
           <Option value="30d">{t('monitoring.timeRange.30d')}</Option>
         </Select>
-        <MonitoringSections processRuntimeEnabled={processRuntimeEnabled} loading={loading} />
+        <MonitoringSections loading={loading} />
       </FilterBar>
 
-      <Spin spinning={loading && !capabilityError}>
+      <Spin spinning={loading}>
         <MetricGrid metrics={metricItems(data.metrics, t)} columns={4} />
         <div
           id={MONITORING_SECTIONS.trends}
@@ -1184,37 +1154,31 @@ const Monitoring: React.FC = () => {
             </Col>
           </Row>
         </div>
-        {processRuntimeEnabled && (
-          <>
-            <div id={MONITORING_SECTIONS.queues} tabIndex={-1} className={styles.anchorSection}>
-              <OpsControlPlanePanel
-                routingOutboxControl={data.routingOutboxControl}
-                asyncHealth={data.asyncHealth}
-                staleSources={failedSources}
-                reloadOpsData={reloadOpsData}
-                onAsyncQueueChanged={refreshAsyncLedger}
-                t={t}
-              />
-            </div>
-            <div
-              id={MONITORING_SECTIONS.invocations}
-              tabIndex={-1}
-              className={styles.anchorSection}
-            >
-              <AsyncInvocationOperations
-                onQueueChanged={reloadOpsData}
-                refreshToken={asyncLedgerRevision}
-              />
-            </div>
-            <div id={MONITORING_SECTIONS.runtime} tabIndex={-1} className={styles.anchorSection}>
-              <DeploymentRuntimePanel
-                deployRuntime={data.deployRuntime}
-                stale={failedSources.includes('deployRuntime')}
-                t={t}
-              />
-            </div>
-          </>
-        )}
+
+        <div id={MONITORING_SECTIONS.queues} tabIndex={-1} className={styles.anchorSection}>
+          <OpsControlPlanePanel
+            routingOutboxControl={data.routingOutboxControl}
+            asyncHealth={data.asyncHealth}
+            staleSources={failedSources}
+            reloadOpsData={reloadOpsData}
+            onAsyncQueueChanged={refreshAsyncLedger}
+            t={t}
+          />
+        </div>
+        <div id={MONITORING_SECTIONS.invocations} tabIndex={-1} className={styles.anchorSection}>
+          <AsyncInvocationOperations
+            onQueueChanged={reloadOpsData}
+            refreshToken={asyncLedgerRevision}
+          />
+        </div>
+        <div id={MONITORING_SECTIONS.runtime} tabIndex={-1} className={styles.anchorSection}>
+          <DeploymentRuntimePanel
+            deployRuntime={data.deployRuntime}
+            stale={failedSources.includes('deployRuntime')}
+            t={t}
+          />
+        </div>
+
         <Row gutter={20} className={styles.chartsRow}>
           <Col xs={24} xl={14}>
             <VersionDistributionChart
@@ -1231,4 +1195,13 @@ const Monitoring: React.FC = () => {
   )
 }
 
-export default Monitoring
+export default function Monitoring() {
+  return (
+    <ProcessObservabilityBoundary
+      titleKey="monitoring.title"
+      pageTitleKey="pageTitle.operate.monitoring"
+    >
+      <ProcessMonitoring />
+    </ProcessObservabilityBoundary>
+  )
+}

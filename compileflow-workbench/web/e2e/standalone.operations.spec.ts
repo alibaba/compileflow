@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
+import { threshold } from '../src/operate/comparison/__tests__/threshold'
+
 import { assertNoPageErrors, trackErrors } from './journey-helpers'
 
 const overview = '/workbench/#/operate'
@@ -43,6 +45,35 @@ test('AI approval resumes the same run and reset restores the original wait', as
     await expect(page).toHaveURL(/#\/operate$/)
     await scenario.click()
     await expect(approve).toBeEnabled()
+  })
+})
+
+test('sandbox reviews a local change report offline and discards it on close', async ({ page }) => {
+  await inSandbox(page, async () => {
+    await page.goto(overview + '/processes')
+    const open = page.getByRole('button', { name: /变更审查$/ })
+    const dialog = page.getByRole('dialog', { name: '变更审查' })
+    const choose = dialog.getByRole('button', { name: /选择对比报告/ })
+    await open.click()
+    await expect(choose).toBeVisible()
+
+    const requests: string[] = []
+    page.on('request', (request) => requests.push(request.url()))
+    const report = { ...threshold(), code: 'local.quote.review' }
+    const [file] = await Promise.all([page.waitForEvent('filechooser'), choose.click()])
+    await file.setFiles({
+      name: 'review.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(report)),
+    })
+    await expect(dialog.getByRole('heading', { name: report.code })).toBeVisible()
+    await expect(dialog.getByText('本次检查未通过', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await open.click()
+    await expect(choose).toBeVisible()
+    await expect(dialog).not.toContainText(report.code)
+    expect(requests).toEqual([])
   })
 })
 

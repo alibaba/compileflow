@@ -41,6 +41,7 @@ import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
+import com.alibaba.compileflow.engine.core.type.DataTypeException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1114,9 +1115,11 @@ public final class JavaProcessCodeGenerator {
                 namedMethodDeclarations.put(binding.declarations(), binding.imports(className));
             }
             return binding;
-        } catch (IllegalArgumentException failure) {
+        } catch (IllegalArgumentException | DataTypeException failure) {
             throw new CompileFlowException(ErrorCode.CF_VALIDATION_005,
-                    "Action at node '" + nodeId + "': " + failure.getMessage(), failure);
+                    "Action at node '" + nodeId + "': " + failure.getMessage(), failure)
+                .withContext("nodeId", nodeId)
+                .withContext("fieldPath", "action");
         }
     }
 

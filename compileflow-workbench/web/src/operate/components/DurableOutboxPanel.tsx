@@ -1,4 +1,18 @@
-import { Alert, Button, Form, Input, Modal, Select, Space, Table, Typography } from 'antd'
+import type { FormInstance } from 'antd'
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Form,
+  Input,
+  Modal,
+  Radio,
+  Space,
+  Table,
+  Tag,
+  Typography,
+} from 'antd'
+import type { TFunction } from 'i18next'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -10,10 +24,208 @@ import {
 } from '@/shared/api/durable'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
 import { toError } from '@/shared/errors'
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import { ROUTES } from '@/shared/navigation/routes'
 
 import { DemoEvent, DemoDelivery, DemoDeliveryStatus, DemoDecision } from './DurableDemo'
 import styles from './DurableDemo.module.css'
+import { DurableRecordList } from './DurableRecordList'
+import recordStyles from './DurableRecordList.module.css'
+
+function outboxDecisions(event: DurableOutbox | null, t: TFunction) {
+  const decisions = event?.eventType === 'WAIT_COMMITTED' ? ['RETRY'] : ['RETRY', 'ABANDON']
+  return decisions.map((value) => ({
+    value,
+    label: isStandaloneMode() ? (
+      <DemoDecision decision={value} />
+    ) : (
+      t(`durable.outboxDecision.${value}`)
+    ),
+    disabled: isStandaloneMode() && event?.status === 'ABANDONED' && value === 'ABANDON',
+  }))
+}
+
+function OutboxReviewFields({
+  selected,
+  error,
+  form,
+}: {
+  selected: DurableOutbox | null
+  error: string | null
+  form: FormInstance<{ decision: string; reason: string }>
+}) {
+  const { t } = useTranslation()
+  return (
+    <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
+      {selected && (
+        <>
+          <Descriptions
+            column={1}
+            size="small"
+            styles={{ content: { overflowWrap: 'anywhere', minWidth: 0 } }}
+            items={[
+              {
+                key: 'run',
+                label: t('durable.run'),
+                children: (
+                  <Typography.Text copyable style={{ overflowWrap: 'anywhere' }}>
+                    {selected.runId}
+                  </Typography.Text>
+                ),
+              },
+              {
+                key: 'eventId',
+                label: t('durable.outboxEventId'),
+                children: (
+                  <Typography.Text copyable style={{ overflowWrap: 'anywhere' }}>
+                    {selected.eventId}
+                  </Typography.Text>
+                ),
+              },
+              { key: 'event', label: t('durable.event'), children: selected.eventType },
+              { key: 'status', label: t('durable.deliveryStatus'), children: selected.status },
+              {
+                key: 'revision',
+                label: t('durable.outboxRevision'),
+                children: selected.revision,
+              },
+            ]}
+          />
+          <Alert
+            type="warning"
+            showIcon
+            title={t(
+              selected.eventType === 'WAIT_COMMITTED'
+                ? 'durable.outboxWaitReview'
+                : 'durable.outboxDeliveryReview'
+            )}
+          />
+        </>
+      )}
+      {error && <Alert type="error" showIcon title={error} />}
+      <Form form={form} layout="vertical">
+        <Form.Item name="decision" label={t('durable.decision')} rules={[{ required: true }]}>
+          <Radio.Group orientation="vertical" options={outboxDecisions(selected, t)} />
+        </Form.Item>
+        <Form.Item
+          name="reason"
+          label={t('durable.reason')}
+          rules={[{ required: true, whitespace: true }]}
+        >
+          <Input.TextArea />
+        </Form.Item>
+      </Form>
+    </Space>
+  )
+}
+
+function OutboxRecords({
+  items,
+  pending,
+  loaded,
+  listError,
+  operatorEnabled,
+  onReview,
+}: {
+  items: DurableOutbox[]
+  pending: boolean
+  loaded: boolean
+  listError: string | null
+  operatorEnabled: boolean
+  onReview: (event: DurableOutbox) => void
+}) {
+  const { t } = useTranslation()
+  const compact = useMediaQuery('(max-width: 767px)')
+  const loadingText = t(loaded ? 'durable.refreshingList' : 'durable.loadingList')
+  const emptyText = t(
+    pending ? 'durable.loadingList' : listError ? 'durable.listUnavailable' : 'durable.noResults'
+  )
+  const demo = isStandaloneMode()
+  const desktop = demo ? ['lg' as const] : undefined
+  const openRun = (row: DurableOutbox) => (
+    <Link to={`${ROUTES.OPERATE_DURABLE_RUNS}?runId=${encodeURIComponent(row.runId)}`}>
+      {demo ? <DemoDelivery item={row} /> : row.runId}
+    </Link>
+  )
+  const reviewAction = (row: DurableOutbox) =>
+    operatorEnabled &&
+    ['PENDING', 'ABANDONED'].includes(row.status) &&
+    (row.eventType !== 'WAIT_COMMITTED' || row.status === 'PENDING') ? (
+      <Button onClick={() => onReview(row)}>{t('durable.resolve')}</Button>
+    ) : undefined
+
+  return (
+    <>
+      {compact && !demo ? (
+        <DurableRecordList
+          label="Outbox"
+          loading={pending}
+          emptyText={emptyText}
+          records={items.map((row) => ({
+            key: row.eventId,
+            title: row.eventType,
+            status: <Tag>{row.status}</Tag>,
+            fields: [
+              {
+                key: 'event',
+                label: t('durable.outboxEventId'),
+                value: <Typography.Text copyable>{row.eventId}</Typography.Text>,
+              },
+              { key: 'run', label: t('durable.run'), value: openRun(row) },
+              { key: 'code', label: t('durable.code'), value: row.processCode },
+              { key: 'attempts', label: t('durable.attempts'), value: row.attemptCount },
+              { key: 'revision', label: t('durable.outboxRevision'), value: row.revision },
+            ],
+            action: reviewAction(row),
+          }))}
+        />
+      ) : (
+        <Table<DurableOutbox>
+          loading={{ spinning: pending, description: loadingText }}
+          locale={{ emptyText }}
+          dataSource={items}
+          rowKey="eventId"
+          pagination={false}
+          className={demo ? styles.records : undefined}
+          scroll={demo ? undefined : { x: 'max-content' }}
+          columns={[
+            {
+              title: t('durable.run'),
+              render: (_, row) => openRun(row),
+            },
+            {
+              title: t('durable.event'),
+              responsive: desktop,
+              render: (_, row) =>
+                demo ? (
+                  <DemoEvent code={row.eventType} />
+                ) : (
+                  <Space orientation="vertical" size={0}>
+                    <Typography.Text>{row.eventType}</Typography.Text>
+                    <Typography.Text copyable className={recordStyles.eventIdentity}>
+                      {row.eventId}
+                    </Typography.Text>
+                  </Space>
+                ),
+            },
+            {
+              title: t('durable.deliveryStatus'),
+              dataIndex: 'status',
+              responsive: desktop,
+              render: demo ? (status: string) => <DemoDeliveryStatus status={status} /> : undefined,
+            },
+            { title: t('durable.attempts'), dataIndex: 'attemptCount', responsive: desktop },
+            {
+              title: t('durable.actions'),
+              width: demo ? 120 : undefined,
+              render: (_, row) => reviewAction(row),
+            },
+          ]}
+        />
+      )}
+    </>
+  )
+}
 
 export function DurableOutboxPanel({ operatorEnabled }: { operatorEnabled: boolean }) {
   const { t } = useTranslation()
@@ -24,6 +236,7 @@ export function DurableOutboxPanel({ operatorEnabled }: { operatorEnabled: boole
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState(true)
   const [loaded, setLoaded] = useState(false)
+  const loadingText = t(loaded ? 'durable.refreshingList' : 'durable.loadingList')
   const [listError, setListError] = useState<string | null>(null)
   const [form] = Form.useForm<{ decision: string; reason: string }>()
   const generation = useRef(0)
@@ -84,24 +297,23 @@ export function DurableOutboxPanel({ operatorEnabled }: { operatorEnabled: boole
       setBusy(false)
     }
   }
+
   return (
     <Space orientation="vertical" style={{ width: '100%' }}>
       <Typography.Paragraph>{t('durable.outboxExplanation')}</Typography.Paragraph>
       {listError && <Alert type="error" title={listError} />}
-      {error && <Alert type="error" title={error} />}
+      {error && !selected && <Alert type="error" title={error} />}
       <Button loading={pending} onClick={() => void load()}>
         {t('durable.refresh')}
       </Button>
-      {pending && (
-        <span role="status">{t(loaded ? 'durable.refreshingList' : 'durable.loadingList')}</span>
-      )}
+      {pending && <span role="status">{loadingText}</span>}
       <OutboxRecords
         items={items}
         pending={pending}
         loaded={loaded}
         listError={listError}
         operatorEnabled={operatorEnabled}
-        setSelected={setSelected}
+        onReview={setSelected}
       />
       {cursor && (
         <Button disabled={pending} onClick={() => void load(cursor)}>
@@ -117,111 +329,8 @@ export function DurableOutboxPanel({ operatorEnabled }: { operatorEnabled: boole
         }}
         onOk={() => void resolve()}
       >
-        <Form form={form} layout="vertical">
-          <OutboxDecision selected={selected} />
-        </Form>
+        <OutboxReviewFields selected={selected} error={error} form={form} />
       </Modal>
     </Space>
-  )
-}
-
-function OutboxDecision({ selected }: { selected: DurableOutbox | null }) {
-  const { t } = useTranslation()
-  return (
-    <>
-      <Form.Item name="decision" label={t('durable.decision')} rules={[{ required: true }]}>
-        <Select
-          options={['RETRY', 'ABANDON'].map((value) => ({
-            value,
-            label: isStandaloneMode() ? <DemoDecision decision={value} /> : value,
-            disabled: isStandaloneMode() && selected?.status === 'ABANDONED' && value === 'ABANDON',
-          }))}
-        />
-      </Form.Item>
-      <Form.Item
-        name="reason"
-        label={t('durable.reason')}
-        rules={[{ required: true, whitespace: true }]}
-      >
-        <Input.TextArea />
-      </Form.Item>
-    </>
-  )
-}
-
-function OutboxRecords({
-  items,
-  pending,
-  loaded,
-  listError,
-  operatorEnabled,
-  setSelected,
-}: {
-  items: DurableOutbox[]
-  pending: boolean
-  loaded: boolean
-  listError: string | null
-  operatorEnabled: boolean
-  setSelected: (row: DurableOutbox) => void
-}) {
-  const { t } = useTranslation()
-  return (
-    <Table<DurableOutbox>
-      loading={{
-        spinning: pending,
-        description: t(loaded ? 'durable.refreshingList' : 'durable.loadingList'),
-      }}
-      locale={{
-        emptyText: t(
-          pending
-            ? 'durable.loadingList'
-            : listError
-              ? 'durable.listUnavailable'
-              : 'durable.noResults'
-        ),
-      }}
-      dataSource={items}
-      className={isStandaloneMode() ? styles.records : undefined}
-      rowKey="eventId"
-      pagination={false}
-      columns={[
-        {
-          title: t('durable.run'),
-          render: (_, row) => (
-            <Link to={`${ROUTES.OPERATE_DURABLE_RUNS}?runId=${encodeURIComponent(row.runId)}`}>
-              {isStandaloneMode() ? <DemoDelivery item={row} /> : row.runId}
-            </Link>
-          ),
-        },
-        {
-          title: t('durable.event'),
-          dataIndex: 'eventType',
-          responsive: isStandaloneMode() ? ['lg'] : undefined,
-          render: isStandaloneMode() ? (code: string) => <DemoEvent code={code} /> : undefined,
-        },
-        {
-          title: t('durable.status'),
-          responsive: isStandaloneMode() ? ['lg'] : undefined,
-          dataIndex: 'status',
-          render: isStandaloneMode()
-            ? (status: string) => <DemoDeliveryStatus status={status} />
-            : undefined,
-        },
-        {
-          title: t('durable.attempts'),
-          responsive: isStandaloneMode() ? ['lg'] : undefined,
-          dataIndex: 'attemptCount',
-        },
-        {
-          title: t('durable.actions'),
-          width: isStandaloneMode() ? 120 : undefined,
-          render: (_, row) =>
-            operatorEnabled &&
-            ['PENDING', 'ABANDONED'].includes(row.status) && (
-              <Button onClick={() => setSelected(row)}>{t('durable.resolve')}</Button>
-            ),
-        },
-      ]}
-    />
   )
 }

@@ -36,6 +36,7 @@ public final class ProcessPreflightOptions {
      * Whether preparation of the selected runtime backend is checked.
      */
     private final boolean runtimeCheckEnabled;
+    private final boolean includeProcessCalls;
     /**
      * Maximum duration allowed for one preflight operation.
      */
@@ -44,6 +45,7 @@ public final class ProcessPreflightOptions {
     private ProcessPreflightOptions(Builder builder) {
         this.lintEnabled = builder.lintEnabled;
         this.runtimeCheckEnabled = builder.runtimeCheckEnabled;
+        this.includeProcessCalls = builder.includeProcessCalls;
         this.timeout = builder.timeout;
     }
 
@@ -93,6 +95,15 @@ public final class ProcessPreflightOptions {
     }
 
     /**
+     * Returns whether the runtime check follows declared Process calls.
+     *
+     * @return false by default, including for {@link #strict()} and {@link #fast()}
+     */
+    public boolean includesProcessCalls() {
+        return includeProcessCalls;
+    }
+
+    /**
      * Returns the caller's wait budget for preflight, not a guarantee that the worker stops by that time.
      *
      * @return positive whole-millisecond timeout
@@ -107,6 +118,7 @@ public final class ProcessPreflightOptions {
     public static final class Builder {
         private boolean lintEnabled = true;
         private boolean runtimeCheckEnabled = true;
+        private boolean includeProcessCalls;
         private Duration timeout = Duration.ofMinutes(1);
 
         private Builder() {
@@ -135,6 +147,20 @@ public final class ProcessPreflightOptions {
         }
 
         /**
+         * Checks all declared Process calls transitively, including calls on conditional paths.
+         * The runtime check prepares classpath targets without installing them, requires referenced
+         * Versions to be locally installed in the default namespace, and validates call mappings,
+         * cycles and engine limits. The entire check shares one timeout. No actions are invoked.
+         *
+         * @param enabled true to include calls, requires the runtime check
+         * @return this builder
+         */
+        public Builder includeProcessCalls(boolean enabled) {
+            this.includeProcessCalls = enabled;
+            return this;
+        }
+
+        /**
          * Sets the timeout for preflight.
          *
          * @param value positive whole-millisecond timeout
@@ -153,6 +179,9 @@ public final class ProcessPreflightOptions {
         public ProcessPreflightOptions build() {
             if (!lintEnabled && !runtimeCheckEnabled) {
                 throw new IllegalArgumentException("At least one preflight stage must be enabled");
+            }
+            if (includeProcessCalls && !runtimeCheckEnabled) {
+                throw new IllegalArgumentException("includeProcessCalls requires runtimeCheckEnabled");
             }
             if (!DurationConstraints.isPositiveWholeMilliseconds(timeout)) {
                 throw new IllegalArgumentException("timeout must be a positive whole-millisecond duration");

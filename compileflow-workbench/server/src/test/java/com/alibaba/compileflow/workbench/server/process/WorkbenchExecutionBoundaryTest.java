@@ -18,7 +18,6 @@ import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
-import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import org.junit.jupiter.api.Test;
 
 class WorkbenchExecutionBoundaryTest {
@@ -36,15 +35,15 @@ class WorkbenchExecutionBoundaryTest {
             var report =
                     new ProcessDefinitionPreflightService(engine)
                 .preflight("durable.timer", ProcessModelType.TBBPM, xml);
-            assertThat(report.getOverallStatus()).isEqualTo(ProcessPreflightReport.OverallStatus.FAIL);
-            assertThat(report.getItems())
+            assertThat(report.overallStatus()).isEqualTo(PreflightReportResponse.OverallStatus.FAIL);
+            assertThat(report.items())
                 .anySatisfy(item -> {
-                    assertThat(item.getType()).isEqualTo(ProcessPreflightReport.ItemType.LINT);
-                    assertThat(item.getStatus()).isEqualTo(ProcessPreflightReport.ItemStatus.PASS);
+                    assertThat(item.type()).isEqualTo(PreflightItemResponse.ItemType.LINT);
+                    assertThat(item.status()).isEqualTo(PreflightItemResponse.ItemStatus.PASS);
                 })
                 .anySatisfy(item -> {
-                    assertThat(item.getType()).isEqualTo(ProcessPreflightReport.ItemType.RUNTIME_CHECK);
-                    assertThat(item.getStatus()).isEqualTo(ProcessPreflightReport.ItemStatus.FAIL);
+                    assertThat(item.type()).isEqualTo(PreflightItemResponse.ItemType.RUNTIME_CHECK);
+                    assertThat(item.status()).isEqualTo(PreflightItemResponse.ItemStatus.FAIL);
                 });
         }
     }

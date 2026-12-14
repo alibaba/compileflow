@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises'
+
 import { expect, test, type Locator } from '@playwright/test'
 
 async function inlineCodeContrast(codes: Locator) {
@@ -147,5 +149,85 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(modal).not.toBeVisible()
       }
     )
+  }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1280]) {
+    test(`Source viewer stays usable at ${width}px in ${theme}`, async ({
+      page,
+      context,
+      browserName,
+    }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.addInitScript((value) => {
+        localStorage.setItem('compileflow:theme', value)
+        localStorage.setItem('compileflow:language', 'en')
+      }, theme)
+      if (browserName === 'chromium') {
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+      }
+
+      await page.goto('/learn/examples/learn.bpmn.branch-selection')
+      await page.getByRole('tab', { name: 'Code', exact: true }).click()
+      const source = page.getByRole('region', {
+        name: 'learn.bpmn.branch-selection.bpmn',
+        exact: true,
+      })
+      const block = source.locator('..')
+      const copy = block.getByRole('button', { name: 'Copy', exact: true })
+      const download = block.getByRole('button', { name: 'Download', exact: true })
+      await expect(source).toBeVisible()
+      await expect(copy).toHaveText('Copy')
+      await expect(download).toHaveText('Download')
+      await expect(source).toHaveAttribute('tabindex', '0')
+
+      const geometry = await block.evaluate((element) => {
+        const bounds = element.getBoundingClientRect()
+        return {
+          documentWidth: document.documentElement.scrollWidth,
+          left: bounds.left,
+          right: bounds.right,
+          buttons: Array.from(element.querySelectorAll('button'), (button) => {
+            const rect = button.getBoundingClientRect()
+            return { left: rect.left, right: rect.right, height: rect.height }
+          }),
+        }
+      })
+      expect(geometry.documentWidth).toBeLessThanOrEqual(width)
+      expect(geometry.left).toBeGreaterThanOrEqual(0)
+      expect(geometry.right).toBeLessThanOrEqual(width)
+      for (const button of geometry.buttons) {
+        expect(button.left).toBeGreaterThanOrEqual(geometry.left)
+        expect(button.right).toBeLessThanOrEqual(geometry.right)
+        expect(button.height).toBeGreaterThanOrEqual(width === 390 ? 44 : 30)
+      }
+
+      const gutters = await inlineCodeContrast(
+        source.locator('.react-syntax-highlighter-line-number')
+      )
+      expect(gutters.length).toBeGreaterThan(0)
+      for (const gutter of gutters) {
+        expect(gutter.contrast).toBeGreaterThanOrEqual(4.5)
+      }
+
+      const downloadEvent = page.waitForEvent('download')
+      await download.click()
+      const file = await downloadEvent
+      expect(file.suggestedFilename()).toBe('learn.bpmn.branch-selection.bpmn')
+      const downloadedSource = await readFile(await file.path(), 'utf8')
+      expect(downloadedSource).toContain('definitions')
+
+      if (browserName === 'chromium') {
+        await copy.click()
+        await copy.click()
+        await expect(page.getByText('Copied to clipboard', { exact: true })).toHaveCount(1)
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(downloadedSource)
+
+        await download.focus()
+        await page.keyboard.press('Tab')
+        await expect(source).toBeFocused()
+      }
+    })
   }
 }

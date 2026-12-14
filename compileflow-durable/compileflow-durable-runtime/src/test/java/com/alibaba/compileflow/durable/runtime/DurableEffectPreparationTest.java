@@ -52,6 +52,7 @@ public class DurableEffectPreparationTest {
             var tooling = engine.tooling();
             for (var format : ProcessModelType.values()) {
                 rejects(tooling, flow(format, "String", "", "missing"), "DURABLE_ACTION_SIGNATURE_INVALID");
+                rejects(tooling, flow(format, "String", "", "$type", "value=\"request\""), "DURABLE_RESERVED_JSON_FIELD");
                 rejects(tooling,
                         flow(format, "String",
                                 reconcile("class", "typed", "Object").replace("target=\"id\"", "target=\"absent\"")),

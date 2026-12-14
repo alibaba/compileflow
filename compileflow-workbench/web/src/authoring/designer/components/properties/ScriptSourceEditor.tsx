@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 
 import { MonacoEditor } from '@/shared/components/LazyMonacoEditor'
 
+import { applyPlainScriptEdit, scriptDisplayText, ScriptLineEndings } from './scriptLineEndings'
 import styles from './ScriptSourceEditor.module.css'
 
 interface ScriptSourceEditorProps {
@@ -19,6 +20,76 @@ function editorLanguage(language: string): string {
   return language.trim().toLowerCase() === 'java' ? 'java' : 'plaintext'
 }
 
+function useScriptModel(
+  value: string,
+  onChange: ScriptSourceEditorProps['onChange'],
+  surface: React.RefObject<HTMLDivElement | null>
+) {
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
+  const valueRef = useRef(value)
+  const onChangeRef = useRef(onChange)
+  const subscription = useRef<{ dispose(): void } | null>(null)
+  const [lineEndings] = useState(() => new ScriptLineEndings())
+  const syncingValue = useRef(false)
+
+  const syncValue = useCallback(
+    (nextValue: string, initial = false) => {
+      const editor = editorRef.current
+      const model = editor?.getModel()
+      if (!editor || !model) return
+      const display = scriptDisplayText(nextValue)
+      if (!initial || model.getValue(undefined, true) !== display) {
+        const viewState = editor.saveViewState()
+        syncingValue.current = true
+        try {
+          // An external history change replaces the local undo baseline, even for EOL-only changes.
+          editor.setValue(display)
+          if (viewState) editor.restoreViewState(viewState)
+        } finally {
+          syncingValue.current = false
+        }
+      }
+      lineEndings.reset(nextValue, model.getAlternativeVersionId())
+    },
+    [lineEndings]
+  )
+
+  useLayoutEffect(() => {
+    onChangeRef.current = onChange
+    if (valueRef.current === value) return
+    valueRef.current = value
+    syncValue(value)
+  }, [onChange, syncValue, value])
+
+  useLayoutEffect(() => () => subscription.current?.dispose(), [])
+
+  const handleMount = useCallback<OnMount>(
+    (editor) => {
+      subscription.current?.dispose()
+      editorRef.current = editor
+      syncValue(valueRef.current, true)
+      const model = editor.getModel()
+      if (!model) return
+      // The editor-level change callback fires before undo restores the alternative
+      // version ID. Only the model event exposes the restored version reliably.
+      subscription.current = model.onDidChangeContent((event) => {
+        if (syncingValue.current) return
+        const raw = lineEndings.apply(
+          model.getValue(undefined, true),
+          event,
+          model.getAlternativeVersionId()
+        )
+        valueRef.current = raw
+        onChangeRef.current(raw)
+      })
+      if (surface.current?.popover) editor.focus()
+    },
+    [lineEndings, surface, syncValue]
+  )
+
+  return { editorRef, handleMount }
+}
+
 export function ScriptSourceEditor({
   language,
   value,
@@ -29,37 +100,7 @@ export function ScriptSourceEditor({
   const [expanded, setExpanded] = useState(false)
   const surface = useRef<HTMLDivElement>(null)
   const returning = useRef(false)
-  const editorRef = useRef<Parameters<OnMount>[0] | null>(null)
-  const valueRef = useRef(value)
-  const syncingValue = useRef(false)
-
-  const syncValue = useCallback((nextValue: string) => {
-    const editor = editorRef.current
-    if (!editor || editor.getValue() === nextValue) return
-    const viewState = editor.saveViewState()
-    syncingValue.current = true
-    try {
-      // Document history establishes a text baseline, not another local edit to undo.
-      editor.setValue(nextValue)
-      if (viewState) editor.restoreViewState(viewState)
-    } finally {
-      syncingValue.current = false
-    }
-  }, [])
-
-  useLayoutEffect(() => {
-    valueRef.current = value
-    syncValue(value)
-  }, [syncValue, value])
-
-  const handleMount = useCallback<OnMount>(
-    (editor) => {
-      editorRef.current = editor
-      syncValue(valueRef.current)
-      if (surface.current?.popover) editor.focus()
-    },
-    [syncValue]
-  )
+  const { editorRef, handleMount } = useScriptModel(value, onChange, surface)
 
   // Promote the same DOM subtree above the clipped inspector. A portal would remount
   // Monaco and discard its local undo stack, selection and scroll position.
@@ -141,10 +182,11 @@ export function ScriptSourceEditor({
         <MonacoEditor
           height="100%"
           language={editorLanguage(language)}
-          defaultValue={value}
+          defaultValue={scriptDisplayText(value)}
           onMount={handleMount}
-          onChange={(nextValue) => {
-            if (!syncingValue.current) onChange(nextValue ?? '')
+          onChange={(text) => {
+            // After mount only the model listener knows the undo version and original EOLs.
+            if (!editorRef.current) onChange(applyPlainScriptEdit(value, text))
           }}
           options={{
             ariaLabel,

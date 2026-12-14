@@ -1,0 +1,37 @@
+.panel,
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-3);
+}
+
+.panel {
+  padding: var(--spacing-5);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.bookmarked {
+  color: var(--primary-600);
+}
+
+.bookmarksLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 var(--spacing-2);
+  color: var(--primary-500);
+  border-radius: var(--radius-sm);
+}
+
+.bookmarksLink:hover {
+  text-decoration: underline;
+}

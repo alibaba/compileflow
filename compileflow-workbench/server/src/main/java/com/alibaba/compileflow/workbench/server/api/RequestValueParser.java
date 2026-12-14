@@ -15,8 +15,6 @@ package com.alibaba.compileflow.workbench.server.api;
 
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
-import java.math.BigDecimal;
-import java.math.BigInteger;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -59,34 +57,6 @@ public final class RequestValueParser {
             return Map.of();
         }
         return Collections.unmodifiableMap(new LinkedHashMap<>(values));
-    }
-
-    /**
-     * Parses an optional integer field from a JSON object.
-     *
-     * @param body request body
-     * @param key  field name
-     * @return parsed integer, or {@code null} when the field is absent
-     */
-    public static Integer optionalInteger(Map<String, Object> body, String key) {
-        Object value = body == null ? null : body.get(key);
-        if (value == null) {
-            return null;
-        }
-        return integerValue(value, key);
-    }
-
-    /**
-     * Parses an optional integer field from a JSON object.
-     *
-     * @param body         request body
-     * @param key          field name
-     * @param defaultValue default value used when the field is absent
-     * @return parsed integer or default value
-     */
-    public static int optionalInteger(Map<String, Object> body, String key, int defaultValue) {
-        Integer value = optionalInteger(body, key);
-        return value == null ? defaultValue : value;
     }
 
     /**
@@ -208,56 +178,5 @@ public final class RequestValueParser {
      */
     public static Long optionalDecimalLong(String value, String name, long minimum) {
         return value == null ? null : requiredDecimalLong(value, name, minimum);
-    }
-
-    private static int integerValue(Object value, String key) {
-        if (!(value instanceof Number)) {
-            throw new IllegalArgumentException(key + " must be an integer");
-        }
-        if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
-            return toInt(((Number) value).longValue(), key);
-        }
-        if (value instanceof BigInteger) {
-            return toInt((BigInteger) value, key);
-        }
-        if (value instanceof BigDecimal) {
-            return toInt((BigDecimal) value, key);
-        }
-        throw new IllegalArgumentException(key + " must be an integer");
-    }
-
-    private static int toInt(BigDecimal value, String key) {
-        if (value.signum() == 0) {
-            return 0;
-        }
-        BigDecimal integral = value.scale() > 0 ? value.stripTrailingZeros() : value;
-        if (integral.scale() > 0) {
-            throw new IllegalArgumentException(key + " must be an integer");
-        }
-        // Check the expanded decimal length before any conversion that materializes powers of ten.
-        if ((long) integral.precision() - integral.scale() > 10L) {
-            throw new IllegalArgumentException(key + " must fit in a 32-bit integer");
-        }
-        try {
-            return integral.intValueExact();
-        } catch (ArithmeticException failure) {
-            throw new IllegalArgumentException(key + " must fit in a 32-bit integer", failure);
-        }
-    }
-
-    private static int toInt(BigInteger value, String key) {
-        try {
-            return value.intValueExact();
-        } catch (ArithmeticException failure) {
-            throw new IllegalArgumentException(key + " must fit in a 32-bit integer", failure);
-        }
-    }
-
-    private static int toInt(long value, String key) {
-        try {
-            return Math.toIntExact(value);
-        } catch (ArithmeticException failure) {
-            throw new IllegalArgumentException(key + " must fit in a 32-bit integer", failure);
-        }
     }
 }

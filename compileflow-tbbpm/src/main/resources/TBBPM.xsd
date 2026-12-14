@@ -81,15 +81,16 @@
         </xs:restriction>
     </xs:simpleType>
 
+    <!-- Count Unicode code points. The JDK XSD maxLength facet counts UTF-16 units. -->
     <xs:simpleType name="NodeIdentifier">
         <xs:restriction base="NonBlankString">
-            <xs:maxLength value="512"/>
+            <xs:pattern value="[\s\S]{1,512}"/>
         </xs:restriction>
     </xs:simpleType>
 
     <xs:simpleType name="EventSelector">
         <xs:restriction base="NonBlankString">
-            <xs:maxLength value="512"/>
+            <xs:pattern value="[\s\S]{1,512}"/>
         </xs:restriction>
     </xs:simpleType>
 

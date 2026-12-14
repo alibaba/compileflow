@@ -147,7 +147,9 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
                 try {
                     ProcessIdentifiers.optionalEvent(wait.getEvent());
                 } catch (IllegalArgumentException invalid) {
-                    messages.add(ValidationFailure.of("TBBPM waitTask " + invalid.getMessage() + ", id=" + node.getId()));
+                    messages.add(ValidationFailure
+                        .of("TBBPM waitTask " + invalid.getMessage() + ", id=" + node.getId())
+                        .at(node.getId(), "event"));
                 }
                 ExecutableModelValidation.validateWaitDeadline(wait.getTimeout(), wait.getTimeoutExpression(),
                         wait.getDeadlineAt(), wait.getDeadlineAtExpression(), wait.getOutcomeVariable(),
@@ -173,6 +175,7 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
             List<ValidationFailure> messages) {
         for (FlowNode node : nodes) {
             if (node instanceof HasAction actionOwner) {
+                int firstFailure = messages.size();
                 validateActionNodeKind(node, actionOwner.getAction(), messages);
                 ExecutableModelValidation.validateAction("TBBPM", "action on node " + node.getId(),
                         actionOwner.getAction(), processVariableNames, messages);
@@ -181,6 +184,9 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
                         actionOwner.getAction() == null ? null : actionOwner.getAction().getInvocationPolicy(), messages);
                 ExecutableModelValidation.validateEffectPolicy("TBBPM", "action on node " + node.getId(),
                         actionOwner.getAction(), messages);
+                for (int index = firstFailure; index < messages.size(); index++) {
+                    messages.set(index, messages.get(index).at(node.getId(), "action"));
+                }
             }
             validateActions(childNodes(node), processVariableNames, messages);
         }
@@ -314,9 +320,11 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
         validateGeneratedVariable(loopId, "collection", loop.getCollection(), messages);
         if (StringUtils.isNotBlank(loop.getCollection()) && !processVariableNames.contains(loop.getCollection())
                 && !visibleLexicalVariableNames.contains(loop.getCollection())) {
-            messages.add(ValidationFailure.of(
-                    "foreach collection must reference a declared process variable or an enclosing loop variable, id="
-                    + loopId + ", collection=" + loop.getCollection()));
+            messages.add(ValidationFailure
+                .of(
+                        "foreach collection must reference a declared process variable or an enclosing loop variable, id="
+                        + loopId + ", collection=" + loop.getCollection())
+                .at(loopId, "collection"));
         }
         requireNonBlank(loopId, "item", loop.getItem(), messages);
         requireNonBlank(loopId, "itemType", loop.getItemType(), messages);
@@ -327,11 +335,15 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
         rejectLexicalCollision(loopId, "index", loop.getIndex(), processVariableNames, visibleLexicalVariableNames,
                 messages);
         if (StringUtils.isNotBlank(loop.getItem()) && loop.getItem().equals(loop.getIndex())) {
-            messages.add(ValidationFailure.of("foreach item and index must be different, id=" + loopId));
+            messages.add(ValidationFailure
+                .of("foreach item and index must be different, id=" + loopId)
+                .at(loopId, "index"));
         }
         if (loop.getItemType() != null && !JavaNames.isClassName(loop.getItemType())) {
-            messages.add(ValidationFailure.of(
-                    "foreach itemType must be a valid Java class name, id=" + loopId + ", itemType=" + loop.getItemType()));
+            messages.add(ValidationFailure
+                .of(
+                        "foreach itemType must be a valid Java class name, id=" + loopId + ", itemType=" + loop.getItemType())
+                .at(loopId, "itemType"));
         }
         if (loop.getOutput() != null) {
             requireProcessVariable(loopId, "output.target", loop.getOutput().getTarget(), processVariableNames, messages);
@@ -339,12 +351,16 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
             if (StringUtils.isNotBlank(loop.getOutput().getSource())
                     && processVariableNames.contains(loop.getOutput().getSource())
                     && !innerProcessVariableNames.contains(loop.getOutput().getSource())) {
-                messages.add(ValidationFailure.of(
-                        "foreach output.source must reference an inner process variable, id=" + loopId + ", variable="
-                        + loop.getOutput().getSource()));
+                messages.add(ValidationFailure
+                    .of(
+                            "foreach output.source must reference an inner process variable, id=" + loopId
+                            + ", variable=" + loop.getOutput().getSource())
+                    .at(loopId, "output.source"));
             }
             if (Objects.equals(loop.getOutput().getTarget(), loop.getOutput().getSource())) {
-                messages.add(ValidationFailure.of("foreach output target and source must be different, id=" + loopId));
+                messages.add(ValidationFailure
+                    .of("foreach output target and source must be different, id=" + loopId)
+                    .at(loopId, "output.target"));
             }
         }
     }
@@ -360,9 +376,13 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
         rejectLexicalCollision(loopId, "index", loop.getIndex(), processVariableNames, visibleLexicalVariableNames,
                 messages);
         if (loop.getMaxIterations() == null) {
-            messages.add(ValidationFailure.of("while requires maxIterations, id=" + loopId));
+            messages.add(ValidationFailure
+                .of("while requires maxIterations, id=" + loopId)
+                .at(loopId, "maxIterations"));
         } else if (loop.getMaxIterations() <= 0) {
-            messages.add(ValidationFailure.of("while maxIterations must be positive, id=" + loopId));
+            messages.add(ValidationFailure
+                .of("while maxIterations must be positive, id=" + loopId)
+                .at(loopId, "maxIterations"));
         }
     }
 
@@ -371,8 +391,10 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
         requireNonBlank(loopId, property, variableName, messages);
         validateGeneratedVariable(loopId, property, variableName, messages);
         if (StringUtils.isNotBlank(variableName) && !processVariableNames.contains(variableName)) {
-            messages.add(ValidationFailure.of(
-                    "foreach " + property + " must reference a declared process variable, id=" + loopId + ", variable=" + variableName));
+            messages.add(ValidationFailure
+                .of(
+                        "foreach " + property + " must reference a declared process variable, id=" + loopId + ", variable=" + variableName)
+                .at(loopId, property));
         }
     }
 
@@ -383,9 +405,11 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
             return;
         }
         if (processVariableNames.contains(variableName) || visibleLexicalVariableNames.contains(variableName)) {
-            messages.add(ValidationFailure.of(
-                    "Loop " + property + " must not shadow a process or enclosing lexical variable, id=" + loopId
-                    + ", variable=" + variableName));
+            messages.add(ValidationFailure
+                .of(
+                        "Loop " + property + " must not shadow a process or enclosing lexical variable, id=" + loopId
+                        + ", variable=" + variableName)
+                .at(loopId, property));
         }
     }
 
@@ -406,7 +430,7 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
 
     private void requireNonBlank(String loopId, String property, String value, List<ValidationFailure> messages) {
         if (StringUtils.isBlank(value)) {
-            messages.add(ValidationFailure.of("Loop must declare " + property + ", id=" + loopId));
+            messages.add(ValidationFailure.of("Loop must declare " + property + ", id=" + loopId).at(loopId, property));
         }
     }
 
@@ -416,11 +440,14 @@ public final class TbbpmModelValidator extends AbstractFlowModelValidator {
             return;
         }
         if (!ProcessNames.isIdentifier(value)) {
-            messages.add(ValidationFailure.of(
-                    "Loop " + property + " must be a valid Java identifier, id=" + loopId + ", value=" + value));
+            messages.add(ValidationFailure
+                .of("Loop " + property + " must be a valid Java identifier, id=" + loopId + ", value=" + value)
+                .at(loopId, property));
         } else if (ProcessNames.isReserved(value)) {
-            messages.add(ValidationFailure.of(
-                    "Loop " + property + " uses the reserved CompileFlow identifier prefix, id=" + loopId + ", value=" + value));
+            messages.add(ValidationFailure
+                .of(
+                        "Loop " + property + " uses the reserved CompileFlow identifier prefix, id=" + loopId + ", value=" + value)
+                .at(loopId, property));
         }
     }
 

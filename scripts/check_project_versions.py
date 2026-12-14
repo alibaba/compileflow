@@ -43,7 +43,7 @@ WORKBENCH_GUIDES = (
 )
 DEPENDENCY_BLOCK = re.compile(r"<dependency(?:\s+[^>]*)?>.*?</dependency\s*>", re.DOTALL)
 VERSION_ELEMENT = re.compile(r"<version\s*>\s*([^\s<>]+)\s*</version\s*>")
-SERVER_JAR = re.compile(r"(compileflow-workbench-server-)([0-9A-Za-z._+-]+)(?=\.jar\b)")
+SERVER_JAR = re.compile(r"(compileflow-workbench-(?:server|all-in-one)-)([0-9A-Za-z._+-]+)(?=\.jar\b)")
 CHANGELOG_HEADING = re.compile(r"^## (" + SEMVER_PATTERN.pattern + r")( \(Unreleased\))?$", re.MULTILINE)
 
 
@@ -96,8 +96,8 @@ def document_version_changes(version: str) -> dict[Path, str]:
             after = align_sdk_guide(path, before, SDK_GUIDES[name], version,
                                     bom_managed=name in BOM_MANAGED_GUIDES)
         else:
-            after, count = SERVER_JAR.subn(align_jar, before)
-            if not count:
+            after = SERVER_JAR.sub(align_jar, before)
+            if not any(m[1] == "compileflow-workbench-server-" for m in SERVER_JAR.finditer(before)):
                 raise ValueError(f"{path}: missing versioned Workbench server JAR")
         if before != after:
             changes[path] = after

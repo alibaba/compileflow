@@ -1,5 +1,5 @@
 import { ArrowDownOutlined, ArrowUpOutlined, BuildOutlined } from '@ant-design/icons'
-import { Alert, Button, Input, Space } from 'antd'
+import { Alert, Button, Space } from 'antd'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,7 +19,9 @@ import type { TbbpmNodePropertyTabProps } from '../../types/propertyTabs'
 import { ExpressionBuilder } from '../ExpressionBuilder'
 import { toExpressionVariables } from '../expressionVariables'
 
+import { BranchDefaultControl } from './BranchDefaultControl'
 import { PropertiesTabLayout } from './PropertiesTabLayout'
+import { XmlValueTextArea } from './XmlValueTextArea'
 
 export function TbbpmRoutingPropertiesTab(props: TbbpmNodePropertyTabProps) {
   const documentId = useAppSelector((state) => state.editor.present.documentRequestId)
@@ -40,6 +42,9 @@ function RoutingBranch({
   name,
   position,
   conditionCount,
+  defaultCount,
+  split,
+  connectionScope,
   onChange,
   onOpenBuilder,
   onMove,
@@ -49,12 +54,16 @@ function RoutingBranch({
   name: string
   position: number
   conditionCount: number
+  defaultCount: number
+  split: boolean
+  connectionScope: string | null
   onChange: (value: string) => void
   onOpenBuilder: () => void
   onMove: (offset: -1 | 1) => void
 }) {
   const { t } = useTranslation()
   const labels = usePropertyLabels()
+  const incomplete = connection.condition !== undefined && !connection.condition.trim()
   return (
     <div
       className="routing-branch"
@@ -65,14 +74,25 @@ function RoutingBranch({
         <b>{index + 1}</b> {name}
       </strong>
       {name !== connection.targetId && <code>{connection.targetId}</code>}
-      <Input.TextArea
+      <XmlValueTextArea
         value={connection.condition || ''}
-        onChange={(event) => onChange(event.target.value)}
+        status={incomplete ? 'error' : undefined}
+        aria-invalid={incomplete}
+        onChange={onChange}
         placeholder={labels.phCondition}
         aria-label={`${labels.colConditionExpr}: ${index + 1} · ${name}`}
         autoSize={{ minRows: 2, maxRows: 5 }}
       />
+      {incomplete && <span role="alert">{t('designer.edge.incompleteCondition')}</span>}
       <Space wrap size={4}>
+        {split && (
+          <BranchDefaultControl
+            edge={connection}
+            expectedScope={connectionScope}
+            defaultBranch={connection.condition === undefined}
+            otherDefault={defaultCount > 0}
+          />
+        )}
         <Button
           size="small"
           icon={<BuildOutlined />}
@@ -104,6 +124,23 @@ function RoutingBranch({
   )
 }
 
+function useGatewayRouting(node: TbbpmNodePropertyTabProps['node']) {
+  const process = useAppSelector(selectCurrentProcess)
+  const exclusive = node.type === 'exclusive'
+  const outgoing =
+    process?.type === 'TBBPM'
+      ? process.connections.filter((connection) => connection.sourceId === node.id)
+      : []
+  const isJoin =
+    outgoing.length === 1 &&
+    (process?.connections.filter((edge) => edge.targetId === node.id).length ?? 0) > 1
+  const defaultCount = outgoing.filter((edge) => edge.condition === undefined).length
+  const orderedConditions = exclusive && process ? exclusiveConditionIds(process, node.id) : []
+  const nodes = new Map(process?.nodes.map((candidate) => [candidate.id, candidate]))
+  const targetName = (id: string) => nodes.get(id)?.name?.trim() || id
+  return { process, exclusive, outgoing, isJoin, defaultCount, orderedConditions, targetName }
+}
+
 function RoutingPropertiesContent({
   node,
   documentId,
@@ -112,15 +149,8 @@ function RoutingPropertiesContent({
   const { t } = useTranslation()
   const labels = usePropertyLabels()
   const dispatch = useAppDispatch()
-  const process = useAppSelector(selectCurrentProcess)
-  const exclusive = node.type === 'exclusive'
-  const outgoing =
-    process?.type === 'TBBPM'
-      ? process.connections.filter((connection) => connection.sourceId === node.id)
-      : []
-  const orderedConditions = exclusive && process ? exclusiveConditionIds(process, node.id) : []
-  const nodes = new Map(process?.nodes.map((candidate) => [candidate.id, candidate]))
-  const targetName = (id: string) => nodes.get(id)?.name?.trim() || id
+  const { process, exclusive, outgoing, isJoin, defaultCount, orderedConditions, targetName } =
+    useGatewayRouting(node)
   const [builderConnectionId, setBuilderConnectionId] = useState<string | null>(null)
   const builderConnection = outgoing.find((connection) => connection.id === builderConnectionId)
   const closeBuilder = useCallback(() => setBuilderConnectionId(null), [])
@@ -149,8 +179,26 @@ function RoutingPropertiesContent({
     })
   }
 
-  const updateCondition = (id: string, condition: string) =>
+  const updateCondition = (id: string, condition: string | undefined) =>
     editBranch(id, updateConnection({ id, updates: { condition } }))
+
+  if (isJoin) {
+    const edge = outgoing[0]
+    return (
+      <Alert
+        title={labels.gatewayJoinNoConfig}
+        type={edge.condition === undefined ? 'info' : 'warning'}
+        showIcon
+        action={
+          edge.condition !== undefined && (
+            <Button size="small" onClick={() => updateCondition(edge.id, undefined)}>
+              {t('designer.edge.removeCondition')}
+            </Button>
+          )
+        }
+      />
+    )
+  }
 
   return (
     <PropertiesTabLayout
@@ -175,6 +223,9 @@ function RoutingPropertiesContent({
               name={targetName(connection.targetId)}
               position={orderedConditions.indexOf(connection.id)}
               conditionCount={orderedConditions.length}
+              defaultCount={defaultCount}
+              split={outgoing.length > 1}
+              connectionScope={connectionScope}
               onChange={(value) => updateCondition(connection.id, value)}
               onOpenBuilder={() => setBuilderConnectionId(connection.id)}
               onMove={(offset) =>

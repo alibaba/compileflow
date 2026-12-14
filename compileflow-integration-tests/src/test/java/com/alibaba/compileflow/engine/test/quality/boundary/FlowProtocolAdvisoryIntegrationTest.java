@@ -89,6 +89,38 @@ class FlowProtocolAdvisoryIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void warnsOnlyWhenTwoConcurrentBranchesCanReenterTheSameTask(ProcessRuntimeMode mode) {
+        String template =
+                """
+                <bpm code="protocol.advisory">
+                  <start id="start"><transition to="fork"/></start>
+                  <inclusive id="fork">
+                    <transition to="task" condition="true"/>
+                    <transition to="end" condition="true"/>
+                    <transition %s/>
+                  </inclusive>
+                  <autoTask id="task">
+                    <action type="class" class="java.lang.StringBuilder" method="capacity"/>
+                    <transition to="end"/>
+                  </autoTask>
+                  <end id="end"/>
+                </bpm>
+                """;
+        try (var engine = ProcessEngineFactory.create(ProcessEngineConfig.builder().runtimeMode(mode).build());
+                var logs = new AdvisoryLogs()) {
+            String concurrent = "to=\"task\" condition=\"true\"";
+            for (String edge : List.of(concurrent, "to=\"task\"", "to=\"end\" condition=\"true\"")) {
+                logs.clear();
+                var definition = ProcessDefinition.inline(ProcessModelType.TBBPM, CODE, template.formatted(edge));
+                var report = engine.tooling().preflight(definition, ProcessPreflightOptions.strict());
+                assertThat(report.getOverallStatus()).as(edge).isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+                logs.assertWarning("CONCURRENT_BRANCH_REENTRY", "fork", edge.equals(concurrent));
+            }
+        }
+    }
+
     private static String action(ProcessModelType format, String policy) {
         if (format == ProcessModelType.TBBPM) {
             return """

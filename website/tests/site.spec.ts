@@ -13,6 +13,8 @@ test('website, localized documentation, and standalone Workbench share the same 
   await expect(page.locator('h1')).toBeVisible()
   await page.goto('/zh/')
   await expect(page.locator('html')).toHaveAttribute('lang', /zh/)
+  await expect(page.locator('h1')).toHaveText('流程随业务而变')
+  await expect(page.getByRole('link', { name: /^运维沙盒/ })).toHaveAttribute('href', '/workbench/#/operate')
   await page.goto('/docs/quick-start/')
   await expect(page.locator('h1')).toBeVisible()
   await page.goto('/zh/docs/quick-start/')

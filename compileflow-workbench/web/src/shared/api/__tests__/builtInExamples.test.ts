@@ -37,6 +37,22 @@ describe('example catalog', () => {
     ).toEqual(['toDecision', edge])
   })
 
+  it.each([
+    ['learn.tbbpm.greeting', {}, { message: 'Hello, World' }],
+    ['learn.tbbpm.greeting', { name: 'Ada' }, { message: 'Hello, Ada' }],
+    ['learn.bpmn.routing', {}, { route: 'manual-review' }],
+    ['learn.bpmn.routing', { amount: 50 }, { route: 'automatic' }],
+    ['learn.bpmn.script-task', {}, { status: 'completed' }],
+  ] as const)('previews the actual %s mappings with %j', async (id, input, expected) => {
+    const example = listBuiltInExamples().find((item) => item.id === id)!
+    const parsed =
+      example.modelType === 'BPMN' ? parseBpmnXml(example.code) : parseTbbpmXml(example.code)
+    expect(parsed.success, parsed.error?.message).toBe(true)
+    const result = await createSimulationEngine(parsed.data!).start(input)
+    expect(result.state, result.error).toBe(ExecutionState.COMPLETED)
+    expect(result.finalVariables).toMatchObject(expected)
+  })
+
   it('contains protocol-valid, designer-valid executable models', () => {
     for (const example of listBuiltInExamples()) {
       const parsed =
