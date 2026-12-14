@@ -64,14 +64,20 @@ public final class DeploymentException extends RuntimeException {
      */
     private final String alias;
     /**
+     * Identifier of the direct Process call that failed.
+     *
      * @serial exact direct call site, if available
      */
     private final String callSiteId;
     /**
+     * Process code of the missing dependency.
+     *
      * @serial missing child code in the caller namespace, if available
      */
     private final String dependencyCode;
     /**
+     * Immutable version of the missing dependency.
+     *
      * @serial missing child version in the caller namespace, if available
      */
     private final String dependencyVersion;
