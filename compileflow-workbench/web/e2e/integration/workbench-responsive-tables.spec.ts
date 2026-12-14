@@ -167,7 +167,7 @@ for (const width of [390, 768, 1440]) {
       const panel = page.getByRole('tabpanel', { name, exact: true })
       return compact ? panel.getByRole('list', { name, exact: true }) : panel.locator('.ant-table')
     }
-    const runs = records('持久化运行')
+    const runs = records('Durable Runs')
     await expect(runs).toContainText(runId)
     if (!compact) await scrollTableToEnd(runs)
     const runsLayout = await expectInsideViewport(

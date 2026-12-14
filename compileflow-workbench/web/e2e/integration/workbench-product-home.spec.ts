@@ -25,7 +25,7 @@ test('bundled product home uses the server catalog and opens the selected real w
   )
   expect((await page.goto(`${browserUrl}/`))?.ok()).toBeTruthy()
   expect((await initial).ok()).toBeTruthy()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('流程随业务而变。')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('流程随业务而变')
   const showcase = page.getByTestId('home-showcase')
   await expect(showcase.getByRole('link', { name: '查看示例' })).toHaveAttribute(
     'href',
