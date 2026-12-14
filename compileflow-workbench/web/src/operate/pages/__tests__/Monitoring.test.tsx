@@ -410,7 +410,7 @@ describe('Monitoring operations control plane', () => {
       await pendingCapabilities.promise
     })
     expect(await screen.findByText('当前主机使用 Durable 执行。')).toBeVisible()
-    expect(screen.getByRole('link', { name: '流程执行' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '执行与运行' })).toHaveAttribute(
       'href',
       '/operate/durable-runs'
     )

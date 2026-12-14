@@ -182,11 +182,11 @@ const zhCommon = {
 
   'pageTitle.learn': '流程示例库',
 
-  'pageTitle.build': '流程工作区',
+  'pageTitle.build': '设计与编译',
 
-  'pageTitle.build.workspace': '流程工作区',
+  'pageTitle.build.workspace': '设计与编译',
 
-  'pageTitle.operate': '发布与运行',
+  'pageTitle.operate': '发布与运维',
 
   'pageTitle.operate.processes': '流程管理',
 
@@ -212,13 +212,13 @@ const zhCommon = {
 
   'navigation.main': '主导航',
   'studio.overview': '运行概览',
-  'studio.workspaceTitle': '流程工作区',
-  'studio.localLibrary': '本地流程',
+  'studio.workspaceTitle': '设计可编译的流程定义',
+  'studio.localLibrary': '本地流程库',
   'studio.resume': '继续编辑',
-  'studio.libraryPending': '尚未读取本地草稿。',
-  'studio.workspaceEmpty': '最近编辑的草稿会显示在这里。',
-  'studio.runIdentityHelp': '关于运行记录和 Run ID',
-  'studio.execution': '流程执行',
+  'studio.libraryPending': '正在读取本地流程库，或暂时无法访问。',
+  'studio.workspaceEmpty': '创建 BPMN 或 TBBPM 定义，或从模板开始。草稿保存在当前浏览器。',
+  'studio.runIdentityHelp': '运行身份与读取说明',
+  'studio.execution': '执行与运行',
   'studio.runtime': '执行环境',
   'studio.local': '本地',
   'studio.process': 'Process',
@@ -227,9 +227,9 @@ const zhCommon = {
   'studio.connecting': '连接中',
   'studio.preview': '预览环境',
   'studio.production': '执行主机',
-  'studio.localDescription': '本地工作区',
-  'studio.connectionDescription': '尚未确认执行环境',
-  'studio.refreshConnection': '刷新连接',
+  'studio.localDescription': '浏览器工作空间',
+  'studio.connectionDescription': '读取执行能力',
+  'studio.refreshConnection': '刷新连接信息',
 
   'navigation.mainMenu': '主菜单',
 
@@ -275,7 +275,7 @@ const zhCommon = {
 
   'settings.title': '设置',
 
-  'settings.subtitle': '设置语言和主题，查看应用版本与当前运行环境。',
+  'settings.subtitle': '管理语言与主题，查看工作台版本、构建模式和运行模式。',
 
   'settings.eyebrow': '偏好设置',
 
@@ -376,23 +376,24 @@ const zhCommon = {
 
   // 功能模块
 
-  'feature.learn.title': '流程示例',
+  'feature.learn.title': '执行语义与示例',
 
-  'feature.learn.desc': '通过示例学习变量映射、条件分支和并行编排。',
+  'feature.learn.desc': '从变量映射、条件路由到并行分支，结合源码理解每个节点的执行语义。',
 
   'feature.learn.action': '浏览示例',
 
-  'feature.workspace.title': '流程设计',
+  'feature.workspace.title': '设计与构建',
 
-  'feature.workspace.desc': '在画布或 XML 中设计流程，校验定义，并在服务器支持时预览执行。',
+  'feature.workspace.desc':
+    '双向编辑画布与 XML，配置任务和变量，校验流程定义，并在启用预览执行时验证运行行为。',
 
   'feature.workspace.action': '打开工作区',
 
   'feature.ops.title': '发布与运行',
 
-  'feature.ops.desc': '发布流程版本、配置别名路由，查看部署与运行记录。',
+  'feature.ops.desc': '发布不可变版本，管理 Alias 与灰度路由，按主机能力查看调用记录或持久化运行。',
 
-  'feature.ops.action': '查看发布与运行',
+  'feature.ops.action': '打开运行控制台',
 
   // 示例列表
 
@@ -569,7 +570,7 @@ const zhCommon = {
   'search.quickLink.monitoringDesc': '查看运行指标',
 
   'search.quickLink.logsDesc': '搜索执行日志',
-  'search.quickLink.executionDesc': '执行流程或查看运行记录',
+  'search.quickLink.executionDesc': '查看或执行已发布流程',
 
   // 流程管理提示
 } as const

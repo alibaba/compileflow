@@ -195,11 +195,11 @@ const enCommon = {
 
   'pageTitle.learn': 'Workflow examples',
 
-  'pageTitle.build': 'Workflow workspace',
+  'pageTitle.build': 'Design & Compile',
 
-  'pageTitle.build.workspace': 'Workflow workspace',
+  'pageTitle.build.workspace': 'Design & Compile',
 
-  'pageTitle.operate': 'Releases & execution',
+  'pageTitle.operate': 'Deploy & Operate',
 
   'pageTitle.operate.processes': 'Processes',
 
@@ -225,13 +225,14 @@ const enCommon = {
 
   'navigation.main': 'Main navigation',
   'studio.overview': 'Overview',
-  'studio.workspaceTitle': 'Workflow workspace',
-  'studio.localLibrary': 'Local workflows',
+  'studio.workspaceTitle': 'Design workflows for execution',
+  'studio.localLibrary': 'Local workflow library',
   'studio.resume': 'Resume editing',
-  'studio.libraryPending': 'Local drafts are not loaded yet.',
-  'studio.workspaceEmpty': 'Your most recent draft will appear here.',
-  'studio.runIdentityHelp': 'About run records and IDs',
-  'studio.execution': 'Execution',
+  'studio.libraryPending': 'Reading the local workflow library, or storage is unavailable.',
+  'studio.workspaceEmpty':
+    'Create a BPMN or TBBPM definition, or start from a template. Drafts stay in this browser.',
+  'studio.runIdentityHelp': 'Run identity and read semantics',
+  'studio.execution': 'Runs & execution',
   'studio.runtime': 'Execution environment',
   'studio.local': 'Local',
   'studio.process': 'Process',
@@ -240,9 +241,9 @@ const enCommon = {
   'studio.connecting': 'Connecting',
   'studio.preview': 'Preview environment',
   'studio.production': 'Execution host',
-  'studio.localDescription': 'Local workspace',
-  'studio.connectionDescription': 'Execution environment not confirmed',
-  'studio.refreshConnection': 'Refresh connection',
+  'studio.localDescription': 'Browser workspace',
+  'studio.connectionDescription': 'Discovering server capabilities',
+  'studio.refreshConnection': 'Refresh connection details',
 
   'navigation.mainMenu': 'Main menu',
 
@@ -288,7 +289,8 @@ const enCommon = {
 
   'settings.title': 'Settings',
 
-  'settings.subtitle': 'Set your language and theme, and view app version and runtime details.',
+  'settings.subtitle':
+    'Manage language and theme preferences, and inspect the Workbench version, build mode, and runtime mode.',
 
   'settings.eyebrow': 'Preferences',
 
@@ -391,25 +393,26 @@ const enCommon = {
 
   // Features
 
-  'feature.learn.title': 'Workflow examples',
+  'feature.learn.title': 'Execution patterns',
 
-  'feature.learn.desc': 'Explore variable mappings, conditional branches, and parallel flows.',
+  'feature.learn.desc':
+    'Read actual definitions to understand variable mappings, conditional routing, and parallel branches.',
 
   'feature.learn.action': 'Explore examples',
 
-  'feature.workspace.title': 'Workflow design',
+  'feature.workspace.title': 'Design and build',
 
   'feature.workspace.desc':
-    'Design workflows in the canvas or XML, validate them, and preview execution when enabled.',
+    'Edit the canvas and XML, configure tasks and variables, validate definitions, and verify behavior when preview execution is enabled.',
 
   'feature.workspace.action': 'Open workspace',
 
   'feature.ops.title': 'Release and operate',
 
   'feature.ops.desc':
-    'Publish versions, configure alias routes, and inspect deployments and executions.',
+    'Publish immutable versions, manage alias and canary routing, and inspect invocations or durable runs according to host capabilities.',
 
-  'feature.ops.action': 'Open Operate',
+  'feature.ops.action': 'Open run console',
 
   // Example List
 
@@ -589,7 +592,7 @@ const enCommon = {
   'search.quickLink.monitoringDesc': 'View execution metrics',
 
   'search.quickLink.logsDesc': 'Search execution logs',
-  'search.quickLink.executionDesc': 'Run a workflow or view execution records',
+  'search.quickLink.executionDesc': 'Inspect or execute published workflows',
 
   // Workspace messages
 } as const

@@ -37,7 +37,7 @@ const enLearn = {
   'examples.title': 'Examples',
 
   'examples.subtitle':
-    'Learn variable mappings, conditional branches, and parallel execution through BPMN and TBBPM examples. Open any example in the designer.',
+    'Explore data mappings, conditional routing, and parallel orchestration in real BPMN and TBBPM definitions. Inspect the source and open each example in the designer.',
 
   'examples.difficulty': 'Difficulty',
 
@@ -194,7 +194,7 @@ const enLearn = {
   'exampleContent.learn.tbbpm.greeting.name': 'TBBPM Greeting',
 
   'exampleContent.learn.tbbpm.greeting.description':
-    'Pass in a name, use a script task to generate a greeting, and return it from the flow.',
+    'Follow the path from process input to return value through a script task and variable mappings.',
   'exampleContent.learn.tbbpm.greeting.overview':
     'One start node, one script task, and one end node. The script needs no application classes. Workbench Server includes the QLExpress extension for preflight checks; execution requires server preview to be enabled.',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.0':

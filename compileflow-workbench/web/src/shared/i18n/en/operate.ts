@@ -53,7 +53,7 @@ const enOperate = {
   'executions.query': 'Check invocation status',
   'executions.new': 'New invocation',
   'executions.response': 'View execution response',
-  'executions.durable': 'This server uses Durable. Open Durable Runs to start a persistent Run.',
+  'executions.durable': 'This Server uses Durable. Start a persistent Run from Durable Runs.',
 
   'durable.loadingList': 'Loading…',
   'durable.refreshingList': 'Refreshing…',

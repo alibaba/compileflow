@@ -82,7 +82,9 @@ test('workspace prioritizes existing work and exposes all creation options', asy
   await page.goto('/build')
   const myWork = page.getByRole('heading', { name: /流程库|Workflow library/ })
   await expect(myWork).toBeVisible()
-  await expect(page.getByRole('heading', { name: /流程工作区|Workflow workspace/ })).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: /设计可编译的流程定义|Design workflows for execution/ })
+  ).toBeVisible()
   await expect(page.getByRole('button', { name: /浏览示例|Browse examples/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /新建 TBBPM|New TBBPM/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /新建 BPMN|New BPMN/ })).toBeVisible()
@@ -118,10 +120,10 @@ for (const target of ['PROCESS', 'DURABLE'] as const) {
     await page.goto('/operate')
     await expect(page.getByRole('heading', { name: /最近部署|Recent deployments/ })).toBeVisible()
     const execution = page.getByRole('main').getByRole('button', {
-      name: /流程执行|Execution/,
+      name: /执行与运行|Runs & execution/,
     })
     await expect(execution).toBeVisible()
-    const sidebarLink = page.getByRole('link', { name: /流程执行|Execution/ })
+    const sidebarLink = page.getByRole('link', { name: /执行与运行|Runs & execution/ })
     await expect(sidebarLink).toHaveAttribute('href', path)
     await expect(page.locator(`a[href="${otherPath}"]`)).toHaveCount(0)
     for (const observationPath of ['/operate/monitoring', '/operate/logs']) {
@@ -131,7 +133,7 @@ for (const target of ['PROCESS', 'DURABLE'] as const) {
     const search = page.getByRole('dialog', { name: /全局搜索|Global search/i })
     await expect(
       search.getByRole('button', {
-        name: /执行流程或查看运行记录|Run a workflow or view execution records/,
+        name: /查看或执行已发布流程|Inspect or execute published workflows/,
       })
     ).toBeVisible()
     await expect(
@@ -152,10 +154,9 @@ for (const target of ['PROCESS', 'DURABLE'] as const) {
         await expect(
           main.getByText(/当前主机使用 Durable 执行|This host uses Durable/)
         ).toBeVisible()
-        await expect(main.getByRole('link', { name: /流程执行|Execution/ })).toHaveAttribute(
-          'href',
-          path
-        )
+        await expect(
+          main.getByRole('link', { name: /执行与运行|Runs & execution/ })
+        ).toHaveAttribute('href', path)
         await expect(main.getByRole('button', { name: /清理日志|Purge logs/ })).toHaveCount(0)
       }
     }

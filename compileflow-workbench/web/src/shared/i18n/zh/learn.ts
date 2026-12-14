@@ -36,7 +36,7 @@ const zhLearn = {
   'examples.title': '示例库',
 
   'examples.subtitle':
-    '通过 BPMN / TBBPM 示例学习变量映射、条件分支和并行执行。每个示例都可在设计器中打开。',
+    '从真实 BPMN / TBBPM 定义理解数据映射、条件路由和并行编排。阅读源码，并在设计器中实践。',
 
   'examples.difficulty': '难度',
 
@@ -188,7 +188,7 @@ const zhLearn = {
   'exampleContent.learn.tbbpm.greeting.name': 'TBBPM 问候流程',
 
   'exampleContent.learn.tbbpm.greeting.description':
-    '传入一个名字，让脚本任务生成问候语，再把结果作为流程返回值。',
+    '通过脚本任务与变量映射，理解从流程参数到返回值的执行路径。',
 
   'exampleContent.learn.tbbpm.greeting.overview':
     '一个开始节点、一个脚本任务、一个结束节点。脚本不依赖应用类。Workbench Server 内置 QLExpress 扩展，可用于预检；实际运行还需要启用服务器预览。',

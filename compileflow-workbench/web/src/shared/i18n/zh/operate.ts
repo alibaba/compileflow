@@ -49,7 +49,7 @@ const zhOperate = {
   'executions.query': '查询调用状态',
   'executions.new': '新建调用',
   'executions.response': '查看原始执行响应',
-  'executions.durable': '当前服务器使用 Durable，请前往持久化运行页面启动实例。',
+  'executions.durable': '当前 Server 使用 Durable，请前往持久化运行创建实例。',
 
   'durable.loadingList': '正在加载…',
   'durable.refreshingList': '正在刷新…',
