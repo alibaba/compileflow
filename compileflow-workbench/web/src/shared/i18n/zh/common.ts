@@ -511,6 +511,20 @@ const zhCommon = {
 
   'error.exportFailed': '导出失败',
 
+  'feedback.helpfulQuestion': '这个示例有帮助吗？',
+
+  'feedback.helpful': '有帮助',
+
+  'feedback.notHelpful': '没有帮助',
+
+  'feedback.likeSuccess': '已标记为有帮助',
+
+  'feedback.likeCancelled': '已取消“有帮助”反馈',
+
+  'feedback.dislikeSuccess': '已标记为没有帮助',
+
+  'feedback.dislikeCancelled': '已取消“没有帮助”反馈',
+
   'common.download': '下载',
 
   // 页脚

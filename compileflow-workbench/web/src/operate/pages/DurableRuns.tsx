@@ -235,21 +235,19 @@ function useRunAdmission(
   return { busy, isCurrentPending, error, start, backToRuns }
 }
 
-function useRunPageTitle(runId: string | null) {
-  const { t } = useTranslation()
-  const text = useDemoText()
-  const demo = isStandaloneMode()
-  const title = 'durable.title'
-  usePageTitle(title)
-  const subtitle = demo
-    ? runId
+function runSubtitle(
+  capabilities: ExecutionCapabilities | null,
+  detail: boolean,
+  text: ReturnType<typeof useDemoText>
+) {
+  if (isStandaloneMode())
+    return detail
       ? undefined
       : text(
           '查看跨日任务，处理等待、定时与外部回执。',
           'Track long-running tasks, callbacks, timers and external receipts.'
         )
-    : t('operate.durableRunsDesc')
-  return { title, subtitle }
+  return capabilities ? `${capabilities.target} · ${capabilities.environment}` : undefined
 }
 
 export default function DurableRuns() {
@@ -257,7 +255,8 @@ export default function DurableRuns() {
   const { capabilities, error: capabilityError, refresh } = useExecutionCapabilities()
   const route = useDurableRunRoute()
   const { runId, code, version, setCode } = route
-  const { title, subtitle } = useRunPageTitle(runId)
+  const text = useDemoText()
+  usePageTitle('durable.title')
   useRunNavigationScroll(runId)
   const { items, cursor, status, setStatus, pending, loaded, listError, load } = useDurableRunList(
     code,
@@ -291,10 +290,10 @@ export default function DurableRuns() {
   )
   return (
     <DataPageShell
-      title={t(title)}
+      title={t('durable.title')}
       accent="operate"
       eyebrow={t('nav.operate')}
-      subtitle={subtitle}
+      subtitle={runSubtitle(capabilities, !!runId, text)}
       actions={
         runId ? (
           <Button onClick={backToRuns} disabled={isCurrentPending}>

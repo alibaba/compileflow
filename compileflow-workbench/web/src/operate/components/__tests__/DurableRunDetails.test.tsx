@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import * as api from '@/shared/api/durable'
+import * as buildConfig from '@/shared/config/buildConfig'
 import { renderWithAntd as render } from '@/test/renderWithAntd'
 
 import { DurableRunDetails } from '../DurableRunDetails'
@@ -293,6 +294,43 @@ function prepareReadDetails(overrides: Partial<api.DurableRun> = {}) {
   })
   vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
 }
+
+it('shows the sandbox summary and expanded result before the event history', async ({
+  onTestFinished,
+}) => {
+  const mode = vi.spyOn(buildConfig, 'isStandaloneMode').mockReturnValue(true)
+  onTestFinished(() => {
+    mode.mockRestore()
+  })
+  prepareReadDetails({
+    status: 'SUCCEEDED',
+    activeWork: {
+      waits: 0,
+      timers: 0,
+      effects: 0,
+      runningEffects: 0,
+      unknownEffects: 0,
+      reviewRequiredEffects: 0,
+    },
+  })
+  const json = '{"output":{"approved":true}}'
+  vi.mocked(api.getDurableResult).mockResolvedValue({ outcome: 'SUCCEEDED', json })
+  render(
+    <DurableRunDetails
+      runId={readRunId}
+      capabilities={{ ...readCapabilities, resultsEnabled: true }}
+    />
+  )
+
+  const summary = await screen.findByText('0 Wait / 0 Timer / 0 Effect')
+  fireEvent.click(screen.getByRole('button', { name: 'durable.readResult' }))
+  const result = await screen.findByText(json, { selector: 'pre' })
+  expect(result).toBeVisible()
+  expect(screen.getByRole('region', { name: 'Simulated run' })).toAppearBefore(summary)
+  expect(summary).toAppearBefore(result)
+  expect(result).toAppearBefore(screen.getByRole('region', { name: 'durable.timeline' }))
+  expect(screen.queryByRole('region', { name: 'durable.active' })).not.toBeInTheDocument()
+})
 
 it.each([
   ['TURN_EXECUTION_FAULT', 'durable.retryTurnFault', 'ACTIVE'],

@@ -4,6 +4,7 @@ import { lazy, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useAppDispatch, useAppSelector } from '@/app/hooks'
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery'
 import type { UnifiedProcessDefinition } from '@/shared/processes/types/flowDefinition'
 
 import { selectHasPendingFieldDrafts, switchView } from '../store/uiSlice'
@@ -28,6 +29,8 @@ export function DesignerJavaAction({
   onValidate,
 }: JavaActionProps) {
   const { t } = useTranslation()
+  const compact = useMediaQuery('(max-width: 575px)')
+  const label = t('standalone.javaTab')
   const dispatch = useAppDispatch()
   const pendingFields = useAppSelector(selectHasPendingFieldDrafts)
   // A background save replaces the process object to update timestamps. Only a content
@@ -50,10 +53,12 @@ export function DesignerJavaAction({
       <Button
         size="small"
         type="link"
+        aria-label={label}
+        title={label}
         style={{ alignSelf: 'center', paddingInline: 5 }}
         onClick={() => setSource({ flow, changeToken })}
       >
-        {t('standalone.javaTab')}
+        {compact ? 'Java' : label}
       </Button>
       <Modal
         width={760}

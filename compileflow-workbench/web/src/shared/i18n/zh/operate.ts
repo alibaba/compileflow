@@ -145,7 +145,6 @@ const zhOperate = {
   'studio.runStatus.CANCELLED': '已取消',
 
   'durable.title': '持久化运行',
-  'operate.durableRunsDesc': '查看运行状态、未完成的工作、执行事件及本次使用的流程定义。',
   'durable.run': 'Run ID',
   'durable.refresh': '刷新',
   'durable.start': '启动运行',

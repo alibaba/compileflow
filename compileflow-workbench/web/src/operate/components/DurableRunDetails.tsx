@@ -766,25 +766,54 @@ function RunDetailSections({
 }) {
   const { t } = useTranslation()
   const { run, definition, work, pageErrors, result, retry, more } = detail
+  const demo = isStandaloneMode()
+  const summary = run && <RunSummary run={run} />
+  const source = definition && <DefinitionPanel definition={definition} />
+  const activeWork = (
+    <ActiveWork
+      work={work}
+      error={pageErrors.work}
+      loading={workLoading}
+      refreshing={detail.loading}
+      retry={() => retry('work')}
+      more={more}
+      onReviewEffect={onReviewEffect}
+    />
+  )
+  const output = result && (
+    <Collapse
+      defaultActiveKey={demo ? ['result'] : undefined}
+      items={[
+        {
+          key: 'result',
+          label: `${t('durable.result')} · ${result.outcome}`,
+          children: (
+            <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{result.json}</pre>
+          ),
+        },
+      ]}
+    />
+  )
+  if (demo) {
+    return (
+      <Space orientation="vertical" size={18} style={{ width: '100%' }}>
+        {summary}
+        {output}
+        {(pageErrors.work || !work || work.items.length > 0) && activeWork}
+        <TimelinePanel detail={detail} />
+        {source}
+      </Space>
+    )
+  }
   return (
     <>
-      {(!isStandaloneMode() || pageErrors.work || !work || work.items.length > 0) && (
-        <div id={sections.work} tabIndex={-1} className={styles.anchorSection}>
-          <ActiveWork
-            work={work}
-            error={pageErrors.work}
-            loading={workLoading}
-            refreshing={detail.loading}
-            retry={() => retry('work')}
-            more={more}
-            onReviewEffect={onReviewEffect}
-          />
-        </div>
-      )}
+      <div id={sections.work} tabIndex={-1} className={styles.anchorSection}>
+        {activeWork}
+      </div>
       <div id={sections.events} tabIndex={-1} className={styles.anchorSection}>
         <TimelinePanel detail={detail} />
       </div>
-      {!isStandaloneMode() && definition?.runId === runId && (
+      {definition?.runId === runId && (
         <div id={sections.lens} tabIndex={-1} className={styles.anchorSection}>
           <RunLensSection
             definition={definition}
@@ -796,29 +825,16 @@ function RunDetailSections({
           />
         </div>
       )}
-      {result && (
+      {output && (
         <div id={sections.result} tabIndex={-1} className={styles.anchorSection}>
-          <Collapse
-            defaultActiveKey={isStandaloneMode() ? ['result'] : undefined}
-            items={[
-              {
-                key: 'result',
-                label: `${t('durable.result')} · ${result.outcome}`,
-                children: (
-                  <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-                    {result.json}
-                  </pre>
-                ),
-              },
-            ]}
-          />
+          {output}
         </div>
       )}
       {(run || definition) && (
         <div id={sections.details} tabIndex={-1} className={styles.anchorSection}>
           <Typography.Title level={4}>{t('durable.runDetails')}</Typography.Title>
-          {run && <RunSummary run={run} />}
-          {definition && <DefinitionPanel definition={definition} />}
+          {summary}
+          {source}
         </div>
       )}
     </>

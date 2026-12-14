@@ -76,6 +76,7 @@ describe('Durable Run JSON input', () => {
   it('links to Process execution without loading Durable records on a Process host', () => {
     host.target = 'PROCESS'
     renderRuns()
+    expect(screen.getByText('PROCESS · PRODUCTION')).toBeVisible()
     expect(screen.getByRole('link', { name: 'executions.title' })).toHaveAttribute(
       'href',
       '/operate/executions?processCode=order&version=1.0'
@@ -87,6 +88,7 @@ describe('Durable Run JSON input', () => {
   it('does not admit a Run through form submission when the host disables admission', async () => {
     host.admissionEnabled = false
     renderRuns()
+    expect(screen.getByText('DURABLE · PRODUCTION')).toBeVisible()
     const button = screen.getByRole('button', { name: 'durable.start' })
     expect(button).toBeDisabled()
     await act(async () => {

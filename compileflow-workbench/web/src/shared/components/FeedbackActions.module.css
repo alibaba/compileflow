@@ -1,0 +1,23 @@
+.question {
+  padding-bottom: var(--spacing-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sectionLabel {
+  display: block;
+  margin-bottom: var(--spacing-3);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.actionBtn {
+  border-radius: var(--radius-lg);
+  min-width: 80px;
+}
+
+.statusNote {
+  display: block;
+  margin-top: var(--spacing-3);
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+}

@@ -700,6 +700,26 @@ test('navigation keyboard links, mobile drawer focus return and responsive menu 
   expect(errors).toEqual([])
 })
 
+test('Local Java leaves room for the active document on narrow screens', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('compileflow:language', 'en'))
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.goto(
+    '/workbench/#/build/designer?source=example&modelType=tbbpm&exampleId=learn.tbbpm.parallel'
+  )
+  const open = page.getByRole('button', { name: 'Local Java', exact: true })
+  await expect(open).toHaveText('Java')
+  await expect(open).toHaveAttribute('title', 'Local Java')
+  const name = page.locator('.document-session.current .document-session-name')
+  await expect.poll(() => name.evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(48)
+  await open.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expect(open).toHaveText('Local Java')
+})
+
 const javaScenarios = [
   {
     model: 'tbbpm',

@@ -157,8 +157,6 @@ const enOperate = {
   'studio.runStatus.CANCELLED': 'Cancelled',
 
   'durable.title': 'Durable Runs',
-  'operate.durableRunsDesc':
-    'Inspect run status, active work, events, and the definition used for each run.',
   'durable.run': 'Run ID',
   'durable.refresh': 'Refresh',
   'durable.start': 'Start run',

@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 
+import FeedbackActions from '@/shared/components/FeedbackActions'
 import { createLearnExamplesPath } from '@/shared/navigation/routes'
 
 import { setExampleBookmarked, useExampleBookmarks } from '../hooks/useExampleBookmarks'
@@ -61,38 +62,41 @@ export default function ExampleActions({ exampleId, exampleTitle }: ExampleActio
   }
 
   return (
-    <section className={styles.panel} aria-label={t('exampleActions.title')}>
-      <h3 className={styles.sectionTitle}>{t('exampleActions.title')}</h3>
-      {bookmarkedIds === null && (
-        <Alert
-          type="warning"
-          showIcon
-          title={t('examples.bookmarksUnavailable')}
-          action={<Button onClick={refresh}>{t('common.retry')}</Button>}
-        />
-      )}
-      <Space size="small" wrap>
-        <Button
-          icon={bookmarked ? <HeartFilled /> : <HeartOutlined />}
-          onClick={handleBookmark}
-          disabled={bookmarkedIds === null}
-          aria-pressed={bookmarkedIds === null ? undefined : bookmarked}
-          aria-label={t('exampleActions.bookmark')}
-          className={bookmarked ? styles.bookmarked : undefined}
-        >
-          {t('exampleActions.bookmark')}
-        </Button>
-        <Button
-          icon={<ShareAltOutlined />}
-          onClick={handleShare}
-          aria-label={t('exampleActions.share')}
-        >
-          {t('exampleActions.share')}
-        </Button>
-        <Link to={createLearnExamplesPath({ bookmarked: '1' })} className={styles.bookmarksLink}>
-          {t('exampleActions.viewBookmarks')}
-        </Link>
-      </Space>
-    </section>
+    <div className={styles.panel}>
+      <FeedbackActions key={exampleId} exampleId={exampleId} />
+      <section className={styles.actions} aria-label={t('exampleActions.title')}>
+        <h3 className={styles.sectionTitle}>{t('exampleActions.title')}</h3>
+        {bookmarkedIds === null && (
+          <Alert
+            type="warning"
+            showIcon
+            title={t('examples.bookmarksUnavailable')}
+            action={<Button onClick={refresh}>{t('common.retry')}</Button>}
+          />
+        )}
+        <Space size="small" wrap>
+          <Button
+            icon={bookmarked ? <HeartFilled /> : <HeartOutlined />}
+            onClick={handleBookmark}
+            disabled={bookmarkedIds === null}
+            aria-pressed={bookmarkedIds === null ? undefined : bookmarked}
+            aria-label={t('exampleActions.bookmark')}
+            className={bookmarked ? styles.bookmarked : undefined}
+          >
+            {t('exampleActions.bookmark')}
+          </Button>
+          <Button
+            icon={<ShareAltOutlined />}
+            onClick={handleShare}
+            aria-label={t('exampleActions.share')}
+          >
+            {t('exampleActions.share')}
+          </Button>
+          <Link to={createLearnExamplesPath({ bookmarked: '1' })} className={styles.bookmarksLink}>
+            {t('exampleActions.viewBookmarks')}
+          </Link>
+        </Space>
+      </section>
+    </div>
   )
 }

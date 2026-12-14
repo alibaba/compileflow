@@ -92,7 +92,9 @@ test.describe('Learn example smoke', () => {
       const viewBookmarks = actions.getByRole('link', { name: '查看收藏', exact: true })
       await expect(bookmark).toHaveAttribute('aria-pressed', 'false')
       await expect(actions.getByRole('button', { name: '分享', exact: true })).toBeVisible()
-      await expect(page.getByRole('button', { name: /^(有帮助|没有帮助)$/ })).toHaveCount(0)
+      const feedback = page.getByRole('region', { name: '这个示例有帮助吗？', exact: true })
+      await expect(feedback.getByRole('button', { name: '有帮助', exact: true })).toBeVisible()
+      await expect(feedback.getByRole('button', { name: '没有帮助', exact: true })).toBeVisible()
 
       await bookmark.click()
       await expect(bookmark).toHaveAttribute('aria-pressed', 'true')
@@ -142,6 +144,21 @@ test.describe('Learn example smoke', () => {
       expect(voteKeys).toEqual([])
     })
   }
+
+  test('feedback survives a reload and stays independent of bookmarks', async ({ page }) => {
+    await page.goto('/learn/examples/learn.bpmn.branch-selection')
+    const helpful = page.getByRole('button', { name: '有帮助', exact: true })
+    const unhelpful = page.getByRole('button', { name: '没有帮助', exact: true })
+    const bookmark = page.getByRole('button', { name: '收藏', exact: true })
+    await helpful.click()
+    await bookmark.click()
+    await page.reload()
+    await expect(helpful).toHaveAttribute('aria-pressed', 'true')
+    await unhelpful.click()
+    await expect(helpful).toHaveAttribute('aria-pressed', 'false')
+    await expect(unhelpful).toHaveAttribute('aria-pressed', 'true')
+    await expect(bookmark).toHaveAttribute('aria-pressed', 'true')
+  })
 
   test('keeps bookmarks synchronized across tabs, reloads, delayed events, and clear', async ({
     page,

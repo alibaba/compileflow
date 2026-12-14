@@ -531,6 +531,20 @@ const enCommon = {
 
   'error.exportFailed': 'Could not export',
 
+  'feedback.helpfulQuestion': 'Was this example helpful?',
+
+  'feedback.helpful': 'Helpful',
+
+  'feedback.notHelpful': 'Not helpful',
+
+  'feedback.likeSuccess': 'Marked as helpful',
+
+  'feedback.likeCancelled': 'Helpful vote removed',
+
+  'feedback.dislikeSuccess': 'Marked as not helpful',
+
+  'feedback.dislikeCancelled': 'Not-helpful vote removed',
+
   'common.download': 'Download',
 
   // Footer

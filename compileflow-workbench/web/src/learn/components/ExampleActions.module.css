@@ -1,7 +1,11 @@
-.panel {
+.panel,
+.actions {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-3);
+}
+
+.panel {
   padding: var(--spacing-5);
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
