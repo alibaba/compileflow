@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from 'antd'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,7 +50,7 @@ describe('bounded deployment browsing', () => {
     await screen.findByText('deployment-0')
 
     expect(container.querySelector('.ant-pagination-options-size-changer')).toBeNull()
-    fireEvent.click(screen.getByTitle('2'))
+    fireEvent.click(within(screen.getByTitle('2')).getByRole('button'))
     await screen.findByText('deployment-10')
     expect(screen.queryByText('deployment-0')).not.toBeInTheDocument()
     expect(listDeployments).toHaveBeenCalledOnce()

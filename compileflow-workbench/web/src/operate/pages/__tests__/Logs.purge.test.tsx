@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ConfigProvider } from 'antd'
 import type { MessageInstance } from 'antd/es/message/interface'
 import { MemoryRouter } from 'react-router-dom'
@@ -72,7 +72,7 @@ describe('Logs purge dialog', () => {
     await screen.findByText('page-1-flow-0')
 
     expect(container.querySelector('.ant-pagination-options-size-changer')).toBeNull()
-    fireEvent.click(screen.getByTitle('2'))
+    fireEvent.click(within(screen.getByTitle('2')).getByRole('button'))
     await screen.findByText('page-2-flow-0')
     expect(listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pageSize: 20 }))
   })
@@ -105,13 +105,14 @@ describe('Logs purge dialog', () => {
     fireEvent.click(screen.getByRole('button', { name: /确认清理/ }))
 
     await waitFor(() => expect(screen.queryByText(source.processCode)).not.toBeInTheDocument())
-    expect(screen.getByTitle('1')).toHaveClass('ant-pagination-item-active')
     await waitFor(() =>
       expect(listLogs).toHaveBeenLastCalledWith(
         expect.objectContaining({ page: 1, keyword: 'flow' })
       )
     )
+    // The obsolete page can disappear before the recovered page has rendered.
     expect(await screen.findByText(retained[0].processCode)).toBeInTheDocument()
+    expect(screen.getByTitle('1')).toHaveClass('ant-pagination-item-active')
   })
 
   it('cannot be dismissed while an irreversible purge is running', async () => {
