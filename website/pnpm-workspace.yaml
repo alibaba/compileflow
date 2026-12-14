@@ -5,4 +5,6 @@ allowBuilds:
   sharp: true
   puppeteer: false
 overrides:
+  # SVGO 4 still requests css-what 7; keep its parser on the patched release.
+  "css-what@^7.0.0": 8.1.0
   dompurify: 3.5.1
