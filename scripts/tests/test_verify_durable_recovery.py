@@ -12,6 +12,46 @@ import xml.etree.ElementTree as ET
 from scripts import recovery_databases as providers, verify_durable_recovery as recovery
 
 
+class TemporaryPostgresTest(unittest.TestCase):
+    def test_initialization_uses_a_pipe_without_storing_credentials(self):
+        for fail_init in (False, True):
+            with self.subTest(fail_init=fail_init), TemporaryDirectory() as directory:
+                tools = Path(directory)
+                for program in ("initdb", "pg_ctl", "createdb"):
+                    (tools / program).touch()
+                roots = []
+
+                def run(command, **kwargs):
+                    if Path(command[0]).name == "initdb":
+                        data = Path(command[command.index("-D") + 1])
+                        roots.append(data.parent)
+                        self.assertEqual([], list(data.parent.iterdir()))
+                        self.assertIn("--auth=scram-sha-256", command)
+                        self.assertIn("--pwfile=/dev/stdin", command)
+                        self.assertEqual("ephemeral-credential\n", kwargs["input"])
+                        self.assertTrue(kwargs["text"])
+                        self.assertNotIn("ephemeral-credential", " ".join(map(str, command)))
+                        self.assertNotIn("PGPASSWORD", kwargs["env"])
+                        self.assertEqual("C", kwargs["env"]["LC_ALL"])
+                        if fail_init:
+                            raise subprocess.CalledProcessError(1, command)
+                    return subprocess.CompletedProcess(command, 0)
+
+                with patch.object(recovery, "postgres_bin", return_value=tools), \
+                        patch.object(recovery.secrets, "token_urlsafe", return_value="ephemeral-credential"), \
+                        patch.object(recovery.subprocess, "run", side_effect=run):
+                    if fail_init:
+                        with self.assertRaises(subprocess.CalledProcessError), recovery.temporary_postgres():
+                            self.fail("failed initialization yielded settings")
+                    else:
+                        with recovery.temporary_postgres(contracts=True) as settings:
+                            self.assertEqual(4, sum(key.endswith("URL") for key in settings))
+                            self.assertEqual("ephemeral-credential", settings["SPRING_DATASOURCE_PASSWORD"])
+                            self.assertEqual([], list(roots[0].iterdir()))
+                self.assertEqual(1, len(roots))
+                self.assertFalse(roots[0].exists())
+
+
 class RecoveryEvidenceTest(unittest.TestCase):
     def setUp(self):
         printer = patch("builtins.print")
@@ -71,6 +111,24 @@ class RecoveryEvidenceTest(unittest.TestCase):
             self.assertEqual("disposable", env["SPRING_DATASOURCE_URL"])
             self.assertNotIn("SPRING_APPLICATION_JSON", env)
             self.assertNotIn("COMPILEFLOW_DURABLE_EXAMPLE_TEST_POSTGRES_URL", env)
+
+    def test_database_mode_releases_both_providers_after_maven_failure(self):
+        with patch("sys.argv", ["verify", "--databases"]), \
+                patch.object(providers, "database_contracts", return_value=({}, {})), \
+                patch.object(providers, "paired_contracts", return_value=()), \
+                patch.object(providers, "temporary_mysql") as mysql, \
+                patch.object(recovery, "temporary_postgres") as postgres, \
+                patch.object(recovery.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "mvn")) as run:
+            postgres.return_value.__enter__.return_value = {"POSTGRES_TEST": "private"}
+            mysql.return_value.__enter__.return_value = {"MYSQL_TEST": "private"}
+            with self.assertRaises(subprocess.CalledProcessError):
+                recovery.main()
+            postgres.assert_called_once_with(contracts=True)
+            mysql.assert_called_once_with()
+            postgres.return_value.__exit__.assert_called_once()
+            mysql.return_value.__exit__.assert_called_once()
+            self.assertEqual("private", run.call_args.kwargs["env"]["POSTGRES_TEST"])
+            self.assertEqual("private", run.call_args.kwargs["env"]["MYSQL_TEST"])
 
     def test_disallows_jvm_datasource_overrides_before_starting_postgres(self):
         for key in ("MAVEN_OPTS", "MAVEN_ARGS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS"):

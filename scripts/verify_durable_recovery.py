@@ -65,13 +65,11 @@ def temporary_postgres(*, contracts: bool = False):
         root = Path(directory)
         data = root / "data"
         password = secrets.token_urlsafe(32)
-        pwfile = root / "password"
-        pwfile.write_text(password + "\n", encoding="ascii")
         env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+        env["LC_ALL"] = "C"
         subprocess.run([tools / "initdb", "-D", data, "-U", "flow_test", "-E", "UTF8", "--locale=C",
-                        "--auth=scram-sha-256", f"--pwfile={pwfile}"], check=True, env=env,
-                       stdout=subprocess.DEVNULL)
-        pwfile.unlink()
+                        "--auth=scram-sha-256", "--pwfile=/dev/stdin"], check=True, env=env,
+                       input=password + "\n", text=True, stdout=subprocess.DEVNULL)
         pg_ctl = [tools / "pg_ctl", "-D", data, "-w"]
         options = f"-h 127.0.0.1 -p {port} -c unix_socket_directories='' -c shared_buffers=32MB"
         try:
@@ -139,6 +137,7 @@ def main() -> None:
     required = dict(REQUIRED)
     minimums = {}
     pairs = []
+    mysql_context = None
     if args.databases:
         if __package__:
             from .recovery_databases import database_contracts, paired_contracts, temporary_mysql
@@ -147,6 +146,7 @@ def main() -> None:
         contracts, minimums = database_contracts()
         required.update(contracts)
         pairs = list(paired_contracts())
+        mysql_context = temporary_mysql()
     proof = str(uuid4())
     suites = ",".join(suite.split(".")[-1] for _, suite in required)
     modules = ",".join(sorted({module for module, _ in required}))
@@ -158,8 +158,8 @@ def main() -> None:
     env = verification_environment()
     with ExitStack() as stack:
         settings = stack.enter_context(temporary_postgres(contracts=args.databases))
-        if args.databases:
-            settings.update(stack.enter_context(temporary_mysql()))
+        if mysql_context is not None:
+            settings.update(stack.enter_context(mysql_context))
         subprocess.run(command, check=True, cwd=ROOT, env={**env, **settings}, stdout=sys.stderr if args.json else None)
         verified = verify_reports(ROOT, proof, required, minimums, pairs)
     total = sum(map(len, verified.values()))

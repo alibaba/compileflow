@@ -113,6 +113,20 @@ class ExecutableJarDeploymentWireTest(unittest.TestCase):
                 **result,
             }, json.loads(report.read_text(encoding="utf-8")))
 
+    def test_smoke_without_report_does_not_require_release_metadata(self):
+        with (
+            patch.object(smoke.sys, "argv", ["smoke"]),
+            patch.object(smoke, "resolve_jar", return_value=Path("server.jar")),
+            patch.object(smoke, "resolve_java", return_value="java"),
+            patch.object(smoke, "java_version") as version,
+            patch.object(smoke, "jar_sha256") as digest,
+            patch.object(smoke, "run_smoke_test", return_value={"result": "NESTED-OK"}),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(0, smoke.main())
+            version.assert_not_called()
+            digest.assert_not_called()
+
     def test_process_cleanup_reports_forced_kill_separately(self):
         process = Mock()
         process.poll.return_value = None

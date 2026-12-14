@@ -327,6 +327,7 @@ def main() -> int:
             version = java_version(java)
             if args.expected_jdk and version.split(".")[0] != args.expected_jdk:
                 raise RuntimeError(f"Expected JDK {args.expected_jdk}, found {version}")
+        evidence = None
         if args.report:
             evidence = {
                 "commit": os.environ.get("GITHUB_SHA"),
@@ -335,7 +336,7 @@ def main() -> int:
                 "jarSha256": jar_sha256(jar),
             }
         result = run_smoke_test(jar, java, args.startup_timeout)
-        if args.report:
+        if evidence is not None:
             evidence.update(result)
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
