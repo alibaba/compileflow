@@ -172,23 +172,24 @@ record ContractReport(String sha256, Verdict status, List<Probe> probes) {
                 return;
             }
 
-            JsonNode before = current.before().get(rule.field());
-            JsonNode after = current.after().get(rule.field());
-            JsonNode prior = adjacent ? previous.after().get(rule.field()) : null;
+            String field = rule.field();
+            JsonNode before = current.before().get(field);
+            JsonNode after = current.after().get(field);
             boolean violated = switch (rule.kind()) {
                 case UNCHANGED -> !FlowCases.same(before, after);
-                case NON_DECREASING -> prior.decimalValue().compareTo(after.decimalValue()) > 0;
+                case NON_DECREASING -> previous.after().get(field).decimalValue().compareTo(after.decimalValue()) > 0;
                 case MAX_INCREASE -> after.decimalValue().subtract(before.decimalValue()).compareTo(rule.limit()) > 0;
                 case MAX_DECREASE -> before.decimalValue().subtract(after.decimalValue()).compareTo(rule.limit()) > 0;
             };
             if (violated) {
                 violations++;
                 if (firstViolation == null) {
+                    JsonNode prior = adjacent ? previous.after().get(field) : null;
                     firstViolation = new Violation(index + 1, showValues ? inputs.get(index).at() : null,
                             showValues && adjacent ? inputs.get(index - 1).at() : null,
                             showValues ? encode(before) : null, showValues ? encode(after) : null,
                             showValues && adjacent ? encode(prior) : null,
-                            expectations.conflicts(inputs, index, rule.field(), before, after, prior));
+                            expectations.conflicts(inputs, index, field, before, after, prior));
                 }
             }
         }

@@ -725,7 +725,8 @@ const javaScenarios = [
     model: 'tbbpm',
     example: 'learn.tbbpm.greeting',
     foreignCode: 'designer.welcome',
-    input: '{"name":"O\'Connor"}',
+    input: '{"name":"D\'Arcy O\'Connor"}',
+    commandInput: '{"name":"D\\u0027Arcy O\\u0027Connor"}',
     node: 'buildGreeting',
     source: 'Hello, ',
     replacement: 'Welcome, ',
@@ -745,6 +746,7 @@ const javaScenarios = [
     example: 'learn.bpmn.routing',
     foreignCode: 'designer.amount',
     input: '{"amount":50}',
+    commandInput: '{"amount":50}',
     node: 'automatic',
     source: '&quot;automatic&quot;',
     replacement: '&quot;approved-in-designer&quot;',
@@ -833,7 +835,7 @@ for (const scenario of javaScenarios) {
       for (const step of ['check', 'run'] as const) {
         await command(step).click()
         const args = model.toUpperCase() + ' ' + code + ' "$HOME/Downloads/' + file + '"'
-        const suffix = step === 'check' ? '' : " --input '" + input.replace("'", '\\u0027') + "'"
+        const suffix = step === 'check' ? '' : " --input '" + scenario.commandInput + "'"
         const expected = './cf ' + step + ' ' + args + suffix
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
         commands.push(await page.evaluate(() => navigator.clipboard.readText()))
@@ -845,7 +847,7 @@ for (const scenario of javaScenarios) {
       const downloadCases = dialog.getByRole('button', { name: /下载用例 JSON|Download cases/ })
       const testCommand = dialog.getByRole('button', { name: /复制测试命令|Copy test command/ })
       const expected = greeting
-        ? { message: "Welcome, O'Connor" }
+        ? { message: "Welcome, D'Arcy O'Connor" }
         : { route: 'approved-in-designer' }
       const defaults = greeting ? { message: 'Welcome, World' } : { route: 'manual-review' }
       await expect(downloadCases).toHaveCount(0)
@@ -1002,7 +1004,11 @@ async function reimportGreetingCases(
   const cases = await save('下载用例 JSON')
   expect(cases.startsWith(file + '.')).toBe(true)
   expect(JSON.parse(await readFile(info.outputPath('reimport', cases), 'utf8'))).toEqual([
-    { name: 'custom', input: { name: "O'Connor" }, expected: { message: "Welcome, O'Connor" } },
+    {
+      name: 'custom',
+      input: { name: "D'Arcy O'Connor" },
+      expected: { message: "Welcome, D'Arcy O'Connor" },
+    },
     { name: 'default', input: {}, expected: { message: 'Welcome, CompileFlow' } },
   ])
   const commands: string[] = []

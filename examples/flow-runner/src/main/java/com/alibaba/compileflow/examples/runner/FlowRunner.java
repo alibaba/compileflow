@@ -58,16 +58,20 @@ public final class FlowRunner {
     public static void main(String[] args) {
         PrintStream output = System.out;
         PrintStream diagnostic = System.err;
+        int status;
         // Only the standalone CLI may redirect global streams. Keep action logs out of reports.
         if (args.length > 0 && "test".equals(args[0])) {
             // Case values can also appear in arbitrary action logs. Only emit our own diagnostics.
-            PrintStream discard = new PrintStream(OutputStream.nullOutputStream());
-            System.setOut(discard);
-            System.setErr(discard);
+            try (PrintStream discard = new PrintStream(OutputStream.nullOutputStream())) {
+                System.setOut(discard);
+                System.setErr(discard);
+                status = run(args, output, diagnostic);
+            }
         } else {
             System.setOut(diagnostic);
+            status = run(args, output, diagnostic);
         }
-        System.exit(run(args, output, diagnostic));
+        System.exit(status);
     }
 
     static int run(String[] args, PrintStream out, PrintStream err) {
