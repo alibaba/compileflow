@@ -1,0 +1,162 @@
+---
+import { css, models } from '../generated/showcase.json'
+import { designerLink } from '../workbench'
+interface Props { lang: 'en' | 'zh' }
+const { lang } = Astro.props
+const zh = lang === 'zh'
+const play = zh ? '播放流向演示' : 'Play flow animation'
+const pause = zh ? '暂停流向演示' : 'Pause flow animation'
+---
+<style is:inline set:html={css}></style>
+<section class="showcase" aria-label={zh ? '流程预览' : 'Workflow preview'}>
+  {models.map((example,index) => (
+    <div class="example" hidden={index !== 0}
+      data-name={example.model} data-id={example.id}
+      data-edit-link={designerLink(lang, example)}
+      data-connections={JSON.stringify(example.connections)}>
+      <div class="diagram" set:html={example.svg} />
+      <pre class="source" hidden tabindex="0" aria-label={zh ? 'XML 源码' : 'XML source'}><code>{example.xml}</code></pre>
+    </div>
+  ))}
+  <div class="console" hidden>
+    <button type="button" class="motion" aria-label={pause} data-start={play} data-pause={pause}>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path class="pause" d="M3 2H7V14H3ZM9 2H13V14H9Z"/><path class="play" d="M3 1L15 8L3 15Z"/></svg>
+    </button>
+    <div role="group" aria-label={zh ? '流程类型' : 'Workflow format'}>
+      {models.map(({model}, index) => <button type="button" data-model={model} aria-pressed={index === 0}>{model}</button>)}
+    </div>
+    <div role="group" aria-label={zh ? '预览方式' : 'View'}>
+      <button type="button" data-view="diagram" aria-pressed="true">{zh ? '流程图' : 'Diagram'}</button>
+      <button type="button" data-view="xml" aria-pressed="false">XML</button>
+    </div>
+  </div>
+  <div class="caption">
+    <span role="status" aria-live="polite">
+      <span data-hint>{zh ? '点选节点查看连线' : 'Select a node to inspect its connections'}</span>
+      <span data-inspector hidden><strong></strong> <span data-in></span> {zh ? '入边' : 'in'} · <span data-out></span> {zh ? '出边' : 'out'}</span>
+    </span>
+    <button type="button" data-clear hidden aria-label={zh ? '取消选中节点' : 'Clear node selection'}>×</button>
+    <a data-details href={'/workbench/?lang=' + lang + '#/learn/examples/' + models[0].id}>{zh ? '查看示例' : 'View example'} <span aria-hidden="true">↗</span></a>
+    <a data-edit-node hidden>{zh ? '编辑此节点' : 'Edit this node'} <span aria-hidden="true">→</span></a>
+  </div>
+</section>
+<script>
+  // The SVG and XML come from the same bundled example. Only selection state
+  // and navigation run here; the editor and the codecs stay out of the page.
+  const showcase = document.querySelector<HTMLElement>('.showcase')!
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) => showcase.querySelector<T>(selector)!
+  const examples = Array.from(showcase.querySelectorAll<HTMLElement>('.example'))
+  const controls = find('.console')
+  const motion = find<HTMLButtonElement>('.motion')
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const edit = document.querySelector<HTMLAnchorElement>('[data-edit]')!
+  const details = find<HTMLAnchorElement>('[data-details]')
+  const detailsBase = details.href.slice(0, details.href.lastIndexOf('/') + 1)
+  let current = examples[0]
+  let selected = ''
+  let diagram = true
+  let animated = true
+
+  function updateMotion() {
+    const playing = animated && !reduced.matches && diagram && !selected
+    for (const svg of showcase.querySelectorAll<SVGElement>('[data-playing]')) {
+      svg.dataset.playing = String(playing && current.contains(svg))
+    }
+    motion.hidden = reduced.matches
+    motion.disabled = !diagram
+    motion.classList.toggle('paused', !playing)
+    motion.ariaLabel = playing ? motion.dataset.pause! : motion.dataset.start!
+  }
+
+  function inspect(id: string) {
+    selected = id
+    const edges: [string, string, string][] = JSON.parse(current.dataset.connections!)
+    const nodes = current.querySelectorAll<SVGGElement>('[data-element-id]')
+    for (const node of nodes) {
+      const match = node.dataset.elementId === id
+      node.setAttribute('aria-pressed', String(match))
+      if (match) find('[data-inspector] strong').textContent = node.getAttribute('aria-label')
+    }
+    for (const path of current.querySelectorAll<SVGPathElement>('[data-connection-id]')) {
+      const incident = edges.some(([key, from, to]) => key === path.dataset.connectionId && (id === from || id === to))
+      path.classList.toggle('highlighted', incident)
+      path.classList.toggle('dimmed', !!id && !incident)
+    }
+    find('[data-hint]').hidden = !!id || !diagram
+    find('[data-inspector]').hidden = !id
+    find('[data-in]').textContent = String(edges.filter(([, , to]) => to === id).length)
+    find('[data-out]').textContent = String(edges.filter(([, from]) => from === id).length)
+    find('[data-clear]').hidden = !id
+    const target = current.dataset.editLink!
+    edit.href = target + (id ? '&nodeId=' + encodeURIComponent(id) : '')
+    const nodeLink = find<HTMLAnchorElement>('[data-edit-node]')
+    nodeLink.hidden = !id
+    nodeLink.href = edit.href
+    details.hidden = !!id
+    details.href = detailsBase + current.dataset.id
+    const pre = current.querySelector('pre')!
+    const code = pre.querySelector('code')!
+    const text = code.textContent || ''
+    const line = id && text.split('\n').find(line => line.includes(' id="' + id + '"'))
+    if (line) {
+      const mark = document.createElement('mark')
+      mark.textContent = line
+      const start = text.indexOf(line)
+      code.replaceChildren(text.slice(0, start), mark, text.slice(start + line.length))
+      if (!diagram) pre.scrollTop = mark.offsetTop - pre.clientHeight / 3
+    } else {
+      code.textContent = text
+      pre.scrollTop = 0
+    }
+    pre.scrollLeft = 0
+    updateMotion()
+  }
+
+  function showExample(example: HTMLElement, asDiagram: boolean) {
+    if (current !== example) {
+      inspect('')
+      current = example
+    }
+    diagram = asDiagram
+    examples.forEach(item => { item.hidden = item !== current })
+    current.querySelector<HTMLElement>('.diagram')!.hidden = !diagram
+    current.querySelector('pre')!.hidden = diagram
+    controls.querySelectorAll<HTMLButtonElement>('[data-model]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.model === current.dataset.name))
+    })
+    controls.querySelectorAll<HTMLButtonElement>('[data-view]').forEach(button => {
+      button.setAttribute('aria-pressed', String((button.dataset.view === 'diagram') === diagram))
+    })
+    inspect(selected)
+  }
+
+  for (const node of showcase.querySelectorAll<SVGGElement>('[data-element-id]')) {
+    const activate = () => inspect(node.dataset.elementId === selected ? '' : node.dataset.elementId!)
+    node.addEventListener('click', activate)
+    node.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        activate()
+      }
+    })
+  }
+  controls.querySelectorAll<HTMLButtonElement>('button[data-model], button[data-view]').forEach(button => {
+    button.addEventListener('click', () => {
+      const { model, view } = button.dataset
+      showExample(examples.find(e => e.dataset.name === model) || current, view ? view === 'diagram' : diagram)
+    })
+  })
+  motion.onclick = () => {
+    animated = !!selected || !animated
+    inspect('')
+  }
+  find('[data-clear]').onclick = () => {
+    const node = current.querySelector<SVGGElement>('[aria-pressed="true"]')
+    inspect('')
+    if (diagram) node?.focus()
+    else current.querySelector('pre')?.focus()
+  }
+  reduced.addEventListener('change', updateMotion)
+  controls.hidden = false
+  showExample(current, true)
+</script>

@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, vi } from 'vitest'
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom'
+import { afterEach, beforeEach, vi } from 'vitest'
 
+import * as site from '@/shared/config/siteEntry'
 import i18n from '@/shared/i18n'
+import { ROUTES } from '@/shared/navigation/routes'
+import { TBBPM_STARTER_XML } from '@/shared/processes/tbbpmTemplates'
 import { renderWithApp } from '@/test/renderWithApp'
 
 import { importData } from '../../designer/api/processStorage'
@@ -31,6 +34,61 @@ describe('Workspace loading state', () => {
     ensureBuiltInTemplatesMock.mockResolvedValue([])
   })
 
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function renderSiteWorkspace() {
+    vi.spyOn(site, 'isSiteWorkbench').mockReturnValue(true)
+    const router = createMemoryRouter([
+      { path: '/', element: <Workspace /> },
+      { path: ROUTES.BUILD_DESIGNER, element: <div /> },
+    ])
+    render(renderWithApp(<RouterProvider router={router} />))
+    return router
+  }
+
+  test('opens an editable example from an empty site workspace without a model choice', async () => {
+    const router = renderSiteWorkspace()
+    const example = await screen.findByRole('button', {
+      name: new RegExp(i18n.t('landing.editExample')),
+    })
+    expect(example).toHaveTextContent(i18n.t('landing.parallel'))
+    for (const key of [
+      'workspace.newTbbpm',
+      'workspace.newBpmn',
+      'workspace.browseExamplesAction',
+    ]) {
+      expect(screen.getByText(i18n.t(key))).toBeVisible()
+    }
+    fireEvent.click(example)
+    await waitFor(() => expect(router.state.location.pathname).toBe(ROUTES.BUILD_DESIGNER))
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      source: 'example',
+      exampleId: 'learn.tbbpm.parallel',
+      modelType: 'tbbpm',
+    })
+  })
+
+  test('offers the latest draft instead of the example when returning to the site', async () => {
+    const draft = { type: 'TBBPM', definition: TBBPM_STARTER_XML }
+    listProcessesMock.mockResolvedValue([
+      { ...draft, id: 'older', name: 'First flow', updatedAt: 1 },
+      { ...draft, id: 'latest', name: 'Latest flow', updatedAt: 2 },
+    ])
+    const router = renderSiteWorkspace()
+    const resume = await screen.findByRole('button', { name: new RegExp(i18n.t('studio.resume')) })
+    expect(resume).toHaveTextContent('Latest flow')
+    expect(screen.queryByText(i18n.t('landing.editExample'))).not.toBeInTheDocument()
+    fireEvent.click(resume)
+    await waitFor(() => expect(router.state.location.pathname).toBe(ROUTES.BUILD_DESIGNER))
+    expect(Object.fromEntries(new URLSearchParams(router.state.location.search))).toEqual({
+      source: 'workspaceProcess',
+      processId: 'latest',
+      modelType: 'tbbpm',
+    })
+  })
+
   test('does not present empty workspace data before storage finishes loading', async () => {
     let finishLoading: (processes: []) => void = () => undefined
     listProcessesMock.mockReturnValue(
@@ -51,15 +109,17 @@ describe('Workspace loading state', () => {
       expect(screen.queryByText(i18n.t('common.loading'))).not.toBeInTheDocument()
     })
     expect(screen.getByText(i18n.t('workspace.noRecentProjects'))).toBeVisible()
+    expect(screen.queryByText(i18n.t('landing.editExample'))).not.toBeInTheDocument()
   })
 
   test('shows recovery without presenting failed storage as an empty workspace', async () => {
     listProcessesMock.mockRejectedValue(new Error('storage unavailable'))
     ensureBuiltInTemplatesMock.mockResolvedValue([])
 
-    render(renderWithApp(<MemoryRouter>{<Workspace />}</MemoryRouter>))
+    renderSiteWorkspace()
 
     expect(await screen.findByText(i18n.t('error.loadFailed'))).toBeVisible()
+    expect(screen.queryByText(i18n.t('landing.editExample'))).not.toBeInTheDocument()
     expect(screen.queryByText(i18n.t('workspace.noRecentProjects'))).not.toBeInTheDocument()
     const retryName = new RegExp([...i18n.t('common.retry')].join('\\s*'))
     expect(screen.getByRole('button', { name: retryName })).toBeVisible()

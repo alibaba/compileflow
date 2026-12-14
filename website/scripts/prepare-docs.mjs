@@ -73,7 +73,10 @@ for (const p of [generated, join(publicDir, '_docs-assets'), join(publicDir, '_d
 }
 write(join(generatedMetadata, 'release.json'), JSON.stringify(release, null, 2) + '\n')
 write(join(publicDir, 'release.json'), JSON.stringify(release, null, 2) + '\n')
-copyFileSync(join(root, 'docs/assets/images/compileflow-logo.png'), join(publicDir, 'brand/compileflow-logo.png'))
+const workbench = join(root, 'compileflow-workbench/web')
+copyFileSync(join(workbench, 'src/shell/mark.svg'), join(publicDir, 'brand/mark.svg'))
+const showcase = execFileSync(process.execPath, [join(workbench, 'render-showcase.mjs')], { cwd: workbench })
+write(join(generatedMetadata, 'showcase.json'), showcase)
 function asset(p) {
   assertInsideRoot(p)
   const rel = posix(relative(root, p))
