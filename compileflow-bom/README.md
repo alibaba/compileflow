@@ -53,7 +53,7 @@ If the application inherits `spring-boot-starter-parent`, also set `tomcat.versi
 
 The Boot parent declares Tomcat and MySQL Connector/J versions directly in its dependency management, so importing a BOM in the child project cannot replace them. Setting these properties selects the versions tested with CompileFlow. The CompileFlow BOM still manages Jackson 3.
 
-The tested Spring platform is Boot 4.1.3. It includes the [Actuator selector fix](https://spring.io/security/cve-2026-59413/) and [request-matcher fix](https://spring.io/security/cve-2026-59414/), but its BOM still selects Tomcat 11.0.27. CompileFlow therefore keeps the Tomcat family on 11.0.29 explicitly.
+The tested Spring platform is Boot 4.2.0. It includes the [Actuator selector fix](https://spring.io/security/cve-2026-59413/) and [request-matcher fix](https://spring.io/security/cve-2026-59414/), but its BOM still selects Tomcat 11.0.27. CompileFlow therefore keeps the Tomcat family on 11.0.29 explicitly.
 
 Applications that add Tomcat clustering with TLS-PSK must follow [CVE-2026-133325](https://tomcat.apache.org/security-11.html): use TLS 1.2 until the announced 11.0.30 fix is released. Workbench does not include the Tomcat Tribes clustering module; this restriction applies to host applications that add and configure it.
 

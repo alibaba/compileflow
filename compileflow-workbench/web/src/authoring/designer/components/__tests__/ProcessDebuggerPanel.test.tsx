@@ -92,7 +92,7 @@ describe('simulation debugger caller request ownership', () => {
         row.getAttribute('data-row-key')
       )
     expect(rowKeys()).toEqual(Array.from({ length: 10 }, (_, index) => String(index + 1)))
-    fireEvent.click(within(pagination as HTMLElement).getByTitle('2'))
+    fireEvent.click(within(within(pagination as HTMLElement).getByTitle('2')).getByRole('button'))
     expect(pagination.querySelector('.ant-pagination-item-active')).toHaveAttribute('title', '2')
     expect(rowKeys()).toEqual(Array.from({ length: 10 }, (_, index) => String(index + 11)))
   })
