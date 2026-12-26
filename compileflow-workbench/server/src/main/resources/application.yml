@@ -25,6 +25,9 @@ compileflow:
     topology: EMBEDDED
     control-plane-enabled: true
     runtime-worker-enabled: false
+    runtime:
+      # A foreground rollout and the embedded routing outbox can converge at the same time.
+      installation-concurrency: 2
     artifact:
       mode: SOURCE
 
