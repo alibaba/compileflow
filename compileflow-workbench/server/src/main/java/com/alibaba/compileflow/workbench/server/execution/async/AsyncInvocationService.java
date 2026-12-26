@@ -18,8 +18,6 @@ import com.alibaba.compileflow.workbench.server.execution.published.PublishedPro
 import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
 import com.alibaba.compileflow.engine.AliasRoutingOptions;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.deploy.api.runtime.ProcessVersionRuntime;
-import com.alibaba.compileflow.workbench.server.config.CompileFlowWorkbenchServerProperties;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -29,14 +27,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.concurrent.Executor;
 import org.apache.commons.lang3.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import com.alibaba.compileflow.workbench.server.config.ConditionalOnWorkbenchExecution;
 import com.alibaba.compileflow.workbench.server.config.WorkbenchExecutionProperties.Target;
-import org.springframework.boot.autoconfigure.context.LifecycleProperties;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -56,7 +51,6 @@ public class AsyncInvocationService {
     public static final String STATUS_RUNNING = AsyncInvocationWorker.STATUS_RUNNING;
     public static final String STATUS_SUCCEEDED = AsyncInvocationWorker.STATUS_SUCCEEDED;
     public static final String STATUS_DEAD_LETTER = AsyncInvocationWorker.STATUS_DEAD_LETTER;
-    static final int LIFECYCLE_PHASE = AsyncInvocationWorker.LIFECYCLE_PHASE;
     private static final int DEFAULT_MAX_ATTEMPTS = 1;
     private static final long DEFAULT_RETRY_DELAY_MS = 1000L;
     private static final int MAX_ATTEMPT_PAGE_SIZE = 100;
@@ -69,7 +63,6 @@ public class AsyncInvocationService {
     private final AsyncInvocationWorker worker;
     private final PublishedProcessExecutionService executionService;
 
-    @Autowired
     public AsyncInvocationService(AsyncInvocationRepository repository, AsyncInvocationStore store,
             AsyncInvocationWorker worker, PublishedProcessExecutionService executionService) {
         this.repository = Objects.requireNonNull(repository, "repository");
@@ -77,22 +70,6 @@ public class AsyncInvocationService {
         this.payloadCodec = new AsyncInvocationPayloadCodec();
         this.worker = Objects.requireNonNull(worker, "worker");
         this.executionService = Objects.requireNonNull(executionService, "executionService");
-    }
-
-    AsyncInvocationService(AsyncInvocationRepository repository, AsyncInvocationStore store,
-            PublishedProcessExecutionService executionService, ProcessVersionRuntime versionRuntime, Executor executor,
-            int concurrency, Duration leaseDuration) {
-        this(repository, store,
-                new AsyncInvocationWorker(repository, store, executionService, versionRuntime, executor, concurrency,
-                        leaseDuration), executionService);
-    }
-
-    AsyncInvocationService(AsyncInvocationRepository repository, AsyncInvocationStore store,
-            PublishedProcessExecutionService executionService, ProcessVersionRuntime versionRuntime,
-            CompileFlowWorkbenchServerProperties properties, LifecycleProperties lifecycleProperties) {
-        this(repository, store,
-                new AsyncInvocationWorker(repository, store, executionService, versionRuntime, properties,
-                        lifecycleProperties), executionService);
     }
 
     public AsyncInvocationResponse submit(String processCode, AsyncInvocationSubmitRequest request) {
@@ -259,10 +236,6 @@ public class AsyncInvocationService {
             BestEffortLogging.run(() -> LOGGER.warn("Async invocation dispatch failed after acceptance: "
                     + "invocationId={}, failureType={}", invocationId, failure.getClass().getName()));
         }
-    }
-
-    AsyncInvocationWorker worker() {
-        return worker;
     }
 
     private AsyncInvocationResponse existingSubmission(AsyncInvocationEntity existing, String requestFingerprint) {

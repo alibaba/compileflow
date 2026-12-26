@@ -240,7 +240,11 @@ function StaticEffectPolicyFields({ value, onChange, update }: PolicyFieldsProps
       )}
       {recovery === 'reconcile' && (
         <>
-          <Form.Item label={t('designer.props.common.maxReconcileAttempts')} required>
+          <Form.Item
+            label={t('designer.props.common.maxReconcileAttempts')}
+            help={t('designer.props.common.maxReconcileAttemptsHelp')}
+            required
+          >
             <InputNumber
               min={1}
               max={1000}

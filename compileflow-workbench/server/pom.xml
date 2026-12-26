@@ -75,6 +75,10 @@
         </dependency>
         <dependency>
             <groupId>com.alibaba.compileflow</groupId>
+            <artifactId>compileflow-deploy-spi</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.compileflow</groupId>
             <artifactId>compileflow-spring-boot-autoconfigure</artifactId>
         </dependency>
         <dependency>

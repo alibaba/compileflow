@@ -14,8 +14,10 @@
 package com.alibaba.compileflow.examples.deployment;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessRef;
+import java.time.Duration;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 @EnabledIf("databaseConfigured")
@@ -32,6 +35,8 @@ class DeploymentExampleApplicationTest {
     private ReleaseLifecycleService service;
     @Autowired
     private ProcessEngine processEngine;
+    @Autowired
+    private JdbcTemplate jdbc;
 
     static boolean databaseConfigured() {
         return databaseConfigured(System.getenv());
@@ -67,6 +72,18 @@ class DeploymentExampleApplicationTest {
         assertThat(report.aborted().marker()).isEqualTo("v2");
         assertThat(report.rolledBack().marker()).isEqualTo("v1");
         assertThat(report.exactV2AfterRollback().marker()).isEqualTo("v2");
+        // Synchronous local readiness can race the dispatcher. Require all revisions to drain
+        // before reading the final Alias, including delayed deliveries of earlier canaries.
+        assertThat(report.rollouts()).hasSize(7);
+        await()
+            .atMost(Duration.ofSeconds(25))
+            .untilAsserted(() -> assertThat(jdbc.queryForList("""
+                SELECT status FROM cf_routing_outbox
+                WHERE namespace = 'default' AND code = ? AND alias = 'production'
+                """,
+                    String.class, report.processCode()))
+                .hasSize(report.rollouts().size())
+                .containsOnly("DELIVERED"));
         assertThat(processEngine
             .execute(ProcessRef.alias("default", report.processCode(), "production"), Map.of())
             .orElseThrow())

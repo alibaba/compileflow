@@ -19,7 +19,7 @@ import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatt
 import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.line;
 import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.literal;
 import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.methodDeclaration;
-import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.readableStringExpression;
+import static com.alibaba.compileflow.engine.core.java.codegen.JavaSourceFormatting.stringInitializer;
 import com.alibaba.compileflow.engine.CompileFlowException;
 import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.core.classloader.ProcessClassLoaderResolver;
@@ -41,6 +41,7 @@ import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.IterationPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.type.DataTypes;
+import com.alibaba.compileflow.engine.core.type.DataTypeException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -245,11 +246,12 @@ public final class JavaProcessCodeGenerator {
             if (!emitted.add(field)) {
                 continue;
             }
+            String sourceExpression = stringInitializer(code, "_cf$scriptSource" + emitted.size(), script.source());
             line(code, 1,
                     "private static final com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec " + field + " =");
             line(code, 2, "new com.alibaba.compileflow.engine.spi.script.ScriptProgramSpec(");
             line(code, 3, literal(script.language()) + ",");
-            line(code, 3, readableStringExpression(script.source(), 3) + ",");
+            line(code, 3, sourceExpression + ",");
             if (action.inputs().isEmpty()) {
                 line(code, 3, "java.util.List.of(),");
             } else {
@@ -1114,9 +1116,11 @@ public final class JavaProcessCodeGenerator {
                 namedMethodDeclarations.put(binding.declarations(), binding.imports(className));
             }
             return binding;
-        } catch (IllegalArgumentException failure) {
+        } catch (IllegalArgumentException | DataTypeException failure) {
             throw new CompileFlowException(ErrorCode.CF_VALIDATION_005,
-                    "Action at node '" + nodeId + "': " + failure.getMessage(), failure);
+                    "Action at node '" + nodeId + "': " + failure.getMessage(), failure)
+                .withContext("nodeId", nodeId)
+                .withContext("fieldPath", "action");
         }
     }
 

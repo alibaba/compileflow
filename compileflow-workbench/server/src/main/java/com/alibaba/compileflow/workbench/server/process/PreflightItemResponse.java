@@ -25,12 +25,13 @@ import java.util.Objects;
  * @param status     stage outcome
  * @param durationMs stage duration in milliseconds
  * @param message    optional human-readable stage detail
+ * @param diagnostic optional source-free classification and authoring location
  * @author yusu
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record PreflightItemResponse(@JsonProperty(required = true) ItemType type,
-        @JsonProperty(required = true) ItemStatus status, @JsonProperty(required = true) long durationMs,
-        String message) {
+        @JsonProperty(required = true) ItemStatus status, @JsonProperty(required = true) long durationMs, String message,
+        PreflightDiagnosticResponse diagnostic) {
     public PreflightItemResponse {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(status, "status");
@@ -39,8 +40,21 @@ public record PreflightItemResponse(@JsonProperty(required = true) ItemType type
         }
     }
 
-    static PreflightItemResponse from(ProcessPreflightReport.Item item) {
+    static PreflightItemResponse from(ProcessPreflightReport.Item item, boolean graphChecked) {
         Objects.requireNonNull(item, "item");
+        // Local compiler/parser text can include source literals. Never pass it to the HTTP report.
+        String outcome = switch (item.getStatus()) {
+            case PASS -> "passed";
+            case FAIL -> "failed";
+            case TIMEOUT -> "timed out";
+        };
+        String message = "Process " + item.getType() + " stage " + outcome + ".";
+        if (item.getType() == ProcessPreflightReport.ItemType.RUNTIME_CHECK
+                && item.getStatus() == ProcessPreflightReport.ItemStatus.PASS) {
+            message += graphChecked
+                    ? " Checked the static call graph. No business actions ran."
+                    : " Prepared the root definition only. Subprocess bindings and business execution were not checked.";
+        }
         return new PreflightItemResponse(switch (item.getType()) {
                     case LINT -> ItemType.LINT;
                     case RUNTIME_CHECK -> ItemType.RUNTIME_CHECK;
@@ -49,7 +63,7 @@ public record PreflightItemResponse(@JsonProperty(required = true) ItemType type
                     case PASS -> ItemStatus.PASS;
                     case FAIL -> ItemStatus.FAIL;
                     case TIMEOUT -> ItemStatus.TIMEOUT;
-                }, item.getDurationMs(), item.getMessage());
+                }, item.getDurationMs(), message, PreflightDiagnosticResponse.from(item.getDiagnostic()));
     }
 
     /**

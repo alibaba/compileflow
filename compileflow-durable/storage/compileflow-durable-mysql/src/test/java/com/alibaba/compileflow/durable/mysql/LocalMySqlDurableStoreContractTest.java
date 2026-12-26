@@ -22,13 +22,20 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
  */
 @EnabledIfEnvironmentVariable(named = "COMPILEFLOW_DURABLE_MYSQL_URL", matches = ".+")
 class LocalMySqlDurableStoreContractTest extends MySqlDurableStoreContract {
+    private DataSource migration;
+
+    @Override
+    protected DataSource migrationDataSource() {
+        return migration;
+    }
+
     @Override
     protected DataSource createEmptyDataSource() {
         String url = System.getenv("COMPILEFLOW_DURABLE_MYSQL_URL");
         String user = System.getenv().getOrDefault("COMPILEFLOW_DURABLE_MYSQL_USER", "root");
         String password = System.getenv().getOrDefault("COMPILEFLOW_DURABLE_MYSQL_PASSWORD", "");
         DataSource delegate = new DriverManagerDataSource(url, user, password);
-        DataSource migration = new DriverManagerDataSource(url,
+        migration = new DriverManagerDataSource(url,
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_MYSQL_MIGRATION_USER", user),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_MYSQL_MIGRATION_PASSWORD", password));
 

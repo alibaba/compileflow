@@ -13,6 +13,8 @@
  */
 package com.alibaba.compileflow.engine.core.runtime.loading;
 
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphResolver;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.bindingKey;
 import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.inline;
 import static com.alibaba.compileflow.engine.core.runtime.RuntimeTestFixtures.resolved;
@@ -67,6 +69,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class DefaultProcessRuntimeLoaderTest {
+    private static final ProcessCallGraphResolver CALLS =
+            new ProcessCallGraphResolver(new ProcessCallGraphPreparer.Limits(8, 64), version -> null);
     private static final ProcessRuntime TEST_RUNTIME = NoOpProcessRuntime.INSTANCE;
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(2);
     private final ExecutorService callers = Executors.newCachedThreadPool();
@@ -110,7 +114,7 @@ class DefaultProcessRuntimeLoaderTest {
 
         try (TestHarness harness = TestHarness.create(frontend, backend, TEST_TIMEOUT, 1)) {
             ProcessPreflightService preflight =
-                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight());
+                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight(), CALLS);
             ProcessPreflightReport report = preflight.preflight(getClass().getClassLoader(),
                     ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<process/>"),
                     ProcessPreflightOptions.builder().lintEnabled(lintEnabled).runtimeCheckEnabled(true).build());
@@ -140,7 +144,7 @@ class DefaultProcessRuntimeLoaderTest {
 
         try (TestHarness harness = TestHarness.create(frontend, backend, TEST_TIMEOUT, 1)) {
             ProcessPreflightService preflight =
-                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight());
+                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight(), CALLS);
             ProcessPreflightReport report = preflight.preflight(getClass().getClassLoader(),
                     ProcessDefinition.inline(ProcessModelType.TBBPM, "order.checkout", "<process/>"),
                     ProcessPreflightOptions.strict());
@@ -182,7 +186,7 @@ class DefaultProcessRuntimeLoaderTest {
             ClassLoader classLoader = getClass().getClassLoader();
             CountDownLatch registrations = observeLoadRegistrations(harness.service, 2);
             ProcessPreflightService preflight =
-                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight());
+                    new ProcessPreflightService(harness.service, frontend, harness.executors.preflight(), CALLS);
             Thread caller = new Thread(() -> {
                 try {
                     report.set(preflight.preflight(classLoader,

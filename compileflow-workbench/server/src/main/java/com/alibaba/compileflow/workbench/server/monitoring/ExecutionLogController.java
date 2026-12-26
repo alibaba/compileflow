@@ -22,12 +22,14 @@ import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.http.HttpHeaders;
@@ -65,7 +67,7 @@ public class ExecutionLogController {
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
-    private static Long parseInstantMillis(String key, String iso) {
+    private static Instant parseInstant(String key, String iso) {
         if (iso != null) {
             UnicodeText.requireUnicode(iso, key);
         }
@@ -73,8 +75,23 @@ public class ExecutionLogController {
             return null;
         }
         try {
-            return Instant.parse(iso).toEpochMilli();
-        } catch (DateTimeParseException | ArithmeticException failure) {
+            return Instant.parse(iso);
+        } catch (DateTimeParseException failure) {
+            throw new IllegalArgumentException(key + " must be an ISO-8601 timestamp");
+        }
+    }
+
+    private static Long epochMillis(String key, Instant instant, RoundingMode rounding) {
+        if (instant == null) {
+            return null;
+        }
+        try {
+            // toEpochMilli floors even before the epoch. Only a fractional millisecond needs an increment.
+            long floor = instant.toEpochMilli();
+            return rounding == RoundingMode.CEILING && instant.getNano() % 1_000_000 != 0
+                    ? Math.incrementExact(floor)
+                    : floor;
+        } catch (ArithmeticException failure) {
             throw new IllegalArgumentException(key + " must be an ISO-8601 timestamp");
         }
     }
@@ -160,7 +177,7 @@ public class ExecutionLogController {
                     type = "string", pattern = RequestValueParser.POSITIVE_DECIMAL_LONG_PATTERN, maxLength = 19)) @RequestParam(
                     required = false) String routeRevision, @RequestParam(defaultValue = DEFAULT_PAGE) int page,
             @RequestParam(defaultValue = DEFAULT_PAGE_SIZE) int pageSize) {
-        ExecutionLogService.LogQuery query;
+        Optional<ExecutionLogService.LogQuery> query;
         try {
             RequestValueParser.requireOneBasedPage(page, pageSize, RequestValueParser.MAX_LIST_PAGE_SIZE);
             query = query(processCode, status, keyword, startTime, endTime, invocationId, traceId, namespace,
@@ -169,8 +186,10 @@ public class ExecutionLogController {
             throw ApiProblemException.invalidRequest(failure.getMessage());
         }
 
-        Page<ExecutionLogEntity> logs = logService.search(query, page, pageSize);
-        return ResponseEntity.ok(toListResponse(logs, page));
+        if (query.isEmpty()) {
+            return ResponseEntity.ok(new ExecutionLogListResponse(List.of(), 0, page, pageSize));
+        }
+        return ResponseEntity.ok(toListResponse(logService.search(query.orElseThrow(), page, pageSize), page));
     }
 
     /**
@@ -203,7 +222,7 @@ public class ExecutionLogController {
             responseCode = "200", description = "Raw UTF-8 CSV attachment (not base64 encoded)",
             content = @Content(mediaType = "text/csv", schema = @Schema(type = "string", format = "binary")))
     public ResponseEntity<byte[]> exportExecutionLogs(@RequestBody(required = false) ExecutionLogExportRequest body) {
-        ExecutionLogService.LogQuery query;
+        Optional<ExecutionLogService.LogQuery> query;
         try {
             ExecutionLogExportRequest request = body == null ? ExecutionLogExportRequest.empty() : body;
             query = query(request.processCode(), request.status(), request.keyword(), request.startTime(),
@@ -214,7 +233,7 @@ public class ExecutionLogController {
             throw ApiProblemException.invalidRequest(failure.getMessage());
         }
 
-        List<ExecutionLogEntity> rows = logService.export(query);
+        List<ExecutionLogEntity> rows = query.map(logService::export).orElseGet(List::of);
 
         StringBuilder csv = new StringBuilder(
                 "id,processCode,invocationId,traceId,"
@@ -278,7 +297,7 @@ public class ExecutionLogController {
         }
         long cutoffMs;
         try {
-            cutoffMs = parseInstantMillis("before", body.before());
+            cutoffMs = epochMillis("before", parseInstant("before", body.before()), RoundingMode.CEILING);
         } catch (IllegalArgumentException failure) {
             throw ApiProblemException.invalidRequest(failure.getMessage());
         }
@@ -307,20 +326,34 @@ public class ExecutionLogController {
                 textOrNull(entity.getErrorMessage()));
     }
 
-    private static ExecutionLogService.LogQuery query(String processCode, String status, String keyword,
+    private static Optional<ExecutionLogService.LogQuery> query(String processCode, String status, String keyword,
             String startTime, String endTime, String invocationId, String traceId, String namespace,
             String requestedVersion, String effectiveVersion, String routingSource, String routeAlias,
             String routeRevision) {
-        return new ExecutionLogService.LogQuery(RequestValueParser.optionalTrimmedText(processCode, "processCode"),
-                normalizeStatus(status), RequestValueParser.optionalTrimmedText(keyword, "keyword"),
-                parseInstantMillis("startTime", startTime), parseInstantMillis("endTime", endTime),
-                RequestValueParser.optionalTrimmedText(invocationId, "invocationId"),
-                RequestValueParser.optionalTrimmedText(traceId, "traceId"),
-                RequestValueParser.optionalTrimmedText(namespace, "namespace"),
-                RequestValueParser.optionalTrimmedText(requestedVersion, "requestedVersion"),
-                RequestValueParser.optionalTrimmedText(effectiveVersion, "effectiveVersion"),
-                RequestValueParser.optionalTrimmedText(routingSource, "routingSource"),
-                RequestValueParser.optionalTrimmedText(routeAlias, "routeAlias"),
-                RequestValueParser.optionalDecimalLong(routeRevision, "routeRevision", 1L));
+        processCode = RequestValueParser.optionalTrimmedText(processCode, "processCode");
+        status = normalizeStatus(status);
+        keyword = RequestValueParser.optionalTrimmedText(keyword, "keyword");
+        Instant start = parseInstant("startTime", startTime);
+        Instant end = parseInstant("endTime", endTime);
+        invocationId = RequestValueParser.optionalTrimmedText(invocationId, "invocationId");
+        traceId = RequestValueParser.optionalTrimmedText(traceId, "traceId");
+        namespace = RequestValueParser.optionalTrimmedText(namespace, "namespace");
+        requestedVersion = RequestValueParser.optionalTrimmedText(requestedVersion, "requestedVersion");
+        effectiveVersion = RequestValueParser.optionalTrimmedText(effectiveVersion, "effectiveVersion");
+        routingSource = RequestValueParser.optionalTrimmedText(routingSource, "routingSource");
+        routeAlias = RequestValueParser.optionalTrimmedText(routeAlias, "routeAlias");
+        Long revision = RequestValueParser.optionalDecimalLong(routeRevision, "routeRevision", 1L);
+        if (start != null && end != null && start.isAfter(end)) {
+            throw new IllegalArgumentException("startTime must be before or equal to endTime");
+        }
+        Long startMs = epochMillis("startTime", start, RoundingMode.CEILING);
+        Long endMs = epochMillis("endTime", end, RoundingMode.FLOOR);
+        if (startMs != null && endMs != null && startMs > endMs) {
+            // A valid interval between two stored milliseconds cannot match any record.
+            return Optional.empty();
+        }
+        return Optional.of(
+                new ExecutionLogService.LogQuery(processCode, status, keyword, startMs, endMs, invocationId, traceId,
+                        namespace, requestedVersion, effectiveVersion, routingSource, routeAlias, revision));
     }
 }

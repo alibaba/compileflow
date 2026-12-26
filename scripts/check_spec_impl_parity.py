@@ -492,18 +492,20 @@ def main() -> None:
 
     print("TBBPM node parser registrations")
     for element, parser_class in NODE_CONTRACT.items():
-        parser_file = require_file(errors, java_root, parser_class)
+        previous = len(errors)
+        require_file(errors, java_root, parser_class)
         require_registration(
             errors,
             parser_registry_source,
             parser_class,
             parser_registry.name,
         )
-        if parser_file is not None:
+        if len(errors) == previous:
             print(f"  OK    {element}: {parser_class}")
 
     print("TBBPM structural parser registrations")
     for element, parser_class in STRUCTURAL_PARSERS.items():
+        previous = len(errors)
         require_file(errors, java_root, parser_class)
         require_registration(
             errors,
@@ -513,9 +515,11 @@ def main() -> None:
         )
         if element not in named_elements:
             fail(errors, f"structural element {element} is absent from the XSD")
-        print(f"  OK    {element}: {parser_class}")
+        if len(errors) == previous:
+            print(f"  OK    {element}: {parser_class}")
 
     print("TBBPM flattened action contract")
+    previous = len(errors)
     schema_actions = xsd_enumerations(xsd_path).get("ActionKind", set())
     if schema_actions != ACTION_TYPES:
         fail(errors, f"TBBPM ActionKind expected {sorted(ACTION_TYPES)}, found {sorted(schema_actions)}")
@@ -529,10 +533,11 @@ def main() -> None:
             "flattened action parser variants differ from the contract: "
             f"expected={sorted(ACTION_TYPES)}, actual={sorted(action_cases)}",
         )
-    else:
+    if len(errors) == previous:
         print(f"  OK    exact action variants: {sorted(ACTION_TYPES)}")
 
     print("ProcessCall mapping type ownership")
+    previous = len(errors)
     tbbpm_action_inputs = xsd_complex_type_attributes(xsd_path, "InputType")
     tbbpm_call_inputs = xsd_complex_type_attributes(xsd_path, "CallInputType")
     tbbpm_action_outputs = xsd_complex_type_attributes(xsd_path, "ActionOutputType")
@@ -567,18 +572,24 @@ def main() -> None:
             "called-process output must not declare dataType",
         ),
     )
-    print("  OK    Action owns mapping types; exact child Process contract owns call types")
+    if len(errors) == previous:
+        print("  OK    Action owns mapping types; exact child Process contract owns call types")
 
     print("TBBPM specification example contract")
     for specification in tbbpm_specifications:
+        previous = len(errors)
         validate_tbbpm_examples(errors, specification)
-        print(f"  OK    {specification.name}: documented executable vocabulary")
+        if len(errors) == previous:
+            print(f"  OK    {specification.name}: documented executable vocabulary")
 
     print("Executable task partition")
+    previous = len(errors)
     validate_executable_task_partition(errors, project_root)
-    print("  OK    Auto/Service Tasks invoke application code; Script Tasks own inline code")
+    if len(errors) == previous:
+        print("  OK    Auto/Service Tasks invoke application code; Script Tasks own inline code")
 
     print("BPMN extension XSD/specification contract")
+    previous = len(errors)
     bpmn_elements = global_xsd_elements(bpmn_extension_xsd)
     if bpmn_elements != BPMN_EXTENSION_ELEMENTS:
         fail(
@@ -630,9 +641,11 @@ def main() -> None:
         unsupported_names = documented_names - BPMN_EXTENSION_ELEMENTS - BPMN_EXTENSION_ATTRIBUTES
         if unsupported_names:
             fail(errors, f"{specification.name} documents unsupported cf: names: {sorted(unsupported_names)}")
-    print("  OK    CompileFlow BPMN extension XSD, import, and bilingual specifications")
+    if len(errors) == previous:
+        print("  OK    CompileFlow BPMN extension XSD, import, and bilingual specifications")
 
     print("Engine/Workbench protocol fixture contract")
+    previous = len(errors)
     workbench_protocol_source = workbench_protocol_test.read_text(encoding="utf-8")
     protocol_golden_source = protocol_golden.read_text(encoding="utf-8")
     if "engine-workbench-protocol-golden-v1.json" not in workbench_protocol_source:
@@ -652,7 +665,8 @@ def main() -> None:
             "not.toMatch(/<cf:input[^>]*\\bdataType=/)",
         ),
     )
-    print("  OK    Workbench codecs consume canonical Engine fixtures")
+    if len(errors) == previous:
+        print("  OK    Workbench codecs consume canonical Engine fixtures")
 
     if errors:
         print(f"\nFAILED: {len(errors)} parity error(s)")

@@ -59,9 +59,18 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
     // Leave room for the setup round trips; the tests cross the actual persisted recovery deadline.
     private static final Duration RECOVERY_WINDOW = Duration.ofSeconds(5);
 
+    final void expireEffectLease(DurableStore.EffectClaim claim) throws InterruptedException {
+        // Complete setup with a normal lease before starting the short expiry window.
+        Duration remaining = Duration.ofMillis(300);
+        var authority = Set.of(claim.lease());
+        assertThat(store().renewEffectLeases(authority, remaining)).containsExactly(claim.lease());
+        Thread.sleep(remaining.toMillis() + 100);
+        assertThat(store().renewEffectLeases(authority, LEASE)).isEmpty();
+    }
+
     @Test
     void begunExpiredAttemptRetainsResultWithoutRegainingItsLease() throws Exception {
-        DurableStore.EffectClaim original = evidenceDispatch(EffectRecoveryPlan.manual(), Duration.ofMillis(300));
+        DurableStore.EffectClaim original = evidenceDispatch(EffectRecoveryPlan.manual(), LEASE);
         assertThat(store().recordEffectResult(original, envelope("unbegun")))
             .isEqualTo(DurableStore.EffectResultReceipt.REJECTED);
         assertThat(store().beginEffectInvocation(original.lease())).isTrue();
@@ -69,7 +78,7 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
         assertThat(store()
             .releaseEffectBeforeInvocation(original.lease(), Duration.ZERO, EffectReadinessCode.ACTION_NOT_READY))
             .isFalse();
-        Thread.sleep(450);
+        expireEffectLease(original);
         assertThat(store().beginEffectInvocation(original.lease())).isFalse();
         assertThat(store().recordEffectResult(original, envelope("result")))
             .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
@@ -96,9 +105,9 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
     @Test
     void lateResultCannotRevokeAStartedReplacementDispatch() throws Exception {
         DurableStore.EffectClaim original =
-                evidenceDispatch(EffectRecoveryPlan.retry(2, Duration.ofMillis(1), null), Duration.ofMillis(300));
+                evidenceDispatch(EffectRecoveryPlan.retry(2, Duration.ofMillis(1), null), LEASE);
         assertThat(store().beginEffectInvocation(original.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(original);
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         DurableStore.EffectClaim recovery = evidenceClaim(DurableStore.EffectOperation.RECONCILE);
         assertThat(store().scheduleEffectRedispatch(recovery.lease(), Duration.ZERO)).isTrue();
@@ -121,9 +130,9 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
     @Test
     void lateResultCanPreventAnUnbegunReplacementFromInvoking() throws Exception {
         DurableStore.EffectClaim original =
-                evidenceDispatch(EffectRecoveryPlan.retry(2, Duration.ofMillis(1), null), Duration.ofMillis(300));
+                evidenceDispatch(EffectRecoveryPlan.retry(2, Duration.ofMillis(1), null), LEASE);
         assertThat(store().beginEffectInvocation(original.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(original);
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         DurableStore.EffectClaim recovery = evidenceClaim(DurableStore.EffectOperation.RECONCILE);
         assertThat(store().scheduleEffectRedispatch(recovery.lease(), Duration.ZERO)).isTrue();
@@ -137,9 +146,9 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
     @Test
     void strongNotExecutedProofStillAllowsCurrentRetryToConvergeAndRetainsContradictoryLateResult() throws Exception {
         DurableStore.EffectClaim original =
-                evidenceDispatch(EffectRecoveryPlan.reconcile(2, 2, Duration.ofMillis(1), null), Duration.ofMillis(300));
+                evidenceDispatch(EffectRecoveryPlan.reconcile(2, 2, Duration.ofMillis(1), null), LEASE);
         assertThat(store().beginEffectInvocation(original.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(original);
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         DurableStore.EffectClaim recovery = evidenceClaim(DurableStore.EffectOperation.RECONCILE);
         assertThat(store().beginEffectInvocation(recovery.lease())).isTrue();
@@ -182,19 +191,18 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
     @Test
     void lateResultCannotForgetAReplacementDispatchAfterItsLeaseExpiresIntoQuery() throws Exception {
         DurableStore.EffectClaim original =
-                evidenceDispatch(EffectRecoveryPlan.retry(3, Duration.ofMillis(1), null), Duration.ofMillis(300));
+                evidenceDispatch(EffectRecoveryPlan.retry(3, Duration.ofMillis(1), null), LEASE);
         assertThat(store().beginEffectInvocation(original.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(original);
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         DurableStore.EffectClaim recovery = evidenceClaim(DurableStore.EffectOperation.RECONCILE);
         assertThat(store().scheduleEffectRedispatch(recovery.lease(), Duration.ZERO)).isTrue();
         DurableStore.EffectClaim replacement = store()
             .claimEffect(
-                    new DurableStore.EffectClaimRequest("replacement", DurableStore.EffectOperation.DISPATCH,
-                            Duration.ofMillis(300)))
+                    new DurableStore.EffectClaimRequest("replacement", DurableStore.EffectOperation.DISPATCH, LEASE))
             .orElseThrow();
         assertThat(store().beginEffectInvocation(replacement.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(replacement);
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         DurableStore.EffectClaim query = evidenceClaim(DurableStore.EffectOperation.RECONCILE);
         assertThat(store().recordEffectResult(original, envelope("original-result")))
@@ -208,9 +216,9 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
     @Test
     void lateFirstResultSurvivesCanonicalConsumptionAndRunCompletion() throws Exception {
         DurableStore.EffectClaim original =
-                evidenceDispatch(EffectRecoveryPlan.retry(2, Duration.ofMillis(1), null), Duration.ofMillis(300));
+                evidenceDispatch(EffectRecoveryPlan.retry(2, Duration.ofMillis(1), null), LEASE);
         assertThat(store().beginEffectInvocation(original.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(original);
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         DurableStore.EffectClaim recovery = evidenceClaim(DurableStore.EffectOperation.RECONCILE);
         assertThat(store().scheduleEffectRedispatch(recovery.lease(), Duration.ZERO)).isTrue();
@@ -245,11 +253,10 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
                             ACTOR, "proof"));
         DurableStore.EffectClaim replacement = store()
             .claimEffect(
-                    new DurableStore.EffectClaimRequest("replacement", DurableStore.EffectOperation.DISPATCH,
-                            Duration.ofMillis(300)))
+                    new DurableStore.EffectClaimRequest("replacement", DurableStore.EffectOperation.DISPATCH, LEASE))
             .orElseThrow();
         assertThat(store().beginEffectInvocation(replacement.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(replacement);
         // The old operation proof must not cover this new identity, even at millisecond precision.
         assertThat(store().recordEffectResult(replacement, envelope("new-result")))
             .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
@@ -584,11 +591,10 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
         assertThat(store().markEffectUnknown(dispatch.lease(), Duration.ZERO, "uncertain")).isTrue();
         var unknownSince = activeEffect(dispatch.runId()).unknownSince();
         long revision = activeEffect(dispatch.runId()).reviewRevision();
-        var request = new DurableStore.EffectClaimRequest("recovery", DurableStore.EffectOperation.RECONCILE,
-                Duration.ofMillis(300));
+        var request = new DurableStore.EffectClaimRequest("recovery", DurableStore.EffectOperation.RECONCILE, LEASE);
         DurableStore.EffectClaim unbegun = store().claimEffect(request).orElseThrow();
         assertThat(unbegun.reconcileAttempts()).isOne();
-        Thread.sleep(450);
+        expireEffectLease(unbegun);
 
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         assertThat(activeEffect(dispatch.runId())).satisfies(effect -> {
@@ -606,7 +612,7 @@ abstract class DurableAuthorityStoreContract extends DurableTerminationStoreCont
         DurableStore.EffectClaim begun = store().claimEffect(request).orElseThrow();
         assertThat(begun.reconcileAttempts()).isOne();
         assertThat(store().beginEffectInvocation(begun.lease())).isTrue();
-        Thread.sleep(450);
+        expireEffectLease(begun);
         assertThat(store().reclaimExpiredEffects(10)).isOne();
         assertThat(activeEffect(dispatch.runId())).satisfies(effect -> {
             assertThat(effect.status()).isEqualTo(EffectExecutionStatus.UNKNOWN);

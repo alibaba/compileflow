@@ -409,13 +409,22 @@ describe('Monitoring operations control plane', () => {
       })
       await pendingCapabilities.promise
     })
-    await waitFor(() => expect(getMetrics).toHaveBeenCalledOnce())
+    expect(await screen.findByText('当前主机使用 Durable 执行。')).toBeVisible()
+    expect(screen.getByRole('link', { name: '执行与运行' })).toHaveAttribute(
+      'href',
+      '/operate/durable-runs'
+    )
+    expect(getMetrics).not.toHaveBeenCalled()
+    expect(getExecutionTrends).not.toHaveBeenCalled()
+    expect(getVersionDistribution).not.toHaveBeenCalled()
+    expect(getRecentErrors).not.toHaveBeenCalled()
+    expect(getTopProcesses).not.toHaveBeenCalled()
     expect(getDeploymentControlHealth).not.toHaveBeenCalled()
     expect(getDeploymentRuntimeDiagnostics).not.toHaveBeenCalled()
     expect(getAsyncInvocationHealth).not.toHaveBeenCalled()
     expect(listAsyncInvocations).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: '重新入队部署死信任务' })).not.toBeInTheDocument()
-    expect(screen.queryByText('异步调用的持久化重试队列')).not.toBeInTheDocument()
+    expect(screen.queryByText('异步调用重试队列（持久化）')).not.toBeInTheDocument()
   })
 
   it('fails closed on capability errors and enables PROCESS monitoring after a successful retry', async () => {
@@ -441,9 +450,9 @@ describe('Monitoring operations control plane', () => {
     renderMonitoring()
 
     expect(await screen.findByText('部分监控数据刷新失败')).toBeInTheDocument()
-    expect(screen.getByText(/不可用的数据源：执行指标/)).toBeInTheDocument()
+    expect(screen.getByText(/暂不可用：执行指标/)).toBeInTheDocument()
     expect(screen.getByText('部署任务投递中')).toBeInTheDocument()
-    expect(screen.getByText('异步调用的持久化重试队列')).toBeInTheDocument()
+    expect(screen.getByText('异步调用重试队列（持久化）')).toBeInTheDocument()
     expect(screen.getByText('2.5 s')).toBeInTheDocument()
   })
 
@@ -615,9 +624,9 @@ describe('Monitoring operations control plane', () => {
     fireEvent.click(screen.getByRole('button', { name: '重新入队部署死信任务' }))
     await confirmOperation('确认重新入队全部部署死信任务？')
 
-    expect(await screen.findByText('无法刷新，当前显示最近可用数据')).toBeInTheDocument()
+    expect(await screen.findByText('刷新失败，显示上次加载的数据')).toBeInTheDocument()
     expect(screen.getByText('部署任务投递中')).toBeInTheDocument()
-    expect(screen.getByText(/不可用的数据源：部署任务队列/)).toBeInTheDocument()
+    expect(screen.getByText(/暂不可用：部署任务队列/)).toBeInTheDocument()
   })
 
   it('cancels a batch dead-letter requeue without changing server state', async () => {
@@ -645,7 +654,7 @@ describe('Monitoring operations control plane', () => {
     })
     renderMonitoring()
     fireEvent.click(await screen.findByRole('button', { name: '重新入队异步调用死信' }))
-    expect(await screen.findByText('order-async-42 · 重驱代次 3')).toBeInTheDocument()
+    expect(await screen.findByText('order-async-42 · 重投代次 3')).toBeInTheDocument()
     reviewed.redriveCount = 4
     await confirmOperation('确认重新入队这 1 条异步调用死信？')
     await waitFor(() =>
@@ -653,7 +662,9 @@ describe('Monitoring operations control plane', () => {
         invocations: [{ invocationId: reviewed.invocationId, expectedRedriveCount: 3 }],
       })
     )
-    expect(await screen.findByText(/已重新入队 0 条，1 条状态已变化或不可用/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/已重新入队 0 条，另有 1 条状态已变化或不可用/)
+    ).toBeInTheDocument()
     await waitFor(() => expect(listAsyncInvocations).toHaveBeenCalledTimes(3))
     expect(requeueAsyncInvocationDeadLetters).toHaveBeenCalledOnce()
   })
@@ -665,7 +676,9 @@ describe('Monitoring operations control plane', () => {
     renderMonitoring()
     expect(await screen.findByText('order.fulfill')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '重新入队异步调用死信' }))
-    expect(await screen.findByText('无法加载待审阅调用，尚未提交重驱请求。')).toBeInTheDocument()
+    expect(
+      await screen.findByText('无法读取待核实的调用记录，尚未提交重投请求。')
+    ).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(requeueAsyncInvocationDeadLetters).not.toHaveBeenCalled()
   })
@@ -730,10 +743,10 @@ describe('Monitoring operations control plane', () => {
     const requeue = await screen.findByRole('button', { name: '重新入队' })
     await waitFor(() => expect(requeue).toBeEnabled())
     fireEvent.click(requeue)
-    expect(await screen.findByText('order-async-42 · 重驱代次 0')).toBeInTheDocument()
+    expect(await screen.findByText('order-async-42 · 重投代次 0')).toBeInTheDocument()
     await confirmOperation('是否重新入队这条死信调用？')
     expect(
-      await screen.findByText('重驱结果未确认，正在刷新状态；请重新审阅后再提交。')
+      await screen.findByText('尚未确认重投结果，正在刷新状态。请核对后再提交。')
     ).toBeInTheDocument()
     await waitFor(() => expect(getAsyncInvocation).toHaveBeenCalledTimes(2))
     expect(requeueAsyncInvocation).toHaveBeenCalledExactlyOnceWith('order-async-42', 0)
@@ -748,7 +761,7 @@ describe('Monitoring operations control plane', () => {
     expect(await screen.findByText('order.fulfill')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /刷新/ }))
 
-    expect(await screen.findByText('调用记录刷新失败，当前显示最近可用数据')).toBeInTheDocument()
+    expect(await screen.findByText('调用记录刷新失败，显示上次加载的数据')).toBeInTheDocument()
     expect(screen.getByText('order.fulfill')).toBeInTheDocument()
   })
 
@@ -777,7 +790,7 @@ describe('Monitoring operations control plane', () => {
       ],
     })
     expect(
-      await screen.findByText('重驱结果未确认，正在刷新状态；请重新审阅后再提交。')
+      await screen.findByText('尚未确认重投结果，正在刷新状态。请核对后再提交。')
     ).toBeInTheDocument()
     expect(screen.queryByText('操作失败')).not.toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()

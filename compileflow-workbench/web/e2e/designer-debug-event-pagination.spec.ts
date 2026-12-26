@@ -9,7 +9,7 @@ test('simulation execution logs keep usable ten-row pages after more than fifty 
   const tasks = Array.from({ length: 20 }, (_, index) => {
     const next = index === 19 ? 'end' : `step_${index + 1}`
     return `<scriptTask id="step_${index}" name="Step ${index}" g="${150 + index * 140},40,88,48">
-      <action type="script" language="qlexpress"><code><![CDATA[version_marker = "step_${index}"]]></code></action>
+      <action type="script" language="qlexpress"><output target="version_marker" dataType="java.lang.String"/><code><![CDATA["step_${index}"]]></code></action>
       <transition to="${next}"/>
     </scriptTask>`
   }).join('')

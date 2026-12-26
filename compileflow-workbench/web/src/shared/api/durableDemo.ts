@@ -134,12 +134,15 @@ function park(item: Entry, step: Step, ms = Date.now(), delivery = 'DELIVERED') 
     occurrenceSequence: '1',
   }
   if (step.kind === 'WAIT') {
-    item.work = { kind: 'WAIT', waitOccurrence: { ...occurrence, event: step.event } }
+    item.work = {
+      kind: 'WAIT',
+      waitOccurrence: { ...occurrence, createdAt: at, event: step.event },
+    }
     record(item, 'WAIT_COMMITTED', at, delivery)
   } else if (step.kind === 'TIMER') {
     item.work = {
       kind: 'TIMER',
-      timer: { ...occurrence, dueAt: iso(ms + (step.durationMs ?? hour / 2)) },
+      timer: { ...occurrence, createdAt: at, dueAt: iso(ms + (step.durationMs ?? hour / 2)) },
     }
     record(item, 'TIMER_COMMITTED', at)
   } else {
@@ -149,6 +152,8 @@ function park(item: Entry, step: Step, ms = Date.now(), delivery = 'DELIVERED') 
         ...occurrence,
         effectId: createRandomUuid(),
         status: 'UNKNOWN',
+        dispatchAttempts: 1,
+        reconcileAttempts: 0,
         reviewRevision: '1',
         unknownSince: at,
         reviewRequiredAt: at,

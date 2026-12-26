@@ -292,6 +292,17 @@ class JavaSourceScriptExecutorTest {
     }
 
     @Test
+    void scriptLocalsDoNotCollideWithInputBindingInfrastructure() {
+        JavaSourceScriptExecutor executor = new JavaSourceScriptExecutor();
+        ScriptProgramSpec spec =
+                new ScriptProgramSpec("java", "int input = 40; int _input = 2; return input + _input;", List.of(), "int");
+        assertThat(executor.evaluate(executor.compile(spec), Map.of())).isEqualTo(42);
+        ScriptProgramSpec declared = new ScriptProgramSpec("java", "int _input = 2; return input + _input;",
+                List.of(new ScriptProgramSpec.Input("input", "int")), "int");
+        assertThat(executor.evaluate(executor.compile(declared), Map.of("input", 40))).isEqualTo(42);
+    }
+
+    @Test
     void declaredInputsCannotCollideWithTheGeneratedContextParameter() {
         JavaSourceScriptExecutor executor = new JavaSourceScriptExecutor();
         ScriptProgramSpec spec = new ScriptProgramSpec("java", "return input + _input;",

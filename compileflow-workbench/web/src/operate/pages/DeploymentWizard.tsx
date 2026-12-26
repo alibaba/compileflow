@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
 import { createDeployment, getDeploymentRoute } from '@/operate/api/deployments'
+import { PublishedVersionReviewButton } from '@/operate/components/PublishedVersionReview'
 import { parseProblemDetail } from '@/shared/api/errorHandler'
 import { getMockDeploymentRoute } from '@/shared/api/mockProcessData'
 import { listPublishedProcesses, listProcessVersions } from '@/shared/api/processes'
@@ -66,6 +67,8 @@ interface RouteRecovery {
   state: 'required' | 'loading' | 'ready'
   route?: DeploymentRoute
   failed?: boolean
+  conflicted?: boolean
+  submitted?: boolean
 }
 
 interface DeploymentWizardState {
@@ -75,6 +78,10 @@ interface DeploymentWizardState {
   createdDeploymentId: string | undefined
   current: number
   deployStatus: DeployStatus
+  hasMoreProcesses: boolean
+  hasMoreVersions: boolean
+  loadMoreProcesses: () => void
+  loadMoreVersions: () => void
   processOptions: string[]
   processesError: boolean
   processesLoading: boolean
@@ -87,6 +94,7 @@ interface DeploymentWizardState {
   handlePrev: () => void
   handleReset: () => void
   handleVersionSearch: (prefix: string) => void
+  handleVersionSelection: (version: string) => void
   retryProcesses: () => void
   retryVersions: () => void
   reloadRoute: () => Promise<void>
@@ -191,39 +199,51 @@ function useProcessOptions(
   const [processesError, setProcessesError] = useState(false)
   const [processesLoading, setProcessesLoading] = useState(false)
   const [processSearch, setProcessSearch] = useState('')
+  const [processCursor, setProcessCursor] = useState<string | null>(null)
+  const failedCursor = useRef<string | undefined>(undefined)
   const processKeyword = useDebounce(processSearch, 300)
   const requestGeneration = useRef(0)
 
-  const loadProcesses = useCallback(async () => {
-    const generation = ++requestGeneration.current
-    try {
-      setProcessesLoading(true)
-      setProcessesError(false)
-      const response = await listPublishedProcesses({
-        limit: 100,
-        codePrefix: processKeyword || undefined,
-      })
-      const pinnedCode = selectedProcessCode ?? initialProcessCode
-      if (!pinnedCode || response.codes.includes(pinnedCode)) {
-        if (generation === requestGeneration.current) setProcessOptions([...response.codes])
-        return
-      }
-      const selected = await listPublishedProcesses({ codePrefix: pinnedCode, limit: 1 })
-      if (generation === requestGeneration.current) {
-        if (selected.codes.includes(pinnedCode)) setProcessOptions([pinnedCode, ...response.codes])
-        else {
-          setProcessOptions([...response.codes])
-          onMissingSelection(pinnedCode)
+  const loadProcesses = useCallback(
+    async (cursor?: string) => {
+      const generation = ++requestGeneration.current
+      try {
+        setProcessesLoading(true)
+        setProcessesError(false)
+        const response = await listPublishedProcesses({
+          limit: 100,
+          codePrefix: processKeyword || undefined,
+          cursor,
+        })
+        if (generation !== requestGeneration.current) return
+        const pinnedCode = selectedProcessCode ?? initialProcessCode
+        let codes = [...response.codes]
+        if (!cursor && pinnedCode && !codes.includes(pinnedCode)) {
+          const selected = await listPublishedProcesses({ codePrefix: pinnedCode, limit: 1 })
+          if (generation !== requestGeneration.current) return
+          if (selected.codes.includes(pinnedCode)) codes = [pinnedCode, ...codes]
+          else onMissingSelection(pinnedCode)
         }
+        setProcessOptions((previous) =>
+          Array.from(new Set([...(cursor ? previous : []), ...codes]))
+        )
+        setProcessCursor(response.nextCursor)
+        failedCursor.current = undefined
+      } catch {
+        if (generation === requestGeneration.current) {
+          failedCursor.current = cursor
+          setProcessesError(true)
+        }
+      } finally {
+        if (generation === requestGeneration.current) setProcessesLoading(false)
       }
-    } catch {
-      if (generation === requestGeneration.current) setProcessesError(true)
-    } finally {
-      if (generation === requestGeneration.current) setProcessesLoading(false)
-    }
-  }, [initialProcessCode, onMissingSelection, processKeyword, selectedProcessCode])
+    },
+    [initialProcessCode, onMissingSelection, processKeyword, selectedProcessCode]
+  )
 
   useEffect(() => {
+    setProcessCursor(null)
+    setProcessOptions([])
     void loadProcesses()
     return () => {
       requestGeneration.current += 1
@@ -233,11 +253,22 @@ function useProcessOptions(
   return {
     processOptions,
     processesError,
-    processesLoading,
+    processesLoading: processesLoading || processKeyword !== processSearch,
+    hasMoreProcesses: Boolean(processCursor),
+    loadMoreProcesses: () => {
+      if (processCursor && !processesLoading && processKeyword === processSearch)
+        void loadProcesses(processCursor)
+    },
     handleProcessSearch: setProcessSearch,
     resetProcessSearch: () => setProcessSearch(''),
-    retryProcesses: () => void loadProcesses(),
+    retryProcesses: () => void loadProcesses(failedCursor.current),
   }
+}
+
+interface VersionQueryCursor {
+  processCode: string
+  prefix: string
+  cursor: string | undefined
 }
 
 function useProcessVersions(
@@ -248,61 +279,126 @@ function useProcessVersions(
 ) {
   const pendingSelection = useRef(initialVersion)
   const [processVersions, setProcessVersions] = useState<ProcessVersion[]>([])
+  const [selectedVersion, setSelectedVersion] = useState<ProcessVersion>()
   const [versionsLoading, setVersionsLoading] = useState(false)
   const [versionsError, setVersionsError] = useState(false)
-  const [versionRefresh, setVersionRefresh] = useState(0)
   const [versionSearch, setVersionSearch] = useState('')
+  const [versionCursor, setVersionCursor] = useState<VersionQueryCursor>()
+  const failedCursor = useRef<VersionQueryCursor | undefined>(undefined)
+  const requestGeneration = useRef(0)
   const versionPrefix = useDebounce(versionSearch, 300)
 
   useEffect(() => {
     form.setFields([{ name: 'version', value: undefined, errors: [] }])
-    setProcessVersions([])
-    setVersionsLoading(false)
     setVersionSearch('')
+    setSelectedVersion(undefined)
+    setProcessVersions([])
+    setVersionCursor(undefined)
   }, [form, selectedProcessCode])
 
-  useEffect(() => {
-    if (!selectedProcessCode) return
-    let active = true
-    setVersionsLoading(true)
-    setVersionsError(false)
-    void listProcessVersions(selectedProcessCode, {
-      limit: 100,
-      versionPrefix: versionPrefix || undefined,
-    })
-      .then((response) => {
-        if (!active) return
-        setProcessVersions(response.data)
+  const loadVersions = useCallback(
+    async (cursor?: string) => {
+      const generation = ++requestGeneration.current
+      if (!selectedProcessCode) {
+        setProcessVersions([])
+        setVersionCursor(undefined)
+        setVersionsLoading(false)
+        return
+      }
+      setVersionsLoading(true)
+      setVersionsError(false)
+      try {
+        const response = await listProcessVersions(selectedProcessCode, {
+          limit: 100,
+          versionPrefix: versionPrefix || undefined,
+          cursor,
+        })
+        if (generation !== requestGeneration.current) return
         const requested = pendingSelection.current
         pendingSelection.current = undefined
-        if (
-          requested &&
-          selectedProcessCode === initialProcessCode &&
-          !versionPrefix &&
-          response.data.some(
+        if (requested && selectedProcessCode === initialProcessCode && !versionPrefix && !cursor) {
+          const selected = response.data.find(
             (item) => item.processCode === selectedProcessCode && item.version === requested
           )
-        ) {
-          form.setFieldValue('version', requested)
+          if (selected) {
+            form.setFieldValue('version', requested)
+            setSelectedVersion(selected)
+          }
         }
-      })
-      .catch(() => {
-        if (active) setVersionsError(true)
-      })
-      .finally(() => {
-        if (active) setVersionsLoading(false)
-      })
+        setProcessVersions((previous) =>
+          Array.from(
+            new Map(
+              [...(cursor ? previous : []), ...response.data].map((version) => [
+                version.version,
+                version,
+              ])
+            ).values()
+          )
+        )
+        setVersionCursor({
+          processCode: selectedProcessCode,
+          prefix: versionPrefix,
+          cursor: response.nextCursor ?? undefined,
+        })
+        failedCursor.current = undefined
+      } catch {
+        if (generation === requestGeneration.current) {
+          failedCursor.current = { processCode: selectedProcessCode, prefix: versionPrefix, cursor }
+          setVersionsError(true)
+        }
+      } finally {
+        if (generation === requestGeneration.current) setVersionsLoading(false)
+      }
+    },
+    [form, initialProcessCode, selectedProcessCode, versionPrefix]
+  )
+
+  useEffect(() => {
+    // Keep visible choices selectable until the same process's next search succeeds.
+    setVersionCursor(undefined)
+    failedCursor.current = undefined
+    void loadVersions()
     return () => {
-      active = false
+      requestGeneration.current += 1
     }
-  }, [selectedProcessCode, versionPrefix, versionRefresh, initialProcessCode, form])
+  }, [loadVersions])
+
+  const currentCursor =
+    versionCursor?.processCode === selectedProcessCode &&
+    versionCursor?.prefix === versionSearch &&
+    versionPrefix === versionSearch
+      ? versionCursor?.cursor
+      : undefined
 
   return {
-    processVersions,
+    processVersions: processVersions.filter(
+      (version) => version.processCode === selectedProcessCode
+    ),
     handleVersionSearch: setVersionSearch,
-    retryVersions: () => setVersionRefresh((value) => value + 1),
+    handleVersionSelection: (value: string) => {
+      setSelectedVersion(
+        processVersions.find(
+          (version) => version.processCode === selectedProcessCode && version.version === value
+        )
+      )
+    },
+    selectedVersion:
+      selectedVersion?.processCode === selectedProcessCode ? selectedVersion : undefined,
+    hasMoreVersions: Boolean(currentCursor),
+    loadMoreVersions: () => {
+      if (currentCursor && !versionsLoading) void loadVersions(currentCursor)
+    },
+    retryVersions: () => {
+      if (versionPrefix !== versionSearch) return
+      const failure = failedCursor.current
+      const cursor =
+        failure?.processCode === selectedProcessCode && failure?.prefix === versionPrefix
+          ? failure?.cursor
+          : undefined
+      void loadVersions(cursor)
+    },
     versionsError,
-    versionsLoading,
+    versionsLoading: versionsLoading || versionPrefix !== versionSearch,
   }
 }
 
@@ -335,72 +431,74 @@ function useDeploymentSubmission(formData: DeploymentFormValues, t: TFunction) {
     }
   }, [])
 
-  const handleDeploy = useCallback(async () => {
-    if (submitting.current || (recovery && recovery.state !== 'ready')) return
-    submitting.current = true
-    setDeployStatus('deploying')
-    let submitted = false
-    try {
-      const fields = createDeploymentRequest(formData, '0', '')
-      const fingerprint = JSON.stringify(fields)
-      if (submission.current?.fingerprint !== fingerprint) {
+  const prepareReview = useCallback(
+    async (values: DeploymentFormValues, force = false) => {
+      if (submitting.current) return
+      const fields = createDeploymentRequest(values, '0', '')
+      const nextFingerprint = JSON.stringify(fields)
+      // Returning to Review must retain an uncertain request or a definitive conflict.
+      if (!force && routeRecovery?.fingerprint === nextFingerprint) return
+      const conflicted = force && routeRecovery?.conflicted
+      submitting.current = true
+      setRouteRecovery({ fingerprint: nextFingerprint, state: 'loading', conflicted })
+      try {
         const route = await getDeploymentRoute(fields.processCode, fields.alias)
-        if (!active.current) return
         submission.current = {
-          fingerprint,
+          fingerprint: nextFingerprint,
           request: {
             ...fields,
             expectedRouteRevision: route?.revision ?? '0',
             idempotencyKey: createUniqueId(),
           },
         }
+        setRouteRecovery({ fingerprint: nextFingerprint, state: 'ready', route, conflicted })
+        setDeployStatus('idle')
+      } catch {
+        setRouteRecovery({
+          fingerprint: nextFingerprint,
+          state: 'required',
+          failed: true,
+          conflicted,
+        })
+      } finally {
+        submitting.current = false
       }
-      // An uncertain response must replay the exact body, including the original CAS revision.
-      setRouteRecovery(undefined)
-      submitted = true
-      const deployment = await createDeployment(submission.current.request)
-      if (!active.current) return
+    },
+    [routeRecovery]
+  )
+
+  const handleDeploy = useCallback(async () => {
+    const intent = submission.current
+    if (
+      submitting.current ||
+      recovery?.state !== 'ready' ||
+      !intent ||
+      intent.fingerprint !== fingerprint ||
+      (formData.strategy === 'canary' && !recovery.route?.stableVersion)
+    )
+      return
+    submitting.current = true
+    setDeployStatus('deploying')
+    // An uncertain response must replay the exact body, including the reviewed CAS revision.
+    setRouteRecovery({ ...recovery, submitted: true })
+    try {
+      const deployment = await createDeployment(intent.request)
       setCreatedDeploymentId(deployment.id)
       setDeployStatus('success')
     } catch (error) {
-      if (!active.current) return
       setDeployStatus('failed')
-      if (submitted && isRouteRevisionConflict(error) && submission.current) {
-        setRouteRecovery({ fingerprint: submission.current.fingerprint, state: 'required' })
+      if (isRouteRevisionConflict(error)) {
+        setRouteRecovery({ fingerprint: intent.fingerprint, state: 'required', conflicted: true })
       }
-      message.error(t('deployment.wizard.deployFailed'))
+      if (active.current) message.error(t('deployment.wizard.deployFailed'))
     } finally {
       submitting.current = false
     }
-  }, [formData, message, recovery, t])
+  }, [fingerprint, formData.strategy, message, recovery, t])
 
   const reloadRoute = useCallback(async () => {
-    const original = submission.current
-    if (submitting.current || !original || recovery?.state !== 'required') return
-    submitting.current = true
-    setRouteRecovery({ fingerprint: original.fingerprint, state: 'loading' })
-    try {
-      const route = await getDeploymentRoute(original.request.processCode, original.request.alias)
-      if (!active.current || submission.current !== original) return
-      // Re-reading only prepares a new intent; a separate Deploy click confirms it.
-      submission.current = {
-        fingerprint: original.fingerprint,
-        request: {
-          ...original.request,
-          expectedRouteRevision: route?.revision ?? '0',
-          idempotencyKey: createUniqueId(),
-        },
-      }
-      setRouteRecovery({ fingerprint: original.fingerprint, state: 'ready', route })
-      setDeployStatus('idle')
-    } catch {
-      if (!active.current) return
-      // Preserve the original intent when the authoritative route could not be read.
-      setRouteRecovery({ fingerprint: original.fingerprint, state: 'required', failed: true })
-    } finally {
-      submitting.current = false
-    }
-  }, [recovery])
+    if (recovery?.state === 'required') await prepareReview(formData, true)
+  }, [formData, prepareReview, recovery])
 
   const resetDeployment = useCallback(() => {
     setCreatedDeploymentId(undefined)
@@ -413,10 +511,23 @@ function useDeploymentSubmission(formData: DeploymentFormValues, t: TFunction) {
     createdDeploymentId,
     deployStatus,
     handleDeploy,
+    prepareReview,
     reloadRoute,
     resetDeployment,
     routeRecovery: recovery,
   }
+}
+
+function previewMockRoute(
+  current: number,
+  alias: string | undefined,
+  code: string | undefined,
+  strategy: DeploymentFormValues['strategy'],
+  version?: string
+) {
+  if (current !== 1 || !alias || !code || !isOperateMockMode()) return {}
+  const route = getMockDeploymentRoute(code, alias)
+  return { route, routeWarning: deploymentWarning(route, strategy, version) }
 }
 
 function useDeploymentWizardState(
@@ -433,11 +544,13 @@ function useDeploymentWizardState(
   const selectedStrategy = Form.useWatch('strategy', form) ?? formData.strategy ?? 'all_at_once'
   const selectedProcessCode = Form.useWatch('processCode', form) ?? formData.processCode
   const alias = Form.useWatch('alias', form)
-  const inspectRoute = current === 1 && alias && selectedProcessCode && isOperateMockMode()
-  const route = inspectRoute ? getMockDeploymentRoute(selectedProcessCode, alias) : undefined
-  const routeWarning = inspectRoute
-    ? deploymentWarning(route, selectedStrategy, formData.version)
-    : undefined
+  const { route, routeWarning } = previewMockRoute(
+    current,
+    alias,
+    selectedProcessCode,
+    selectedStrategy,
+    formData.version
+  )
   const canAdvance =
     useCanAdvance(form, current, selectedProcessCode, selectedStrategy, alias) && !routeWarning
   const clearMissingSelection = useCallback(
@@ -464,10 +577,11 @@ function useDeploymentWizardState(
 
   useInitialProcessSelection(form, initialProcessCode)
 
-  const selectedVersion = useMemo(
-    () => processVersions.processVersions.find((version) => version.version === formData.version),
-    [formData.version, processVersions.processVersions]
-  )
+  const selectedVersion =
+    processVersions.selectedVersion?.processCode === formData.processCode &&
+    processVersions.selectedVersion?.version === formData.version
+      ? processVersions.selectedVersion
+      : undefined
   const selectedAliasPreset = formData.alias ? getDeploymentAliasPreset(formData.alias) : undefined
   const deployment = useDeploymentSubmission(formData, t)
   const advancing = useRef(false)
@@ -477,12 +591,14 @@ function useDeploymentWizardState(
     try {
       const values = await validatedStepValues(form)
       if (!values) return
-      setFormData((previous) => ({ ...previous, ...values }))
+      const reviewedValues = { ...formData, ...values }
+      setFormData(reviewedValues)
       setCurrent((step) => step + 1)
+      if (current === 1) await deployment.prepareReview(reviewedValues)
     } finally {
       advancing.current = false
     }
-  }, [form])
+  }, [current, deployment.prepareReview, form, formData])
 
   const handlePrev = useCallback(() => setCurrent((step) => step - 1), [])
 
@@ -501,6 +617,10 @@ function useDeploymentWizardState(
     createdDeploymentId: deployment.createdDeploymentId,
     current,
     deployStatus: deployment.deployStatus,
+    hasMoreProcesses: processOptions.hasMoreProcesses,
+    hasMoreVersions: processVersions.hasMoreVersions,
+    loadMoreProcesses: processOptions.loadMoreProcesses,
+    loadMoreVersions: processVersions.loadMoreVersions,
     processOptions: processOptions.processOptions,
     processesError: processOptions.processesError,
     processesLoading: processOptions.processesLoading,
@@ -513,6 +633,7 @@ function useDeploymentWizardState(
     handlePrev,
     handleReset,
     handleVersionSearch: processVersions.handleVersionSearch,
+    handleVersionSelection: processVersions.handleVersionSelection,
     retryProcesses: processOptions.retryProcesses,
     retryVersions: processVersions.retryVersions,
     reloadRoute: deployment.reloadRoute,
@@ -526,6 +647,10 @@ function useDeploymentWizardState(
 }
 
 function SelectProcessStep({
+  hasMoreProcesses,
+  hasMoreVersions,
+  loadMoreProcesses,
+  loadMoreVersions,
   processOptions,
   processesError,
   processesLoading,
@@ -533,12 +658,17 @@ function SelectProcessStep({
   form,
   onProcessSearch,
   onVersionSearch,
+  onVersionSelection,
   onRetryProcesses,
   onRetryVersions,
   t,
   versionsLoading,
   versionsError,
 }: {
+  hasMoreProcesses: boolean
+  hasMoreVersions: boolean
+  loadMoreProcesses: () => void
+  loadMoreVersions: () => void
   processOptions: string[]
   processesError: boolean
   processesLoading: boolean
@@ -546,6 +676,7 @@ function SelectProcessStep({
   form: DeploymentForm
   onProcessSearch: (keyword: string) => void
   onVersionSearch: (prefix: string) => void
+  onVersionSelection: (version: string) => void
   onRetryProcesses: () => void
   onRetryVersions: () => void
   t: TFunction
@@ -571,6 +702,16 @@ function SelectProcessStep({
             filterOption={false}
             onSearch={onProcessSearch}
             loading={processesLoading}
+            popupRender={(menu) => (
+              <>
+                {menu}
+                {hasMoreProcesses && (
+                  <Button block type="text" loading={processesLoading} onClick={loadMoreProcesses}>
+                    {t('executions.moreChoices')}
+                  </Button>
+                )}
+              </>
+            )}
           >
             {processOptions.map((code) => (
               <Option key={code} value={code}>
@@ -590,10 +731,21 @@ function SelectProcessStep({
             filterOption={false}
             loading={versionsLoading}
             onSearch={onVersionSearch}
+            onChange={onVersionSelection}
             placeholder={t('deployment.wizard.versionPlaceholder')}
             showSearch
             size="large"
             notFoundContent={t('deployment.wizard.noPublishedVersions')}
+            popupRender={(menu) => (
+              <>
+                {menu}
+                {hasMoreVersions && (
+                  <Button block type="text" loading={versionsLoading} onClick={loadMoreVersions}>
+                    {t('executions.moreChoices')}
+                  </Button>
+                )}
+              </>
+            )}
           >
             {processVersions.map((version) => (
               <Option key={version.version} value={version.version}>
@@ -691,26 +843,77 @@ function AliasStep({ state, t }: { state: DeploymentWizardState; t: TFunction })
   )
 }
 
+function routeReviewMessage(recovery: RouteRecovery): string {
+  if (recovery.state === 'loading') return 'deployment.wizard.routeReading'
+  if (!recovery.failed) return 'deployment.wizard.routeConflictDescription'
+  return recovery.conflicted
+    ? 'deployment.wizard.routeReloadFailed'
+    : 'deployment.wizard.initialRouteFailed'
+}
+
+function RoutePreviewDetails({
+  recovery,
+  formData,
+  t,
+}: {
+  recovery: RouteRecovery
+  formData: DeploymentFormValues
+  t: TFunction
+}) {
+  const canary = formData.strategy === 'canary'
+  return (
+    <>
+      <p>
+        {t(
+          recovery.submitted
+            ? 'deployment.wizard.submittedRoute'
+            : 'deployment.wizard.reviewRefreshedRoute'
+        )}
+      </p>
+      {recovery.route ? (
+        <dl className={styles.confirmGrid}>
+          <dt>{t('deployment.wizard.currentStableVersion')}</dt>
+          <dd>{recovery.route.stableVersion ?? t('deployment.retiredAlias')}</dd>
+          <dt>{t('deployment.wizard.currentCandidateVersion')}</dt>
+          <dd>{recovery.route.candidateVersion ?? t('deployment.wizard.noCandidate')}</dd>
+          <dt>{t('deployment.wizard.currentCandidateWeight')}</dt>
+          <dd>{recovery.route.candidateWeightBps ?? 0} bps</dd>
+        </dl>
+      ) : (
+        <p>{t('deployment.wizard.routeAbsent')}</p>
+      )}
+      <dl className={styles.confirmGrid}>
+        <dt>{t('deployment.wizard.targetStableVersion')}</dt>
+        <dd>{canary ? (recovery.route?.stableVersion ?? '—') : formData.version}</dd>
+        <dt>{t('deployment.wizard.targetCandidateVersion')}</dt>
+        <dd>{canary ? formData.version : t('deployment.wizard.noCandidate')}</dd>
+        <dt>{t('deployment.wizard.targetCandidateWeight')}</dt>
+        <dd>{canary ? (formData.canaryWeightBps ?? 1_000) : 0} bps</dd>
+      </dl>
+    </>
+  )
+}
+
 function RouteRecoveryNotice({
   recovery,
+  formData,
   reload,
   t,
 }: {
   recovery: RouteRecovery
+  formData: DeploymentFormValues
   reload: () => Promise<void>
   t: TFunction
 }) {
   if (recovery.state !== 'ready') {
     return (
       <Alert
-        type="warning"
+        type={recovery.state === 'loading' ? 'info' : 'warning'}
         showIcon
-        title={t('deployment.wizard.routeConflict')}
-        description={t(
-          recovery.failed
-            ? 'deployment.wizard.routeReloadFailed'
-            : 'deployment.wizard.routeConflictDescription'
+        title={t(
+          recovery.conflicted ? 'deployment.wizard.routeConflict' : 'deployment.wizard.routeReview'
         )}
+        description={t(routeReviewMessage(recovery))}
         action={
           <Button
             loading={recovery.state === 'loading'}
@@ -723,7 +926,6 @@ function RouteRecoveryNotice({
       />
     )
   }
-
   return (
     <Alert
       type="info"
@@ -731,22 +933,44 @@ function RouteRecoveryNotice({
       title={t('deployment.wizard.refreshedRouteRevision', {
         revision: recovery.route?.revision ?? '0',
       })}
-      description={
-        <>
-          <p>{t('deployment.wizard.reviewRefreshedRoute')}</p>
-          {recovery.route ? (
-            <dl className={styles.confirmGrid}>
-              <dt>{t('deployment.wizard.currentStableVersion')}</dt>
-              <dd>{recovery.route.stableVersion ?? t('deployment.retiredAlias')}</dd>
-              <dt>{t('deployment.wizard.currentCandidateVersion')}</dt>
-              <dd>{recovery.route.candidateVersion ?? t('deployment.wizard.noCandidate')}</dd>
-            </dl>
-          ) : (
-            <p>{t('deployment.wizard.routeAbsent')}</p>
-          )}
-        </>
-      }
+      description={<RoutePreviewDetails recovery={recovery} formData={formData} t={t} />}
     />
+  )
+}
+
+function isDeploymentReviewReady(
+  formData: DeploymentFormValues,
+  recovery: RouteRecovery | undefined
+): boolean {
+  return (
+    recovery?.state === 'ready' &&
+    (formData.strategy !== 'canary' || Boolean(recovery.route?.stableVersion))
+  )
+}
+
+function RouteConfirmation({ state, t }: { state: DeploymentWizardState; t: TFunction }) {
+  if (!state.routeRecovery) return null
+  return (
+    <>
+      <RouteRecoveryNotice
+        recovery={state.routeRecovery}
+        formData={state.formData}
+        reload={state.reloadRoute}
+        t={t}
+      />
+      {state.routeRecovery.state === 'ready' &&
+        (isDeploymentReviewReady(state.formData, state.routeRecovery) ? (
+          <Alert
+            title={t('deployment.wizard.readyTitle')}
+            description={t('deployment.wizard.readyDesc')}
+            type="success"
+            showIcon
+            icon={<CheckOutlined />}
+          />
+        ) : (
+          <Alert type="warning" showIcon title={t('deployment.wizard.canaryNeedsStable')} />
+        ))}
+    </>
   )
 }
 
@@ -761,7 +985,17 @@ function ConfirmStep({ state, t }: { state: DeploymentWizardState; t: TFunction 
           <dt>{t('deployment.wizard.processType')}</dt>
           <dd>{state.selectedVersion?.modelType}</dd>
           <dt>{t('deployment.version')}</dt>
-          <dd>{state.formData.version}</dd>
+          <dd>
+            <Space wrap>
+              {state.formData.version}
+              {!isOperateMockMode() && state.formData.processCode && state.formData.version && (
+                <PublishedVersionReviewButton
+                  processCode={state.formData.processCode}
+                  version={state.formData.version}
+                />
+              )}
+            </Space>
+          </dd>
           <dt>{t('deployment.alias')}</dt>
           <dd>
             {state.selectedAliasPreset
@@ -788,18 +1022,7 @@ function ConfirmStep({ state, t }: { state: DeploymentWizardState; t: TFunction 
         </dl>
       </div>
 
-      {state.routeRecovery && (
-        <RouteRecoveryNotice recovery={state.routeRecovery} reload={state.reloadRoute} t={t} />
-      )}
-      {(!state.routeRecovery || state.routeRecovery.state === 'ready') && (
-        <Alert
-          title={t('deployment.wizard.readyTitle')}
-          description={t('deployment.wizard.readyDesc')}
-          type="success"
-          showIcon
-          icon={<CheckOutlined />}
-        />
-      )}
+      <RouteConfirmation state={state} t={t} />
     </div>
   )
 }
@@ -808,6 +1031,10 @@ function StepContent({ state, t }: { state: DeploymentWizardState; t: TFunction 
   if (state.current === 0) {
     return (
       <SelectProcessStep
+        hasMoreProcesses={state.hasMoreProcesses}
+        hasMoreVersions={state.hasMoreVersions}
+        loadMoreProcesses={state.loadMoreProcesses}
+        loadMoreVersions={state.loadMoreVersions}
         processOptions={state.processOptions}
         processesError={state.processesError}
         processesLoading={state.processesLoading}
@@ -815,6 +1042,7 @@ function StepContent({ state, t }: { state: DeploymentWizardState; t: TFunction 
         form={state.form}
         onProcessSearch={state.handleProcessSearch}
         onVersionSearch={state.handleVersionSearch}
+        onVersionSelection={state.handleVersionSelection}
         onRetryProcesses={state.retryProcesses}
         onRetryVersions={state.retryVersions}
         t={t}
@@ -844,11 +1072,17 @@ function WizardActions({
 }) {
   const deploying = state.deployStatus === 'deploying'
   const readingRoute = state.routeRecovery?.state === 'loading'
-  const routeNeedsReview = state.routeRecovery && state.routeRecovery.state !== 'ready'
+  const routeNeedsReview = !isDeploymentReviewReady(state.formData, state.routeRecovery)
 
   return (
     <div className={styles.actions}>
-      <Space>
+      <Button
+        onClick={() => navigate(ROUTES.OPERATE_DEPLOYMENTS)}
+        disabled={deploying || readingRoute}
+      >
+        {t('common.cancel')}
+      </Button>
+      <Space wrap>
         {state.current > 0 && !deploying && !readingRoute && (
           <Button onClick={state.handlePrev}>{t('common.previous')}</Button>
         )}
@@ -882,12 +1116,6 @@ function WizardActions({
             {deploying ? t('deployment.wizard.deploying') : t('deployment.deploy')}
           </Button>
         )}
-        <Button
-          onClick={() => navigate(ROUTES.OPERATE_DEPLOYMENTS)}
-          disabled={deploying || readingRoute}
-        >
-          {t('common.cancel')}
-        </Button>
       </Space>
     </div>
   )
@@ -989,7 +1217,7 @@ function DeploymentSession({
         accent="operate"
         compact
       />
-      <Steps current={state.current} items={steps} className={styles.steps} />
+      <Steps current={state.current} items={steps} size="small" className={styles.steps} />
       <div className={styles.stepContent}>
         <StepContent state={state} t={t} />
       </div>

@@ -34,13 +34,17 @@ class MySqlDurableEffectFaultTest extends DurableEffectFaultContract {
         .asCompatibleSubstituteFor("mysql"));
 
     @Override
+    protected DataSource migrationDataSource() {
+        return new DriverManagerDataSource(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
+    }
+
+    @Override
     protected DataSource resetDatabase() {
         DataSource dataSource =
                 new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
-        DataSource migration = new DriverManagerDataSource(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
         Flyway flyway = Flyway
             .configure()
-            .dataSource(migration)
+            .dataSource(migrationDataSource())
             .locations("classpath:db/compileflow-durable/mysql/migration")
             .cleanDisabled(false)
             .load();

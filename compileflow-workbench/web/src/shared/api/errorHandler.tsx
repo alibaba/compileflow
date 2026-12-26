@@ -178,15 +178,3 @@ export function GlobalErrorHandler() {
 
   return null
 }
-
-/** Whether a classified query failure is transient. Mutating requests must not be replayed. */
-export function isTransientApiError(error: Error): boolean {
-  if (error instanceof NetworkError || error instanceof TimeoutError) {
-    return true
-  }
-  return (
-    error instanceof AppError &&
-    typeof error.context?.statusCode === 'number' &&
-    [408, 429, 502, 503, 504].includes(error.context.statusCode)
-  )
-}

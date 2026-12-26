@@ -1,13 +1,14 @@
 import { BookOutlined, BranchesOutlined, DashboardOutlined, HomeOutlined } from '@ant-design/icons'
-import type { MenuProps } from 'antd'
+import type { MenuProps, MenuRef } from 'antd'
 import { Menu } from 'antd'
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 
 import { isSiteWorkbench } from '@/shared/config/siteEntry'
 import { useTheme } from '@/shared/contexts/ThemeContext'
 import { isHubRootPath } from '@/shared/navigation/hubRoots'
-import { isRouteWithin, MODULE_META, ROUTES } from '@/shared/navigation/routes'
+import { isRouteWithin, matchesRoute, MODULE_META, ROUTES } from '@/shared/navigation/routes'
 
 import styles from './NavMenu.module.css'
 
@@ -17,6 +18,13 @@ interface NavMenuProps {
 }
 
 export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
+  const menuRef = useRef<MenuRef>(null)
+  useLayoutEffect(() => {
+    // Commit the menu layout before its nested ResizeObservers subscribe.
+    // WebKit can otherwise deliver stale zero-sized entries on the initial render.
+    if (mode === 'horizontal') menuRef.current?.menu?.list.getBoundingClientRect()
+  }, [mode])
+
   const location = useLocation()
   const { t } = useTranslation()
   const { theme } = useTheme()
@@ -64,7 +72,7 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
   }
 
   const getActiveKey = () => {
-    if (location.pathname === ROUTES.HOME) return ROUTES.HOME
+    if (matchesRoute(location.pathname, ROUTES.HOME)) return ROUTES.HOME
     return [ROUTES.LEARN, ROUTES.BUILD, ROUTES.OPERATE].find((root) =>
       isRouteWithin(location.pathname, root)
     )
@@ -75,6 +83,7 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
 
   return (
     <Menu
+      ref={menuRef}
       role="navigation"
       aria-label={t('navigation.mainMenu')}
       theme={theme === 'dark' ? 'dark' : 'light'}

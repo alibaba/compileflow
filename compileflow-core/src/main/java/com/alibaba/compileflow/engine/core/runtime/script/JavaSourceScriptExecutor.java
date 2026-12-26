@@ -231,8 +231,11 @@ public final class JavaSourceScriptExecutor implements ScriptExecutor {
             .stream()
             .map(ScriptProgramSpec.Input::name)
             .collect(Collectors.toSet());
-        String contextParameter = "input";
-        while (inputNames.contains(contextParameter)) {
+        // The generated class name already incorporates the source and the full signature.
+        // Keep the implementation binding out of ordinary script names, including locals
+        // and lambda parameters. Retain the single Map argument even for wide input lists.
+        String contextParameter = simpleName + "$bindings";
+        while (inputNames.contains(contextParameter) || spec.source().contains(contextParameter)) {
             contextParameter = '_' + contextParameter;
         }
         StringBuilder source = new StringBuilder();

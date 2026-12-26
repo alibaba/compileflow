@@ -8,7 +8,8 @@ import type {
   UnifiedProcessDefinition,
 } from '@/shared/processes/types/flowDefinition'
 
-import { evaluateSafeExpression, evaluateSafeJavaCondition } from './safeExpressionEvaluator'
+import { evaluateSafeJavaCondition } from './safeExpressionEvaluator'
+import { prepareSimulationVariables, previewScript } from './scriptPreview'
 import {
   SIM_ERROR_CALLED_PROCESS_UNSUPPORTED,
   SIM_ERROR_CONCURRENT_GATEWAY_UNSUPPORTED,
@@ -42,6 +43,7 @@ export enum ExecutionState {
   READY = 'ready', // 准备就绪
   RUNNING = 'running', // 运行中
   PAUSED = 'paused', // 暂停（断点）
+  TRACED = 'traced', // 仅预览路径，未执行服务
   COMPLETED = 'completed', // 已完成
   ERROR = 'error', // 错误
 }
@@ -73,6 +75,9 @@ export interface ExecutionEvent {
 
   /** 节点ID */
   nodeId?: string
+
+  /** 已走过此服务节点，但未执行宿主调用。 */
+  serviceTrace?: boolean
 
   /** 连接线ID */
   connectionId?: string
@@ -216,7 +221,7 @@ export class ProcessSimulationEngine {
         'Engine is already running or paused'
       )
     }
-    this.initializeRun(initialVariables)
+    this.initializeRun()
     const generation = this.generation
     const context = this.context
     const events = this.events
@@ -233,6 +238,7 @@ export class ProcessSimulationEngine {
     const startNode = starts[0]
 
     try {
+      context.variables = prepareSimulationVariables(this.flowDef.variables ?? [], initialVariables)
       await this.executeNode(startNode.id, generation)
       this.requireGeneration(generation)
       return this.result(this.state, context, events)
@@ -341,7 +347,7 @@ export class ProcessSimulationEngine {
     this.requireSupportedRouting(node)
     await this.executeNodeLogic(node)
     this.requireGeneration(generation)
-    this.exitNode(nodeId)
+    this.exitNode(node)
     this.requireGeneration(generation)
 
     if (this.isEndNode(node)) {
@@ -377,11 +383,14 @@ export class ProcessSimulationEngine {
     })
   }
 
-  private exitNode(nodeId: string): void {
+  private exitNode(node: BaseNode): void {
     this.emitEvent({
       type: 'node-exit',
       timestamp: Date.now(),
-      nodeId,
+      nodeId: node.id,
+      ...(SERVICE_TASK_TYPES.has(node.type) && node.properties.action
+        ? { serviceTrace: true }
+        : {}),
     })
   }
 
@@ -553,7 +562,13 @@ export class ProcessSimulationEngine {
       return
     }
     if (SCRIPT_TASK_TYPES.has(node.type)) {
-      await this.executeScript(node)
+      const output = previewScript(
+        node.id,
+        scriptAction(node),
+        this.flowDef.variables ?? [],
+        this.context.variables
+      )
+      if (output) this.setVariable(output.target, output.value)
       return
     }
     const unsupportedError = simulationUnsupportedError(node.type)
@@ -580,29 +595,6 @@ export class ProcessSimulationEngine {
     // output mapping a service task must not write to process variables.
   }
 
-  private async executeScript(node: BaseNode): Promise<void> {
-    const action = scriptAction(node)
-    const rawScript = action?.source
-
-    try {
-      // This local calculator previews one assignment over process variables only.
-      // Providers, mappings and Effect execution require the real engine.
-      requireAssignmentPreview(action)
-      if (typeof rawScript !== 'string') throw new Error('Script source is required')
-      const assignmentMatch = rawScript.trim().match(/^([A-Za-z_$][\w$]*)\s*=\s*(.+?)\s*;?$/s)
-      if (!assignmentMatch) {
-        throw new Error('Only one variable assignment can be simulated')
-      }
-      const varName = assignmentMatch[1]
-      const condition = assignmentMatch[2]
-
-      const value = this.evaluateScriptPreview(condition)
-      this.setVariable(varName, value)
-    } catch (error) {
-      throw new Error(`${SIM_ERROR_EXPRESSION_EVALUATION_FAILED}:${node.id}`, { cause: error })
-    }
-  }
-
   private evaluateExclusive(connections: BaseConnection[]): BaseConnection | null {
     for (const connection of connections) {
       if (!connection.condition) continue
@@ -618,10 +610,6 @@ export class ProcessSimulationEngine {
     }
 
     return connections.find((connection) => !connection.condition) ?? null
-  }
-
-  private evaluateScriptPreview(condition: string): unknown {
-    return evaluateSafeExpression(condition, this.context.variables)
   }
 
   private evaluateCondition(condition: string): boolean {
@@ -668,12 +656,11 @@ export class ProcessSimulationEngine {
     })
   }
 
-  private initializeRun(initialVariables: Record<string, unknown>): void {
-    const variables = new Map(Object.entries(structuredClone(initialVariables)))
+  private initializeRun(): void {
     this.generation++
     this.state = ExecutionState.RUNNING
     this.context = {
-      variables,
+      variables: new Map(),
       path: [],
       currentNodeId: null,
       startTime: Date.now(),
@@ -703,7 +690,7 @@ export class ProcessSimulationEngine {
       this.requireSupportedRouting(node)
       await this.executeNodeLogic(node)
       this.requireGeneration(generation)
-      this.exitNode(node.id)
+      this.exitNode(node)
       this.requireGeneration(generation)
       if (!this.isEndNode(node)) {
         await this.executeOutgoingConnections(
@@ -736,7 +723,9 @@ export class ProcessSimulationEngine {
   }
 
   private completeRun(): void {
-    this.state = ExecutionState.COMPLETED
+    this.state = this.events.some((e) => e.serviceTrace)
+      ? ExecutionState.TRACED
+      : ExecutionState.COMPLETED
     this.context.endTime = Date.now()
   }
 
@@ -786,21 +775,6 @@ function scriptAction(node: BaseNode): ActionDefinition | undefined {
     execution: properties.execution,
     invocationPolicy: properties.invocationPolicy,
     effectPolicy: properties.effectPolicy,
-  }
-}
-
-function requireAssignmentPreview(action: ActionDefinition | undefined): void {
-  if (
-    action &&
-    (action.actionType !== 'script' ||
-      !['java', 'qlexpress'].includes(action.language ?? '') ||
-      action.mappings?.length ||
-      action.execution === 'effect')
-  ) {
-    throw new Error('Script action semantics are outside the assignment preview subset')
-  }
-  if (Object.values(action?.invocationPolicy ?? {}).some((value) => value !== undefined)) {
-    throw new Error('Invocation policy requires the real engine')
   }
 }
 

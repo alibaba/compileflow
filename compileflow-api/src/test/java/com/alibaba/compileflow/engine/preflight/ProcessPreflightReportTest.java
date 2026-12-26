@@ -15,9 +15,69 @@ package com.alibaba.compileflow.engine.preflight;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.alibaba.compileflow.engine.ProcessModelType;
+import com.alibaba.compileflow.engine.ProcessRef;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightGraph.Call;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightGraph.Definition;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport.ItemStatus;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport.ItemType;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class ProcessPreflightReportTest {
+    private static final Definition ROOT = new Definition("flow", ProcessModelType.TBBPM, "a".repeat(64), null);
+
+    @Test
+    void callGraphIsAnImmutableSnapshot() {
+        var version = ProcessRef.version("child", "v1");
+        var target = new Definition("child", ProcessModelType.BPMN, "b".repeat(64), version);
+        var call = new Call(ROOT, "first", target);
+        var source = new ArrayList<>(List.of(call));
+        var calls = Collections.unmodifiableList(source);
+        var graph = new ProcessPreflightGraph(ROOT, calls);
+        source.clear();
+        assertThat(calls).isEmpty();
+        var report = ProcessPreflightReport
+            .builder()
+            .code("flow")
+            .addItem(ItemType.RUNTIME_CHECK, ItemStatus.PASS, 1L, "ok")
+            .callGraph(graph)
+            .build();
+        assertThat(report.callGraph()).contains(graph);
+        assertThat(graph.calls()).containsExactly(call);
+        assertThatThrownBy(() -> graph.calls().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void hidesGraphsWithoutASuccessfulRuntimeCheckOrAfterAnyFailure() {
+        var graph = new ProcessPreflightGraph(ROOT, List.of());
+        var report = ProcessPreflightReport.builder().code("flow").callGraph(graph);
+        assertThat(report.addItem(ItemType.LINT, ItemStatus.PASS, 0L, "ok").build().callGraph()).isEmpty();
+        assertThat(report.addItem(ItemType.RUNTIME_CHECK, ItemStatus.TIMEOUT, 2L, "timeout").build().callGraph()).isEmpty();
+        assertThat(ProcessPreflightReport
+            .builder()
+            .code("flow")
+            .callGraph(graph)
+            .addItem(ItemType.LINT, ItemStatus.FAIL, 1L, "bad")
+            .addItem(ItemType.RUNTIME_CHECK, ItemStatus.PASS, 1L, "ok")
+            .build()
+            .callGraph())
+            .isEmpty();
+        assertThatThrownBy(() -> report.code("other").build()).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void rejectsInvalidSnapshotIdentities() {
+        assertThatThrownBy(() -> new Definition("flow", ProcessModelType.BPMN, "invalid", null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Definition("flow", ProcessModelType.BPMN, ROOT.sourceDigest(),
+                ProcessRef.version("other", "v1")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new Call(ROOT, " ", ROOT)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     private static ProcessPreflightReport reportWith(ProcessPreflightReport.ItemStatus status) {
         return ProcessPreflightReport
             .builder()

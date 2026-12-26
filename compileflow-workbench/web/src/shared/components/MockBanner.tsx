@@ -18,12 +18,18 @@ function MockBanner({ style, closable = false, onClose }: MockBannerProps) {
   }
 
   return (
-    <div className={styles.banner} style={style} role="status">
+    <div className={styles.banner} style={style}>
       <InfoCircleOutlined className={styles.icon} aria-hidden />
-      <span className={styles.text}>
-        {t('mockBanner.prefix')} <code>VITE_COMPILEFLOW_OPERATE_MODE=real</code>{' '}
-        {t('mockBanner.suffix')}
-      </span>
+      <div className={styles.text}>
+        <span role="status">{t('mockBanner.message')}</span>
+        <details className={styles.connection}>
+          <summary>{t('mockBanner.connection')}</summary>
+          <p>
+            {t('mockBanner.prefix')} <code>VITE_COMPILEFLOW_OPERATE_MODE=real</code>{' '}
+            {t('mockBanner.suffix')}
+          </p>
+        </details>
+      </div>
       {closable && (
         <button
           type="button"

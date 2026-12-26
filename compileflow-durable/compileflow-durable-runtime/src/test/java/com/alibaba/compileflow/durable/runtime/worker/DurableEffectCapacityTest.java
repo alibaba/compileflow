@@ -71,7 +71,8 @@ public class DurableEffectCapacityTest {
         try (Fixture fixture = new Fixture(2, 1, false)) {
             fixture.addDispatch(3);
             fixture.coordinator.start();
-            await(() -> fixture.actions.dispatchCalls.get() == 2);
+            fixture.actions.awaitEntries(2);
+            assertThat(fixture.actions.dispatchCalls).hasValue(2);
             await(() -> fixture.emptyRecoveryPolls.get() >= 2);
             // An idle recovery slot must remain reserved even with a dispatch backlog.
             assertThat(fixture.dispatchClaims).hasValue(2);
@@ -105,14 +106,16 @@ public class DurableEffectCapacityTest {
         try (Fixture fixture = new Fixture(3, 1, true)) {
             fixture.addRecovery(3, EffectRecoveryPlan.Mode.RECONCILE);
             fixture.coordinator.start();
-            await(() -> fixture.actions.reconcileCalls.get() == 1);
+            fixture.actions.awaitEntries(1);
+            assertThat(fixture.actions.reconcileCalls).hasValue(1);
             await(() -> fixture.emptyDispatchPolls.get() >= 2);
             assertThat(fixture.recoveryClaims).hasValue(1);
             assertThat(fixture.recovery).hasSize(2);
             assertCapacity(fixture, "effect_reconcile", 1, 1);
 
             fixture.addDispatch(1);
-            await(() -> fixture.actions.dispatchCalls.get() == 1);
+            fixture.actions.awaitEntries(1);
+            assertThat(fixture.actions.dispatchCalls).hasValue(1);
             assertThat(fixture.recoveryClaims).hasValue(1);
             assertThat(fixture.dispatchClaims).hasValue(1);
             assertThat(fixture.coordinator.workerHealthSnapshot().operations().get("effect_dispatch"))
@@ -126,7 +129,9 @@ public class DurableEffectCapacityTest {
             fixture.addDispatch(4);
             fixture.addRecovery(4, EffectRecoveryPlan.Mode.RECONCILE);
             fixture.coordinator.start();
-            await(() -> fixture.actions.dispatchCalls.get() == 2 && fixture.actions.reconcileCalls.get() == 2);
+            fixture.actions.awaitEntries(4);
+            assertThat(fixture.actions.dispatchCalls).hasValue(2);
+            assertThat(fixture.actions.reconcileCalls).hasValue(2);
             assertThat(fixture.dispatchClaims).hasValue(2);
             assertThat(fixture.recoveryClaims).hasValue(2);
             assertThat(fixture.dispatch).hasSize(2);
@@ -156,7 +161,9 @@ public class DurableEffectCapacityTest {
             assertCapacity(fixture, "effect_reconcile", 2, 0);
 
             fixture.coordinator.start();
-            await(() -> fixture.actions.dispatchCalls.get() == 4 && fixture.actions.reconcileCalls.get() == 4);
+            fixture.actions.awaitEntries(4);
+            assertThat(fixture.actions.dispatchCalls).hasValue(4);
+            assertThat(fixture.actions.reconcileCalls).hasValue(4);
             assertThat(fixture.dispatchClaims).hasValue(4);
             assertThat(fixture.recoveryClaims).hasValue(4);
             assertThat(fixture.dispatch).isEmpty();
@@ -339,6 +346,7 @@ public class DurableEffectCapacityTest {
     public static final class Actions {
         private final AtomicInteger dispatchCalls = new AtomicInteger();
         private final AtomicInteger reconcileCalls = new AtomicInteger();
+        private final Semaphore entries = new Semaphore(0);
         private final Semaphore dispatchRelease = new Semaphore(0);
         private final Semaphore recoveryRelease = new Semaphore(0);
         private final CountDownLatch interrupted;
@@ -351,15 +359,25 @@ public class DurableEffectCapacityTest {
 
         public void dispatch(String effectId) {
             dispatchCalls.incrementAndGet();
+            entries.release();
             awaitRelease(dispatchRelease);
         }
 
         public EffectReconcileOutcome<Void> reconcile() {
             reconcileCalls.incrementAndGet();
+            entries.release();
             if (blockRecovery) {
                 awaitRelease(recoveryRelease);
             }
             return EffectReconcileOutcome.confirmed(null);
+        }
+
+        // Each phase consumes its own signals, including the second start of the same coordinator.
+        private void awaitEntries(int count) throws InterruptedException {
+            assertThat(entries.tryAcquire(count, 20, TimeUnit.SECONDS))
+                .as("Waiting for %s new action entries (dispatch=%s, reconcile=%s)", count, dispatchCalls,
+                        reconcileCalls)
+                .isTrue();
         }
 
         private void awaitRelease(Semaphore release) {
@@ -367,7 +385,8 @@ public class DurableEffectCapacityTest {
             try {
                 for (; ; ) {
                     try {
-                        if (!release.tryAcquire(10, TimeUnit.SECONDS)) {
+                        // Keep the action blocked through admission and all capacity assertions.
+                        if (!release.tryAcquire(1, TimeUnit.MINUTES)) {
                             throw new IllegalStateException("Test invocation was not released");
                         }
                         return;

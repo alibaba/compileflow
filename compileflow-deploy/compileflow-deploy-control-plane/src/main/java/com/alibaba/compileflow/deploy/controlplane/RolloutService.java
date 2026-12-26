@@ -34,12 +34,16 @@ import com.alibaba.compileflow.deploy.api.rollout.RolloutPage;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutPhase;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutQuery;
 import com.alibaba.compileflow.deploy.controlplane.projection.ArtifactProjectionCoordinator;
+import com.alibaba.compileflow.deploy.controlplane.projection.DeploymentProjectionReconciler;
+import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
+import com.alibaba.compileflow.deploy.spi.store.DeployStore;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionRecord;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionStore;
 import com.alibaba.compileflow.deploy.spi.store.RolloutCreateRequest;
 import com.alibaba.compileflow.deploy.spi.store.RolloutStore;
 import com.alibaba.compileflow.deploy.spi.store.RolloutStoreQuery;
 import com.alibaba.compileflow.deploy.spi.store.RolloutPageKey;
+import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.List;
@@ -57,9 +61,30 @@ public final class RolloutService {
     private final ProcessVersionStore versionStore;
     private final ArtifactProjectionCoordinator artifactProjectionCoordinator;
     private final DeploymentOperationMetrics operationMetrics;
+    private final Optional<ReleasePolicy> releasePolicy;
 
     public RolloutService(RolloutStore rolloutStore, ProcessVersionStore versionStore,
             ArtifactProjectionCoordinator artifactProjectionCoordinator, DeploymentOperationMetrics operationMetrics) {
+        this(rolloutStore, versionStore, artifactProjectionCoordinator, operationMetrics, Optional.empty());
+    }
+
+    /**
+     * Checks each new rollout or rollback target against the same authority that commits it.
+     *
+     * @param store authority for both immutable Versions and rollout receipts
+     * @param artifactProjectionCoordinator deployment artifact transport
+     * @param operationMetrics rollout operation metrics
+     * @param policy required host decision for every new candidate
+     */
+    public RolloutService(DeployStore store, ArtifactProjectionCoordinator artifactProjectionCoordinator,
+            DeploymentOperationMetrics operationMetrics, ReleasePolicy policy) {
+        this(store, store, artifactProjectionCoordinator, operationMetrics, Optional.of(policy));
+    }
+
+    private RolloutService(RolloutStore rolloutStore, ProcessVersionStore versionStore,
+            ArtifactProjectionCoordinator artifactProjectionCoordinator, DeploymentOperationMetrics operationMetrics,
+            Optional<ReleasePolicy> releasePolicy) {
+        this.releasePolicy = releasePolicy;
         this.rolloutStore = Objects.requireNonNull(rolloutStore, "rolloutStore");
         this.versionStore = Objects.requireNonNull(versionStore, "versionStore");
         this.artifactProjectionCoordinator = Objects.requireNonNull(artifactProjectionCoordinator,
@@ -202,7 +227,11 @@ public final class RolloutService {
             return replay.get();
         }
         beforeMutation(() -> {
-            ensureArtifactAvailable(target);
+            if (releasePolicy.isPresent()) {
+                ensureApprovedArtifactsAvailable(target, releasePolicy.get());
+            } else {
+                ensureArtifactAvailable(target);
+            }
             return null;
         });
         return DeploymentStoreResults.createdRollout(request, rolloutStore.create(request));
@@ -220,16 +249,78 @@ public final class RolloutService {
         }
     }
 
-    private void ensureArtifactAvailable(ProcessRef.Version version) {
-        ProcessVersionRecord record = DeploymentStoreResults
-            .version(versionStore, version)
-            .orElseThrow(() -> DeploymentException
-                .builder(DeploymentErrorCode.VERSION_NOT_FOUND, "Target version is not published")
-                .namespace(version.namespace())
-                .code(version.code())
-                .version(version.version())
-                .build());
+    private void ensureApprovedArtifactsAvailable(ProcessRef.Version target, ReleasePolicy policy) {
+        // Check even in SOURCE mode. Never project a rejected candidate or re-read approved records.
+        var approved = ReleaseAdmission.check(versionStore, readArtifact(target), policy);
+        if (!artifactProjectionCoordinator.isProjectionRequired()) {
+            return;
+        }
+        for (ProcessVersionRecord record : approved) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw DeploymentException.fromRef(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED,
+                        "Artifact preparation was interrupted", record.getRef());
+            }
+            artifactProjectionCoordinator.ensureProjected(record);
+        }
+    }
+
+    private void ensureArtifactAvailable(ProcessRef.Version target) {
+        ProcessVersionRecord root = prepareArtifact(target);
+        if (!artifactProjectionCoordinator.isProjectionRequired() || root.getCallBindings().isEmpty()) {
+            return;
+        }
+        // Use the same bounded working set as projection repair. A retry must visit dependencies
+        // even when an earlier attempt already created the root projection.
+        var limits = DeploymentProjectionReconciler.Limits.defaults();
+        Set<ProcessRef.Version> discovered = new HashSet<>();
+        discovered.add(target);
+        ArrayDeque<ProcessCallBinding> pending = new ArrayDeque<>();
+        ProcessVersionRecord current = root;
+        int remaining = limits.maxArtifactCallSites();
+        while (true) {
+            if (current.getCallBindings().size() > remaining) {
+                throw DeploymentException.fromRef(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED,
+                        "Artifact preparation exceeded the call-site limit", current.getRef());
+            }
+            remaining -= current.getCallBindings().size();
+            for (ProcessCallBinding binding : current.getCallBindings()) {
+                if (discovered.add(binding.target())) {
+                    if (discovered.size() > limits.maxArtifactVersions()) {
+                        throw DeploymentException.fromRef(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED,
+                                "Artifact preparation exceeded the version limit", binding.target());
+                    }
+                    pending.addLast(binding);
+                }
+            }
+            if (pending.isEmpty()) {
+                return;
+            }
+            ProcessCallBinding binding = pending.removeFirst();
+            if (Thread.currentThread().isInterrupted()) {
+                throw DeploymentException.fromRef(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED,
+                        "Artifact preparation was interrupted", binding.target());
+            }
+            try {
+                current = prepareArtifact(binding.target());
+            } catch (DeploymentException failure) {
+                throw DeploymentException.fromRef(failure.getErrorCode(),
+                        "Failed to prepare the artifact for call site " + binding.callSiteId(), binding.target(),
+                        failure);
+            }
+        }
+    }
+
+    private ProcessVersionRecord prepareArtifact(ProcessRef.Version version) {
+        ProcessVersionRecord record = readArtifact(version);
         artifactProjectionCoordinator.ensureProjected(record);
+        return record;
+    }
+
+    private ProcessVersionRecord readArtifact(ProcessRef.Version version) {
+        return DeploymentStoreResults
+            .version(versionStore, version)
+            .orElseThrow(() -> DeploymentException.fromRef(DeploymentErrorCode.VERSION_NOT_FOUND,
+                    "Target version is not published", version));
     }
 
     private <T> T executeOperation(Operation operation, Supplier<T> action) {

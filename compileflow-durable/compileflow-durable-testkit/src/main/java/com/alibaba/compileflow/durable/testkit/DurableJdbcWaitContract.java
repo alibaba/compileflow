@@ -69,6 +69,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 public abstract class DurableJdbcWaitContract extends DurableStoreContract {
     protected abstract DataSource contractDataSource();
 
+    /**
+     * Supplies the connection for schema changes in test fixtures. Providers with
+     * a DML-only runtime account override this with their migration data source.
+     */
+    protected DataSource migrationDataSource() {
+        return contractDataSource();
+    }
+
     protected abstract DurableStore createWaitStore(DataSource source);
 
     @ParameterizedTest
@@ -283,18 +291,20 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
                 }
             }
             try {
-                // Both oldest Runs are busy, including every row of a limit=1/2 candidate window.
+                // Both oldest Runs stay locked until every maintenance call returns. The timeout
+                // guards against a blocked query, not the latency of a busy database.
+                int timeoutSeconds = 15;
                 assertThat(executor
                     .submit(() -> maintain(lane, limit))
-                    .get(2, TimeUnit.SECONDS)).isEqualTo(limit);
+                    .get(timeoutSeconds, TimeUnit.SECONDS)).isEqualTo(limit);
                 if (limit == 1) {
                     assertThat(executor
                         .submit(() -> maintain(lane, 1))
-                        .get(2, TimeUnit.SECONDS)).isOne();
+                        .get(timeoutSeconds, TimeUnit.SECONDS)).isOne();
                 }
                 assertThat(executor
                     .submit(() -> maintain(lane, 2))
-                    .get(2, TimeUnit.SECONDS)).isZero();
+                    .get(timeoutSeconds, TimeUnit.SECONDS)).isZero();
                 for (ProcessRun run : runs.subList(0, 2)) {
                     assertMaintenanceState(lane, run, false);
                 }
@@ -898,7 +908,7 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
             .isTrue();
         if (beforeInvocation) {
             // Simulate a previously observed clock ahead of the current database time, not a real clock change.
-            try (Connection connection = contractDataSource().getConnection();
+            try (Connection connection = migrationDataSource().getConnection();
                     var statement = connection.createStatement()) {
                 statement.execute(
                         "ALTER TABLE cf_durable_effect_attempt ALTER COLUMN issued_at SET DEFAULT '2099-01-01 00:00:00'");
@@ -1012,9 +1022,12 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
         var run = startRun();
         var turn = claimRun();
         String token = Sha256.hexDigest(UnicodeText.encodeUtf8("historical-deadline", "Digest text"));
+        var completion = new DurableStore.WaitCompletion(run.runId(), token, envelope("approved"));
+        AtomicBoolean injected = new AtomicBoolean();
+        DurableStore failingAck = createWaitStore(failFirstCommitAcknowledgement(contractDataSource(), injected));
         assertThat(store()
             .commitTurn(turn.lease(),
-                    waitDeadlineTurn(UUID.randomUUID(), 1, "approval", "approved", token, Duration.ofSeconds(2),
+                    waitDeadlineTurn(UUID.randomUUID(), 1, "approval", "approved", token, Duration.ofSeconds(5),
                             envelope("state"), envelope("token"))))
             .isTrue();
         Instant dueAt = store()
@@ -1026,13 +1039,12 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
             .findFirst()
             .orElseThrow()
             .dueAt();
-        var completion = new DurableStore.WaitCompletion(run.runId(), token, envelope("approved"));
-        AtomicBoolean injected = new AtomicBoolean();
-        DurableStore failingAck = createWaitStore(failFirstCommitAcknowledgement(contractDataSource(), injected));
         assertThatThrownBy(() -> failingAck.completeWait(completion)).isInstanceOf(DurableProcessException.class);
         assertThat(injected).isTrue();
         var resumed = claimRun();
         var original = (DurableStore.WaitResult) resumed.occurrenceResults().get(0);
+        assertThat(original.outcome()).isEqualTo(WaitOutcome.COMPLETED);
+        assertThat(original.resolvedAt()).isBefore(dueAt);
         awaitDeadline(dueAt);
         var reopened = reopenStore();
         assertThat(reopened.completeWait(completion).runId()).isEqualTo(run.runId());
@@ -1040,7 +1052,6 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
                 new DurableStore.WaitCompletion(run.runId(), token, envelope("different"))))
             .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DurableErrorCode.WAIT_COMPLETION_MISMATCH));
-        assertThat(original.resolvedAt()).isBefore(dueAt);
         assertThat(reopened.commitTurn(resumed.lease(),
                 new DurableStore.TurnCommit(List.of(), List.of(),
                         new DurableStore.RunnableTurn(envelope("check-history")))))
@@ -1089,11 +1100,13 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
 
     private void awaitDeadline(Instant deadline) throws Exception {
         long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (databaseNow().isBefore(deadline)) {
+        Instant now = databaseNow();
+        while (now.isBefore(deadline)) {
             if (System.nanoTime() >= limit) {
                 throw new AssertionError("Database clock did not reach the deadline");
             }
-            Thread.sleep(20);
+            Thread.sleep(Math.max(1, Math.min(1000, Duration.between(now, deadline).toMillis())));
+            now = databaseNow();
         }
     }
 

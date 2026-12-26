@@ -31,7 +31,13 @@ public final class RuntimeCacheKeys {
         if (version == null) {
             return ProcessIdentifiers.requireNamespace(namespace) + SEPARATOR + ProcessIdentifiers.requireCode(code);
         }
-        ProcessRef.Version versionRef = ProcessRef.version(namespace, code, version);
+        return forProcess(ProcessRef.version(namespace, code, version));
+    }
+
+    /**
+     * Uses the same binding format for an already validated exact reference.
+     */
+    public static String forProcess(ProcessRef.Version versionRef) {
         return versionRef.namespace() + SEPARATOR + versionRef.code() + SEPARATOR + versionRef.version();
     }
 }

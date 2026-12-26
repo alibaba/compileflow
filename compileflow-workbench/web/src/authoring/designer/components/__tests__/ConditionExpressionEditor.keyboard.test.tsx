@@ -49,3 +49,35 @@ test.each(['{Enter}', ' '])(
     expect(onOk).toHaveBeenCalledExactlyOnceWith('amount == amount')
   }
 )
+
+test('inserts at the visible caret after CRLF and retains the original condition whitespace', async () => {
+  await i18nReady
+  await i18n.changeLanguage('en')
+  const onOk = vi.fn()
+  const prefix = '  ready &&\r\n'
+  render(
+    <App>
+      <ConditionExpressionEditor
+        visible
+        type="BPMN"
+        condition={prefix + 'value > 0 '}
+        variables={[{ name: 'amount', type: 'java.lang.Integer' }]}
+        onOk={onOk}
+        onCancel={() => {}}
+      />
+    </App>
+  )
+  const user = userEvent.setup()
+  const input = screen.getByRole<HTMLTextAreaElement>('textbox', {
+    name: i18n.t('designer.condition.content'),
+  })
+  await user.click(input)
+  const start = input.value.indexOf('value')
+  input.setSelectionRange(start, start + 'value'.length)
+  await user.click(screen.getByRole('button', { name: 'amount' }))
+  expect(input).toHaveValue('  ready &&\namount > 0 ')
+  await waitFor(() => expect(input).toHaveFocus())
+  await user.keyboard('{End} ')
+  await user.click(screen.getByRole('button', { name: i18n.t('common.confirm') }))
+  expect(onOk).toHaveBeenCalledExactlyOnceWith(prefix + 'amount > 0  ')
+})

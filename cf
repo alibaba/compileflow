@@ -1,0 +1,142 @@
+#!/bin/sh
+# Build this checkout's engine and launch a separate JVM with the user's working directory.
+set -eu
+root=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+usage() {
+    cat <<'HELP'
+CompileFlow
+
+  ./cf demo       Run a sample order through the Java engine
+  ./cf check      Check a process and its declared calls without invoking actions
+  ./cf run        Check and execute one process
+  ./cf test       Run regression cases in compiled and interpreted modes
+  ./cf compare    Check regressions and probe business rules across two definitions
+  ./cf verify     Verify deployment and recovery, add --databases or --json as needed
+
+Start with ./cf demo or use ./cf <command> --help for arguments.
+Use a full JDK 17, 21 or 25 and trusted definitions only. Actions run with
+your JVM's permissions. Use isolated, repeatable actions for test and compare.
+CF_CLASSPATH adds trusted resources and application classes to the JVM.
+HELP
+}
+
+command_help() {
+    case "$1" in
+        demo) echo './cf demo [--input JSON_OBJECT]' ;;
+        check) echo './cf check TBBPM|BPMN CODE FILE' ;;
+        run) echo './cf run TBBPM|BPMN CODE FILE [--input JSON_OBJECT]' ;;
+        test)
+            cat <<'HELP'
+./cf test TBBPM|BPMN CODE FILE --cases FILE.json [--junit [--bind-inputs]]
+
+--junit writes an XML report to standard output. Append --bind-inputs to
+include definition and case digests for Workbench.
+HELP
+            ;;
+        compare)
+            cat <<'HELP'
+./cf compare --demo [--contract FILE.json] [--contract-sha256 HEX] [--require-call-coverage] [--json | --html]
+./cf compare TBBPM|BPMN CODE BEFORE AFTER --cases FILE.json
+    [--before-resources DIR] [--after-resources DIR] [--contract FILE.json [--contract-sha256 HEX]]
+    [--show-values] [--require-call-coverage] [--json | --html]
+
+Use either CF_CLASSPATH or separate resource directories. --require-call-coverage
+fails if a changed call has no observed case on a side where it exists.
+--contract runs additional independent inputs four times each. Isolate all writes.
+--contract-sha256 pins the exact contract bytes before any actions run.
+The demo shows values and uses compare/acceptance.json unless overridden.
+Try ./cf compare --demo --contract examples/flow-runner/compare/limits.json
+to see a counterexample. Both FAIL and INCOMPLETE return exit code 1.
+HELP
+            ;;
+        verify) exec python3 -B "$root/scripts/verify_durable_recovery.py" --help ;;
+        *) echo "Unknown command '$1'. See ./cf --help." >&2; exit 2 ;;
+    esac
+}
+
+case "${1-}" in
+    -h|--help|help|'')
+        case "$#" in
+            0|1) usage ;;
+            2) command_help "$2" ;;
+            *) echo 'Usage: ./cf help [command]' >&2; exit 2 ;;
+        esac
+        exit 0 ;;
+    demo|check|run|test|compare|verify)
+        if [ "$#" -eq 2 ] && { [ "$2" = --help ] || [ "$2" = -h ]; }; then
+            command_help "$1"
+            exit 0
+        fi ;;
+    *) echo "Unknown command '$1'. See ./cf --help." >&2; exit 2 ;;
+esac
+
+case "$1" in
+    verify)
+        shift
+        exec python3 -B "$root/scripts/verify_durable_recovery.py" "$@" ;;
+    compare)
+        if [ "${2-}" = --demo ]; then
+            shift 2
+            format='' coverage='' contract='' digest=''
+            while [ "$#" -gt 0 ]; do
+                case "$1" in
+                    --json|--html)
+                        if [ -n "$format" ]; then command_help compare >&2; exit 2; fi
+                        format=$1 ;;
+                    --require-call-coverage)
+                        if [ -n "$coverage" ]; then command_help compare >&2; exit 2; fi
+                        coverage=$1 ;;
+                    --contract)
+                        if [ -n "$contract" ]; then command_help compare >&2; exit 2; fi
+                        shift
+                        case "${1-}" in
+                            ''|--*) command_help compare >&2; exit 2 ;;
+                            *) contract=$1 ;;
+                        esac ;;
+                    --contract-sha256)
+                        if [ -n "$digest" ]; then command_help compare >&2; exit 2; fi
+                        shift
+                        case "${1-}" in
+                            ''|--*) command_help compare >&2; exit 2 ;;
+                            *) digest=$1 ;;
+                        esac ;;
+                    *) command_help compare >&2; exit 2 ;;
+                esac
+                shift
+            done
+            unset CF_CLASSPATH
+            sample="$root/examples/flow-runner"
+            set -- --contract "${contract:-$sample/compare/acceptance.json}"
+            if [ -n "$digest" ]; then set -- "$@" --contract-sha256 "$digest"; fi
+            if [ -n "$coverage" ]; then set -- "$@" "$coverage"; fi
+            if [ -n "$format" ]; then set -- "$@" "$format"; fi
+            set -- compare TBBPM example.quote "$sample/compare/quote.bpm" "$sample/compare/quote.bpm" \
+                --cases "$sample/compare/quote.json" \
+                --before-resources "$root/examples/spring-boot-order-fulfillment/src/main/resources" \
+                --after-resources "$sample/compare/candidate" --show-values "$@"
+        elif [ -n "${CF_CLASSPATH-}" ]; then
+            # A missing candidate dependency must never fall back to a baseline on the parent classpath.
+            for arg do
+                case "$arg" in
+                    --before-resources|--after-resources)
+                        echo 'Unset CF_CLASSPATH before comparing separate resource directories.' >&2
+                        exit 2 ;;
+                esac
+            done
+        fi ;;
+    demo)
+        shift
+        if [ "$#" -ne 0 ] && { [ "$#" -ne 2 ] || [ "$1" != "--input" ]; }; then
+            echo 'Usage: ./cf demo [--input JSON_OBJECT]' >&2
+            exit 2
+        fi
+        CF_CLASSPATH="$root/examples/spring-boot-order-fulfillment/src/main/resources"
+        set -- run TBBPM example.quote "$root/examples/flow-runner/quote.bpm" "$@" ;;
+esac
+
+target="$root/examples/flow-runner/target/local-runner"
+echo 'Preparing the local Java engine with Maven...' >&2
+(cd "$root" && ./mvnw -q -B -ntp -Pexamples,local-runner -pl examples/flow-runner -am package -Dmaven.test.skip=true -Djacoco.skip=true) >&2
+classpath="$target/classes:$(cat "$target/runtime-classpath.txt")"
+exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -cp "$classpath${CF_CLASSPATH:+:$CF_CLASSPATH}" \
+    com.alibaba.compileflow.examples.runner.FlowRunner "$@"

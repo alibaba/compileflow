@@ -1,4 +1,38 @@
 const zhLearn = {
+  'examples.bookmarkedOnly': '仅收藏',
+
+  'examples.noBookmarks': '当前目录还没有收藏的示例',
+
+  'examples.noBookmarksHint': '在示例详情中点击“收藏”，即可在这里找到它。',
+
+  'examples.browseAll': '浏览全部示例',
+
+  'examples.bookmarksUnavailable': '无法读取收藏',
+
+  'examples.bookmarksUnavailableHint': '浏览器存储暂不可用。可以重试读取，或关闭“仅收藏”继续浏览。',
+
+  'examples.resultsUnavailable': '匹配数量暂不可用',
+
+  'exampleActions.title': '收藏与分享',
+
+  'exampleActions.bookmark': '收藏',
+
+  'exampleActions.viewBookmarks': '查看收藏',
+
+  'exampleActions.share': '分享',
+
+  'exampleActions.bookmarkAdded': '已收藏',
+
+  'exampleActions.bookmarkRemoved': '已取消收藏',
+
+  'exampleActions.bookmarkSaveFailed': '收藏保存失败，请重试。',
+
+  'exampleActions.linkCopied': '链接已复制',
+
+  'exampleActions.copyFailed': '链接复制失败',
+
+  'exampleActions.shareSuccess': '已分享',
+
   'examples.title': '示例库',
 
   'examples.subtitle':
@@ -14,7 +48,7 @@ const zhLearn = {
 
   'examples.notFound': '没有匹配的示例',
 
-  'examples.startLearning': '打开示例 →',
+  'examples.startLearning': '查看示例',
 
   'examples.viewDetail': '查看详情',
 
@@ -66,7 +100,7 @@ const zhLearn = {
   'detail.explanation': '原理说明',
   'detail.nextSteps': '下一步',
 
-  'detail.noCode': '该示例暂无代码',
+  'detail.noCode': '此示例没有可用的源码。',
 
   // 执行
 
@@ -82,17 +116,15 @@ const zhLearn = {
 
   // 详情
 
-  'detail.noDocs': '该示例暂无说明文档',
+  'detail.noDocs': '此示例暂无详细说明。',
 
   // 日志扩展
 
   'detail.openInDesigner': '在设计器中打开',
 
-  'detail.openInDesignerSuccess': '已在 {{type}} 设计器中打开',
-
   'detail.quickActions': '快捷操作',
 
-  'detail.downloadSuccess': '已下载「{{name}}」',
+  'detail.downloadSuccess': '已开始下载「{{name}}」',
 
   'learning.progress': '学习进度',
 
@@ -100,9 +132,11 @@ const zhLearn = {
 
   'learning.completed': '已完成',
 
-  'learning.markComplete': '标记为已完成',
+  'learning.progressUnreadable': '无法读取浏览器中已保存的学习进度。',
 
-  'learning.congrats': '已完成该示例，可以随时继续学习。',
+  'learning.progressTemporary': '新标记的进度仅在本页有效，刷新或离开后可能丢失。',
+
+  'learning.markComplete': '标记为已完成',
 
   // 目录
 
@@ -112,7 +146,7 @@ const zhLearn = {
 
   'examples.highlyRecommended': '推荐',
 
-  'examples.viewAll': '查看全部示例 →',
+  'examples.viewAll': '查看全部示例',
 
   // 相关示例
 
@@ -134,9 +168,9 @@ const zhLearn = {
 
   'exampleContent.learn.bpmn.branch-selection.name': 'BPMN 分支选择',
   'exampleContent.learn.bpmn.branch-selection.description':
-    '不执行 Java 动作，观察排他网关如何在两条命名路径之间选择。',
+    '改变输入金额，观察排他网关如何选择分支。无需执行 Java 动作。',
   'exampleContent.learn.bpmn.branch-selection.overview':
-    '流程不含脚本、服务动作或外部依赖。两个条件通过不同顺序流到达同一个结束事件，便于单独学习分支选择；真实 Java 引擎同样可以执行该流程。',
+    '两条带条件的顺序流通向同一个结束事件。没有脚本、服务动作或外部依赖，便于单独观察分支选择。这个示例既可以在浏览器中模拟，也可以由 Java 引擎执行。',
   'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.0': '声明数值类型的流程输入',
   'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.1': '通过 Java 条件选择顺序流',
   'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.2':
@@ -147,7 +181,7 @@ const zhLearn = {
   'exampleContent.learn.bpmn.branch-selection.explanation':
     '当 amount 大于等于 100 时，排他网关选择 High amount，否则选择 Standard amount。打开设计器，选择调试，在初始变量中输入 {"amount":150}，然后开始模拟；执行日志会显示所选顺序流。',
   'exampleContent.learn.bpmn.branch-selection.nextSteps':
-    '重置模拟后改用 {"amount":50}。在决策网关设置断点，开始模拟，再继续执行。浏览器模拟使用显式输入的初始变量；Java 引擎可以使用声明的默认值。',
+    '重置模拟后改用 {"amount":50}。在决策网关设置断点，开始模拟，再继续执行。清空输入改用 {}，模拟器和 Java 引擎都会使用默认金额 150。',
   'exampleContent.learn.bpmn.branch-selection.documentation':
     '参阅 [BPMN 流程格式](https://github.com/alibaba/compileflow/blob/master/docs/zh/specifications/process-formats.md) 和 [节点支持矩阵](https://github.com/alibaba/compileflow/blob/master/docs/zh/node-support.md)。',
 
@@ -157,7 +191,7 @@ const zhLearn = {
     '通过脚本任务与变量映射，理解从流程参数到返回值的执行路径。',
 
   'exampleContent.learn.tbbpm.greeting.overview':
-    '这个最小 TBBPM 流程由开始节点、脚本任务和结束节点组成。脚本不依赖应用中的类。Workbench Server 已包含 QLExpress 扩展，可对示例进行预检。若要在服务端实际运行，还需启用预览执行。',
+    '一个开始节点、一个脚本任务、一个结束节点。脚本不依赖应用类。Workbench Server 内置 QLExpress 扩展，可用于预检；实际运行还需要启用服务器预览。',
 
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.0': '声明流程输入变量和返回变量',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.1': '连接开始、任务与结束节点',
@@ -168,7 +202,7 @@ const zhLearn = {
   'exampleContent.learn.tbbpm.greeting.explanation':
     '未传入 `name` 时，流程使用默认值 `World`。QLExpress 脚本生成问候语，并通过输出映射将结果写入流程返回变量 `message`。',
   'exampleContent.learn.tbbpm.greeting.nextSteps':
-    '传入自定义 `name` 运行流程，再修改默认值，对比两次返回的问候语。',
+    '先传入自定义 `name` 运行流程，再修改默认值并省略 `name` 运行一次，对比返回的问候语。',
   'exampleContent.learn.tbbpm.greeting.documentation':
     '参阅 [TBBPM 规范](https://github.com/alibaba/compileflow/blob/master/docs/zh/specifications/tbbpm.md) 和 [节点支持矩阵](https://github.com/alibaba/compileflow/blob/master/docs/zh/node-support.md)。',
 
@@ -177,7 +211,7 @@ const zhLearn = {
   'exampleContent.learn.bpmn.routing.description': '通过排他网关，根据金额选择流程路径。',
 
   'exampleContent.learn.bpmn.routing.overview':
-    '本示例使用 CompileFlow 支持的 BPMN 元素完成一次同步路由决策。`manual-review` 分支只返回路由名称，不会创建或持久化人工任务。',
+    '该流程根据金额同步选择处理路径。`manual-review` 仅为返回的路由名称，不会创建或保存人工任务。',
   'exampleContent.learn.bpmn.routing.whatYouWillLearn.0': '在 BPMN 扩展元素中声明 CompileFlow 变量',
   'exampleContent.learn.bpmn.routing.whatYouWillLearn.1': '为顺序流设置互斥条件',
   'exampleContent.learn.bpmn.routing.whatYouWillLearn.2': '使用脚本任务设置各路径的返回结果',
@@ -196,7 +230,7 @@ const zhLearn = {
   'exampleContent.learn.tbbpm.parallel.description': '并行执行两个独立计算，并返回两个结果。',
 
   'exampleContent.learn.tbbpm.parallel.overview':
-    '只有工作和输出相互独立时才适合并行执行。本示例的两个分支分别写入不同的返回变量，汇聚节点等待两个分支完成后再结束流程。',
+    '两个计算互不依赖，分别将结果写入不同的返回变量。汇聚节点等待两个分支完成后，再结束流程。',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.0': '创建并行分支并进行汇聚',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.1': '将各分支输出保存到不同的流程变量',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.2': '使用不依赖应用类的脚本动作',
@@ -213,7 +247,7 @@ const zhLearn = {
   'exampleContent.learn.bpmn.script-task.name': 'BPMN 脚本任务',
 
   'exampleContent.learn.bpmn.script-task.description':
-    '将内联逻辑作为 BPMN 脚本任务，配置输入并映射执行结果。',
+    '在 BPMN 脚本任务中编写脚本，配置输入并将结果写入流程变量。',
 
   'exampleContent.learn.bpmn.script-task.overview':
     '脚本源代码直接保存在 BPMN 脚本任务中，CompileFlow 扩展负责将输出映射到流程变量。本示例不依赖外部组件或应用类。',

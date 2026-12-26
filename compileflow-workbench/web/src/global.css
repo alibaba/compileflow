@@ -184,6 +184,12 @@ a:focus-visible {
   animation: fade-in 200ms var(--ease-out);
 }
 
+/* A newly mounted action can receive focus before the first animation frame.
+   Override the animated opacity without restarting the animation on blur. */
+.fade-in:focus-within {
+  opacity: 1 !important;
+}
+
 /* Staggered entrance classes — apply to sections for choreographed page load.
    Usage: add .stagger-1 through .stagger-4 to hero, stats, cards, lists. */
 .stagger-1 {

@@ -16,14 +16,15 @@ package com.alibaba.compileflow.workbench.server.process;
 import com.alibaba.compileflow.durable.api.DurableProcessTooling;
 import com.alibaba.compileflow.durable.api.DurableProcessEngine;
 import com.alibaba.compileflow.durable.api.error.DurableProcessException;
+import com.alibaba.compileflow.engine.preflight.ProcessPreflightDiagnostic;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightOptions;
-import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.workbench.server.config.WorkbenchExecutionProperties;
 import com.alibaba.compileflow.workbench.server.durable.DurableRequestLimits;
 import java.io.Serial;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.ObjectProvider;
@@ -61,7 +62,7 @@ public final class ProcessDefinitionPreflightService {
         return durable != null;
     }
 
-    public ProcessPreflightReport preflight(String code, ProcessModelType modelType, String xmlContent) {
+    public PreflightReportResponse preflight(String code, ProcessModelType modelType, String xmlContent) {
         ProcessDefinition definition;
         try {
             definition = ProcessDefinition.inline(modelType, code, xmlContent);
@@ -69,54 +70,78 @@ public final class ProcessDefinitionPreflightService {
             throw new InvalidProcessDefinitionException(exception.getMessage(), exception);
         }
         if (durable == null) {
-            var report = engine.tooling().preflight(definition, ProcessPreflightOptions.strict());
-            var response =
-                    ProcessPreflightReport
-                .builder()
-                .code(report.getCode())
-                .totalDurationMs(report.getTotalDurationMs());
-            for (var item : report.getItems()) {
-                String outcome = switch (item.getStatus()) {
-                    case PASS -> "passed";
-                    case FAIL -> "failed";
-                    case TIMEOUT -> "timed out";
-                };
-                // Local compiler/parser diagnostics may contain source literals. HTTP exposes
-                // the stage and outcome, without guessing safe fragments of exception text.
-                response.addItem(item.getType(), item.getStatus(), item.getDurationMs(),
-                        "Process " + item.getType() + " stage " + outcome + ".");
-            }
-            return response.build();
+            return PreflightReportResponse.from(engine
+                .tooling()
+                .preflight(definition, ProcessPreflightOptions.strict()));
         }
-        return limits.prepare(() -> {
-            long started = System.nanoTime();
-            ProcessPreflightReport.ItemStatus status = ProcessPreflightReport.ItemStatus.PASS;
-            String message;
-            try {
-                var prepared = durable.prepare(definition);
-                message = "Durable runtime preparation passed for " + prepared.definitionCount()
-                        + " definitions; digest=" + prepared.definitionDigest()
-                        + ". Admission and worker readiness are checked separately.";
-            } catch (DurableProcessException failure) {
-                status = ProcessPreflightReport.ItemStatus.FAIL;
-                message = "Durable preparation failed: " + failure.getErrorCode();
-                // Only bounded diagnostic identifiers cross the HTTP boundary; compiler
-                // messages and causes may contain source literals or application details.
-                for (String key : new String[] {"processCode", "nodeId", "problemCode", "causeCode"}) {
-                    String value = failure.getContext().get(key);
-                    if (value != null && value.matches("[a-zA-Z0-9._:-]{1,256}")) {
-                        message += "; " + key + "=" + value;
-                    }
-                }
+        return limits.prepare(() -> prepareDurable(code, definition));
+    }
+
+    private PreflightReportResponse prepareDurable(String code, ProcessDefinition definition) {
+        long started = System.nanoTime();
+        try {
+            var prepared = durable.prepare(definition);
+            String message = "Durable runtime preparation passed for " + prepared.definitionCount()
+                    + " definitions; digest=" + prepared.definitionDigest()
+                    + ". Admission and worker readiness are checked separately.";
+            return durableReport(code, started, PreflightItemResponse.ItemStatus.PASS, message, null);
+        } catch (DurableProcessException failure) {
+            return durableReport(code, started, PreflightItemResponse.ItemStatus.FAIL, durableFailureMessage(failure),
+                    durableDiagnostic(code, failure));
+        }
+    }
+
+    private static PreflightReportResponse durableReport(String code, long started,
+            PreflightItemResponse.ItemStatus status, String message, PreflightDiagnosticResponse diagnostic) {
+        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        var overall = status == PreflightItemResponse.ItemStatus.PASS
+                ? PreflightReportResponse.OverallStatus.PASS
+                : PreflightReportResponse.OverallStatus.FAIL;
+        return new PreflightReportResponse(code, overall, elapsed,
+                List.of(
+                        new PreflightItemResponse(PreflightItemResponse.ItemType.RUNTIME_CHECK, status, elapsed, message,
+                                diagnostic)));
+    }
+
+    private static String durableFailureMessage(DurableProcessException failure) {
+        String message = "Durable preparation failed: " + failure.getErrorCode();
+        // Only bounded diagnostic identifiers cross the HTTP boundary; never compiler text.
+        for (String key : List.of("processCode", "nodeId", "problemCode", "causeCode")) {
+            String value = safeContext(failure, key);
+            if (value != null) {
+                message += "; " + key + "=" + value;
             }
-            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            return ProcessPreflightReport
-                .builder()
-                .code(code)
-                .totalDurationMs(elapsed)
-                .addItem(ProcessPreflightReport.ItemType.RUNTIME_CHECK, status, elapsed, message)
-                .build();
-        });
+        }
+        return message;
+    }
+
+    private static PreflightDiagnosticResponse durableDiagnostic(String code, DurableProcessException failure) {
+        String classification = safeContext(failure, "problemCode");
+        if (classification == null) {
+            classification = safeContext(failure, "causeCode");
+        }
+        if (classification == null) {
+            classification = failure.getErrorCode().name();
+        }
+        String owner = safeContext(failure, "processCode");
+        // A child process can have the same node ID as the draft being published.
+        // Never attach that child node to the current document's diagnostic location.
+        String nodeId = code.equals(owner) ? safeContext(failure, "nodeId") : null;
+        String field = code.equals(owner) ? safeContext(failure, "fieldPath") : null;
+        return new PreflightDiagnosticResponse(classification,
+                "Review the process definition and the Durable host configuration." + PreflightDiagnosticResponse.hint(
+                        field), nodeId, field);
+    }
+
+    private static String safeContext(DurableProcessException failure, String key) {
+        String value = failure.getContext().get(key);
+        if ("nodeId".equals(key)) {
+            return ProcessPreflightDiagnostic.safeNodeId(value);
+        }
+        if ("fieldPath".equals(key)) {
+            return value != null && value.matches("[a-zA-Z0-9._:-]{1,128}") ? value : null;
+        }
+        return value != null && value.matches("[a-zA-Z0-9._:-]{1,256}") ? value : null;
     }
 
     static final class InvalidProcessDefinitionException extends IllegalArgumentException {

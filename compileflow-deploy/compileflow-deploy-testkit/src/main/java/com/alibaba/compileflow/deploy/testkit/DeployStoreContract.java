@@ -36,8 +36,10 @@ import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxRecord;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
+import com.alibaba.compileflow.engine.spi.routing.AliasTargeting;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.assertj.core.groups.Tuple;
@@ -225,7 +227,8 @@ public abstract class DeployStoreContract {
                 assertThat(event.getActor()).isEqualTo("contract-test");
                 assertThat(event.getReason()).isNull();
             });
-        assertThat(store.countByStatus(RoutingOutboxRecord.Status.PENDING)).isOne();
+        assertThat(store.countByStatus(RoutingOutboxRecord.Status.PENDING))
+            .isEqualTo(store.routingDelivery() == DeployStore.RoutingDelivery.OUTBOX ? 1L : 0L);
     }
 
     @Test
@@ -287,7 +290,8 @@ public abstract class DeployStoreContract {
         assertThatThrownBy(() -> store.findReplay(allAtOnce("stable-request", "v2", first.getAliasRevision())))
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DeploymentErrorCode.IDEMPOTENCY_CONFLICT));
-        assertThat(store.countByStatus(RoutingOutboxRecord.Status.PENDING)).isOne();
+        assertThat(store.countByStatus(RoutingOutboxRecord.Status.PENDING))
+            .isEqualTo(store.routingDelivery() == DeployStore.RoutingDelivery.OUTBOX ? 1L : 0L);
         assertThatThrownBy(() -> store.create(allAtOnce("stable-request", "v2", first.getAliasRevision())))
             .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(DeploymentErrorCode.IDEMPOTENCY_CONFLICT));
@@ -393,7 +397,114 @@ public abstract class DeployStoreContract {
     }
 
     @Test
+    void canaryRepairUsesTheSameDeliveryAsTheOriginalRollout() {
+        if (store.routingDelivery() == DeployStore.RoutingDelivery.AUTHORITY_ONLY) {
+            return;
+        }
+        save("v1", 10L);
+        save("v2", 20L);
+        store.create(allAtOnce("baseline", "v1", 0L));
+        RoutingOutboxRecord first = store.claimPending(1, "baseline", 30_000L).get(0);
+        assertThat(store.markDelivered(first.getId(), first.getLeaseToken())).isOne();
+
+        Map<String, String> parameters = new LinkedHashMap<>();
+        parameters.put("zone", "west");
+        parameters.put("region", "eu");
+        store.create(RolloutCreateRequest.deploy(CreateRolloutCommand
+            .canary(ProcessRef.alias(NAMESPACE, CODE, ALIAS), ProcessRef.version(NAMESPACE, CODE, "v2"), 2000, 1L)
+            .targeting(new AliasTargeting("tenant", parameters))
+            .idempotencyKey("targeted")
+            .actor("contract-test")
+            .build()));
+        var alias = store.findAlias(NAMESPACE, CODE, ALIAS).orElseThrow();
+        String repair = RoutingStateCodec.aliasStateJson(NAMESPACE, CODE, ALIAS, alias.getStableVersion(),
+                alias.getCandidateVersion(), alias.getCandidateWeightBps(), alias.getTargeting(), alias.getRevision(),
+                alias.getUpdatedBy(), alias.getUpdatedAt());
+        RoutingOutboxRecord row = store.claimPending(1, "canary", 30_000L).get(0);
+        assertThat(store.markFailed(row.getId(), row.getLeaseToken(), "failure", 1, 0L)).isOne();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, row.getRoutingKey(), repair)).isFalse();
+        assertThat(store.claimPending(1, "repair", 30_000L)).isEmpty();
+        assertThat(store.countByStatus(RoutingOutboxRecord.Status.FAILED)).isOne();
+        assertThat(row.getPayload()).isEqualTo(repair);
+    }
+
+    @Test
+    void repairRecognizesPreviouslyStoredUnsortedTargetingWithoutResettingRetryState() {
+        if (store.routingDelivery() == DeployStore.RoutingDelivery.AUTHORITY_ONLY) {
+            return;
+        }
+        Map<String, String> parameters = new LinkedHashMap<>();
+        parameters.put("region", "eu");
+        parameters.put("zone", "west");
+        String repair = RoutingStateCodec.aliasStateJson(NAMESPACE, CODE, ALIAS, "v1", "v2", 2000,
+                new AliasTargeting("tenant", parameters), 2L, "test", 10L);
+        String prior = repair.replace("\"region\":\"eu\",\"zone\":\"west\"", "\"zone\":\"west\",\"region\":\"eu\"");
+        assertThat(prior).isNotEqualTo(repair);
+        String key = "contract.routing.key";
+        long id = store.appendPending(NAMESPACE, CODE, ALIAS, key, prior);
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, repair)).isFalse();
+        var claim = store.claimPending(1, "canary", 30_000L).get(0);
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, repair)).isFalse();
+        assertThat(store.markFailed(id, claim.getLeaseToken(), "dead letter", 1, 0L)).isOne();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, repair)).isFalse();
+        assertThat(store.claimPending(1, "repair", 30_000L)).isEmpty();
+        assertThat(store.requeueFailed()).isOne();
+        var retry = store.claimPending(1, "retry", 30_000L).get(0);
+        assertThat(store.markDelivered(id, retry.getLeaseToken())).isOne();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, repair)).isTrue();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, repair)).isFalse();
+        assertThat(store.claimPending(10, "repair", 30_000L))
+            .singleElement()
+            .satisfies(row -> {
+                assertThat(row.getId()).isEqualTo(id);
+                assertThat(row.getPayload()).isEqualTo(prior);
+            });
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, repair.replace("\"eu\"", "\"us\""))).isTrue();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key + ".other", repair)).isTrue();
+    }
+
+    @Test
+    void existingDeadLetterBlocksReactivationOfAnEquivalentDeliveredRow() {
+        if (store.routingDelivery() == DeployStore.RoutingDelivery.AUTHORITY_ONLY) {
+            return;
+        }
+        String key = "contract.routing.key";
+        String canonical = RoutingStateCodec.aliasStateJson(NAMESPACE, CODE, ALIAS, "v1", "v2", 2000,
+                new AliasTargeting("tenant", Map.of("a", "1", "b", "2")), 2L, "test", 10L);
+        String prior = canonical.replace("\"a\":\"1\",\"b\":\"2\"", "\"b\":\"2\",\"a\":\"1\"");
+        long delivered = store.appendPending(NAMESPACE, CODE, ALIAS, key, canonical);
+        var first = store.claimPending(1, "old", 30_000L).get(0);
+        assertThat(store.markDelivered(delivered, first.getLeaseToken())).isOne();
+        long failed = store.appendPending(NAMESPACE, CODE, ALIAS, key, prior);
+        var second = store.claimPending(1, "old", 30_000L).get(0);
+        assertThat(store.markFailed(failed, second.getLeaseToken(), "dead letter", 1, 0L)).isOne();
+
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, canonical)).isFalse();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, prior)).isFalse();
+        assertThat(store.claimPending(1, "repair", 30_000L)).isEmpty();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key,
+                canonical.replace("\"revision\":2", "\"revision\":3")))
+            .isTrue();
+        String external = prior + " ";
+        store.appendPending(NAMESPACE, CODE, ALIAS, key + ".opaque", external);
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key + ".opaque", external)).isFalse();
+        // A standalone message with different envelope ordering retains its own delivery key.
+        String envelope = canonical.replace("\"actor\":\"test\",", "");
+        envelope = envelope.substring(0, envelope.length() - 1) + ",\"actor\":\"test\"}";
+        assertThat(envelope).hasSameSizeAs(canonical).isNotEqualTo(canonical);
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, envelope)).isTrue();
+        assertThat(store.ensurePending(NAMESPACE, CODE, ALIAS, key, envelope)).isFalse();
+    }
+
+    @Test
     void outboxLeaseTokenFencesLateWorkersAndDeliveredFactsCanBeReactivated() {
+        if (store.routingDelivery() == DeployStore.RoutingDelivery.AUTHORITY_ONLY) {
+            assertThatThrownBy(() -> store.appendPending(NAMESPACE, CODE, ALIAS, "key", "{}"))
+                .isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> store.ensurePending(NAMESPACE, CODE, ALIAS, "key", "{}"))
+                .isInstanceOf(IllegalStateException.class);
+            return;
+        }
         long id = store.appendPending(NAMESPACE, CODE, ALIAS, "contract.routing.key", "{\"revision\":1}");
         RoutingOutboxRecord claim = store.claimPending(1, "contract-worker", 30_000L).get(0);
 
@@ -423,11 +534,22 @@ public abstract class DeployStoreContract {
             .containsExactly("v1");
     }
 
+    /**
+     * Samples the provider's clock independently of the Store. The embedded fixtures bind
+     * CLOCK_TIMESTAMP to Instant.now and round to the nearest millisecond on conversion to BIGINT.
+     * Remote providers must sample the database instead of the test JVM.
+     *
+     * @return reference epoch milliseconds
+     */
+    protected long referenceTimeMillis() throws Exception {
+        return Instant.now().plusNanos(500_000L).toEpochMilli();
+    }
+
     @Test
-    void providerClockIsAuthoritativeAndReturnsEpochMilliseconds() {
-        long before = Instant.now().minusSeconds(5).toEpochMilli();
+    void providerClockIsAuthoritativeAndReturnsEpochMilliseconds() throws Exception {
+        long before = referenceTimeMillis();
         long providerTime = store.currentTimeMillis();
-        long after = Instant.now().plusSeconds(5).toEpochMilli();
+        long after = referenceTimeMillis();
 
         assertThat(providerTime).isBetween(before, after);
     }

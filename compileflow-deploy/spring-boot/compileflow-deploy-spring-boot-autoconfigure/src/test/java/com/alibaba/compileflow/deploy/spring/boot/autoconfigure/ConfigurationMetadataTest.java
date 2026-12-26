@@ -103,6 +103,7 @@ class ConfigurationMetadataTest {
         assertDefault(byName, "compileflow.deploy.database.migrate", false);
         assertDefault(byName, "compileflow.deploy.topology", "EMBEDDED");
         assertDefault(byName, "compileflow.deploy.control-plane-enabled", true);
+        assertDefault(byName, "compileflow.deploy.require-release-policy", false);
         assertDefault(byName, "compileflow.deploy.runtime-worker-enabled", false);
         assertDefault(byName, "compileflow.deploy.runtime.convergence-timeout", "30s");
         assertDefault(byName, "compileflow.deploy.runtime.installation-concurrency", 1);

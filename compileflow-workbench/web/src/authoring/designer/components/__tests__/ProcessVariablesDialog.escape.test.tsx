@@ -47,6 +47,17 @@ it('dismisses the direction list before the variable editor and preserves its un
   const direction = screen.getByRole('combobox', {
     name: 'designer.variableManager.field.direction',
   })
+  expect(screen.getByText('designer.variableManager.roleHelp.param')).toBeVisible()
+  for (const value of ['inner', 'return']) {
+    await user.click(direction)
+    await user.click(
+      screen.getByText(`designer.variableManager.dir.${value} (${value})`, {
+        selector: '.ant-select-item-option-content',
+      })
+    )
+    expect(screen.getByText(`designer.variableManager.roleHelp.${value}`)).toBeVisible()
+    expect(screen.queryByText('designer.variableManager.roleHelp.param')).not.toBeInTheDocument()
+  }
   await user.click(direction)
   expect(direction).toHaveAttribute('aria-expanded', 'true')
 

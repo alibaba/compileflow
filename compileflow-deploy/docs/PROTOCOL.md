@@ -23,9 +23,21 @@ Control-plane writers and runtime readers in a deployment must use the same prot
 
 Before storing a publication, the control plane validates its complete artifact JSON against the reader's limits, including 200,000 tokens and 64 nesting levels. This applies to both `SOURCE` and `PROJECTION_STORE`. A definition may fit within the source-byte limit yet exceed the JSON limit after call bindings are added. Publication then returns `INVALID_ARGUMENT` without creating a version. JDBC writers also validate their final JSON before opening a write transaction, so the provider can read back the values it accepts. Source bytes, encoded JSON, and execution graphs each have their own limits.
 
+### Check a release graph
+
+When a host supplies a `ReleasePolicy`, the control plane resolves every exact Version reachable from the candidate in both `SOURCE` and `PROJECTION_STORE` modes. It checks a new Version independently at preview and publication. Before a new rollout or rollback, it checks the target again before writing projections or changing the Alias.
+
+The [release graph](../compileflow-deploy-control-plane/src/main/java/com/alibaba/compileflow/deploy/controlplane/ReleaseGraph.java) allows up to **1,024 distinct Versions**, **4,096 call sites** and **32 MiB of UTF-8 source** in total. The root counts once. Two calls to the same child count as two sites and one child Version. A cycle, digest mismatch or limit violation stops the operation before the host evaluates the graph.
+
+The preview’s `artifactDigest()` covers one definition and its direct bindings. `ReleaseGraph.digest()` covers the root coordinates and each reachable Version’s coordinates and artifact digest. The host can use this graph digest to match an approval for the entire candidate. The policy governs release decisions. Authorization for individual executions belongs to the host.
+
 ### When the artifact projection fails
 
-In `PROJECTION_STORE` mode, publication first saves the immutable record, then writes its projection. If projection fails, the command fails but the saved record remains unchanged. Retrying the same publication is idempotent. Before creating a rollout or rollback that introduces this version into an Alias, the control plane reads the saved artifact and checks its projection again. It cannot commit a new route reference while that artifact's projection is unavailable. A replay of an already committed rollout or rollback returns its current record without repeating artifact preparation; the Store validates the scoped key and immutable request fingerprint before returning it.
+In `PROJECTION_STORE` mode, publication first saves the immutable record, then writes its projection. If projection fails, the command fails but the saved record remains unchanged. Retrying the same publication is idempotent. Workbench verifies the original request fingerprint and calls `ensureArtifactProjected` on the committed Version before returning success, even if the draft has since changed or been deleted. A read-only `getVersion` checks the authoritative record only.
+
+Before a new rollout or rollback, the control plane projects the approved records in dependency order when a policy is configured. Without a policy, it follows the saved target’s exact bindings under the default projection limits of 8,194 Versions and 8,192 call sites. Both paths create missing projections and refuse to overwrite conflicting content. A failure stops the route change. A retry checks dependencies even when the root projection already exists.
+
+A replay of a committed publication, rollout or rollback requires no new policy decision. For a committed rollout or rollback, the Store validates the scoped key and immutable request fingerprint and returns the current record without repeating artifact preparation.
 
 ## 1. Transport And Keys
 
@@ -230,13 +242,13 @@ Defaults:
 
 1. Reconciliation compares each complete route in `DeployStore` with its projection.
 2. A missing or lower-revision projection can be replayed with the original route revision, actor, and timestamp.
-3. The Store derives a unique SHA-256 delivery key from the namespace, Process code, Alias, projection key, and serialized Alias state. Repeated or concurrent reconciliation keeps one active row for it. A delivered row can be reactivated if the same projection drifts again; a dead letter requires an operator to requeue it.
+3. The Store derives a unique SHA-256 delivery key from the namespace, Process code, Alias, projection key, and serialized Alias state. Writers sort targeting parameter names by natural string order before encoding. Reconciliation recognizes earlier payloads with a different parameter order and preserves their delivery keys and retry state. Repeated or concurrent reconciliation keeps one active row for the delivery. A delivered row can be reactivated if the same projection drifts again; a dead letter requires an operator to requeue it.
 4. Conflicting content at the same or a newer revision is reported without being overwritten. Investigate the source of the conflict. Only a valid authoritative update with a higher revision than the conflicting projection can supersede it. A projection ahead of the authority may indicate inconsistent restoration; do not issue repeated rollouts merely to catch up.
 5. In `PROJECTION_STORE` artifact mode, reconciliation checks each Alias's stable and candidate versions and their dependencies, deduplicating versions within that Alias's bounded traversal. Exceeding a traversal limit is reported as incomplete reconciliation. With repair enabled, it recreates missing artifact projections using create-if-absent CAS.
 6. An existing conflicting or corrupt artifact projection is reported and kept unchanged. Failure to check one artifact does not prevent routing repair or checks of other active versions.
 
 ### Make the route executable on a node
 
-Before publishing a locally ready Alias, the runtime loads and retains every immutable artifact the route needs. It releases superseded runtimes only after the local route has been replaced successfully.
+Before publishing a locally ready Alias, the runtime loads and retains every immutable artifact the route needs. It retains the route that actually became visible, including its candidate and dependencies, even when a newer revision arrives during publication. It releases superseded runtimes only after the local route has been replaced successfully.
 
 Protocol failures use `DeploymentException` with a stable `DeploymentErrorCode` and bounded context fields. Routine diagnostics omit payload content, request routing keys, and secrets.

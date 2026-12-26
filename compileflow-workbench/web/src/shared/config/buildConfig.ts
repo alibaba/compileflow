@@ -3,8 +3,7 @@ import { type AppBuildConfig, resolveBuildConfig, type ViteBuildEnv } from './bu
 export { resolveBuildConfig, resolveOperateMode } from './buildConfigSchema'
 export type { AppBuildConfig }
 
-type BuildLogTransport = Pick<Console, 'error' | 'info' | 'warn'>
-const buildLogTransport: BuildLogTransport = globalThis.console
+const buildLogTransport: Pick<Console, 'error'> = globalThis.console
 const SENSITIVE_KEY = /(api[-_]?key|authorization|cookie|password|secret|token)/i
 const INLINE_CREDENTIAL =
   /(["']?(?:api[-_ ]?key|authorization|cookie|password|secret|token)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\r\n]*)/gi
@@ -23,24 +22,13 @@ export function isOperateMockMode(): boolean {
   return isStandaloneMode() || APP_BUILD_CONFIG.operateMode === 'mock'
 }
 
-export function devLog(message: string, ...args: unknown[]): void {
-  if (isDebugLoggingEnabled()) {
-    buildLogTransport.info(`[CF-Workbench] ${redactString(message)}`, ...sanitizeArgs(args))
-  }
-}
-
 export function devError(message: string, ...args: unknown[]): void {
-  if (isDebugLoggingEnabled()) {
-    buildLogTransport.error(`[CF-Workbench] ${redactString(message)}`, ...sanitizeArgs(args))
+  if (APP_BUILD_CONFIG.enableDebug) {
+    buildLogTransport.error(
+      `[CF-Workbench] ${redactString(message)}`,
+      ...args.map(sanitizeDiagnosticValue)
+    )
   }
-}
-
-function isDebugLoggingEnabled(): boolean {
-  return APP_BUILD_CONFIG.enableDebug
-}
-
-function sanitizeArgs(args: unknown[]): unknown[] {
-  return args.map(sanitizeDiagnosticValue)
 }
 
 export function sanitizeDiagnosticValue(value: unknown): unknown {

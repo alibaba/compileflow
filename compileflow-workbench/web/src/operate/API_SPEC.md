@@ -98,6 +98,26 @@ Import accepts one TBBPM `<bpm>` document or one BPMN 2.0 `<definitions>` docume
 
 DTD processing and external resource resolution are disabled. Malformed XML, ambiguous definitions, and unsupported root formats are rejected. Import creates a draft; source validation and runtime preparation checks occur on publication.
 
+### Check a draft before publication
+
+In connected mode, choose **More → Publication check** on a draft. Workbench sends
+`POST /api/processes/{code}/publication-preview` with the same `Idempotency-Key` header and
+`expectedRevision` body field used by **Publish**. API callers supplying a changelog must also use
+the same changelog when publishing. The page reuses the key for this draft revision until a publication succeeds
+or the page is left. The check never publishes a Version, repairs an artifact projection, or changes a route.
+
+The response identifies `processCode`, `revision`, `version`, `artifactDigest`, and the exact child `callBindings`.
+`alreadyPublished` indicates whether this request already has a saved Version. Preview always checks the current
+draft revision, even for a previously used key. A successful check does not establish runtime readiness.
+
+- For `409 PROCESS_REVISION_CONFLICT`, refresh the list and check the current draft.
+- For `422 PROCESS_PREFLIGHT_FAILED`, inspect the stage diagnostics described below.
+- For `422 PUBLICATION_EXACT_VERSION_REQUIRED`, replace the classpath reference with an exact published Version.
+- For `422 PUBLICATION_DEPENDENCY_NOT_FOUND`, check the referenced child code and Version in the caller's namespace.
+  These two call errors identify the root draft and revision. When the server supplies a valid call-site `nodeId`,
+  the designer can locate it on that revision.
+- A deployment service without preview support returns `501 PUBLICATION_PREVIEW_UNAVAILABLE`.
+
 ### Publish a draft
 
 Publish freezes one draft revision, checks source semantics and the configured execution backend, and creates an immutable Version. It does not change an Alias route or install a runtime.
@@ -110,9 +130,20 @@ A Version is published by definition in this API. Its response has no separate l
 
 A preflight report contains `LINT` checks for source structure and shared process rules. `RUNTIME_CHECK` checks whether the configured engine can prepare the flow in COMPILED, INTERPRETED, or Durable mode. It does not install a runtime or execute actions. Each stage reports `PASS`, `FAIL`, or `TIMEOUT`.
 
-For `PROCESS` hosts, HTTP preflight and rejected-publication reports include the original code, status, and timings with
-fixed messages for each stage and outcome. The Server omits parser and compiler details because they may contain text
-from the definition. For details, run preflight on the host. Durable preparation reports bounded diagnostic identifiers.
+For `PROCESS` hosts, HTTP preflight and rejected-publication reports preserve the original code, status, and timings
+with fixed messages for each stage and outcome. A failed stage may also include a `diagnostic` with a stable
+`problemCode`, a controlled `safeMessage`, and optional `nodeId` and `fieldPath`. Locations are included only when the
+owning validator supplies a bounded, safe identifier. Parser or compiler failures without a reliable location remain
+classification-only; source line and column reporting is not guaranteed.
+
+The Server does not copy raw exception messages, causes, or source excerpts into these fields. For full preparation
+details, run preflight on the authorized host.
+
+For `DURABLE` hosts, the same HTTP diagnostic structure carries the actual bounded eligibility problem code,
+compilation cause code, or Durable failure category, in that order of availability. The stage message retains
+the native Durable category and safe context identifiers. A diagnostic includes `nodeId` only when the
+reported owning process matches the submitted root process; child-process failures remain associated with
+their owning process in the stage message. A field path is not inferred from a message or problem code.
 
 To investigate a failed PROCESS publication, start with the Designer's local node, connection and property checks. For host preparation failures, an authorized host maintainer should run `engine.tooling().preflight(definition, ProcessPreflightOptions.strict())` locally with the exact rejected definition, the same execution mode, and the same classpath as the Workbench host. Passing the Designer's local checks does not establish host readiness.
 
@@ -125,9 +156,29 @@ Queries use a literal, case-sensitive `codePrefix`, an opaque `cursor` bound to 
 through 100. Results contain `codes` in ascending order, `nextCursor`, and `hasMore`. Model type belongs to the selected
 Version rather than the process directory.
 
+### Review an exact published Version
+
+`GET /api/published-processes/{code}/versions/{version}` reads the immutable Version directly from the configured
+DeployStore in the Workbench `default` namespace. It never falls back to the current draft. Editing or deleting that
+draft, or changing an Alias, does not change the returned artifact.
+
+The response includes `processCode`, `version`, `modelType`, `xmlContent`, `artifactDigest`, `createdAt`, `publishedBy`,
+and pinned child `callBindings`. Each binding identifies its call site, namespace, process code, and exact Version.
+`sourceRevision` and `changelog` are optional publication metadata; externally published artifacts may omit them.
+Validate the requested identity before displaying the response. An absent Version returns `404`.
+
+This is a read-only source inspection endpoint. It does not prepare or install a runtime, execute actions, or move an
+Alias. The Workbench review dialog displays this artifact and its provenance; demo mode does not fabricate historical
+source. Version-to-Version or draft-to-Version comparison is not currently provided by this view.
+
 ## Deployment and Alias Routing
 
 A deployment command selects an exact process Version and changes one Alias route. The route contains a stable Version and, during a canary rollout, a candidate Version and its weight. Commands also include the expected revision, so a concurrent route change is detected.
+
+Before submitting a deployment, read `GET /api/deployment-routes` and show its revision, current stable/candidate
+Versions and weights alongside the intended change. Submit the revision the user reviewed. A conflict requires a fresh
+route read and another review; do not silently replace the precondition. If the outcome is uncertain, retain the original
+request and idempotency key while following the recovery rules below.
 
 - `expectedRouteRevision="0"` means the Alias has never existed; a retired Alias retains its positive revision. Any other value must equal the current revision.
 - Publish, deployment creation, rollback, and Alias retirement require an `Idempotency-Key` header.

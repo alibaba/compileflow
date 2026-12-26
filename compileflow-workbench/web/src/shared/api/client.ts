@@ -24,10 +24,6 @@ class ApiClient {
     return (await this.client.get<T>(url, config)).data
   }
 
-  async getBlob(url: string, config?: AxiosRequestConfig): Promise<Blob> {
-    return (await this.client.get<Blob>(url, { ...config, responseType: 'blob' })).data
-  }
-
   async post<T = unknown>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T> {
     return (await this.client.post<T>(url, data, config)).data
   }

@@ -62,6 +62,30 @@ Compare preparation and repeated execution separately. For a measured workload, 
 exists only when one mode costs more on first execution but less on subsequent calls. These arithmetic
 flows include a QL script, so they do not isolate class method dispatch or establish a general application threshold.
 
+### Allocation per warm execution
+
+Build each revision separately. Run this command once per JAR, keeping each JSON file with the source revision,
+JDK version, machine and load information. Keep the worker count, heap and JVM flags identical across runs.
+
+```bash
+java -Xmx128m -XX:ActiveProcessorCount=2 -jar compileflow-benchmarks/target/compileflow-benchmarks.jar \
+  '(Tbbpm|Bpmn)ExecuteBenchmark.execute$' \
+  -wi 3 -w 1s -i 4 -r 1s -t 1 -f 2 -prof gc -foe true \
+  -rf json -rff compileflow-benchmarks/target/warm-execute.json \
+  -jvmArgs '-Xms192m -Xmx192m -XX:ActiveProcessorCount=2'
+```
+
+Both benchmarks load an exact version and check the result in setup. Each measured call allocates an input map,
+executes the process, and returns its output. Match results by benchmark and `runtimeMode`. Expect four combinations,
+each with two forks and four samples per fork. Compare `gc.alloc.rate.norm` in B/op and retain the raw samples.
+`gc.alloc.rate` measures bytes per unit of time and can increase as throughput rises. The single-thread throughput
+score does not measure request latency or concurrent capacity. Measure those separately with representative traffic.
+
+The [performance workflow](../.github/workflows/performance.yml) archives a separate profiled run per mode in
+`jmh-allocation-COMPILED.json` and `jmh-allocation-INTERPRETED.json`. The verifier's `--require-allocation` option
+requires a nonnegative B/op sample for every measured iteration and checks the reported average against the samples.
+Throughput measurements run separately with the profiler disabled.
+
 ### Durable PostgreSQL boundaries
 
 The Durable benchmark requires a disposable PostgreSQL database. It cleans the database's `public` schema and therefore

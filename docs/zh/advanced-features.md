@@ -60,12 +60,49 @@ public final class FlowWarmup {
 | `runtime().warmUp(definition)` | 减少首次执行的准备时间 | 在当前引擎中缓存该定义对应的运行时；不建立流程编码或 Version 绑定 |
 
 `strict()` 启用 `LINT` 和 `RUNTIME_CHECK`。只需语义校验时，使用 `fast()`，或在构建器中设置
-`runtimeCheckEnabled(false)`。预检和预热只处理传入的定义，不会递归检查或准备引用的子流程。
+`runtimeCheckEnabled(false)`。两种预设都只检查传入的定义。如需预热类路径中的子流程，请把它们的定义显式传给 `warmUp`。
 预热只作用于当前引擎，不会发布定义、修改别名或为其他应用实例预热。
 
 预检默认超时为一分钟，适用于整个预检操作，而不是每个阶段各一分钟。可通过 `ProcessPreflightOptions.builder().timeout(duration)` 调整；时长必须为正数且为整毫秒。至少保留一个检查阶段。严格模式下，语义检查失败本身不会阻止运行时检查，因此需要查看两个阶段的结果。
 
 预检超时会返回整体失败、当前检查阶段状态为 `TIMEOUT` 的报告，并请求取消后台检查，但不能保证不响应中断的准备操作已经停止。检查过程中抛出的 Error（例如 AssertionError）会向调用方传播，不会转换成失败报告。如果调用线程被中断，预检会请求取消、保留线程的中断标志并抛出异常，而不是正常返回报告。预检执行器拒绝提交任务时，也会抛出异常而不是返回报告。
+
+### 在启动时检查完整调用图
+
+[订单履约示例](../../examples/spring-boot-order-fulfillment/README.md)在 `priceOrder` 节点调用定价流程。
+即使应用打包时漏掉了 `flows/order-pricing.bpm`，订单主流程仍可能通过 `strict()` 预检。可以在接收订单前检查全部依赖。
+
+```java
+var order = ProcessDefinition.classpath(ProcessModelType.TBBPM,
+        "example.order.fulfillment", "flows/order-fulfillment.bpm");
+var options = ProcessPreflightOptions.builder().includeProcessCalls(true).build();
+var report = engine.tooling().preflight(order, options);
+if (report.getOverallStatus() != ProcessPreflightReport.OverallStatus.PASS) {
+    throw new IllegalStateException("Order flow preflight failed");
+}
+var graph = report.callGraph().orElseThrow();
+var dependencies = graph.calls().stream()
+    .map(call -> "%s / %s -> %s @ %s".formatted(call.caller().code(), call.nodeId(),
+            call.target().code(), call.target().sourceDigest()))
+    .toList();
+```
+
+缺少定价文件时，根流程的 `LINT` 可以通过，但 `RUNTIME_CHECK` 会失败。失败项的 `getDiagnostic().nodeId()` 会指向 `priceOrder`。
+引擎会逐层检查所有声明的调用，包括条件分支内的调用，校验输入输出映射、循环依赖和调用限制。各阶段和所有子流程共用同一个超时时限，全程不执行业务动作。
+
+设置 `includeProcessCalls(true)` 时须启用运行时检查。所有已启用的阶段都通过后，`report.callGraph()` 返回的 `Optional` 中包含不可变的
+`ProcessPreflightGraph`，其中 `root()` 表示传入的根定义，`calls()` 列出各层调用。根流程没有子调用时，列表为空。
+如果未请求检查调用图，或任一阶段失败、超时，方法会返回 `Optional.empty()`。
+
+即使订单流程文件没变，对比两次构建中 `priceOrder` 调用目标的摘要，仍能看出定价文件是否变化。
+`sourceDigest()` 只对原始 UTF-8 字节计算 SHA-256，返回小写十六进制字符串。换行符变化也会改变摘要。
+流程编码、模型类型和版本需要单独比较。类路径目标的 `version()` 为 `null`。
+
+用调用方定义和 `nodeId()` 一起定位调用点。两个节点调用同一个子流程时，图中会保留两条记录。
+调用图反映声明的依赖关系，无法据此判断某笔订单实际走过哪条分支，也无法判断 Java 实现是否变化。
+快照不含 XML、资源路径或运行时对象。
+
+引擎只为本次检查准备类路径中的子流程。如有引用精确 Version 的调用，请先在当前引擎的默认命名空间中加载对应版本。预检不会安装依赖，也不会为后续执行锁定这些依赖。
 
 ### 多次调用同一版本
 

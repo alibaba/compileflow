@@ -317,9 +317,8 @@ enclosing multi-instance variable. `cf:index` is optional. Iteration-local names
 variables in an enclosing scope. `cf:itemType` is required and must explicitly declare the element's Java type;
 parsing and semantic analysis do not supply `java.lang.Object`.
 
-The collection variable must be declared as an `Iterable` or array. If its declaration has exactly one direct type
-argument, that argument must be compatible with `cf:itemType`; other declarations are checked element by element at
-runtime. Parallel mode additionally requires a List-compatible input declaration.
+The collection variable must be declared as an `Iterable` or array. The engine resolves `Iterable<E>` through the type hierarchy.
+A known element type must be assignable to `cf:itemType`. Wildcards use their upper bound. Runtime checks still apply to each element. Parallel mode additionally requires a List-compatible input declaration.
 
 To collect outputs, provide both `cf:target` and `cf:source`, or omit both to discard iteration results.
 The target must name a process variable declared as `java.util.List`, not a concrete List implementation.
@@ -427,6 +426,7 @@ Workbench exposes these bindings on `receiveTask`.
 
 `messageRef` and `incoming`/`outgoing` references accept a local-file ID shorthand or a bound QName in the current
 `definitions.targetNamespace`. Unbound prefixes, external namespaces, and cross-document imports are unsupported.
+A Wait selects events by the referenced message's nonblank `name`. It allows up to 512 Unicode code points, with no surrounding whitespace, control characters or format characters. An invalid name is reported at the referencing node's `messageRef`.
 `sequenceFlow` attributes `sourceRef` and `targetRef` are required local XML IDREFs. A gateway's optional `default`
 attribute must also be a local IDREF when present. These attributes do not accept namespace prefixes or surrounding whitespace.
 `sequenceFlow` is the authoritative graph. Incoming/outgoing lists may be omitted; when a direction is listed, it must

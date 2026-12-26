@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { createInstance } from 'i18next'
 import { describe, expect, test } from 'vitest'
 
@@ -13,6 +16,20 @@ import type { TbbpmNode } from '@/shared/processes/types/tbbpm'
 
 import { validateDesignerProcess } from '../designerProcessValidation'
 import { translateValidationIssue } from '../topologyValidationI18n'
+
+const { authoringCases } = JSON.parse(
+  readFileSync(
+    resolve(process.cwd(), '../../docs/specs/fixtures/engine-workbench-protocol-golden-v1.json'),
+    'utf8'
+  )
+).tbbpm as { authoringCases: Array<{ name: string; xml: string; valid: boolean }> }
+
+test.each(authoringCases)('shares Engine preflight behavior for $name', ({ xml, valid }) => {
+  const draft = parsedTbbpm(xml)
+  expect(validateDesignerProcess(draft).valid).toBe(valid)
+  const roundTrip = parsedTbbpm(generateTbbpmXml(draft))
+  expect(validateDesignerProcess(roundTrip).valid).toBe(valid)
+})
 
 function flow(variables: ProcessVariable[]): UnifiedProcessDefinition {
   const nodes: TbbpmNode[] = [
@@ -300,6 +317,70 @@ describe('designer process-variable validation', () => {
         'process.variable.missingType',
         'process.variable.invalidDirection',
       ])
+    )
+  })
+})
+
+describe('exact XML identities and conditions', () => {
+  test.each([' 2026.orders', '2026.orders ', '订单/创建', 'a'.repeat(129)])(
+    'reports the invalid root code %s without normalizing the document',
+    (code) => {
+      const process = parsedTbbpm(
+        `<bpm code="${code}"><start id="s"><transition to="e"/></start><end id="e"/></bpm>`
+      )
+      expect(validateDesignerProcess(process).issues).toMatchObject([
+        { code: 'process.invalidCode', nodeIds: [] },
+      ])
+      expect(process.code).toBe(code)
+    }
+  )
+
+  test.each([' s ', 's\u200b', 's\u2060', 'a'.repeat(513), '😀'.repeat(513), '$root'])(
+    'rejects an invalid or reserved TBBPM node ID %s',
+    (id) => {
+      const process = parsedTbbpm(
+        `<bpm code="ok"><start id="${id}"><transition to="e"/></start><end id="e"/></bpm>`
+      )
+      expect(validateDesignerProcess(process).issues).toMatchObject([
+        {
+          code: id === '$root' ? 'node.reservedRootId' : 'node.invalidIdentity',
+          nodeIds: [id],
+        },
+      ])
+    }
+  )
+
+  test('counts code points and lets a non-executable note use the root scope spelling', () => {
+    expectValidTbbpmRoundTrip(
+      `<bpm code="${'a'.repeat(128)}"><start id="${'😀'.repeat(512)}"><transition to="e"/></start><end id="e"/><note id="$root"/></bpm>`
+    )
+  })
+
+  test.each(['', '  ', '&#9;', '&#10;'])(
+    'retains an unfinished TBBPM condition %s and flags the specific edge',
+    (condition) => {
+      const process = parsedTbbpm(`<bpm code="demo">
+      <start id="s"><transition to="g"/></start>
+      <exclusive id="g"><transition to="e" condition="${condition}"/><transition to="e"/></exclusive>
+      <end id="e"/>
+    </bpm>`)
+      const result = validateDesignerProcess(process)
+      expect(result.issues).toMatchObject([
+        { code: 'condition.blank', connectionIds: [process.connections[1].id] },
+      ])
+      const reopened = parsedTbbpm(generateTbbpmXml(process))
+      expect(reopened.connections[1].condition).toBe(process.connections[1].condition)
+      expect(reopened.connections[2].condition).toBeUndefined()
+      expect(validateDesignerProcess(reopened).valid).toBe(false)
+    }
+  )
+
+  test('forbids an empty condition on an ordinary transition', () => {
+    const process = parsedTbbpm(
+      '<bpm code="demo"><start id="s"><transition to="e" condition=""/></start><end id="e"/></bpm>'
+    )
+    expect(validateDesignerProcess(process).issues.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining(['condition.blank', 'node.conditionRequiresGateway'])
     )
   })
 })

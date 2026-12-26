@@ -35,6 +35,8 @@ import {
 
 import ConditionExpressionEditor from './ConditionExpressionEditor'
 import { toExpressionVariables } from './expressionVariables'
+import { BranchDefaultControl } from './properties/BranchDefaultControl'
+import { XmlValueTextArea } from './properties/XmlValueTextArea'
 
 interface EdgePropertiesPanelProps {
   edge: ProcessConnection | null
@@ -43,11 +45,24 @@ interface EdgePropertiesPanelProps {
 
 type EdgeFields = Pick<ProcessConnection, 'name' | 'condition'>
 
-function readEdgeFields(values: EdgeFields, edge: ProcessConnection, expressionEnabled: boolean) {
-  return {
-    name: values.name?.trim() || undefined,
-    condition: expressionEnabled ? values.condition?.trim() || undefined : edge.condition,
+function edgeFieldUpdates(
+  changed: EdgeFields,
+  edge: ProcessConnection,
+  expressionEnabled: boolean
+): EdgeFields {
+  const updates: EdgeFields = {}
+  if (changed.name !== undefined && changed.name !== (edge.name ?? '')) {
+    const name = changed.name.trim() || undefined
+    if (name !== edge.name) updates.name = name
   }
+  if (
+    expressionEnabled &&
+    changed.condition !== undefined &&
+    changed.condition !== edge.condition
+  ) {
+    updates.condition = changed.condition
+  }
+  return updates
 }
 
 function useExpressionVariables() {
@@ -74,17 +89,30 @@ function resolveEdgeCapabilities(
   edge: ProcessConnection
 ) {
   const sourceNode = currentProcess.nodes.find((node) => node.id === edge.sourceId)
-  const sourceOutgoingCount = currentProcess.connections.filter(
+  const outgoing = currentProcess.connections.filter(
     (connection) => connection.sourceId === edge.sourceId
-  ).length
-  const supportsExpression = sourceOutgoingCount > 1 && isExpressionGateway(sourceNode?.type)
+  )
+  const supportsExpression = outgoing.length > 1 && isExpressionGateway(sourceNode?.type)
   const defaultConnectionId = resolveDefaultConnectionId(sourceNode)
   const conditions = exclusiveConditionIds(currentProcess, edge.sourceId)
   const isBpmnDefault =
     currentProcess.type === 'BPMN' &&
     typeof defaultConnectionId === 'string' &&
     defaultConnectionId === edge.id
-  return { modelType: currentProcess.type, supportsExpression, isBpmnDefault, conditions }
+  const defaultBranch =
+    currentProcess.type === 'BPMN' ? isBpmnDefault : edge.condition === undefined
+  const otherDefault =
+    currentProcess.type === 'BPMN'
+      ? defaultConnectionId !== undefined && !isBpmnDefault
+      : outgoing.some((item) => item.id !== edge.id && item.condition === undefined)
+  return {
+    modelType: currentProcess.type,
+    supportsExpression,
+    isBpmnDefault,
+    conditions,
+    defaultBranch,
+    otherDefault,
+  }
 }
 
 function EmptyEdgeProperties() {
@@ -100,14 +128,19 @@ function EmptyEdgeProperties() {
 
 function EdgeFormFields({
   expressionEnabled,
+  condition,
+  defaultBranch,
   onCommit,
   onOpenExpressionEditor,
 }: {
   expressionEnabled: boolean
+  condition: string | undefined
+  defaultBranch: boolean
   onCommit: () => void
   onOpenExpressionEditor: () => void
 }) {
   const { t } = useTranslation()
+  const incomplete = condition !== undefined ? !condition.trim() : !defaultBranch
   return (
     <>
       <Form.Item
@@ -140,9 +173,12 @@ function EdgeFormFields({
           }
           name="condition"
           tooltip={t('designer.edge.expressionTooltip')}
+          validateStatus={incomplete ? 'error' : undefined}
+          help={incomplete ? t('designer.edge.incompleteCondition') : undefined}
           extra={t('designer.edge.expressionHelp')}
         >
-          <Input.TextArea
+          <XmlValueTextArea
+            autoSize={false}
             aria-label={t('designer.edge.condition')}
             rows={3}
             placeholder={t('designer.edge.expressionPlaceholder')}
@@ -312,21 +348,16 @@ function useEdgeFieldDraft({
     edge: ProcessConnection
     documentId: string | null
     connectionScope: string | null
-    values: EdgeFields
+    updates: EdgeFields
   } | null>(null)
   const draftFields =
     edge &&
     fieldDraft?.edge === edge &&
     fieldDraft.documentId === documentId &&
     fieldDraft.connectionScope === connectionScope
-      ? readEdgeFields(fieldDraft.values, edge, expressionEnabled)
+      ? fieldDraft.updates
       : null
-  usePendingFieldDraft(
-    documentId,
-    Boolean(
-      draftFields && (draftFields.name !== edge?.name || draftFields.condition !== edge?.condition)
-    )
-  )
+  usePendingFieldDraft(documentId, Boolean(draftFields))
 
   useEffect(() => {
     setFieldDraft(null)
@@ -339,31 +370,27 @@ function useEdgeFieldDraft({
   }, [edge, expressionEnabled, form])
 
   const handleCommit = () => {
-    if (!edge) return
-    const { name, condition } = readEdgeFields(
-      form.getFieldsValue() as EdgeFields,
-      edge,
-      expressionEnabled
-    )
+    if (!edge || !draftFields) return
     setFieldDraft(null)
-    if (name === edge.name && condition === edge.condition) return
     dispatch(
-      updateConnection({
-        id: edge.id,
-        expectedScope: connectionScope,
-        updates: {
-          name,
-          condition,
-        },
-      })
+      updateConnection({ id: edge.id, expectedScope: connectionScope, updates: draftFields })
     )
   }
 
-  const handleFieldsChange = (_changed: unknown, values: EdgeFields) => {
-    if (edge) setFieldDraft({ edge, documentId, connectionScope, values })
+  const handleFieldsChange = (changed: EdgeFields) => {
+    if (!edge) return
+    const updates = edgeFieldUpdates(changed, edge, expressionEnabled)
+    setFieldDraft(
+      Object.keys(updates).length ? { edge, documentId, connectionScope, updates } : null
+    )
   }
 
-  return { form, handleCommit, handleFieldsChange }
+  return {
+    form,
+    handleCommit,
+    handleFieldsChange,
+    condition: draftFields?.condition ?? edge?.condition,
+  }
 }
 
 const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
@@ -380,7 +407,7 @@ const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
   const capabilities =
     currentProcess && edge ? resolveEdgeCapabilities(currentProcess, edge) : undefined
   const expressionEnabled = Boolean(capabilities?.supportsExpression && !capabilities.isBpmnDefault)
-  const { form, handleCommit, handleFieldsChange } = useEdgeFieldDraft({
+  const { form, handleCommit, handleFieldsChange, condition } = useEdgeFieldDraft({
     edge,
     documentId,
     connectionScope,
@@ -418,9 +445,37 @@ const EdgePropertiesPanel = React.memo(function EdgePropertiesPanel({
       <Form form={form} layout="vertical" autoComplete="off" onValuesChange={handleFieldsChange}>
         <EdgeFormFields
           expressionEnabled={expressionEnabled}
+          condition={condition}
+          defaultBranch={capabilities.defaultBranch}
           onCommit={handleCommit}
           onOpenExpressionEditor={() => setExprEditorOpen(true)}
         />
+        {capabilities.supportsExpression ? (
+          <BranchDefaultControl
+            edge={edge}
+            expectedScope={connectionScope}
+            bpmn={capabilities.modelType === 'BPMN'}
+            defaultBranch={capabilities.defaultBranch}
+            otherDefault={capabilities.otherDefault}
+          />
+        ) : (
+          edge.condition !== undefined && (
+            <Button
+              size="small"
+              onClick={() =>
+                dispatch(
+                  updateConnection({
+                    id: edge.id,
+                    expectedScope: connectionScope,
+                    updates: { condition: undefined },
+                  })
+                )
+              }
+            >
+              {t('designer.edge.removeCondition')}
+            </Button>
+          )
+        )}
         {conditionPosition >= 0 && capabilities.conditions.length > 1 && (
           <Form.Item
             label={

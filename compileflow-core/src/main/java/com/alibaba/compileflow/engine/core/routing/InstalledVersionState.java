@@ -58,10 +58,17 @@ public final class InstalledVersionState {
      * @return the captured reference, or null when readiness or the runtime is absent
      */
     public <T> T getIfInstalled(String namespace, String code, String version, Supplier<T> runtimeLookup) {
-        ProcessRef.Version ref = ProcessRef.version(namespace, code, version);
+        return getIfInstalled(ProcessRef.version(namespace, code, version), runtimeLookup);
+    }
+
+    /**
+     * Captures an immutable runtime under the same readiness boundary for a validated reference.
+     */
+    public <T> T getIfInstalled(ProcessRef.Version version, Supplier<T> runtimeLookup) {
+        ProcessRef.Version ref = Objects.requireNonNull(version, "version");
         Supplier<T> lookup = Objects.requireNonNull(runtimeLookup, "runtimeLookup");
         AtomicReference<T> captured = new AtomicReference<>();
-        installedVersions.computeIfPresent(new Key(ref.namespace(), ref.code()), (ignored, current) -> {
+        installedVersions.computeIfPresent(new Key(ref), (ignored, current) -> {
             if (current.contains(ref.version())) {
                 captured.set(lookup.get());
             }
@@ -72,12 +79,13 @@ public final class InstalledVersionState {
 
     public boolean contains(String namespace, String code, String version) {
         ProcessRef.Version ref = ProcessRef.version(namespace, code, version);
-        Set<String> set = installedVersions.get(new Key(ref.namespace(), ref.code()));
+        Set<String> set = installedVersions.get(new Key(ref));
         return set != null && set.contains(ref.version());
     }
 
     public Optional<Set<String>> list(String namespace, String code) {
-        Set<String> set = installedVersions.get(new Key(namespace, code));
+        Set<String> set = installedVersions.get(
+                new Key(ProcessIdentifiers.requireNamespace(namespace), ProcessIdentifiers.requireCode(code)));
         return Optional.ofNullable(set);
     }
 
@@ -111,7 +119,7 @@ public final class InstalledVersionState {
     public void markInstalledIf(String namespace, String code, String version, BooleanSupplier condition) {
         ProcessRef.Version ref = ProcessRef.version(namespace, code, version);
         BooleanSupplier shouldInstall = Objects.requireNonNull(condition, "condition");
-        Key key = new Key(ref.namespace(), ref.code());
+        Key key = new Key(ref);
         installedVersions.compute(key, (ignored, current) -> {
             if (!shouldInstall.getAsBoolean() || current != null && current.contains(ref.version())) {
                 return current;
@@ -143,7 +151,7 @@ public final class InstalledVersionState {
         ProcessRef.Version ref = ProcessRef.version(namespace, code, version);
         BooleanSupplier shouldRemove = Objects.requireNonNull(condition, "condition");
         boolean[] removed = {false};
-        installedVersions.compute(new Key(ref.namespace(), ref.code()), (ignored, current) -> {
+        installedVersions.compute(new Key(ref), (ignored, current) -> {
             if (!shouldRemove.getAsBoolean() || current == null || !current.contains(ref.version())) {
                 return current;
             }
@@ -159,9 +167,8 @@ public final class InstalledVersionState {
     }
 
     private record Key(String namespace, String code) {
-        private Key {
-            namespace = ProcessIdentifiers.requireNamespace(namespace);
-            code = ProcessIdentifiers.requireCode(code);
+        private Key(ProcessRef.Version version) {
+            this(version.namespace(), version.code());
         }
     }
 

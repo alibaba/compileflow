@@ -140,13 +140,26 @@ for (const target of ['PROCESS', 'DURABLE'] as const) {
       search.getByRole('button', { name: /搜索执行日志|Search execution logs/ })
     ).toHaveCount(durable ? 0 : 1)
     await expect(
-      search.getByRole('button', { name: /查看实时运行指标|Live runtime metrics/ })
+      search.getByRole('button', { name: /查看运行指标|View execution metrics/ })
     ).toHaveCount(durable ? 0 : 1)
     await page.keyboard.press('Escape')
     await expect(search).toHaveCount(0)
 
     await execution.click()
     await expect(page).toHaveURL(new RegExp(`${path}$`))
+    if (durable) {
+      for (const observationPath of ['/operate/monitoring', '/operate/logs']) {
+        await page.goto(observationPath)
+        const main = page.getByRole('main')
+        await expect(
+          main.getByText(/当前主机使用 Durable 执行|This host uses Durable/)
+        ).toBeVisible()
+        await expect(
+          main.getByRole('link', { name: /执行与运行|Runs & execution/ })
+        ).toHaveAttribute('href', path)
+        await expect(main.getByRole('button', { name: /清理日志|Purge logs/ })).toHaveCount(0)
+      }
+    }
   })
 }
 
@@ -880,6 +893,153 @@ test('workspaces use theme-native task surfaces and keep the branded homepage', 
     await expect(stage).toHaveAttribute('data-stage-variant', variant)
     const image = await stage.evaluate((element) => getComputedStyle(element).backgroundImage)
     expect(image === 'none').toBe(variant === 'workspace')
+  }
+})
+
+test('deployment details stay readable on mobile and the demo setup is optional', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/operate/deployments/deploy-001')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('order-approval-bpmn')
+  const notice = page.locator('details').filter({ hasText: '连接说明' })
+  const instruction = notice.locator('code')
+  await expect(instruction).toBeHidden()
+  await notice.locator('summary').click()
+  await expect(instruction).toBeVisible()
+  await expect(page.getByText(/不代表引擎实际输出/)).toBeVisible()
+  await notice.locator('summary').click()
+  await expect(instruction).toBeHidden()
+  const details = page.locator('.ant-descriptions').first()
+  await expect(details.locator('.ant-descriptions-item-label').first()).toBeVisible()
+  const fieldsPerRow = () =>
+    details
+      .locator('tr')
+      .evaluateAll((rows) =>
+        Math.max(
+          0,
+          ...rows.map((row) => row.querySelectorAll('.ant-descriptions-item-label').length)
+        )
+      )
+  await expect.poll(fieldsPerRow).toBe(1)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect.poll(fieldsPerRow).toBe(2)
+})
+
+test('monitoring section navigation reaches the selected panel and preserves the time range', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/operate/monitoring?timeRange=6h')
+  const navigation = page.getByRole('navigation', { name: '监控页内导航' })
+  await navigation.getByRole('link', { name: '异步调用记录', exact: true }).click()
+  await expect(page).toHaveURL(/timeRange=6h#monitoring-invocations$/)
+  await expect
+    .poll(() =>
+      page.locator('#monitoring-invocations').evaluate((element) => {
+        const { top } = element.getBoundingClientRect()
+        return top >= 0 && top < innerHeight / 2
+      })
+    )
+    .toBe(true)
+})
+
+test('the invocation ledger link opens the exact monitoring section', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/operate/executions')
+  await page.getByRole('link', { name: '查看调用记录', exact: true }).click()
+  await expect(page).toHaveURL(/\/operate\/monitoring#monitoring-invocations$/)
+  const panel = page.locator('#monitoring-invocations')
+  await expect(panel).toBeFocused()
+  await expect
+    .poll(() =>
+      panel.evaluate((element) => {
+        const { top } = element.getBoundingClientRect()
+        return top >= 0 && top < innerHeight / 2
+      })
+    )
+    .toBe(true)
+  await page.goBack()
+  await expect(page.getByRole('heading', { level: 1, name: '流程执行' })).toBeVisible()
+})
+
+test('the example editor action precedes the reading content on a narrow screen', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/learn/examples/learn.bpmn.branch-selection')
+  const open = page.getByRole('button', { name: /在设计器中打开|打开设计器/ })
+  await expect(open).toHaveCount(1)
+  await expect(open).toBeInViewport()
+  const action = await open.boundingBox()
+  const tabs = await page.getByRole('tablist').first().boundingBox()
+  expect(action).not.toBeNull()
+  expect(tabs).not.toBeNull()
+  expect(action!.y + action!.height).toBeLessThan(tabs!.y)
+  await open.click()
+  await expect(page).toHaveURL(/\/build\/designer/)
+  await expect(page.locator('.x6-node')).not.toHaveCount(0)
+})
+
+test('Process and Durable execution inputs use the same responsive route and JSON layout', async ({
+  page,
+}) => {
+  for (const target of ['PROCESS', 'DURABLE'] as const) {
+    await page.route('**/api/execution-capabilities', (route) =>
+      route.fulfill({
+        json: {
+          target,
+          environment: 'PRODUCTION',
+          admissionEnabled: true,
+          previewEnabled: false,
+          resultsEnabled: false,
+          operatorEnabled: false,
+          routeCompletion: target === 'PROCESS' ? 'LOCAL_EXECUTABLE' : 'AUTHORITY_VISIBLE',
+        },
+      })
+    )
+    if (target === 'DURABLE') {
+      await page.route('**/api/durable/runs**', (route) =>
+        route.fulfill({ json: { items: [], nextCursor: null } })
+      )
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(target === 'PROCESS' ? '/operate/executions' : '/operate/durable-runs')
+    const params = page.getByLabel('输入参数（JSON）', { exact: true })
+    const form = page.locator('form').filter({ has: params })
+    const code = form.getByLabel('流程编码', { exact: true })
+    await expect(params).toBeVisible()
+    await expect(code).toBeVisible()
+    const inputs = form.locator('[class*="executionInputs"]')
+    const routeFields = inputs.locator('[class*="routeInputs"]')
+    const parameterFields = inputs.locator('[class*="parameters"]')
+    await expect
+      .poll(async () => {
+        const p = await parameterFields.boundingBox(),
+          c = await routeFields.boundingBox()
+        return !!p && !!c && p.x > c.x + c.width && Math.abs(p.y - c.y) < 2
+      })
+      .toBe(true)
+    await params.fill('{"amount":1.00,"large":9007199254740993}')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect
+      .poll(async () => {
+        const p = await parameterFields.boundingBox(),
+          c = await routeFields.boundingBox()
+        return (
+          !!p &&
+          !!c &&
+          p.y >= c.y + c.height - 1 &&
+          Math.abs(p.x - c.x) < 2 &&
+          Math.abs(p.width - c.width) < 2
+        )
+      })
+      .toBe(true)
+    await expect(params).toHaveValue('{"amount":1.00,"large":9007199254740993}')
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+      .toBe(true)
+    await page.unroute('**/api/execution-capabilities')
   }
 })
 

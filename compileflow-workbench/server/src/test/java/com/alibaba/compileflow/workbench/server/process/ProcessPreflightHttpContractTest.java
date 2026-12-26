@@ -26,6 +26,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.alibaba.compileflow.deploy.api.ProcessDeploymentService;
 import com.alibaba.compileflow.durable.api.DurableProcessTooling;
 import com.alibaba.compileflow.durable.api.DurableProcessEngine;
+import com.alibaba.compileflow.durable.api.error.DurableErrorCode;
+import com.alibaba.compileflow.durable.api.error.DurableProcessException;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessModelType;
@@ -127,6 +129,69 @@ class ProcessPreflightHttpContractTest {
             .andReturn();
         assertThat(failure.getResponse().getContentAsString()).doesNotContain("private source literal");
         preflight().andExpect(status().isOk());
+    }
+
+    @Test
+    void reportsDurableEligibilityAtTheExactRootNodeWithoutCompilerSource() throws Exception {
+        when(tooling.prepare(any(ProcessDefinition.class)))
+            .thenThrow(DurableProcessException
+                .builder(DurableErrorCode.UNSUPPORTED_PROCESS, "private source literal")
+                .context("processCode", "order.approve")
+                .context("nodeId", "review")
+                .context("problemCode", "DURABLE_WAIT_OUTPUT_TARGET_INVALID")
+                .build());
+
+        var result = preflight()
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.overallStatus").value("FAIL"))
+            .andExpect(jsonPath("$.items[0].diagnostic.problemCode").value("DURABLE_WAIT_OUTPUT_TARGET_INVALID"))
+            .andExpect(jsonPath("$.items[0].diagnostic.nodeId").value("review"))
+            .andExpect(jsonPath("$.items[0].diagnostic.fieldPath").doesNotExist())
+            .andReturn();
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("private source literal");
+    }
+
+    @Test
+    void doesNotAttributeChildProcessFailureToAnIdenticallyNamedRootNode() throws Exception {
+        when(tooling.prepare(any(ProcessDefinition.class)))
+            .thenThrow(DurableProcessException
+                .builder(DurableErrorCode.UNSUPPORTED_PROCESS, "private compiler cause")
+                .context("processCode", "payment.child")
+                .context("nodeId", "review")
+                .context("problemCode", "DURABLE_ACTION_SIGNATURE_INVALID")
+                .build());
+
+        var result = preflight()
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.overallStatus").value("FAIL"))
+            .andExpect(jsonPath("$.items[0].diagnostic.problemCode").value("DURABLE_ACTION_SIGNATURE_INVALID"))
+            .andExpect(jsonPath("$.items[0].diagnostic.nodeId").doesNotExist())
+            .andExpect(jsonPath("$.items[0].diagnostic.fieldPath").doesNotExist())
+            .andReturn();
+        assertThat(result.getResponse().getContentAsString())
+            .contains("payment.child")
+            .doesNotContain("private compiler cause");
+    }
+
+    @Test
+    void fallsBackToTheRealDurableCategoryWhenDiagnosticContextIsInvalid() throws Exception {
+        when(tooling.prepare(any(ProcessDefinition.class)))
+            .thenThrow(DurableProcessException
+                .builder(DurableErrorCode.UNSUPPORTED_PROCESS, "private compiler cause")
+                .context("processCode", "order.approve")
+                .context("nodeId", "unsafe\nsource")
+                .context("problemCode", "unsafe\nsource")
+                .context("causeCode", "unsafe\nsource")
+                .build());
+
+        var result = preflight()
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.overallStatus").value("FAIL"))
+            .andExpect(jsonPath("$.items[0].diagnostic.problemCode").value("UNSUPPORTED_PROCESS"))
+            .andExpect(jsonPath("$.items[0].diagnostic.nodeId").doesNotExist())
+            .andReturn();
+        assertThat(result.getResponse().getContentAsString()).doesNotContain("private compiler cause", "unsafe",
+                "source");
     }
 
     private ResultActions preflight() throws Exception {

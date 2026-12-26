@@ -42,6 +42,7 @@ vi.mock('@/shared/api/processes', () => ({
 }))
 
 const message = {
+  warning: vi.fn(),
   error: vi.fn(),
   success: vi.fn(),
 } as unknown as MessageInstance
@@ -136,6 +137,36 @@ describe('latest request ordering', () => {
   })
 
   it.each(['en', 'zh'])(
+    'distinguishes committed projection failures in %s and retries the same version',
+    async (language) => {
+      const t = i18n.getFixedT(language)
+      const source = listMockProcesses().data[0]
+      vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
+      const publish = vi.mocked(publishProcess)
+      const failure = (commitOutcome: string) => ({
+        isAxiosError: true,
+        response: { status: 503, data: { code: 'ARTIFACT_PROJECTION_FAILED', commitOutcome } },
+      })
+      publish.mockRejectedValueOnce(failure('COMMITTED')).mockRejectedValueOnce(failure('UNKNOWN'))
+      const { result } = renderHook(() => useProcessManagementData(t, vi.fn()), {
+        wrapper: routerWrapper,
+      })
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      await act(async () => result.current.handlePublish(source.code, source.revision))
+      expect(message.warning).toHaveBeenCalledWith(t('process.projectionPending'))
+      expect(result.current.publicationFailure).toEqual({
+        processCode: source.code,
+        projectionPending: true,
+        messages: [t('process.projectionRetry')],
+      })
+      await act(async () => result.current.handlePublish(source.code, source.revision))
+      expect(result.current.publicationFailure?.projectionPending).toBeUndefined()
+      expect(publish.mock.calls[1]).toEqual(publish.mock.calls[0])
+      publish.mockReset()
+    }
+  )
+
+  it.each(['en', 'zh'])(
     'explains safe preflight failures in %s and reuses the snapshot publication intent',
     async (language) => {
       const translateFailure = i18n.getFixedT(language)
@@ -174,6 +205,94 @@ describe('latest request ordering', () => {
       vi.mocked(publishProcess).mockReset()
     }
   )
+
+  it.each(['en', 'zh'])(
+    'shows safe structured preflight locations in %s without exposing raw error fields',
+    async (language) => {
+      const translateFailure = i18n.getFixedT(language)
+      const source = listMockProcesses().data[0]
+      vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
+      vi.mocked(publishProcess).mockRejectedValue({
+        isAxiosError: true,
+        response: {
+          status: 422,
+          data: {
+            code: 'PROCESS_PREFLIGHT_FAILED',
+            preflight: {
+              items: [
+                {
+                  status: 'FAIL',
+                  message: 'Process RUNTIME_CHECK stage failed.',
+                  diagnostic: {
+                    problemCode: 'CF_BEAN_NOT_FOUND',
+                    safeMessage: 'The configured bean is unavailable.',
+                    nodeId: 'charge',
+                    fieldPath: 'action.bean',
+                    rawMessage: 'private-source-literal',
+                    cause: { message: 'private-source-literal' },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      })
+      const { result } = renderHook(() => useProcessManagementData(translateFailure, vi.fn()), {
+        wrapper: routerWrapper,
+      })
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      await act(async () => result.current.handlePublish(source.code, source.revision))
+
+      const messages = result.current.publicationFailure?.messages ?? []
+      expect(messages).toContain(
+        '[CF_BEAN_NOT_FOUND] The configured bean is unavailable. · ' +
+          translateFailure('process.preflightNode', { nodeId: 'charge' }) +
+          ' · ' +
+          translateFailure('process.preflightField', { fieldPath: 'action.bean' })
+      )
+      expect(messages.join(' ')).not.toContain('private-source-literal')
+      expect(messages.join(' ')).not.toContain('process.preflightNode')
+      expect(messages.join(' ')).not.toContain('process.preflightField')
+      vi.mocked(publishProcess).mockReset()
+    }
+  )
+
+  it('keeps the stage result when a diagnostic does not match the public shape', async () => {
+    const source = listMockProcesses().data[0]
+    vi.mocked(listProcesses).mockResolvedValue(listMockProcesses())
+    vi.mocked(publishProcess).mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 422,
+        data: {
+          code: 'PROCESS_PREFLIGHT_FAILED',
+          preflight: {
+            items: [
+              {
+                status: 'FAIL',
+                message: 'Process COMPILE stage failed.',
+                diagnostic: {
+                  problemCode: 'CF_COMPILE_FAILED',
+                  safeMessage: { message: 'private-source-literal' },
+                  message: 'private-source-literal',
+                },
+              },
+            ],
+          },
+        },
+      },
+    })
+    const { result } = renderHook(() => useProcessManagementData(translate, vi.fn()), {
+      wrapper: routerWrapper,
+    })
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    await act(async () => result.current.handlePublish(source.code, source.revision))
+    expect(result.current.publicationFailure?.messages).toEqual([
+      'Process COMPILE stage failed.',
+      translate('process.preflightNextSteps'),
+    ])
+    vi.mocked(publishProcess).mockReset()
+  })
 
   it('does not attach host preflight guidance to a revision conflict', async () => {
     const source = listMockProcesses().data[0]

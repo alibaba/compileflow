@@ -89,6 +89,8 @@ for (const { lang, id, name, example } of [
   test(`${lang} opens the workspace directly and offers the first example`, async ({ page }) => {
     await page.goto(home)
     await expectPaintedTitle(page, title)
+    await expect(page.getByRole('banner').getByRole('link', { name: zh ? '运维沙盒' : 'Operations sandbox' }))
+      .toHaveAttribute('href', '/workbench/?lang=' + lang + '#/operate')
     await expect(page.locator('html')).toHaveAttribute('lang', zh ? 'zh-CN' : 'en')
     await expect(page.getByRole('main')).toContainText(zh ? '模拟数据' : 'simulated data')
     await openWorkbench(page, lang)

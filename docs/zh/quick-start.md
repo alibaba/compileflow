@@ -169,7 +169,9 @@ java -cp "target/classes:$(cat runtime-classpath.txt)" example.QuoteApp
 
 使用 `engine.tooling().preflight(...)` 可以在不执行业务动作的情况下检查定义。对频繁使用的流程，`engine.runtime().warmUp(...)` 会在当前引擎中准备并缓存运行时。
 
-预检与预热都只处理传入的流程定义，不会递归检查或准备其引用的子流程。`fast()` 预检不准备运行时。`strict()` 可以复用匹配的缓存；仅为严格检查新建的运行时不会加入缓存。预热不建立 Version 绑定，也不改变 Alias。完整调用见[检查和提前准备流程](advanced-features.md#检查和提前准备流程)。
+`fast()` 检查根流程的语义。`strict()` 还检查能否为根流程准备运行时。如果流程会调用其他流程，可以使用 `ProcessPreflightOptions.builder().includeProcessCalls(true).build()` [在启动时检查完整调用图](advanced-features.md#在启动时检查完整调用图)。
+
+预检可以复用精确匹配的缓存，不会缓存为检查而新建的运行时。`warmUp` 只缓存显式传入的定义，不会沿调用关系预热子流程、建立 Version 绑定或修改 Alias。完整调用见[检查和提前准备流程](advanced-features.md#检查和提前准备流程)。
 
 ## 区分 Direct、Deploy Managed 与 Durable
 

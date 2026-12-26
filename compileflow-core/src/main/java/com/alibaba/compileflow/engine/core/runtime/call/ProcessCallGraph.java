@@ -45,21 +45,23 @@ public final class ProcessCallGraph {
     public ProcessCallGraph(ProcessNode root, Map<CallSite, ProcessNode> calls) {
         this.root = Objects.requireNonNull(root, "root");
         this.targetsByCallSite = Map.copyOf(Objects.requireNonNull(calls, "calls"));
-        // A synchronous child call must finish, not return partial outputs from a trigger entry.
-        targetsByCallSite.forEach((site, target) -> {
-            if (target
-                .runtimeEntry()
-                .getRuntime()
-                .getSemanticPlan()
-                .getNodes()
-                .values()
-                .stream()
-                .anyMatch(node -> node.operation() instanceof AwaitPlan)) {
-                throw new CompileFlowException(ErrorCode.CF_EXEC_014,
-                        "Synchronous Process call '" + site.callSiteId() + "' targets a Process with a trigger entry: "
-                        + target.code() + ". Use a root trigger entry or Durable execution");
-            }
-        });
+        targetsByCallSite.forEach(ProcessCallGraph::validateSynchronousTarget);
+    }
+
+    // A synchronous child call must finish, not return partial outputs from a trigger entry.
+    static void validateSynchronousTarget(CallSite site, ProcessNode target) {
+        if (target
+            .runtimeEntry()
+            .getRuntime()
+            .getSemanticPlan()
+            .getNodes()
+            .values()
+            .stream()
+            .anyMatch(node -> node.operation() instanceof AwaitPlan)) {
+            throw new CompileFlowException(ErrorCode.CF_EXEC_014,
+                    "Synchronous Process call '" + site.callSiteId() + "' targets a Process with a trigger entry: "
+                    + target.code() + ". Use a root trigger entry or Durable execution");
+        }
     }
 
     public ProcessNode root() {

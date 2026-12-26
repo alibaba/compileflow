@@ -28,6 +28,11 @@ import org.postgresql.ds.PGSimpleDataSource;
 @EnabledIfEnvironmentVariable(named = "COMPILEFLOW_DEPLOY_POSTGRES_URL", matches = ".+")
 class LocalPostgresDeployStoreContractTest extends JdbcDeployStoreContract {
     @Override
+    protected String referenceClockSql() {
+        return "SELECT CAST(statement_timestamp() AT TIME ZONE 'UTC' AS timestamp(3))";
+    }
+
+    @Override
     protected DataSource createEmptyDataSource() {
         var source = new PGSimpleDataSource();
         source.setUrl(System.getenv("COMPILEFLOW_DEPLOY_POSTGRES_URL"));

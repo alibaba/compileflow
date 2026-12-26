@@ -126,6 +126,15 @@ function mappingXmlAttributes(direction: VariableMapping['direction'], processCa
   return MAPPING_XML_ATTRIBUTES[processCall ? 'processCall' : 'action'][direction]
 }
 
+/** Clipboard drafts can contain extra fields that XML import would reject. */
+export function unsupportedMappingFields(mapping: VariableMapping, processCall: boolean) {
+  if (mapping.direction !== 'input' && mapping.direction !== 'output') return []
+  return unsupportedFields(mapping, [
+    'direction',
+    ...mappingXmlAttributes(mapping.direction, processCall),
+  ])
+}
+
 export function parseMappedVariableElement(
   element: Element,
   dialect: ActionXmlDialect = TBBPM_ACTION_XML,
@@ -404,6 +413,13 @@ function requireRepresentableAction(action: ActionInvocationDefinition, reconcil
   }
 }
 
+function unsupportedFields(value: object, allowedProperties: readonly string[]): string[] {
+  const allowed = new Set(allowedProperties)
+  return Object.entries(value)
+    .filter(([name, property]) => property !== undefined && !allowed.has(name))
+    .map(([name]) => name)
+}
+
 function requireSupportedProperties(
   value: object,
   allowedProperties: readonly string[],
@@ -412,10 +428,7 @@ function requireSupportedProperties(
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new Error(`${location} must be an object`)
   }
-  const allowed = new Set(allowedProperties)
-  const unsupported = Object.entries(value)
-    .filter(([name, property]) => property !== undefined && !allowed.has(name))
-    .map(([name]) => name)
+  const unsupported = unsupportedFields(value, allowedProperties)
   if (unsupported.length > 0) {
     throw new Error(`${location} contains unsupported properties: ${unsupported.join(', ')}`)
   }

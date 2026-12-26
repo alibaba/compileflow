@@ -53,7 +53,12 @@ public record PreflightReportResponse(@JsonProperty(required = true) String code
                 switch (report.getOverallStatus()) {
                     case PASS -> OverallStatus.PASS;
                     case FAIL -> OverallStatus.FAIL;
-                }, report.getTotalDurationMs(), report.getItems().stream().map(PreflightItemResponse::from).toList());
+                }, report.getTotalDurationMs(),
+                report
+                    .getItems()
+                    .stream()
+                    .map(item -> PreflightItemResponse.from(item, report.callGraph().isPresent()))
+                    .toList());
     }
 
     /**

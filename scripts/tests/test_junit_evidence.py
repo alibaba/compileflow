@@ -25,6 +25,29 @@ def passing_suite(outcome: str = "", extra: str = "") -> str:
 
 
 class JUnitEvidenceTest(unittest.TestCase):
+    def test_local_and_container_reports_are_distinct_but_duplicate_classes_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports = root / "module/target/surefire-reports"
+            reports.mkdir(parents=True)
+            target = reports / "TEST-example.StoreContractTest.xml"
+            target.write_text(passing_suite(), encoding="utf-8")
+            local = reports / "TEST-example.LocalStoreContractTest.xml"
+            local.write_text(passing_suite().replace("StoreContractTest", "LocalStoreContractTest"), encoding="utf-8")
+            for name, check in (
+                ("database", lambda: verify_database(root, "MySQL", ["StoreContractTest"])),
+                ("postgres", lambda: verify_postgres(root, {"StoreContractTest": frozenset({"contract"})})),
+            ):
+                with self.subTest(name=name):
+                    self.assertEqual([], check())
+                    duplicate = reports / "TEST-other.StoreContractTest.xml"
+                    duplicate.write_text(passing_suite(), encoding="utf-8")
+                    self.assertIn("found 2", "\n".join(check()))
+                    duplicate.unlink()
+                    target.unlink()
+                    self.assertIn("found 0", "\n".join(check()))
+                    target.write_text(passing_suite(), encoding="utf-8")
+
     def assert_consumers(self, content: str, *, clean: bool) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

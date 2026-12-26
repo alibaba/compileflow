@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { exportLogs, listLogs } from '@/operate/api/logs'
 import Logs from '@/operate/pages/Logs'
+import { getExecutionCapabilities } from '@/shared/api/execution'
+vi.mock('@/shared/api/execution', () => ({ getExecutionCapabilities: vi.fn() }))
 vi.mock('@/operate/api/logs', () => ({
   listLogs: vi.fn(),
   getLogById: vi.fn(),
@@ -14,6 +16,15 @@ vi.mock('@/operate/api/logs', () => ({
 describe('date-only log range', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(getExecutionCapabilities).mockResolvedValue({
+      target: 'PROCESS',
+      environment: 'PRODUCTION',
+      admissionEnabled: true,
+      previewEnabled: false,
+      resultsEnabled: false,
+      operatorEnabled: false,
+      routeCompletion: 'LOCAL_EXECUTABLE',
+    })
   })
   afterEach(() => {
     vi.restoreAllMocks()

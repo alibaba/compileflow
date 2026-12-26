@@ -64,7 +64,7 @@ if [[ "$assembly_only" == false ]]; then
 
   echo "==> Java public API: Javadoc style"
   (cd "$ROOT" && ./mvnw checkstyle:check \
-    -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api \
+    -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api,compileflow-deploy/compileflow-deploy-protocol \
     -Dcheckstyle.config.location=config/checkstyle-javadoc.xml \
     -B -V --no-transfer-progress)
 
@@ -78,19 +78,22 @@ if [[ "$assembly_only" == false ]]; then
     compileflow-tbbpm \
     compileflow-bpmn \
     compileflow-deploy/compileflow-deploy-api \
+    compileflow-deploy/compileflow-deploy-protocol \
     compileflow-deploy/compileflow-deploy-control-plane \
     compileflow-deploy/compileflow-deploy-runtime \
+    compileflow-deploy/spring-boot/compileflow-deploy-spring-boot-autoconfigure \
     compileflow-spring-boot/compileflow-spring-boot-autoconfigure \
     compileflow-workbench/server)
 
   echo "==> Java public API: Javadocs"
   (cd "$ROOT" && ./mvnw javadoc:javadoc \
-    -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api \
+    -pl compileflow-common,compileflow-api,compileflow-deploy/compileflow-deploy-api,compileflow-deploy/compileflow-deploy-protocol \
     -B -V --no-transfer-progress)
 
   echo "==> Deployment: unit + H2 repository tests"
   (cd "$ROOT" && ./mvnw test \
-    -pl compileflow-deploy/compileflow-deploy-api,compileflow-deploy/compileflow-deploy-control-plane,compileflow-deploy/compileflow-deploy-runtime \
+    -pl :compileflow-deploy-api,:compileflow-deploy-protocol,:compileflow-deploy-control-plane,:compileflow-deploy-runtime,:compileflow-deploy-spring-boot-autoconfigure,:compileflow-deploy-spring-boot-autoconfigure-postgresql,:compileflow-deploy-spring-boot-autoconfigure-mysql \
+    -am \
     -B -V --no-transfer-progress)
 
   echo "==> compileflow-workbench-server: targeted JVM tests"
@@ -101,7 +104,7 @@ else
 fi
 
 echo "==> Workbench: package the bundled single-process distribution"
-(cd "$ROOT" && ./mvnw package -pl :compileflow-workbench-server \
+(cd "$ROOT" && ./mvnw package -pl :compileflow-workbench-server -am \
   -Pworkbench-bundled -DskipTests \
   -B -V --no-transfer-progress)
 bundled_jars=("$ROOT"/compileflow-workbench/server/target/compileflow-workbench-all-in-one-*.jar)

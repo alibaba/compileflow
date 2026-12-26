@@ -1,46 +1,46 @@
 import { z } from 'zod'
 
-export const LEARNING_PROGRESS_STORAGE_KEY = 'compileflow:learning-progress'
+const COMPLETION_PREFIX = 'compileflow:learning-progress:completed:'
+const exampleIdSchema = z.string().min(1).max(512)
 
-const learningProgressSchema = z
-  .object({
-    completedExamples: z
-      .array(z.string().min(1).max(512))
-      .refine((items) => new Set(items).size === items.length),
-    totalExamples: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    lastAccessTime: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-  })
-  .strict()
-
-export interface LearningProgress {
-  completedExamples: string[]
-  totalExamples: number
-  lastAccessTime: number
+export function learningCompletionStorageKey(exampleId: string): string {
+  return COMPLETION_PREFIX + encodeURIComponent(exampleId)
 }
 
-export function parseLearningProgress(raw: string | null): LearningProgress | null {
-  if (raw === null) return null
+export function isValidLearningExampleId(exampleId: string): boolean {
+  return exampleIdSchema.safeParse(exampleId).success
+}
 
+/** Null means browser storage is unavailable; an empty array means no completed examples. */
+export function readCompletedExamples(): string[] | null {
   try {
-    const result = learningProgressSchema.safeParse(JSON.parse(raw))
-    return result.success ? result.data : null
+    const completed = new Set<string>()
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index)
+      if (!key?.startsWith(COMPLETION_PREFIX) || localStorage.getItem(key) !== '1') continue
+      try {
+        const id = decodeURIComponent(key.slice(COMPLETION_PREFIX.length))
+        if (isValidLearningExampleId(id)) completed.add(id)
+      } catch {
+        // A malformed foreign key does not invalidate the remaining completion markers.
+      }
+    }
+    return [...completed].sort()
   } catch {
     return null
   }
 }
 
-export function readLearningProgress(): LearningProgress | null {
-  try {
-    return parseLearningProgress(localStorage.getItem(LEARNING_PROGRESS_STORAGE_KEY))
-  } catch {
-    return null
-  }
+export function isLearningProgressStorageKey(key: string | null): boolean {
+  return key === null || key.startsWith(COMPLETION_PREFIX)
 }
 
-export function writeLearningProgress(progress: LearningProgress): void {
+export function writeLearningCompletion(exampleId: string): boolean {
+  if (!isValidLearningExampleId(exampleId)) return false
   try {
-    localStorage.setItem(LEARNING_PROGRESS_STORAGE_KEY, JSON.stringify(progress))
+    localStorage.setItem(learningCompletionStorageKey(exampleId), '1')
+    return true
   } catch {
-    // Learning progress remains available in memory when browser storage is unavailable.
+    return false
   }
 }

@@ -74,7 +74,7 @@ supply framework adapters.
 | `ProcessRuntimeOperations`, `ProcessTooling`                                                                | Local runtime management, definition checks, and generated-source inspection without execution                                                        |
 | `CompileFlowException`, `ErrorCode`, `ProcessModelType`                                                         | Error classification and process model types                                                                  |
 | `config.*`                                                                                                      | Immutable `ProcessEngineConfig` tree and validators                                                      |
-| `preflight.*`                                                                                                   | `ProcessPreflightOptions`, `ProcessPreflightReport`                                                      |
+| `preflight.*`                                                                                                   | `ProcessPreflightOptions`, `ProcessPreflightReport`, `ProcessPreflightGraph`                            |
 | `spi.*` | `ProcessComponentResolver`: look up business objects used by actions, by name and type |
 | `spi.event.*`                                                                                                   | Sealed typed `ProcessEvent` lifecycle records and `ProcessEventListener`                                 |
 | `spi.execution.*`                                                                                               | Retry policies, terminal failure handlers, application-context propagation, and bounded execution values |
@@ -90,8 +90,10 @@ Business objects are separate from framework-owned extensions discovered through
 `engine.bootstrap.ProcessEngineProvider` connects matching versions of API and Core during bootstrap; it is not an application SPI.
 Format modules register semantic compilers rather than creating separate engines for each format.
 
-Ordinary preflight checks the supplied root definition. `ProcessPreflightOptions.strict()` enables `LINT` and
-`RUNTIME_CHECK`. The runtime check uses the selected `COMPILED` or `INTERPRETED` backend and may reuse an exact cached
+`ProcessEngine` preflight checks the supplied root definition by default. `ProcessPreflightOptions.strict()` enables
+`LINT` and `RUNTIME_CHECK`. Use `includeProcessCalls(true)` on the builder to extend `RUNTIME_CHECK` to the
+[declared call graph](../advanced-features.md#check-the-call-graph-at-startup).
+The runtime check uses the selected `COMPILED` or `INTERPRETED` backend and may reuse an exact cached
 runtime, but it neither installs a new runtime nor retains ownership.
 Use `warmUp` to prepare exact runtimes in the cache without binding a process code or Version.
 Use `load(ProcessRef.Version, ProcessDefinition)` to create an immutable local Version binding and retain its runtime.
@@ -313,7 +315,7 @@ requirements. See [Durable Architecture](durable-architecture.md) for execution 
 | -------------------------------- | --------------------------------------- | ---------------------------------------------------------------- |
 | `compileflow.engine.*`           | Engine instance                         | Strict binding (`ignoreUnknownFields=false`)                     |
 | `compileflow.deploy.*`           | Deploy control/runtime                  | Topology and role flags are explicit                             |
-| `compileflow.durable.*`          | Durable application/maintenance runtime | Default-off; role, migration, Worker, and retention are explicit |
+| `compileflow.durable.*`          | Durable application/maintenance runtime | Durable is off by default. Enabling it starts the Worker by default. Set `compileflow.durable.worker.enabled=false` on management-only nodes. |
 | `compileflow.workbench.server.*` | `compileflow-workbench-server`          | Auth, HTTP limits, async invocation                              |
 | `compileflow.workbench.execution.*`, `compileflow.workbench.preview.*` | Workbench execution binding | Host execution target, admission and operation gates, and Durable preview limits |
 
