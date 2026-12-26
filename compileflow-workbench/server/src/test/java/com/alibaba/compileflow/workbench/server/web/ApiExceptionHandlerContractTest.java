@@ -42,6 +42,7 @@ import com.alibaba.compileflow.durable.api.error.DurableProcessException;
 import com.alibaba.compileflow.durable.api.run.ProcessRunId;
 import com.alibaba.compileflow.durable.runtime.DurableJsonCommands;
 import com.alibaba.compileflow.engine.ProcessRef;
+import com.alibaba.compileflow.workbench.server.api.ApiProblems;
 import com.alibaba.compileflow.workbench.server.config.CompileFlowWorkbenchServerProperties;
 import com.alibaba.compileflow.workbench.server.config.ServerJacksonConfiguration;
 import com.alibaba.compileflow.workbench.server.config.WorkbenchExecutionProperties;
@@ -63,6 +64,7 @@ import jakarta.servlet.ServletException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -303,6 +305,27 @@ class ApiExceptionHandlerContractTest {
     }
 
     @Test
+    void problemInstanceRetainsTheRawPathWithoutQueryParameters() throws Exception {
+        when(drafts.getProcess("flow")).thenThrow(new IllegalStateException("unavailable"));
+        problem(mvc.perform(get(URI.create("/%61pi/processes/flow?view=summary"))), 500, "INTERNAL_ERROR",
+                "/%61pi/processes/flow");
+    }
+
+    @Test
+    void preservesAnExplicitProblemInstance() throws Exception {
+        problem(mvc.perform(get("/api/problem-instance")), 400, "INVALID_REQUEST", "urn:compileflow:test:occurrence");
+    }
+
+    @Test
+    void successfulResponseBodiesRemainUnchanged() throws Exception {
+        mvc
+            .perform(get("/api/success-probe"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ready"))
+            .andExpect(jsonPath("$.instance").doesNotExist());
+    }
+
+    @Test
     void nonApiControllerFailureRemainsOutsideTheFallback() {
         assertThatThrownBy(() -> mvc.perform(get("/non-api-probe")))
             .isInstanceOf(ServletException.class)
@@ -313,7 +336,8 @@ class ApiExceptionHandlerContractTest {
     private MockMvc http(Filter... filters) {
         // Register the catch-all first so the tests require explicit domain-advice priority.
         return MockMvcBuilders
-            .standaloneSetup(processController, durableController, new NonApiController())
+            .standaloneSetup(processController, durableController, new NonApiController(),
+                    new ProblemResponseController())
             .setControllerAdvice(new ApiExceptionHandler(), new DeploymentExceptionHandler(),
                     new DurableApiExceptionHandler(), new ExecutionLogExceptionHandler(),
                     new ProcessDraftExceptionHandler())
@@ -332,6 +356,22 @@ class ApiExceptionHandlerContractTest {
             .andExpect(jsonPath("$.status").value(expectedStatus))
             .andExpect(jsonPath("$.code").value(code))
             .andExpect(jsonPath("$.instance").value(instance));
+    }
+
+    @RestController
+    static final class ProblemResponseController {
+        @GetMapping("/api/problem-instance")
+        ProblemDetail problem() {
+            ProblemDetail problem = ApiProblems.create(HttpStatus.BAD_REQUEST, ApiProblems.INVALID_REQUEST,
+                    "Invalid request", "The test request is invalid");
+            problem.setInstance(URI.create("urn:compileflow:test:occurrence"));
+            return problem;
+        }
+
+        @GetMapping("/api/success-probe")
+        Map<String, String> success() {
+            return Map.of("status", "ready");
+        }
     }
 
     @RestController

@@ -112,6 +112,7 @@ public abstract class DurableStoreContract extends DurableStopPolicyStoreContrac
     /**
      * Returns the Store created for the current test.
      */
+    @Override
     protected final DurableStore store() {
         return store;
     }

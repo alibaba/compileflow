@@ -104,12 +104,13 @@ For Java changes:
 - keep compiler warnings at zero rather than suppressing broad categories;
 - make concurrency tests deterministic with latches, barriers, or controlled executors instead of timing assumptions.
 
-Apply or verify Java formatting with a supported JDK. Spotless uses Prince of Space 2.3.1 with
-4-space indentation, a 120-column target, and WIDE wrapping:
+Apply or verify Java formatting with a supported JDK. The commands below use the Spotless version
+managed by the root POM, just like CI. Spotless uses Prince of Space 2.3.1 with 4-space indentation,
+a 120-column target, and WIDE wrapping.
 
 ```bash
-./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:3.10.4:apply
-./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:3.10.4:check
+./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:apply
+./mvnw -Pexamples,benchmarks -pl '!compileflow-bom' com.diffplug.spotless:spotless-maven-plugin:check
 ```
 
 Formatting must preserve string values, expression grouping, and comments. When changing the formatter or its

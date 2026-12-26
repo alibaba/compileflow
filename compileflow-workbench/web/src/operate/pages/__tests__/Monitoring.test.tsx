@@ -312,7 +312,7 @@ describe('Monitoring operations control plane', () => {
         i18n.t('monitoring.runtimeListRange', { start: 1, end: 8, total: 9 })
       )
     ).toBeVisible()
-    fireEvent.click(within(aliases).getByTitle('2'))
+    fireEvent.click(within(within(aliases).getByTitle('2')).getByRole('button'))
     expect(within(aliases).getByText('flow-8@production')).toBeVisible()
     expect(within(aliases).getByText(/Only failure on the last page/)).toBeVisible()
 
@@ -327,7 +327,7 @@ describe('Monitoring operations control plane', () => {
           i18n.t('monitoring.runtimeListRange', { start: 1, end: 6, total: 7 })
         )
       ).toBeVisible()
-      fireEvent.click(within(region).getByTitle('2'))
+      fireEvent.click(within(within(region).getByTitle('2')).getByRole('button'))
       expect(within(region).getByText(finalItem)).toBeVisible()
     }
   })
