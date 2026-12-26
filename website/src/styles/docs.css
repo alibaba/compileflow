@@ -1,11 +1,14 @@
 :root {
-  --sl-color-accent-low: #143a36;
-  --sl-color-accent: #0d9488;
-  --sl-color-accent-high: #b4efe6;
+  --sl-color-accent-low: #30285e;
+  --sl-color-accent: #9688ff;
+  --sl-color-accent-high: #dcd7ff;
 }
 :root[data-theme='light'] {
-  --sl-color-accent-low: #e1f3ef;
-  --sl-color-accent: #08766d;
-  --sl-color-accent-high: #124b45;
+  --sl-color-accent-low: #efecff;
+  --sl-color-accent: #5641d9;
+  --sl-color-accent-high: #33207f;
 }
 .sl-markdown-content img { max-width: 100%; height: auto; }
+
+.site-title { color: var(--sl-color-white); letter-spacing: -.04em; align-items: center; gap: .45rem }
+.site-title::before { content: ''; width: 1.5em; height: 1.5em; background: url('/brand/mark.svg') center / contain no-repeat }

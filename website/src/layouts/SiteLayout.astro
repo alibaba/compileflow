@@ -5,6 +5,7 @@ interface Props { title: string; description: string; lang: 'en' | 'zh'; alterna
 const { title, description, lang, alternate } = Astro.props
 const zh = lang === 'zh'
 const prefix = zh ? '/zh' : ''
+const studio = '/workbench/?lang=' + lang
 ---
 <!doctype html>
 <html lang={zh ? 'zh-CN' : 'en'}>
@@ -15,24 +16,48 @@ const prefix = zh ? '/zh' : ''
     <meta name="description" content={description} />
     {title === 'Page not found' ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={new URL(Astro.url.pathname, 'https://compileflow.github.io')} />}
     <link rel="alternate" hreflang={zh ? 'en' : 'zh-CN'} href={new URL(alternate, 'https://compileflow.github.io')} />
-    <link rel="icon" href="/brand/compileflow-logo.png" />
+    <link rel="icon" href="/brand/mark.svg" type="image/svg+xml" />
   </head>
   <body>
     <a class="skip" href="#main">{zh ? '跳至主要内容' : 'Skip to content'}</a>
-    <header><div class="nav-shell">
-      <a class="wordmark" href={prefix + '/'}><img src="/brand/compileflow-logo.png" alt="" width="40" height="40" />CompileFlow</a>
-      <nav aria-label={zh ? '主导航' : 'Main navigation'}>
+    <header><div class="nav-shell wrap">
+      <a class="wordmark" href={prefix + '/'}><img src="/brand/mark.svg" width="35" height="35" alt="" />CompileFlow</a>
+      <button class="menu" type="button" aria-controls="navigation" aria-expanded="false" aria-label={zh ? '导航菜单' : 'Navigation menu'} hidden>
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6H21M3 12H21M3 18H21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <nav id="navigation" aria-label={zh ? '主导航' : 'Main navigation'}>
         <a href={prefix + '/docs/'}>{zh ? '文档' : 'Docs'}</a>
-        <a href="/workbench/">{zh ? '工作台' : 'Workbench'}</a>
+        <a href={studio + '#/learn/examples'}>{zh ? '示例' : 'Examples'}</a>
+        <a href={studio + '#/operate'}>{zh ? '运维沙盒' : 'Operations sandbox'}</a>
         <a href={prefix + '/community/'}>{zh ? '社区' : 'Community'}</a>
+        <a href="https://github.com/alibaba/compileflow">GitHub <span aria-hidden="true">↗</span></a>
         <a href={alternate} lang={zh ? 'en' : 'zh-CN'}>{zh ? 'EN' : '中文'}</a>
-        <a href="https://github.com/alibaba/compileflow">GitHub ↗</a>
       </nav>
+      <a class="button open" href={studio}>{zh ? '打开工作台' : 'Open Workbench'} <span aria-hidden="true">↗</span></a>
     </div></header>
     <main id="main"><slot /></main>
     <footer class="wrap footer">
-      <div><strong>CompileFlow</strong><p>{zh ? '由 CompileFlow 作者与社区共同维护。' : 'Maintained by the CompileFlow authors and community.'}</p></div>
-      <div class="links"><a href="/LICENSE">Apache 2.0</a><a href="/NOTICE">Notice</a><a href={'https://github.com/alibaba/compileflow/tree/' + release.commit}>{release.version} · {release.channel}</a></div>
+      <div><strong>CompileFlow</strong><span>Java 17 · 21 · 25</span></div>
+      <div class="links"><a href="/LICENSE">Apache 2.0</a><a href="/NOTICE">Notice</a><a href={'https://github.com/alibaba/compileflow/tree/' + release.commit}>{release.version} · {release.channel === 'preview' && zh ? '开发预览' : release.channel}</a></div>
     </footer>
+    <script>
+      const menu = document.querySelector<HTMLButtonElement>('.menu')!
+      menu.hidden = false
+      function close() { menu.setAttribute('aria-expanded', 'false') }
+      menu.onclick = () => menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'))
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
+          close()
+          menu.focus()
+        }
+      })
+      document.addEventListener('click', (event) => {
+        if (!menu.contains(event.target as Node)) close()
+      })
+      document.addEventListener('focusin', (event) => {
+        if (!(event.target as Element).closest('header')) close()
+      })
+      matchMedia('(max-width: 960px)').addEventListener('change', close)
+    </script>
   </body>
 </html>

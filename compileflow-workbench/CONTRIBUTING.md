@@ -86,6 +86,10 @@ python3 scripts/check_repository_hygiene.py
 
 ### Bundled Integration and Process Lifecycle Checks
 
+CI runs the frontend checks, browser smoke tests, and delivery verification in parallel.
+The delivery job builds the connected Web distribution for the bundled JAR and verifies the packaged files against that build.
+The assembly-only command omits the separate frontend and Java quality checks. For a full local check, run `pnpm verify:delivery`.
+
 Build the bundled JAR with `pnpm verify:delivery --assembly-only` before running `pnpm test:e2e:integration` or
 `pnpm test:e2e:process-lifecycle`. Both commands require `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,
 `SPRING_DATASOURCE_PASSWORD`, and `COMPILEFLOW_E2E_SERVER_API_KEY` in the test environment.

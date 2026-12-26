@@ -13,6 +13,7 @@
     "check": "pnpm prepare:docs && astro check",
     "build": "pnpm prepare:docs && astro build",
     "build:all": "pnpm build && node scripts/build-workbench.mjs && node scripts/assemble-site.mjs",
+    "build:verified": "pnpm build:all && astro check && pnpm verify",
     "preview": "astro preview --host 127.0.0.1",
     "verify": "node scripts/verify-site.mjs",
     "test:e2e": "playwright test"

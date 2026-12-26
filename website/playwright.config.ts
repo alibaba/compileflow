@@ -13,7 +13,8 @@ export default defineConfig({
   reporter: 'list',
   use: { ...devices['Desktop Chrome'], baseURL: remoteBase ?? localBase, trace: 'retain-on-failure' },
   webServer: remoteBase ? undefined : {
-    command: 'pnpm exec astro preview --host 127.0.0.1 --port ' + port,
+    // Keep this preview in Playwright's process tree, independent of any local server.
+    command: 'pnpm exec astro preview --ignore-lock --host 127.0.0.1 --port ' + port,
     url: localBase,
     reuseExistingServer: false,
   },

@@ -28,23 +28,26 @@ fi
 echo "==> Repository: architecture boundaries"
 (cd "$ROOT" && python3 scripts/check_architecture_boundaries.py)
 
-echo "==> Workbench: generated server contract"
-(cd "$WB" && pnpm check:workbench-server-contract)
+# Workbench CI runs these in its parallel lint-and-test job.
+if [[ "$assembly_only" == false ]]; then
+  echo "==> Workbench: generated server contract"
+  (cd "$WB" && pnpm check:workbench-server-contract)
 
-echo "==> Workbench: type-check"
-(cd "$WB" && pnpm type-check)
+  echo "==> Workbench: type-check"
+  (cd "$WB" && pnpm type-check)
 
-echo "==> Learn: examples catalog sync check"
-(cd "$WB" && pnpm sync:examples-catalog:check)
+  echo "==> Learn: examples catalog sync check"
+  (cd "$WB" && pnpm sync:examples-catalog:check)
 
-echo "==> Development gateway: unit + integration tests"
-(cd "$WB" && pnpm --filter @compileflow/workbench-dev-gateway test)
+  echo "==> Development gateway: unit + integration tests"
+  (cd "$WB" && pnpm --filter @compileflow/workbench-dev-gateway test)
 
-echo "==> Web: build configuration unit tests"
-(cd "$WB/web" && pnpm exec vitest run src/shared/config/__tests__/buildConfig.test.ts)
+  echo "==> Web: build configuration unit tests"
+  (cd "$WB/web" && pnpm exec vitest run src/shared/config/__tests__/buildConfig.test.ts)
 
-echo "==> Web: operate API truth strategy tests"
-(cd "$WB/web" && pnpm exec vitest run src/operate/api/__tests__/truthStrategy.test.ts)
+  echo "==> Web: operate API truth strategy tests"
+  (cd "$WB/web" && pnpm exec vitest run src/operate/api/__tests__/truthStrategy.test.ts)
+fi
 
 echo "==> Web: production build and bundle budgets"
 (cd "$WB" && pnpm --filter @compileflow/workbench-web build)
