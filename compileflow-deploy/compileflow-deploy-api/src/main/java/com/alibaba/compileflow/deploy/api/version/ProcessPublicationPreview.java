@@ -32,8 +32,8 @@ import java.util.Set;
  */
 public record ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest,
         List<ProcessCallBinding> callBindings, boolean alreadyPublished) {
-    public ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest, List<ProcessCallBinding> callBindings,
-            boolean alreadyPublished) {
+    public ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest,
+            List<ProcessCallBinding> callBindings, boolean alreadyPublished) {
         this.ref = Objects.requireNonNull(ref, "ref");
         this.artifactDigest = ProcessIdentifiers.requireSha256(artifactDigest, "artifactDigest");
         this.callBindings = List.copyOf(callBindings);
