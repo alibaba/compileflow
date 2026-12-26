@@ -130,6 +130,9 @@ jobs:
       - name: Test bundled asset verification
         run: python3 -m unittest discover -s scripts -p test_bundled_web_assets.py
 
+      - name: Test container delivery verification
+        run: python3 -m unittest discover -s scripts -p test_container_delivery.py
+
       - name: Verify Web SBOM
         run: |
           python3 -m venv "$RUNNER_TEMP/workbench-sbom-tools"

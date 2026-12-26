@@ -1,0 +1,7 @@
+{
+  "name": "@compileflow/pnpm-bootstrap",
+  "private": true,
+  "dependencies": {
+    "pnpm": "11.11.0"
+  }
+}
