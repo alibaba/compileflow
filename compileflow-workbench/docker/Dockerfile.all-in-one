@@ -21,7 +21,10 @@ RUN pnpm --filter @compileflow/workbench-web build
 FROM eclipse-temurin:17-jdk-noble@sha256:bdd7eeee8f2259194d39a9525f09abfddcb97a7bdc6fcd97de6f83652e80f772 AS server-build
 WORKDIR /src
 COPY .mvn .mvn
-COPY mvnw pom.xml ./
+COPY mvnw ./
+COPY compileflow-workbench/docker/bootstrap-maven.sh ./
+RUN chmod +x ./mvnw && sh bootstrap-maven.sh
+COPY pom.xml ./
 COPY compileflow-bom/pom.xml compileflow-bom/pom.xml
 COPY LICENSE NOTICE ./
 COPY compileflow-common compileflow-common
@@ -40,7 +43,8 @@ COPY compileflow-deploy compileflow-deploy
 COPY compileflow-integration-tests/pom.xml compileflow-integration-tests/pom.xml
 COPY compileflow-workbench/server compileflow-workbench/server
 COPY --from=web-build /workbench/web/dist compileflow-workbench/web/dist
-RUN chmod +x ./mvnw && ./mvnw package -pl :compileflow-workbench-server -am \
+RUN --mount=type=cache,id=compileflow-workbench-maven,target=/root/.m2/repository,sharing=locked \
+    ./mvnw package -pl :compileflow-workbench-server -am \
     -Pworkbench-bundled -DskipTests -B -V --no-transfer-progress
 
 # The bundled distribution remains one Java process. PostgreSQL and the

@@ -21,6 +21,39 @@ delivery = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(delivery)
 
 
+class MavenBootstrapTest(unittest.TestCase):
+    def bootstrap(self, message, succeed_after=None):
+        script = SCRIPT.parents[1] / "docker" / "bootstrap-maven.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, body in {
+                "sleep": 'echo "$1" >> delays',
+                "mvnw": """test "$1" = --version || exit 2
+echo attempt >> attempts
+if [ "$(wc -l < attempts)" -gt "$FAILURES" ]; then exit 0; fi
+echo "$ERROR_MESSAGE" >&2
+exit 7""",
+            }.items():
+                path = root / name
+                path.write_text("#!/bin/sh\n" + body + "\n")
+                path.chmod(0o700)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"],
+                       ERROR_MESSAGE=message, FAILURES=str(succeed_after or 10))
+            (root / "delays").touch()
+            result = subprocess.run(["sh", str(script)], cwd=directory, capture_output=True, env=env, text=True)
+            self.assertIn(message, result.stderr)
+            return (result.returncode, len((root / "attempts").read_text().splitlines()),
+                    (root / "delays").read_text().splitlines())
+
+    def test_rate_limited_wrapper_recovers_or_returns_the_last_error(self):
+        error = "Server returned HTTP response code: 429 for URL: https://example.invalid/maven.zip"
+        self.assertEqual(self.bootstrap(error, succeed_after=1), (0, 2, ["15"]))
+        self.assertEqual(self.bootstrap(error), (7, 4, ["15", "45", "90"]))
+
+    def test_checksum_failure_stops_immediately(self):
+        self.assertEqual(self.bootstrap("Maven distribution checksum failed"), (7, 1, []))
+
+
 class ContainerDeliveryDiagnosticsTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="cf-container-diagnostics-")
