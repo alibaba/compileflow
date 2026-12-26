@@ -114,7 +114,7 @@ import org.junit.jupiter.params.provider.EnumSource;
  */
 public abstract class DurableEffectFaultContract {
     private static final Duration LEASE = Duration.ofSeconds(3);
-    private static final Duration MANUAL_TURN_LEASE = Duration.ofSeconds(30);
+    private static final Duration MANUAL_LEASE = Duration.ofSeconds(30);
     private static final Duration BACKOFF = Duration.ofMillis(10);
     private final List<DefaultDurableProcessEngine> engines = new ArrayList<>();
     private final Map<DefaultDurableProcessEngine, DurableProcessRuntimeManager> manualProcesses =
@@ -291,7 +291,7 @@ public abstract class DurableEffectFaultContract {
         ProcessRunId runId = issue(engine, false);
         faults.arm("beginEffectInvocation", Fault.AFTER_COMMIT, 1);
 
-        assertThat(runEffect(engine, DISPATCH)).isTrue();
+        assertThat(runExpiringDispatch(engine)).isTrue();
 
         assertThat(faults.injected).hasValue(1);
         assertThat(Actions.CALLS).hasValue(0);
@@ -384,8 +384,8 @@ public abstract class DurableEffectFaultContract {
         DurableProcessRuntimeManager cold = processes(reopened, mode);
         await(() -> number("SELECT COUNT(*) FROM cf_durable_effect WHERE available_at <= CURRENT_TIMESTAMP(6)") == 1,
                 "the original dispatch must be eligible for reconciliation");
-        assertThat(runEffect(reopened, cold, RECONCILE)).isTrue();
-        assertThat(runEffect(reopened, cold, RECONCILE)).isFalse();
+        assertThat(runEffect(reopened, cold, RECONCILE, MANUAL_LEASE)).isTrue();
+        assertThat(runEffect(reopened, cold, RECONCILE, MANUAL_LEASE)).isFalse();
         assertThat(effectStatus()).isEqualTo("UNKNOWN");
         assertThat(text("SELECT review_reason FROM cf_durable_effect")).isEqualTo("EFFECT_RECONCILE_INPUT_INVALID");
         assertThat(number("SELECT reconcile_attempts FROM cf_durable_effect")).isZero();
@@ -415,7 +415,7 @@ public abstract class DurableEffectFaultContract {
         DefaultDurableProcessEngine engine = runtime(mode);
         issue(engine, true);
         faults.arm("requestEffectReview", Fault.BEFORE_COMMIT, 1);
-        assertThatThrownBy(() -> runEffect(engine, DISPATCH)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> runExpiringDispatch(engine)).isInstanceOf(RuntimeException.class);
         assertThat(text("SELECT review_reason FROM cf_durable_effect")).isNull();
         assertThat(effectStatus()).isEqualTo("RUNNING");
         await(() -> store.reclaimExpiredEffects(10) == 1, "expired owner must be reclaimed");
@@ -1128,12 +1128,17 @@ public abstract class DurableEffectFaultContract {
     }
 
     private boolean runEffect(DefaultDurableProcessEngine engine, DurableStore.EffectOperation operation) {
-        return runEffect(engine.getStore(), manualProcesses.get(engine), operation);
+        // The HTTP call alone can outlast the short lease used to exercise owner loss.
+        return runEffect(engine.getStore(), manualProcesses.get(engine), operation, MANUAL_LEASE);
+    }
+
+    private boolean runExpiringDispatch(DefaultDurableProcessEngine engine) {
+        return runEffect(engine.getStore(), manualProcesses.get(engine), DISPATCH, LEASE);
     }
 
     private static boolean runEffect(DurableStore store, DurableProcessRuntimeManager processes,
-            DurableStore.EffectOperation operation) {
-        try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(store, LEASE)) {
+            DurableStore.EffectOperation operation, Duration lease) {
+        try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(store, lease)) {
             return new DurableEffectWorker(store, processes, actions(),
                     new DurableEffectWorkerOptions("fault-effect", BACKOFF), renewer)
                 .runOnce(operation);
@@ -1142,7 +1147,7 @@ public abstract class DurableEffectFaultContract {
 
     private boolean runTurn(DefaultDurableProcessEngine engine) {
         // Manual Turns may cold-compile a program. The Effect tests do not exercise Turn expiry.
-        try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(engine.getStore(), MANUAL_TURN_LEASE)) {
+        try (DurableLeaseRenewer renewer = new DurableLeaseRenewer(engine.getStore(), MANUAL_LEASE)) {
             return new DurableTurnWorker(engine.getStore(), manualProcesses.get(engine), actions(),
                     DurableWaitDescriptionProvider.defaults(),
                     () -> new WaitTokenIssuer.IssuedWaitToken("fault-unused-token",
@@ -1410,7 +1415,7 @@ public abstract class DurableEffectFaultContract {
         // This proof targets process death after the external response, not cold compilation under a short lease.
         // Prepare the exact retained Process before claiming the Effect; a preparation failure is visible to the parent.
         runtimes.loadRuntime(store.findRunDefinition(runId).orElseThrow().rootProcess().processId());
-        if (!runEffect(store, runtimes, DISPATCH)) {
+        if (!runEffect(store, runtimes, DISPATCH, LEASE)) {
             throw new IllegalStateException("No Effect claimed by crash child");
         }
         if (!Files.isRegularFile(marker)) {
