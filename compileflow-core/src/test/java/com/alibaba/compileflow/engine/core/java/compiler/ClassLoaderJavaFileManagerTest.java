@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.net.URLConnection;
@@ -48,7 +49,7 @@ class ClassLoaderJavaFileManagerTest {
         }
         String laterName = LaterDependency.class.getName();
         String laterEntry = laterName.replace('.', '/') + ".class";
-        URL resource = new URL("jar:" + archive.toUri().toURL() + "!/" + laterEntry);
+        URL resource = URI.create("jar:" + archive.toUri() + "!/" + laterEntry).toURL();
         AtomicReference<JarFile> connectionArchive = new AtomicReference<>();
         URL observedResource = observeArchive(resource, connectionArchive);
 

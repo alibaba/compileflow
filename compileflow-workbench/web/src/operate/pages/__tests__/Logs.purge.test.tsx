@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ConfigProvider } from 'antd'
 import type { MessageInstance } from 'antd/es/message/interface'
 import { MemoryRouter } from 'react-router-dom'
@@ -105,7 +105,7 @@ describe('Logs purge dialog', () => {
     await screen.findByText('page-1-flow-0')
 
     expect(container.querySelector('.ant-pagination-options-size-changer')).toBeNull()
-    fireEvent.click(screen.getByTitle('2'))
+    fireEvent.click(within(screen.getByTitle('2')).getByRole('button'))
     await screen.findByText('page-2-flow-0')
     expect(listLogs).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, pageSize: 20 }))
   })

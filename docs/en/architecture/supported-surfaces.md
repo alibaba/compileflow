@@ -23,7 +23,7 @@ Resource queries on the Engine and Operator APIs use `get…` for an exact ident
 | Boundary                            | Target baseline                                                                                                                                                      |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Java artifacts and generated flows  | Java 17 source/API/bytecode; all supported LTS JDKs build it, Java 17 runs the full suite, and Java 21/25 run focused concurrency and dynamic-code runtime contracts |
-| Spring integration                  | Spring Boot 4.1.3                                                                                                                                                    |
+| Spring integration                  | Spring Boot 4.2.0                                                                                                                                                    |
 | Engine API/Core/TBBPM/BPMN          | No CompileFlow-owned deployment database                                                                                                                             |
 | Deploy first-party stores      | PostgreSQL 16.16/17.12/18.7 and MySQL 8.4.13 contract matrices; Providers share the version-coupled JDBC state machine and own their dialect selection and migrations |
 | Workbench production persistence    | The same executable supports PostgreSQL 16.16/17.12/18.7 and MySQL 8.4.13; Compose recommends PostgreSQL 18.7                                                         |
@@ -33,7 +33,7 @@ Resource queries on the Engine and Operator APIs use `get…` for an exact ident
 
 This table defines the supported platform baseline and required release-test matrix. Other platforms may work, but are outside that support boundary. A release must pass its required checks on the pinned versions; listing a platform here does not certify a particular source checkout or snapshot build.
 The root `release-baselines.json` pins build-tool versions and immutable container-image digests.
-The Maven Wrapper pins Maven 3.10.0. Ordinary builds and runtime tests retain the Java 17 baseline.
+The Maven Wrapper pins Maven 3.10.3. Ordinary builds and runtime tests retain the Java 17 baseline.
 Checkstyle and the `release-artifacts` profile require JDK 21 or later; full `pnpm verify:delivery` uses the same quality toolchain.
 The compiler still emits Java 17 bytecode. CI runs the complete behavior suite on Java 17 and quality analysis on Java 21.
 Workbench web and gateway images use the immutable Nginx stable-channel baseline; online checks verify the exact tag digest and every runnable platform against the current stable channel.

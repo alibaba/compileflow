@@ -104,6 +104,7 @@ def run(command: list[str], env: dict[str, str], cwd: Path, log: Path,
         try:
             os.killpg(process.pid, signal.SIGTERM)
         except ProcessLookupError:
+            # The process group can exit between communicate() and killpg().
             pass
         try:
             stdout, stderr = process.communicate(timeout=10)

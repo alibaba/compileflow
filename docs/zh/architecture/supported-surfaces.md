@@ -22,7 +22,7 @@ Engine 和 Operator 的资源查询使用 `get…` 读取精确身份的资源�
 | 边界                       | 目标基线                                                                                                                                             |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Java 产物与生成流程        | Java 17 源代码/API/字节码；受支持的 Java 17、21、25 LTS 均参与构建或验证，其中 Java 17 运行完整测试套件，Java 21/25 运行定向并发与动态代码运行时契约 |
-| Spring 集成                | Spring Boot 4.1.3                                                                                                                                    |
+| Spring 集成                | Spring Boot 4.2.0                                                                                                                                    |
 | Engine API/Core/TBBPM/BPMN | 不要求 CompileFlow 自有部署数据库                                                                                                                    |
 | Deploy 官方存储实现        | PostgreSQL 16.16/17.12/18.7 与 MySQL 8.4.13 契约矩阵；两个存储实现共用随版本发布的 JDBC 状态机，并分别提供数据库方言与迁移脚本                      |
 | Workbench 生产持久化       | 同一可执行产物支持 PostgreSQL 16.16/17.12/18.7 与 MySQL 8.4.13；Compose 推荐 PostgreSQL 18.7                                                          |
@@ -32,7 +32,7 @@ Engine 和 Operator 的资源查询使用 `get…` 读取精确身份的资源�
 
 本表规定支持的平台基线及发布时必须通过的测试矩阵。其他平台可能能够运行，但不在支持范围内。正式发布必须在固定版本上通过规定的检查；列入本表不代表任意源码快照或 SNAPSHOT 构建已经通过验证。
 根目录的 `release-baselines.json` 固定构建工具版本和容器镜像摘要。
-Maven Wrapper 固定 Maven 3.10.0，普通构建和运行时测试仍以 Java 17 为基线。
+Maven Wrapper 固定 Maven 3.10.3，普通构建和运行时测试仍以 Java 17 为基线。
 Checkstyle、`release-artifacts` 发布配置以及完整的 `pnpm verify:delivery` 质量检查需要 JDK 21 或更高版本。
 编译器仍生成 Java 17 字节码，CI 使用 Java 17 执行完整行为测试，使用 Java 21 执行质量分析。
 Workbench Java 镜像通过不可变 OCI 索引摘要固定官方 Temurin 通道。`workbenchJava.releaseImages` 必须列出一个或多个精确版本镜像，也支持各架构分批更新的情况。发布检查逐一验证索引中的每个可运行平台都与这些版本镜像的清单匹配。

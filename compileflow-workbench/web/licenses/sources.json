@@ -20,14 +20,6 @@
       }
     }
   ],
-  "victory-vendor@37.3.6": [
-    {
-      "file": "victory-vendor-37.3.6.LICENSE.txt",
-      "originalFile": "LICENSE.txt",
-      "source": "https://raw.githubusercontent.com/FormidableLabs/victory/d9d9ca2d5038d6ef9de91f2cef39e6fb2733baa6/LICENSE.txt",
-      "sha256": "34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4"
-    }
-  ],
   "monaco-editor@0.57.0": [
     {
       "file": "codicons-0.0.46-40.LICENSE.txt",
