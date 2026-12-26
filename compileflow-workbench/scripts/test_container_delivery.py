@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import sys
 import tempfile
 from threading import Thread
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 SCRIPT = Path(__file__).with_name("verify-container-delivery.py")
@@ -54,10 +55,48 @@ class ContainerDeliveryDiagnosticsTest(unittest.TestCase):
         self.assert_redacted_output()
 
     def test_nonzero_exit_preserves_redacted_output_and_original_exit_diagnostic(self):
-        with self.assertRaisesRegex(delivery.DeliveryError, "failed \\(exit 7\\)"):
+        with self.assertRaises(delivery.DeliveryError) as raised:
             delivery.run(self.child("sys.exit(7)"), dict(os.environ), self.directory,
                          self.log, (self.secret,))
+        self.assertEqual("Command failed (exit 7). See command.log", str(raised.exception))
         self.assert_redacted_output()
+
+    def test_failed_startup_names_stage_and_keeps_redacted_logs_even_when_cleanup_fails(self):
+        def docker(command, **_kwargs):
+            action = command[command.index("-f") + 2]
+            if action == "config":
+                model = {"name": command[command.index("--project-name") + 1],
+                         "services": {"workbench": {}, "postgres": {}}}
+                stdout, stderr = json.dumps(model), ""
+            elif action == "up":
+                self.assertEqual(["--wait-timeout", "180"], command[-2:])
+                stdout, stderr = "", "build failed " + self.secret
+            elif action == "logs":
+                stdout, stderr = "service output " + self.secret, ""
+            else:
+                self.assertEqual("down", action)
+                stdout, stderr = "", "cleanup failed"
+            process = Mock(returncode=1 if action in ("up", "down") else 0)
+            process.communicate.return_value = stdout, stderr
+            return process
+
+        with patch.object(delivery.subprocess, "Popen", side_effect=docker), \
+                patch.object(sys, "stderr", new_callable=io.StringIO) as errors, \
+                self.assertRaises(delivery.DeliveryError) as raised:
+            delivery.verify_stack(delivery.STACKS[0], self.directory, self.directory, {}, (self.secret,), 180)
+        self.assertEqual("docker compose up failed (exit 1). See all-in-one.log", str(raised.exception))
+        self.assertIn("docker compose down failed (exit 1). See all-in-one.log", errors.getvalue())
+        output = (self.directory / "all-in-one.log").read_text()
+        self.assertIn("docker compose up\nbuild failed [REDACTED]", output)
+        self.assertIn("docker compose logs\nservice output [REDACTED]", output)
+        self.assertNotIn("--project-name", output)
+        self.assertNotIn(self.secret, output + errors.getvalue())
+
+    def test_compose_timeout_does_not_expose_command_arguments(self):
+        timeout = subprocess.TimeoutExpired(["docker", "compose", self.secret], 60)
+        with patch.object(delivery, "run", side_effect=timeout), self.assertRaises(delivery.DeliveryError) as raised:
+            delivery.verify_stack(delivery.STACKS[1], self.directory, self.directory, {}, (), 180)
+        self.assertEqual("docker compose config timed out after 60s. See split.log", str(raised.exception))
 
     def test_interruption_report_is_redacted_without_swallowing_system_exit(self):
         failure = SystemExit("Container verification interrupted " + self.secret)
