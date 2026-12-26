@@ -86,6 +86,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The repository wrapper starts the JVM directly. Keep Resolver's Retry-After handling.
+  MAVEN_OPTS: -Daether.transport.http.retryHandler.interval.central=10000
+
 jobs:
   smoke-tests:
     name: Smoke Tests (Quick Validation)
@@ -119,6 +123,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Run Smoke Tests
         run: |
@@ -272,6 +279,9 @@ jobs:
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
 
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
+
       - name: Verify integration tests
         if: matrix.java == '17'
         run: |
@@ -394,6 +404,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Run All Tests
         run: |

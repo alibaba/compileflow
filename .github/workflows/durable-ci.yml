@@ -218,8 +218,8 @@ permissions:
 
 env:
   PYTHONDONTWRITEBYTECODE: '1'
-  # Back off on transient Central responses without replaying builds or adding requests.
-  MAVEN_ARGS: -Daether.transport.http.retryHandler.interval.central=10000
+  # The repository wrapper starts the JVM directly. Keep Resolver's Retry-After handling.
+  MAVEN_OPTS: -Daether.transport.http.retryHandler.interval.central=10000
 
 jobs:
   durable-jvm:
@@ -258,6 +258,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Install repository Markdown check dependencies
         if: matrix.java == '17'
@@ -460,6 +463,9 @@ jobs:
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
 
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
+
       - name: Run non-skippable PostgreSQL contracts
         env:
           COMPILEFLOW_DURABLE_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/compileflow_durable
@@ -558,6 +564,9 @@ jobs:
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
 
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
+
       - name: Run non-skippable MySQL Store contract
         run: |
           ./mvnw clean test \
@@ -651,6 +660,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Verify deployment and recovery after a worker crash on isolated PostgreSQL
         run: |
@@ -750,6 +762,9 @@ jobs:
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
 
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
+
       - name: Build and verify Durable release artifacts
         run: |
           ./mvnw clean verify \
@@ -843,6 +858,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Verify independent BOM consumer dependency graphs
         run: python3 scripts/verify_bom_consumers.py --output "${RUNNER_TEMP}/bom-consumers"

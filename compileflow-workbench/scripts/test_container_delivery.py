@@ -23,7 +23,7 @@ SPEC.loader.exec_module(delivery)
 
 class MavenBootstrapTest(unittest.TestCase):
     def bootstrap(self, message, succeed_after=None):
-        script = SCRIPT.parents[1] / "docker" / "bootstrap-maven.sh"
+        script = SCRIPT.parents[2] / ".mvn" / "bootstrap-maven.sh"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name, body in {
