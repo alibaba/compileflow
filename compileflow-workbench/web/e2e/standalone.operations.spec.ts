@@ -24,8 +24,7 @@ async function inSandbox(page: Page, exercise: () => Promise<void>) {
 
 test('AI approval resumes the same run and reset restores the original wait', async ({ page }) => {
   await inSandbox(page, async () => {
-    await page.goto('/workbench/')
-    await page.getByRole('link', { name: '体验运维' }).click()
+    await page.goto(overview)
     const scenario = page.getByRole('link', { name: /AI 研究简报/ })
     const approve = page.getByRole('button', { name: /模拟回调/ })
     await scenario.click()

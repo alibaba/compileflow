@@ -1,3 +1,4 @@
+import fnmatch
 import hashlib
 import io
 import json
@@ -723,6 +724,22 @@ class VerifyDurableReleaseEvidenceTest(unittest.TestCase):
             self.assertIn("stale JUnit report", error.getvalue())
             self.assertFalse((path.parent / "generated-test-evidence.json").exists())
 
+
+    def test_ci_aggregates_only_raw_artifacts_even_on_reruns(self) -> None:
+        repository = Path(__file__).resolve().parents[2]
+        workflow = (repository / ".github/workflows/durable-ci.yml").read_text(encoding="utf-8")
+        producers, aggregate = workflow.split("  durable-release-evidence:", 1)
+        # Expand the single brace group used by download-artifact's Minimatch.
+        pattern = re.search(r"pattern: 'durable-\{([^}]+)\}'", aggregate)
+        self.assertIsNotNone(pattern)
+        globs = ["durable-" + item for item in pattern.group(1).split(",")]
+        raw = re.findall(r"^          name: (durable-.*)$", producers, re.MULTILINE)
+        self.assertEqual(len(raw), 4)
+        for name in raw:
+            self.assertTrue(any(fnmatch.fnmatchcase(name, glob) for glob in globs), name)
+        previous = re.search(r"^          name: (durable-.*)$", aggregate, re.MULTILINE)
+        self.assertIsNotNone(previous)
+        self.assertFalse(any(fnmatch.fnmatchcase(previous.group(1), glob) for glob in globs))
 
     def test_ci_executes_and_uploads_both_workbench_report_sources(self) -> None:
         repository = Path(__file__).resolve().parents[2]

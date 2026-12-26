@@ -2,6 +2,8 @@ import i18n, { type BackendModule } from 'i18next'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 
+import { consumeSiteLanguage, isSiteWorkbench } from '@/shared/config/siteEntry'
+
 export type WorkbenchLanguage = 'en' | 'zh'
 export const LANGUAGE_STORAGE_KEY = 'compileflow:language'
 
@@ -9,8 +11,12 @@ export function loadCatalog(language: WorkbenchLanguage) {
   return language === 'en' ? import('./en') : import('./zh')
 }
 
-export function rememberLanguage(language: WorkbenchLanguage) {
+export function rememberLanguage(language: WorkbenchLanguage, { preserveExisting = false } = {}) {
   try {
+    if (preserveExisting) {
+      const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY)
+      if (saved === 'en' || saved === 'zh') return
+    }
     localStorage.setItem(LANGUAGE_STORAGE_KEY, language)
   } catch {
     // Storage is optional; the in-memory locale remains usable.
@@ -35,8 +41,11 @@ const localCatalogBackend: BackendModule = {
   },
 }
 
+const detector = new LanguageDetector()
+detector.addDetector({ name: 'site', lookup: consumeSiteLanguage })
+
 export const i18nReady = i18n
-  .use(LanguageDetector)
+  .use(detector)
   .use(localCatalogBackend)
   .use(initReactI18next)
   .init({
@@ -52,7 +61,7 @@ export const i18nReady = i18n
     },
 
     detection: {
-      order: ['localStorage', 'navigator'],
+      order: ['localStorage', 'site', 'navigator'],
       caches: [], // Commit the preference only after a catalog is available.
       lookupLocalStorage: LANGUAGE_STORAGE_KEY,
     },
@@ -68,7 +77,8 @@ export const i18nReady = i18n
     const loaded = i18n.resolvedLanguage
     if (loaded !== 'en' && loaded !== 'zh')
       throw new Error('Workbench language catalog could not be loaded')
-    rememberLanguage(loaded)
+    // A fallback catalog or concurrent startup must not replace a saved choice.
+    rememberLanguage(loaded, { preserveExisting: isSiteWorkbench() })
   })
 
 export default i18n

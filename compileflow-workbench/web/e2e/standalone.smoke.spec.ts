@@ -460,11 +460,12 @@ test('successful language switching commits the locale and survives a reload', a
   await expect(page.getByRole('main')).not.toContainText(/QLExpress/i)
   await expect(page.getByText('并行分支与汇聚', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: '开始设计' })).toBeVisible()
-  await expect(page.getByRole('link', { name: '体验运维', exact: true })).toHaveAttribute(
-    'href',
-    /#\/operate$/
-  )
+  const operations = page.getByRole('link', { name: '体验运维', exact: true })
+  await expect(operations).toHaveAttribute('href', /#\/operate$/)
   await expect(page.locator('[data-flow-preview="ready"]')).toBeVisible()
+  await operations.click()
+  await expect(page).toHaveURL('/workbench/#/operate')
+  await expect(page.getByRole('heading', { name: '场景演练' })).toBeVisible()
 })
 
 test('XML validation and debug use the edited document and reveal their panels', async ({
