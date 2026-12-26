@@ -3,7 +3,10 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches patches
 COPY web/package.json web/
-RUN npm install --global --ignore-scripts pnpm@11.11.0
+COPY docker/pnpm-bootstrap/ /opt/pnpm-bootstrap/
+# npm ci verifies the committed pnpm artifact integrity before execution.
+RUN npm ci --prefix /opt/pnpm-bootstrap --ignore-scripts --no-audit --no-fund
+ENV PATH="/opt/pnpm-bootstrap/node_modules/.bin:${PATH}"
 RUN pnpm install --frozen-lockfile --filter @compileflow/workbench-web
 COPY web web
 COPY scripts/check-web-bundle-budget.mjs scripts/

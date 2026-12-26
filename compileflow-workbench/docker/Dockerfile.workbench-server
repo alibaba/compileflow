@@ -2,8 +2,10 @@
 FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4 AS build
 WORKDIR /src
 COPY .mvn .mvn
-COPY mvnw .
-COPY pom.xml .
+COPY mvnw ./
+COPY compileflow-workbench/docker/bootstrap-maven.sh ./
+RUN chmod +x ./mvnw && sh bootstrap-maven.sh
+COPY pom.xml ./
 COPY compileflow-bom/pom.xml compileflow-bom/pom.xml
 COPY LICENSE NOTICE ./
 COPY compileflow-common compileflow-common
@@ -21,7 +23,8 @@ COPY compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/pom.xml compil
 COPY compileflow-deploy compileflow-deploy
 COPY compileflow-integration-tests/pom.xml compileflow-integration-tests/pom.xml
 COPY compileflow-workbench/server compileflow-workbench/server
-RUN chmod +x ./mvnw && ./mvnw package -pl :compileflow-workbench-server -am -DskipTests -B -V --no-transfer-progress
+RUN --mount=type=cache,id=compileflow-workbench-maven,target=/root/.m2/repository,sharing=locked \
+    ./mvnw package -pl :compileflow-workbench-server -am -DskipTests -B -V --no-transfer-progress
 
 # Generated flows compile at runtime through the standard jdk.compiler module.
 FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4 AS runtime

@@ -861,6 +861,28 @@ WORKBENCH_TOOLCHAIN_REQUIRED_FRAGMENTS = [
         ],
     ),
     (
+        Path("compileflow-workbench/docker/pnpm-bootstrap/package.json"),
+        [
+            ('"private": true', "non-publishable container bootstrap package"),
+            ('"pnpm": "11.11.0"', "repository-pinned pnpm bootstrap version"),
+        ],
+    ),
+    (
+        Path("compileflow-workbench/docker/pnpm-bootstrap/package-lock.json"),
+        [
+            ('"lockfileVersion": 3', "npm bootstrap lockfile"),
+            ('"version": "11.11.0"', "repository-pinned pnpm artifact"),
+            (
+                '"resolved": "https://registry.npmjs.org/pnpm/-/pnpm-11.11.0.tgz"',
+                "official pnpm registry artifact",
+            ),
+            (
+                '"integrity": "sha512-RGP2X9gO2A1pvB1L8WPulPYFxzgPwxi7Wy6+FfjNEtScUaTVnpUbQB52TTtsp1HL9RvFDtcAGmvLSTXmhMNIgg=="',
+                "reviewed pnpm artifact SHA-512 integrity",
+            ),
+        ],
+    ),
+    (
         Path("compileflow-workbench/web/vite.config.ts"),
         [
             ("require('./package.json')", "Web package version source"),
@@ -917,6 +939,15 @@ DOCKER_DELIVERY_RULES = [
                 re.compile(r"FROM node:\d+\.\d+\.\d+-alpine3\.24@sha256:[0-9a-f]{64} AS web-build"),
                 "Bundled image must pin its Node 26 LTS build image",
             ),
+            ("COPY compileflow-workbench/docker/pnpm-bootstrap/ /opt/pnpm-bootstrap/", "Container must copy the locked pnpm bootstrap"),
+            (
+                "RUN npm ci --prefix /opt/pnpm-bootstrap --ignore-scripts --no-audit --no-fund",
+                "Container must verify pnpm through npm ci with lifecycle scripts disabled",
+            ),
+            (
+                'ENV PATH="/opt/pnpm-bootstrap/node_modules/.bin:${PATH}"',
+                "Container must use the integrity-verified pnpm binary",
+            ),
             (
                 "COPY --from=web-build /workbench/web/dist "
                 "compileflow-workbench/web/dist",
@@ -948,7 +979,15 @@ DOCKER_DELIVERY_RULES = [
                 re.compile(r"FROM nginx:\d+\.\d+\.\d+-alpine3\.24@sha256:[0-9a-f]{64}"),
                 "Web runtime image must pin its nginx manifest digest",
             ),
-            ("RUN npm install --global --ignore-scripts pnpm@11.11.0", "Web image must install the repository-pinned pnpm version"),
+            ("COPY docker/pnpm-bootstrap/ /opt/pnpm-bootstrap/", "Container must copy the locked pnpm bootstrap"),
+            (
+                "RUN npm ci --prefix /opt/pnpm-bootstrap --ignore-scripts --no-audit --no-fund",
+                "Container must verify pnpm through npm ci with lifecycle scripts disabled",
+            ),
+            (
+                'ENV PATH="/opt/pnpm-bootstrap/node_modules/.bin:${PATH}"',
+                "Container must use the integrity-verified pnpm binary",
+            ),
             (
                 "COPY docker/nginx.web.conf /etc/nginx/conf.d/default.conf",
                 "Web image must use the static-only nginx configuration",
