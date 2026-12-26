@@ -7,7 +7,7 @@ This guide covers Workbench setup, checks, and documentation.
 
 ## Prerequisites
 
-- Node.js: use the exact version in `.node-version` (26.15.0).
+- Node.js: use the exact version in `.node-version` (26.15.1).
 - pnpm: use the version pinned by `package.json` (11.11.0).
 - JDK 21 or 25 for the complete `pnpm verify:delivery` gate; ordinary Java runtime tests also support JDK 17.
 - Run pnpm commands from `compileflow-workbench/`.

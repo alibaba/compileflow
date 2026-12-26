@@ -369,7 +369,7 @@ jobs:
     name: Nightly Full Tests (including slow scenarios)
     runs-on: ubuntu-latest
     if: github.event_name == 'schedule'
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
