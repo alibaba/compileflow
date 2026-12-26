@@ -7,4 +7,6 @@ allowBuilds:
 overrides:
   # SVGO 4 still requests css-what 7; keep its parser on the patched release.
   "css-what@^7.0.0": 8.1.0
+  # Use css-select 7 for SVGO's custom adapter so its DOM helpers include the domutils fixes.
+  "svgo@4.1.0>css-select": 7.0.0
   dompurify: 3.5.1
