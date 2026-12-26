@@ -291,7 +291,8 @@ class GeneratedTypeIntegrationTest {
 
             Map<String, Object> ambiguous = new IdentityHashMap<>();
             ambiguous.put("limit", null);
-            ambiguous.put(new String("limit"), 1);
+            ambiguous.put(String.join("", "li", "mit"), 1);
+            assertThat(ambiguous).hasSize(2);
             assertThat(engine.execute(PARAMETER_DEFAULTS, ambiguous).isFailure()).isTrue();
         }
     }

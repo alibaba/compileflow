@@ -37,6 +37,7 @@ class PublishedVersionContractTest {
         var preview = new ProcessPublicationPreview(ref, digest, calls, false);
         calls.clear();
         assertThat(preview.callBindings()).containsExactly(call);
+        assertThatThrownBy(() -> preview.callBindings().clear()).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> new ProcessPublicationPreview(ref, digest, List.of(call, call), true))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ProcessPublicationPreview(ref, digest, List.of(foreign), false))

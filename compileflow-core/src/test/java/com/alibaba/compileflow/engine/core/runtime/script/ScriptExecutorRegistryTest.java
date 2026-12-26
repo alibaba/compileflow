@@ -53,7 +53,9 @@ class ScriptExecutorRegistryTest {
     void exactLookupDistinguishesInvalidNamesFromValidButMissingRegistrations() {
         NamedExecutor executor = new NamedExecutor("mvel");
         ScriptExecutorRegistry registry = ScriptExecutorRegistry.from(List.of(executor));
-        assertThat(registry.getScriptExecutor(new String("mvel"))).isSameAs(executor);
+        String lookup = String.join("", "mv", "el");
+        assertThat(lookup).isNotSameAs("mvel");
+        assertThat(registry.getScriptExecutor(lookup)).isSameAs(executor);
         assertThatThrownBy(() -> registry.getScriptExecutor("MVEL"))
             .isInstanceOfSatisfying(CompileFlowException.ConfigurationException.class, failure -> assertThat(failure.getErrorCode())
                 .isEqualTo(ErrorCode.CF_CONFIG_001));

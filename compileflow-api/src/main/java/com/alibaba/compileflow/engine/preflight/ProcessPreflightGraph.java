@@ -32,9 +32,9 @@ import java.util.Objects;
  * @author yusu
  */
 public record ProcessPreflightGraph(Definition root, List<Call> calls) {
-    public ProcessPreflightGraph {
-        Objects.requireNonNull(root, "root");
-        calls = List.copyOf(calls);
+    public ProcessPreflightGraph(Definition root, List<Call> calls) {
+        this.root = Objects.requireNonNull(root, "root");
+        this.calls = List.copyOf(calls);
     }
 
     /**

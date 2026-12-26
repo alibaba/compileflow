@@ -32,12 +32,14 @@ import java.util.Set;
  */
 public record ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest,
         List<ProcessCallBinding> callBindings, boolean alreadyPublished) {
-    public ProcessPublicationPreview {
-        Objects.requireNonNull(ref, "ref");
-        artifactDigest = ProcessIdentifiers.requireSha256(artifactDigest, "artifactDigest");
-        callBindings = List.copyOf(callBindings);
+    public ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest, List<ProcessCallBinding> callBindings,
+            boolean alreadyPublished) {
+        this.ref = Objects.requireNonNull(ref, "ref");
+        this.artifactDigest = ProcessIdentifiers.requireSha256(artifactDigest, "artifactDigest");
+        this.callBindings = List.copyOf(callBindings);
+        this.alreadyPublished = alreadyPublished;
         Set<String> sites = new HashSet<>();
-        for (ProcessCallBinding binding : callBindings) {
+        for (ProcessCallBinding binding : this.callBindings) {
             if (!ref.namespace().equals(binding.target().namespace())) {
                 throw new IllegalArgumentException("Call target must inherit the artifact namespace");
             }
