@@ -7,7 +7,7 @@ This guide covers Workbench setup, checks, and documentation.
 
 ## Prerequisites
 
-- Node.js: use the exact version in `.node-version` (26.15.0).
+- Node.js: use the exact version in `.node-version` (26.15.1).
 - pnpm: use the version pinned by `package.json` (11.11.0).
 - JDK 21 or 25 for the complete `pnpm verify:delivery` gate; ordinary Java runtime tests also support JDK 17.
 - Run pnpm commands from `compileflow-workbench/`.
@@ -69,6 +69,10 @@ python3 scripts/check_repository_hygiene.py
 ```
 
 ### Bundled Integration and Process Lifecycle Checks
+
+CI runs the frontend checks, browser smoke tests, and delivery verification in parallel.
+The delivery job builds the connected Web distribution for the bundled JAR and verifies the packaged files against that build.
+The assembly-only command omits the separate frontend and Java quality checks. For a full local check, run `pnpm verify:delivery`.
 
 Build the bundled JAR with `pnpm verify:delivery --assembly-only` before running `pnpm test:e2e:integration` or
 `pnpm test:e2e:process-lifecycle`. Both commands require `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,

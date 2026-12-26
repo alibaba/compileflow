@@ -101,7 +101,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+        image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
         env:
           POSTGRES_DB: compileflow_test
           POSTGRES_USER: compileflow
@@ -245,11 +245,11 @@ jobs:
       matrix:
         include:
           - postgres: '16.16'
-            postgres_image: postgres:16.16-alpine3.24@sha256:ac201f17237b0d5ef84ca3c8e6a3cc4923d97d11b22a91806f202b2b567291d1
+            postgres_image: postgres:16.16-alpine3.24@sha256:42914b05f8e415ea80eb523e0e969468b03c9275dbe9de3fe7d465d2b0f3b7c9
           - postgres: '17.12'
-            postgres_image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
+            postgres_image: postgres:17.12-alpine3.24@sha256:b1a82bbd00d3a590fa07ae000cf6043af30b41589fe4d1bfc758239d5ea610d7
           - postgres: '18.7'
-            postgres_image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+            postgres_image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
     services:
       postgres:
         image: ${{ matrix.postgres_image }}
@@ -405,7 +405,7 @@ jobs:
     timeout-minutes: 25
     services:
       mysql:
-        image: mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
+        image: mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
         env:
           MYSQL_DATABASE: compileflow_test
           MYSQL_USER: compileflow
@@ -594,7 +594,7 @@ jobs:
         java: [ '21', '25' ]
     services:
       postgres:
-        image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+        image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
         env:
           POSTGRES_DB: compileflow_smoke
           POSTGRES_USER: compileflow

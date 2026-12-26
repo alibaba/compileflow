@@ -13,14 +13,15 @@
     "check": "pnpm prepare:docs && astro check",
     "build": "pnpm prepare:docs && astro build",
     "build:all": "pnpm build && node scripts/build-workbench.mjs && node scripts/assemble-site.mjs",
+    "build:verified": "pnpm build:all && astro check && pnpm verify",
     "preview": "astro preview --host 127.0.0.1",
     "verify": "node scripts/verify-site.mjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "astro": "7.4.13",
+    "astro": "7.4.14",
     "@astrojs/starlight": "0.43.2",
-    "@astrojs/sitemap": "3.7.6"
+    "@astrojs/sitemap": "3.7.7"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
@@ -32,7 +33,7 @@
     "unist-util-visit": "5.2.0",
     "github-slugger": "2.0.0",
     "@mermaid-js/mermaid-cli": "12.2.0",
-    "@playwright/test": "1.64.1",
+    "@playwright/test": "1.65.2",
     "parse5": "8.1.1"
   }
 }

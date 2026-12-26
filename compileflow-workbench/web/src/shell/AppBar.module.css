@@ -261,6 +261,7 @@
     margin-right: 6px;
     justify-content: center;
   }
+  .navbarRowDesktop .websiteLabel,
   .navbarRowDesktop :global(.global-search-label),
   .navbarRowDesktop :global(.global-search-kbd) {
     display: none;

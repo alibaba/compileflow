@@ -32,6 +32,10 @@ on:
       - '.github/workflows/website-ci.yml'
   workflow_dispatch:
 
+concurrency:
+  group: website-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -65,20 +69,13 @@ jobs:
         run: |
           pnpm --dir website audit --registry=https://registry.npmjs.org --audit-level high
           pnpm --dir compileflow-workbench audit --registry=https://registry.npmjs.org --audit-level high
-      - name: Install browsers
+      - name: Install each workspace's browser revisions
         run: |
           pnpm --dir website exec playwright install --with-deps chromium
-          pnpm --dir compileflow-workbench/web exec playwright install --with-deps webkit
-      - name: Verify connected Workbench production budget
-        env:
-          VITE_COMPILEFLOW_WORKBENCH_MODE: connected
-          VITE_COMPILEFLOW_OPERATE_MODE: real
-        run: pnpm --dir compileflow-workbench build:web
-      - name: Verify and build
-        run: |
-          pnpm --dir website check
-          pnpm --dir website build:all
-          pnpm --dir website verify
+          pnpm --dir compileflow-workbench/web exec playwright install --with-deps chromium webkit
+      # Workbench CI checks the connected bundle. This build checks the standalone bundle.
+      - name: Build and verify the website
+        run: pnpm --dir website build:verified
       - name: Set up Java for the exported flows
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:

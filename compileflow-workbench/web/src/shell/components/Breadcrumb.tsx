@@ -4,6 +4,7 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 
+import { isSiteWorkbench } from '@/shared/config/siteEntry'
 import { getBreadcrumbsForPath } from '@/shared/navigation/breadcrumbs'
 import { ROUTES } from '@/shared/navigation/routes'
 
@@ -18,23 +19,23 @@ function BreadcrumbComponent() {
     return null
   }
 
-  const items = [
-    {
+  const items = breadcrumbs.map((crumb, index) => ({
+    title:
+      index < breadcrumbs.length - 1 ? (
+        <Link to={crumb.path}>{t(crumb.labelKey)}</Link>
+      ) : (
+        t(crumb.labelKey)
+      ),
+  }))
+  if (!isSiteWorkbench()) {
+    items.unshift({
       title: (
         <Link to={ROUTES.HOME} aria-label={t('nav.home')}>
           <HomeOutlined />
         </Link>
       ),
-    },
-    ...breadcrumbs.map((crumb, index) => ({
-      title:
-        index < breadcrumbs.length - 1 ? (
-          <Link to={crumb.path}>{t(crumb.labelKey)}</Link>
-        ) : (
-          t(crumb.labelKey)
-        ),
-    })),
-  ]
+    })
+  }
 
   return (
     <AntBreadcrumb

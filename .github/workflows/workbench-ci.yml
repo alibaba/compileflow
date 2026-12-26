@@ -173,6 +173,9 @@ jobs:
       - name: Run development-gateway tests
         run: pnpm --filter @compileflow/workbench-dev-gateway test
 
+      - name: Build development gateway
+        run: pnpm --filter @compileflow/workbench-dev-gateway build
+
       - name: Upload coverage
         if: env.CODECOV_TOKEN != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -183,47 +186,9 @@ jobs:
           fail_ci_if_error: false
           token: ${{ env.CODECOV_TOKEN }}
 
-  build:
-    name: Build
-    runs-on: ubuntu-latest
-    needs: lint-and-test
-
-    defaults:
-      run:
-        working-directory: compileflow-workbench
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: compileflow-workbench/package.json
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: compileflow-workbench/.node-version
-          cache: "pnpm"
-          cache-dependency-path: compileflow-workbench/pnpm-lock.yaml
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        run: pnpm build
-
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: workbench-dist
-          path: compileflow-workbench/web/dist
-          retention-days: 7
-
   e2e-smoke:
     name: Playwright E2E Smoke
     runs-on: ubuntu-latest
-    needs: lint-and-test
     timeout-minutes: 30
 
     defaults:
@@ -259,11 +224,10 @@ jobs:
   delivery:
     name: Delivery Verification
     runs-on: ubuntu-latest
-    needs: build
     timeout-minutes: 90
     services:
       postgres:
-        image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+        image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
         env:
           POSTGRES_DB: compileflow_test
           POSTGRES_USER: compileflow
@@ -316,8 +280,20 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run delivery verification
+      # Build and verify the exact distribution bundled into the JAR on this runner.
+      - name: Build and verify bundled distribution
+        env:
+          VITE_COMPILEFLOW_WORKBENCH_MODE: connected
+          VITE_COMPILEFLOW_OPERATE_MODE: real
         run: bash scripts/verify-delivery.sh --assembly-only
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workbench-dist
+          path: compileflow-workbench/web/dist
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Install Playwright Chromium
         run: pnpm --filter @compileflow/workbench-web exec playwright install --with-deps chromium

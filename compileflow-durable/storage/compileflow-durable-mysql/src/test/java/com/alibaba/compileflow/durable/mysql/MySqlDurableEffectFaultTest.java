@@ -30,7 +30,7 @@ import org.testcontainers.utility.DockerImageName;
 class MySqlDurableEffectFaultTest extends DurableEffectFaultContract {
     @Container
     private static final MySQLContainer MYSQL = new MySQLContainer(DockerImageName
-        .parse("mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378")
+        .parse("mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea")
         .asCompatibleSubstituteFor("mysql"));
 
     @Override

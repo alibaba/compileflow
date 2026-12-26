@@ -235,6 +235,10 @@ const zhCommon = {
 
   'navigation.home': '返回首页',
 
+  'navigation.workspace': '返回工作区',
+
+  'navigation.website': '官网',
+
   'navigation.github': 'GitHub 仓库',
 
   'navigation.toggleToEnglish': '切换到英文',

@@ -20,6 +20,30 @@ on:
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
       - 'compileflow-durable/**'
       - 'compileflow-workbench/**'
+      # Workbench and Website CI cover these presentation layers. Keep the
+      # designer's storage, simulation, APIs and new modules in scope by default.
+      - '!compileflow-workbench/web/render-showcase.mjs'
+      - '!compileflow-workbench/web/e2e/standalone.*.spec.ts'
+      - '!compileflow-workbench/web/src/home/**'
+      - '!compileflow-workbench/web/src/learn/presentation/**'
+      - '!compileflow-workbench/web/src/shared/styles/**'
+      - '!compileflow-workbench/web/src/shared/processes/presentation/**'
+      - '!compileflow-workbench/web/src/*.css'
+      - '!compileflow-workbench/web/src/authoring/designer/components/*.css'
+      - '!compileflow-workbench/web/src/authoring/designer/components/*Panel.tsx'
+      - '!compileflow-workbench/web/src/authoring/designer/canvas/**'
+      - '!compileflow-workbench/web/src/shell/**'
+      - '!compileflow-workbench/web/src/routes.tsx'
+      - '!compileflow-workbench/web/src/authoring/pages/*.tsx'
+      - '!compileflow-workbench/web/src/authoring/pages/*.css'
+      - '!compileflow-workbench/web/src/authoring/pages/exampleNodeSelection.ts'
+      - '!compileflow-workbench/web/src/authoring/pages/__tests__/**'
+      - '!compileflow-workbench/web/src/shared/pages/**'
+      - '!compileflow-workbench/web/src/shared/i18n/**'
+      - '!compileflow-workbench/web/src/shared/navigation/*.tsx'
+      - '!compileflow-workbench/web/src/shared/config/siteEntry.ts'
+      - '!compileflow-workbench/web/src/shared/config/__tests__/siteEntry.test.ts'
+      - 'docs/specs/openapi/**'
       - 'examples/spring-boot-durable-postgresql/**'
       - 'examples/spring-boot-deployment/**'
       - 'cf'
@@ -44,6 +68,7 @@ on:
       - 'scripts/tests/test_check_bilingual_parity.py'
       - 'scripts/tests/test_check_repository_hygiene.py'
       - 'scripts/tests/test_check_durable_delivery.py'
+      - 'scripts/tests/test_durable_ci_paths.py'
       - 'scripts/verify_javadoc_artifacts.py'
       - 'scripts/tests/test_verify_javadoc_artifacts.py'
       - 'scripts/verify_spotbugs_reports.py'
@@ -96,6 +121,30 @@ on:
       - 'compileflow-spring-boot/compileflow-spring-boot-starter-bpmn/**'
       - 'compileflow-durable/**'
       - 'compileflow-workbench/**'
+      # Workbench and Website CI cover these presentation layers. Keep the
+      # designer's storage, simulation, APIs and new modules in scope by default.
+      - '!compileflow-workbench/web/render-showcase.mjs'
+      - '!compileflow-workbench/web/e2e/standalone.*.spec.ts'
+      - '!compileflow-workbench/web/src/home/**'
+      - '!compileflow-workbench/web/src/learn/presentation/**'
+      - '!compileflow-workbench/web/src/shared/styles/**'
+      - '!compileflow-workbench/web/src/shared/processes/presentation/**'
+      - '!compileflow-workbench/web/src/*.css'
+      - '!compileflow-workbench/web/src/authoring/designer/components/*.css'
+      - '!compileflow-workbench/web/src/authoring/designer/components/*Panel.tsx'
+      - '!compileflow-workbench/web/src/authoring/designer/canvas/**'
+      - '!compileflow-workbench/web/src/shell/**'
+      - '!compileflow-workbench/web/src/routes.tsx'
+      - '!compileflow-workbench/web/src/authoring/pages/*.tsx'
+      - '!compileflow-workbench/web/src/authoring/pages/*.css'
+      - '!compileflow-workbench/web/src/authoring/pages/exampleNodeSelection.ts'
+      - '!compileflow-workbench/web/src/authoring/pages/__tests__/**'
+      - '!compileflow-workbench/web/src/shared/pages/**'
+      - '!compileflow-workbench/web/src/shared/i18n/**'
+      - '!compileflow-workbench/web/src/shared/navigation/*.tsx'
+      - '!compileflow-workbench/web/src/shared/config/siteEntry.ts'
+      - '!compileflow-workbench/web/src/shared/config/__tests__/siteEntry.test.ts'
+      - 'docs/specs/openapi/**'
       - 'examples/spring-boot-durable-postgresql/**'
       - 'examples/spring-boot-deployment/**'
       - 'cf'
@@ -120,6 +169,7 @@ on:
       - 'scripts/tests/test_check_bilingual_parity.py'
       - 'scripts/tests/test_check_repository_hygiene.py'
       - 'scripts/tests/test_check_durable_delivery.py'
+      - 'scripts/tests/test_durable_ci_paths.py'
       - 'scripts/verify_javadoc_artifacts.py'
       - 'scripts/tests/test_verify_javadoc_artifacts.py'
       - 'scripts/verify_spotbugs_reports.py'
@@ -168,6 +218,8 @@ permissions:
 
 env:
   PYTHONDONTWRITEBYTECODE: '1'
+  # Back off on transient Central responses without replaying builds or adding requests.
+  MAVEN_ARGS: -Daether.transport.http.retryHandler.interval.central=10000
 
 jobs:
   durable-jvm:
@@ -364,11 +416,11 @@ jobs:
       matrix:
         include:
           - postgres: '16.16'
-            postgres_image: postgres:16.16-alpine3.24@sha256:ac201f17237b0d5ef84ca3c8e6a3cc4923d97d11b22a91806f202b2b567291d1
+            postgres_image: postgres:16.16-alpine3.24@sha256:42914b05f8e415ea80eb523e0e969468b03c9275dbe9de3fe7d465d2b0f3b7c9
           - postgres: '17.12'
-            postgres_image: postgres:17.12-alpine3.24@sha256:df4939fd88f9ee26401fafed5288c170bd5898da6bf640aa904192aed8f18c1c
+            postgres_image: postgres:17.12-alpine3.24@sha256:b1a82bbd00d3a590fa07ae000cf6043af30b41589fe4d1bfc758239d5ea610d7
           - postgres: '18.7'
-            postgres_image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+            postgres_image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
     services:
       postgres:
         image: ${{ matrix.postgres_image }}
@@ -538,7 +590,7 @@ jobs:
             --metadata commit="${GITHUB_SHA}" \
             --metadata java=17 \
             --metadata mysql=8.4.13 \
-            --metadata declared-image=mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378 \
+            --metadata declared-image=mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea \
             --output compileflow-durable/mysql-test-evidence.json
 
       - name: Record MySQL image identity
@@ -547,10 +599,10 @@ jobs:
           {
             echo "commit=${GITHUB_SHA}"
             echo "declared_mysql=8.4.13"
-            echo "declared_image=mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378"
+            echo "declared_image=mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea"
             docker image inspect \
               --format='resolved_image={{index .RepoDigests 0}}' \
-              'mysql:8.4.13@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378'
+              'mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea'
           } > compileflow-durable/mysql-environment.txt
 
       - name: Upload MySQL evidence
@@ -826,7 +878,8 @@ jobs:
         if: ${{ always() }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: durable-*
+          # A failed-job rerun can still see the previous aggregate and its nested reports.
+          pattern: 'durable-{kernel-jdk-*,postgres-*,mysql-*}'
           path: ${{ runner.temp }}/durable-evidence-input
 
       - name: Verify aggregation source identity

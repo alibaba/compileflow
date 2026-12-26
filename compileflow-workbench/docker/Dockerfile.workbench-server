@@ -1,5 +1,5 @@
 # Build compileflow-workbench-server from monorepo root with the repository-owned Maven Wrapper.
-FROM eclipse-temurin:17-jdk-noble@sha256:1f007816337aa8825999d48a14f2891baee0a52fafe572c17d0b88ddb4163158 AS build
+FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4 AS build
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw .
@@ -24,7 +24,7 @@ COPY compileflow-workbench/server compileflow-workbench/server
 RUN chmod +x ./mvnw && ./mvnw package -pl :compileflow-workbench-server -am -DskipTests -B -V --no-transfer-progress
 
 # Generated flows compile at runtime through the standard jdk.compiler module.
-FROM eclipse-temurin:17-jdk-noble@sha256:1f007816337aa8825999d48a14f2891baee0a52fafe572c17d0b88ddb4163158 AS runtime
+FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4 AS runtime
 WORKDIR /app
 RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin compileflow
 COPY --from=build --chown=compileflow:compileflow /src/compileflow-workbench/server/target/compileflow-workbench-server-*.jar app.jar
