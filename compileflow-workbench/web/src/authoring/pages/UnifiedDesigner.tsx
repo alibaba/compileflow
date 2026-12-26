@@ -64,6 +64,8 @@ import { useUnsavedChangesGuard } from '../designer/hooks/useUnsavedChangesGuard
 import { useXmlDraft } from '../designer/hooks/useXmlDraft'
 import { useProcessInitialization } from '../hooks/useProcessInitialization'
 
+import { requestedExampleNode } from './exampleNodeSelection'
+
 import './UnifiedDesigner.css'
 import './DesignerPage.css'
 
@@ -572,16 +574,15 @@ function useDocumentPersistence({
 function useDesignerEntry(entryPayload: DesignerEntryDescriptor, graph: Graph | null) {
   const dispatch = useAppDispatch()
   const store = useStore<RootState>()
-  const origin = useLocation().state as { exampleId?: string; nodeId?: string } | null
+  const location = useLocation()
   const pendingExample = useRef<{ documentId: string; nodeId: string } | null>(null)
   const flowInit = useProcessInitialization({
     entryPayload,
     onExampleCreated(exampleId, documentId) {
       // The example URL is replaced with a workspace URL. Only the new copy may
       // consume this selection, even if a different draft has the same node IDs.
-      if (origin?.exampleId === exampleId && typeof origin.nodeId === 'string') {
-        pendingExample.current = { documentId, nodeId: origin.nodeId }
-      }
+      const nodeId = requestedExampleNode(exampleId, location)
+      if (nodeId) pendingExample.current = { documentId, nodeId }
     },
   })
 
@@ -596,13 +597,15 @@ function useDesignerEntry(entryPayload: DesignerEntryDescriptor, graph: Graph | 
     if (
       target.documentId !== present.documentRequestId ||
       entryPayload.source !== 'workspaceProcess' ||
-      entryPayload.processId !== present.currentProcess?.id ||
+      !present.currentProcess ||
+      entryPayload.processId !== present.currentProcess.id ||
       present.operateBinding ||
       ui.selectedNodeId ||
       ui.selectedEdgeId ||
       ui.viewMode !== 'visual'
     )
       return
+    if (!present.currentProcess.nodes.some((node) => node.id === target.nodeId)) return
     const node = graph.getCellById(target.nodeId)
     if (!node?.isNode()) return
     dispatch(selectNode(node.id))

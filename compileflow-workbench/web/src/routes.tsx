@@ -2,7 +2,9 @@ import { lazy } from 'react'
 import { createBrowserRouter, createHashRouter, type RouteObject } from 'react-router-dom'
 
 import { isStandaloneMode } from '@/shared/config/buildConfig'
+import { isSiteWorkbench } from '@/shared/config/siteEntry'
 import { ROUTES } from '@/shared/navigation/routes'
+import { SiteWorkspaceRedirect } from '@/shared/navigation/SiteWorkspaceRedirect'
 
 import App from './App'
 
@@ -50,7 +52,7 @@ const routes: RouteObject[] = [
     children: [
       {
         path: ROUTES.HOME,
-        element: <ProductHome />,
+        element: isSiteWorkbench() ? <SiteWorkspaceRedirect /> : <ProductHome />,
       },
       { path: ROUTES.LEARN, element: <LearnHome /> },
       { path: ROUTES.LEARN_EXAMPLES, element: <ExampleList /> },

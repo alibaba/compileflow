@@ -53,3 +53,23 @@ export function EngineArt({ kind }: { kind: 'process' | 'deploy' | 'durable' }) 
     </svg>
   )
 }
+
+export function FlowSignature({ className }: { className: string }) {
+  return (
+    <svg aria-hidden="true" className={className} viewBox="0 0 236 24" fill="none">
+      <defs>
+        <linearGradient id="signature-ink">
+          <stop stopColor="#8962ff" />
+          <stop offset=".6" stopColor="#5751ff" />
+          <stop offset="1" stopColor="#19bfff" />
+        </linearGradient>
+      </defs>
+      <g stroke="url(#signature-ink)" strokeWidth="3.5" strokeLinecap="round">
+        <path pathLength="1" d="M5 16 Q41 6 99 10 C133 12 138 20 164 17 S194 6 226 7" />
+        <path pathLength="1" d="M99 10 C132 11 149 -2 177 6 Q194 12 207 9" />
+      </g>
+      <circle cx="227" cy="7" r="7" fill="#19bfff" opacity=".2" />
+      <circle cx="227" cy="7" r="4" fill="#19bfff" />
+    </svg>
+  )
+}

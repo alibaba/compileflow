@@ -3,12 +3,14 @@ import { Button, Result } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
+import { isSiteWorkbench } from '@/shared/config/siteEntry'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { ROUTES } from '@/shared/navigation/routes'
 
 const ServerErrorPage: React.FC = () => {
   usePageTitle('pageTitle.serverError')
   const navigate = useNavigate()
+  const site = isSiteWorkbench()
   const { t } = useTranslation()
 
   const handleReload = () => {
@@ -34,8 +36,12 @@ const ServerErrorPage: React.FC = () => {
           <Button type="primary" icon={<ReloadOutlined />} onClick={handleReload} key="reload">
             {t('serverError.reload')}
           </Button>,
-          <Button icon={<HomeOutlined />} onClick={() => navigate(ROUTES.HOME)} key="home">
-            {t('serverError.home')}
+          <Button
+            icon={<HomeOutlined />}
+            onClick={() => navigate(site ? ROUTES.BUILD : ROUTES.HOME)}
+            key="home"
+          >
+            {t(site ? 'navigation.workspace' : 'serverError.home')}
           </Button>,
         ]}
       />

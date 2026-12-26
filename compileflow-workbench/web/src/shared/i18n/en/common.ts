@@ -191,6 +191,10 @@ const enCommon = {
 
   'navigation.home': 'Go home',
 
+  'navigation.workspace': 'Back to workspace',
+
+  'navigation.website': 'Website',
+
   'navigation.github': 'GitHub',
 
   'navigation.toggleToEnglish': 'Switch to English',

@@ -4,6 +4,7 @@ import { Menu } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router-dom'
 
+import { isSiteWorkbench } from '@/shared/config/siteEntry'
 import { useTheme } from '@/shared/contexts/ThemeContext'
 import { isHubRootPath } from '@/shared/navigation/hubRoots'
 import { isRouteWithin, MODULE_META, ROUTES } from '@/shared/navigation/routes'
@@ -21,15 +22,6 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
   const { theme } = useTheme()
   const isHub = isHubRootPath(location.pathname)
   const menuItems: MenuProps['items'] = [
-    {
-      key: ROUTES.HOME,
-      label: (
-        <Link className={styles.navLink} to={ROUTES.HOME}>
-          <HomeOutlined aria-hidden="true" />
-          {t('nav.home')}
-        </Link>
-      ),
-    },
     {
       key: ROUTES.LEARN,
       label: (
@@ -58,6 +50,18 @@ export function NavMenu({ mode = 'horizontal', onNavigate }: NavMenuProps) {
       ),
     },
   ]
+
+  if (!isSiteWorkbench()) {
+    menuItems.unshift({
+      key: ROUTES.HOME,
+      label: (
+        <Link className={styles.navLink} to={ROUTES.HOME}>
+          <HomeOutlined aria-hidden="true" />
+          {t('nav.home')}
+        </Link>
+      ),
+    })
+  }
 
   const getActiveKey = () => {
     if (location.pathname === ROUTES.HOME) return ROUTES.HOME

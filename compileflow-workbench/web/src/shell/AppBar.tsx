@@ -1,4 +1,4 @@
-import { GithubOutlined, GlobalOutlined, MenuOutlined } from '@ant-design/icons'
+import { ExportOutlined, GithubOutlined, GlobalOutlined, MenuOutlined } from '@ant-design/icons'
 import { Button, Drawer, Layout } from 'antd'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -6,6 +6,7 @@ import { Link, useLocation } from 'react-router-dom'
 
 import ThemeToggle from '@/shared/components/ThemeToggle'
 import { isStandaloneMode } from '@/shared/config/buildConfig'
+import { isSiteWorkbench } from '@/shared/config/siteEntry'
 import { useLanguage } from '@/shared/contexts/LanguageContext'
 import type { Example } from '@/shared/contracts'
 import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
@@ -42,10 +43,11 @@ function useHeaderHeight(isMobile: boolean, hideBreadcrumb: boolean, isHub: bool
 
 function BrandLink({ isMobile }: { isMobile: boolean }) {
   const { t } = useTranslation()
+  const site = isSiteWorkbench()
   return (
     <Link
-      to={ROUTES.HOME}
-      aria-label={t('navigation.home')}
+      to={site ? ROUTES.BUILD : ROUTES.HOME}
+      aria-label={t(site ? 'navigation.workspace' : 'navigation.home')}
       className={`${styles.logoButton} ${isMobile ? styles.logoButtonMobile : styles.logoButtonDesktop}`}
     >
       <img className={styles.logoIcon} src={brandMark} alt="" />
@@ -114,6 +116,29 @@ function DesktopNavExtras({ isMobile }: { isMobile: boolean }) {
   )
 }
 
+function WebsiteLink({ mobile = false }: { mobile?: boolean }) {
+  const { t } = useTranslation()
+  const { language } = useLanguage()
+  if (!isSiteWorkbench()) return null
+  const label = t('navigation.website')
+  return (
+    <Button
+      href={language === 'zh' ? '/zh/' : '/'}
+      target="_blank"
+      rel="noopener noreferrer"
+      type="text"
+      size={mobile ? 'middle' : 'small'}
+      icon={<ExportOutlined aria-hidden="true" />}
+      aria-label={label}
+      title={label}
+      block={mobile}
+      className={mobile ? styles.drawerGithubButton : styles.iconButton}
+    >
+      <span className={styles.websiteLabel}>{label}</span>
+    </Button>
+  )
+}
+
 function DesktopUtilityButtons({
   isMobile,
   language,
@@ -130,6 +155,7 @@ function DesktopUtilityButtons({
       aria-hidden={isMobile}
       inert={isMobile ? true : undefined}
     >
+      <WebsiteLink />
       <Button
         href={GITHUB_URL}
         target="_blank"
@@ -216,6 +242,7 @@ function MobileDrawer({
         <AppMenu />
       </div>
       <div className={styles.drawerSection}>
+        <WebsiteLink mobile />
         <Button
           href={GITHUB_URL}
           target="_blank"

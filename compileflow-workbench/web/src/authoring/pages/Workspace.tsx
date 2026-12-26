@@ -16,6 +16,7 @@ import { useNavigate } from 'react-router-dom'
 
 import { HubPanel, HubSurface } from '@/shared/components/page'
 import { StudioStage } from '@/shared/components/page/StudioStage'
+import { isSiteWorkbench } from '@/shared/config/siteEntry'
 import type { ProcessModelType } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
 import { readUtf8File } from '@/shared/fileText'
@@ -23,6 +24,7 @@ import { usePageTitle } from '@/shared/hooks/usePageTitle'
 import { formatDate } from '@/shared/i18n/dateTime'
 import { createLogger } from '@/shared/logging/logger'
 import {
+  openDesignerFromExample,
   openDesignerFromTemplate,
   openDesignerFromWorkspaceProcess,
   openNewDesigner,
@@ -137,6 +139,10 @@ function useWorkspaceActions(navigate: NavigateFunction, reload: () => Promise<v
     openNewDesigner(navigate, { modelType: 'tbbpm' })
   }, [navigate])
 
+  const handleEditExample = useCallback(() => {
+    openDesignerFromExample(navigate, { modelType: 'tbbpm', exampleId: 'learn.tbbpm.parallel' })
+  }, [navigate])
+
   const handleBrowseExamples = useCallback(() => {
     void navigate(ROUTES.LEARN_EXAMPLES)
   }, [navigate])
@@ -212,6 +218,7 @@ function useWorkspaceActions(navigate: NavigateFunction, reload: () => Promise<v
   return {
     fileInputRef,
     handleBrowseExamples,
+    handleEditExample,
     handleExportAll,
     handleFileChange,
     handleImportData,
@@ -313,6 +320,7 @@ function WorkspaceHeader({
 }) {
   const { t } = useTranslation()
   const recent = projects?.[0]
+  const siteReady = isSiteWorkbench() && projects !== null
   return (
     <StudioStage className={styles.workspaceStage} variant="workspace">
       <div className={styles.stageCopy}>
@@ -320,7 +328,7 @@ function WorkspaceHeader({
         <p>{t('workspace.subtitle')}</p>
         <div className={styles.stageActions}>
           <Button
-            type="primary"
+            type={siteReady ? 'default' : 'primary'}
             size="large"
             icon={<PlusOutlined />}
             onClick={actions.handleNewTbbpm}
@@ -341,17 +349,21 @@ function WorkspaceHeader({
           <span>{t('studio.localLibrary')}</span>
           {projects !== null && <strong>{projects.length}</strong>}
         </div>
-        {recent ? (
+        {recent || siteReady ? (
           <button
+            type="button"
             className={styles.resumeDocument}
-            onClick={() => actions.handleOpenRecent(recent)}
+            data-featured={siteReady || undefined}
+            onClick={recent ? () => actions.handleOpenRecent(recent) : actions.handleEditExample}
           >
             <span className={styles.resumeCopy}>
-              <span>{t('studio.resume')}</span>
-              <strong>{recent.name}</strong>
-              <span>
-                {recent.type} · {formatDate(recent.lastModified)}
-              </span>
+              <span>{t(recent ? 'studio.resume' : 'landing.editExample')}</span>
+              <strong>{recent ? recent.name : t('landing.parallel')}</strong>
+              {recent && (
+                <span>
+                  {recent.type} · {formatDate(recent.lastModified)}
+                </span>
+              )}
             </span>
             <ArrowRightOutlined aria-hidden="true" />
           </button>
