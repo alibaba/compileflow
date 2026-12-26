@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+        image: postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df
         env:
           POSTGRES_DB: compileflow_benchmark
           POSTGRES_USER: compileflow_benchmark
@@ -245,7 +245,7 @@ jobs:
             echo "durable_machine_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-durable-machine-SCENARIO.json -t 1 -wi 3 -i 3 -w 1s -r 2s -f 3 -p scenario=SCENARIO DurableMachineAdvanceBenchmark"
             echo "contention_threads=1,4,16,32,64"
             echo "contention_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-contention-THREADS-threads.json -t THREADS -wi 2 -i 3 -w 1s -r 2s -f 1 'CompileFlowConcurrentExecuteBenchmark|CompileFlowAliasExecuteBenchmark'"
-            echo "durable_postgres_image=postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71"
+            echo "durable_postgres_image=postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df"
             echo "durable_snapshot_bytes=16384,65536,262144,1048576"
             echo "durable_contention_threads=1,4,16,32"
             echo "durable_postgres_command=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-durable-postgres.json -t 1 -wi 2 -i 3 -w 1s -r 2s -f 1 -p snapshotBytes=16384 DurablePostgresBoundaryBenchmark"

@@ -37,7 +37,7 @@ import org.testcontainers.utility.DockerImageName;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class PostgresDatabaseTestSupport {
     static final DockerImageName IMAGE = DockerImageName
-        .parse("postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73")
+        .parse("postgres:17.12-alpine3.24@sha256:b1a82bbd00d3a590fa07ae000cf6043af30b41589fe4d1bfc758239d5ea610d7")
         .asCompatibleSubstituteFor("postgres");
     private final Map<String, String> environment;
     private final BooleanSupplier dockerAvailable;

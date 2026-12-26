@@ -37,7 +37,7 @@ import org.testcontainers.utility.DockerImageName;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 abstract class MySqlDatabaseTestSupport {
     static final DockerImageName IMAGE = DockerImageName
-        .parse("mysql:8.4.13@sha256:8c233bad33d520a7aae1c1e619c3a9775f4a1ba2d463d692fada04ec7f40be00")
+        .parse("mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea")
         .asCompatibleSubstituteFor("mysql");
     private final Map<String, String> environment;
     private final BooleanSupplier dockerAvailable;
