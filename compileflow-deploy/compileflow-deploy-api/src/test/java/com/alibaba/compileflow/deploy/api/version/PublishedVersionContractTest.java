@@ -32,10 +32,12 @@ class PublishedVersionContractTest {
         var ref = ProcessRef.version("sales", "order", "v1");
         var call = new ProcessCallBinding("price", ProcessRef.version("sales", "pricing", "v2"));
         var foreign = new ProcessCallBinding("price", ProcessRef.version("other", "pricing", "v2"));
-        var calls = new ArrayList<>(List.of(call));
+        var source = new ArrayList<>(List.of(call));
+        var calls = Collections.unmodifiableList(source);
         var digest = "a".repeat(64);
         var preview = new ProcessPublicationPreview(ref, digest, calls, false);
-        calls.clear();
+        source.clear();
+        assertThat(calls).isEmpty();
         assertThat(preview.callBindings()).containsExactly(call);
         assertThatThrownBy(() -> preview.callBindings().clear()).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> new ProcessPublicationPreview(ref, digest, List.of(call, call), true))

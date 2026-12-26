@@ -22,6 +22,7 @@ import com.alibaba.compileflow.engine.preflight.ProcessPreflightGraph.Definition
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport.ItemStatus;
 import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport.ItemType;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -33,9 +34,11 @@ class ProcessPreflightReportTest {
         var version = ProcessRef.version("child", "v1");
         var target = new Definition("child", ProcessModelType.BPMN, "b".repeat(64), version);
         var call = new Call(ROOT, "first", target);
-        var calls = new ArrayList<>(List.of(call));
+        var source = new ArrayList<>(List.of(call));
+        var calls = Collections.unmodifiableList(source);
         var graph = new ProcessPreflightGraph(ROOT, calls);
-        calls.clear();
+        source.clear();
+        assertThat(calls).isEmpty();
         var report = ProcessPreflightReport
             .builder()
             .code("flow")

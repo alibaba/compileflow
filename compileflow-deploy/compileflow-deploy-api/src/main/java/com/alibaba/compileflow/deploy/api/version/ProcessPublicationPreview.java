@@ -32,6 +32,16 @@ import java.util.Set;
  */
 public record ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest,
         List<ProcessCallBinding> callBindings, boolean alreadyPublished) {
+    /**
+     * Copies the direct bindings and validates the digest format, target namespaces and call site IDs.
+     *
+     * @param ref exact Version being checked
+     * @param artifactDigest digest of the definition and its direct bindings
+     * @param callBindings direct bindings in the Version's namespace, one per call site
+     * @param alreadyPublished whether the Store already contains this Version and source
+     * @throws IllegalArgumentException if the digest is malformed, a target has a different namespace
+     *         or a call site occurs more than once
+     */
     public ProcessPublicationPreview(ProcessRef.Version ref, String artifactDigest,
             List<ProcessCallBinding> callBindings, boolean alreadyPublished) {
         this.ref = Objects.requireNonNull(ref, "ref");

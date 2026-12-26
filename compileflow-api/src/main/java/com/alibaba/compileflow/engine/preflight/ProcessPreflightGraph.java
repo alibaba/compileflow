@@ -32,6 +32,12 @@ import java.util.Objects;
  * @author yusu
  */
 public record ProcessPreflightGraph(Definition root, List<Call> calls) {
+    /**
+     * Takes a snapshot of the call sites resolved for the root definition.
+     *
+     * @param root definition submitted to preflight
+     * @param calls resolved call sites to copy
+     */
     public ProcessPreflightGraph(Definition root, List<Call> calls) {
         this.root = Objects.requireNonNull(root, "root");
         this.calls = List.copyOf(calls);
