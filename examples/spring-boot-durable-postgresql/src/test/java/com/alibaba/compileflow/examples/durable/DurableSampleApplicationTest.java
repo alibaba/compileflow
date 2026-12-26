@@ -134,7 +134,7 @@ class DurableSampleApplicationTest {
             return null;
         }
         return new PostgreSQLContainer(DockerImageName
-            .parse("postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71")
+            .parse("postgres:18.7-alpine3.24@sha256:35e905948140421ac0f2eb620a4c387d3d9de12d20e6654f14917dbd2851e0df")
             .asCompatibleSubstituteFor("postgres"));
     }
 

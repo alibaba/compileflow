@@ -1,9 +1,12 @@
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS web-build
+FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS web-build
 WORKDIR /workbench
 COPY compileflow-workbench/package.json compileflow-workbench/pnpm-lock.yaml compileflow-workbench/pnpm-workspace.yaml ./
 COPY compileflow-workbench/patches patches
 COPY compileflow-workbench/web/package.json web/
-RUN npm install --global --ignore-scripts pnpm@11.11.0
+COPY compileflow-workbench/docker/pnpm-bootstrap/ /opt/pnpm-bootstrap/
+# npm ci verifies the committed pnpm artifact integrity before execution.
+RUN npm ci --prefix /opt/pnpm-bootstrap --ignore-scripts --no-audit --no-fund
+ENV PATH="/opt/pnpm-bootstrap/node_modules/.bin:${PATH}"
 RUN pnpm install --frozen-lockfile --filter @compileflow/workbench-web
 COPY compileflow-workbench/web web
 COPY compileflow-workbench/scripts/check-web-bundle-budget.mjs scripts/
@@ -15,10 +18,13 @@ ENV VITE_COMPILEFLOW_DEBUG=$VITE_COMPILEFLOW_DEBUG
 ENV VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES=$VITE_COMPILEFLOW_USE_BUILT_IN_EXAMPLES
 RUN pnpm --filter @compileflow/workbench-web build
 
-FROM eclipse-temurin:17-jdk-noble@sha256:bdd7eeee8f2259194d39a9525f09abfddcb97a7bdc6fcd97de6f83652e80f772 AS server-build
+FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4 AS server-build
 WORKDIR /src
 COPY .mvn .mvn
-COPY mvnw pom.xml ./
+COPY mvnw ./
+COPY compileflow-workbench/docker/bootstrap-maven.sh ./
+RUN chmod +x ./mvnw && sh bootstrap-maven.sh
+COPY pom.xml ./
 COPY compileflow-bom/pom.xml compileflow-bom/pom.xml
 COPY LICENSE NOTICE ./
 COPY compileflow-common compileflow-common
@@ -37,12 +43,13 @@ COPY compileflow-deploy compileflow-deploy
 COPY compileflow-integration-tests/pom.xml compileflow-integration-tests/pom.xml
 COPY compileflow-workbench/server compileflow-workbench/server
 COPY --from=web-build /workbench/web/dist compileflow-workbench/web/dist
-RUN chmod +x ./mvnw && ./mvnw package -pl :compileflow-workbench-server -am \
+RUN --mount=type=cache,id=compileflow-workbench-maven,target=/root/.m2/repository,sharing=locked \
+    ./mvnw package -pl :compileflow-workbench-server -am \
     -Pworkbench-bundled -DskipTests -B -V --no-transfer-progress
 
 # The bundled distribution remains one Java process. PostgreSQL and the
 # production authentication gateway are external deployment dependencies.
-FROM eclipse-temurin:17-jdk-noble@sha256:bdd7eeee8f2259194d39a9525f09abfddcb97a7bdc6fcd97de6f83652e80f772
+FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131cd06565857761a6485c59066c4
 WORKDIR /app
 RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin compileflow
 COPY --from=server-build --chown=compileflow:compileflow /src/compileflow-workbench/server/target/compileflow-workbench-all-in-one-*.jar app.jar

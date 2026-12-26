@@ -91,7 +91,8 @@ def isolate_ports(model: dict, project: str, frontend: str) -> dict:
 
 
 def run(command: list[str], env: dict[str, str], cwd: Path, log: Path,
-        hidden: tuple[str, ...], timeout: int = 60, capture: bool = False) -> str:
+        hidden: tuple[str, ...], timeout: int = 60, capture: bool = False,
+        *, stage: str = "Command") -> str:
     process = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, text=True, start_new_session=True)
     stdout = stderr = ""
@@ -119,6 +120,7 @@ def run(command: list[str], env: dict[str, str], cwd: Path, log: Path,
             output = output.replace(value, "[REDACTED]")
         try:
             with log.open("a") as target:
+                target.write(f"\n[containers] {stage}\n")
                 target.write(output)
         except OSError as error:
             if not interrupted:
@@ -126,7 +128,7 @@ def run(command: list[str], env: dict[str, str], cwd: Path, log: Path,
             # A log write failure must not replace the original timeout or signal.
             print(f"[containers] Could not retain {log.name} (errno {error.errno})", file=sys.stderr)
     if process.returncode:
-        raise DeliveryError(f"{command[-1]} failed (exit {process.returncode}); see {log.name}")
+        raise DeliveryError(f"{stage} failed (exit {process.returncode}). See {log.name}")
     return stdout
 
 
@@ -220,23 +222,30 @@ def verify_stack(stack: tuple, directory: Path, output: Path, env: dict[str, str
     check_template(template)
     common = ["docker", "compose", "--ansi", "never", "--project-name", project,
               "--project-directory", str(WORKBENCH), "--env-file", str(directory / "compose.env")]
-    invoke = lambda args, **kwargs: run(args, env, directory, log, hidden, **kwargs)
-    model = json.loads(invoke(common + ["-f", str(template), "config", "--no-interpolate",
-                                           "--no-env-resolution", "--format", "json"],
-                              capture=True))
+    rendered = directory / (label + ".json")
+
+    def invoke(action: str, *args: str, source: Path = rendered, **kwargs) -> str:
+        # Only the fixed subcommand is safe to publish. TimeoutExpired includes
+        # the entire command, including paths and arguments, in its message.
+        stage = f"docker compose {action}"
+        command = common + ["-f", str(source), action, *args]
+        try:
+            return run(command, env, directory, log, hidden, stage=stage, **kwargs)
+        except subprocess.TimeoutExpired as error:
+            raise DeliveryError(f"{stage} timed out after {error.timeout}s. See {log.name}") from None
+
+    model = json.loads(invoke("config", "--no-interpolate", "--no-env-resolution",
+                              "--format", "json", source=template, capture=True))
     model = isolate_ports(model, project, frontend)
     if set(model["services"]) != set(applications) | {"postgres"}:
         raise DeliveryError(f"{filename}: update the smoke check for the changed service topology")
-    rendered = directory / (label + ".json")
     rendered.write_text(json.dumps(model))
     rendered.chmod(0o600)
-    compose = common + ["-f", str(rendered)]
     result = {"compose": filename, "project": project, "status": "failed"}
     try:
         print(f"[containers] Build and start {label}", flush=True)
-        invoke(compose + ["up", "--build", "--detach", "--wait",
-                          "--wait-timeout", str(startup_timeout)], timeout=1200)
-        address = invoke(compose + ["port", frontend, "8080"], capture=True).strip()
+        invoke("up", "--build", "--detach", "--wait", "--wait-timeout", str(startup_timeout), timeout=1200)
+        address = invoke("port", frontend, "8080", capture=True).strip()
         if re.fullmatch(r"127\.0\.0\.1:\d+", address) is None:
             raise DeliveryError(f"{label}: frontend port must bind to an ephemeral loopback address")
         result["javascript"] = smoke("http://" + address, health_paths, startup_timeout)
@@ -244,26 +253,33 @@ def verify_stack(stack: tuple, directory: Path, output: Path, env: dict[str, str
         result["processApi"] = verify_process_api("http://" + address)
         result["users"] = {}
         for service in applications:
-            uid = invoke(compose + ["exec", "-T", service, "id", "-u"], capture=True).strip()
+            uid = invoke("exec", "-T", service, "id", "-u", capture=True).strip()
             if not uid.isdecimal() or int(uid) == 0:
                 raise DeliveryError(f"{service} did not run as a non-root user")
             result["users"][service] = int(uid)
         server = "workbench" if label == "all-in-one" else "workbench-server"
-        modules = invoke(compose + ["exec", "-T", server, "java", "--list-modules"], capture=True)
+        modules = invoke("exec", "-T", server, "java", "--list-modules", capture=True)
         if not any(line.split("@", 1)[0] == "jdk.compiler" for line in modules.splitlines()):
             raise DeliveryError(f"{server} is missing the runtime Java compiler")
         result["jdkCompiler"] = True
-        result["images"] = invoke(compose + ["images", "--format", "json"], capture=True).strip()
+        result["images"] = invoke("images", "--format", "json", capture=True).strip()
         result["status"] = "passed"
         return result
     finally:
         try:
-            invoke(compose + ["logs", "--no-color", "--tail", "150"])
-        except (DeliveryError, OSError, subprocess.TimeoutExpired) as error:
+            invoke("logs", "--no-color", "--tail", "150")
+        except (DeliveryError, OSError) as error:
             print(f"[containers] Could not collect {label} logs: {error}", file=sys.stderr)
         finally:
-            invoke(compose + ["down", "--volumes", "--remove-orphans", "--timeout", "80"], timeout=150)
-            print(f"[containers] Removed disposable project {project}", flush=True)
+            try:
+                invoke("down", "--volumes", "--remove-orphans", "--timeout", "80", timeout=150)
+            except (DeliveryError, OSError) as error:
+                if result["status"] == "passed":
+                    raise
+                # Preserve the original failure while making cleanup failures visible.
+                print(f"[containers] Could not remove {project}: {error}", file=sys.stderr)
+            else:
+                print(f"[containers] Removed disposable project {project}", flush=True)
 
 
 def isolated_environment(source: dict[str, str]) -> dict[str, str]:
@@ -311,7 +327,7 @@ def main() -> int:
             write_fixture(directory, password, api_key)
             report["engine"] = json.loads(run(
                 ["docker", "version", "--format", "{{json .}}"], env, directory,
-                args.output / "engine.log", hidden, capture=True))
+                args.output / "engine.log", hidden, capture=True, stage="docker version"))
             for stack in STACKS:
                 report["stacks"].append(verify_stack(
                     stack, directory, args.output, env, hidden, args.startup_timeout))
