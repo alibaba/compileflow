@@ -338,6 +338,9 @@ Startup fails if the selected topology lacks a required component.
 The publication source limit is independent of each engine's limit for loading definitions. Publication validators and
 serialized artifact payloads also have separate limits. Raising this setting does not change them.
 
+Workbench Server sets `runtime.installation-concurrency` to `2` so a foreground rollout and a routing outbox delivery
+can converge at the same time in the default `EMBEDDED` topology. Both operations share the same limit.
+
 Embedded convergence runs on a runtime-owned bounded executor. Timed-out or interrupted callers do not cancel shared
 work or release its admission slot; background completion releases the slot. Full capacity fails immediately with
 `CONVERGENCE_FAILED`. The `runtime.convergence-timeout` setting limits the caller's wait, not the duration of provider I/O
