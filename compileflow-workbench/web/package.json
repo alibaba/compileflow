@@ -34,7 +34,7 @@
     "@monaco-editor/react": "^4.7.0",
     "@reduxjs/toolkit": "^2.13.0",
     "antd": "6.6.8",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "dayjs": "^1.11.23",
     "dexie": "^4.4.7",
     "i18next": "^26.6.0",
