@@ -125,7 +125,7 @@ class ParallelCoordinatorTest {
         context(0, Duration.ofMillis(100));
         CountDownLatch inlineStarted = new CountDownLatch(1);
         CountDownLatch inlineStopped = new CountDownLatch(1);
-        AtomicBoolean release = new AtomicBoolean();
+        CountDownLatch release = new CountDownLatch(1);
         List<ParallelTask<Void>> tasks = new ArrayList<>();
         tasks.add(ParallelTask.run("failing", () -> {
             assertThat(inlineStarted.await(3, TimeUnit.SECONDS)).isTrue();
@@ -137,9 +137,7 @@ class ParallelCoordinatorTest {
         tasks.add(ParallelTask.run("uncooperative-inline", () -> {
             inlineStarted.countDown();
             try {
-                while (!release.get()) {
-                    Thread.onSpinWait();
-                }
+                awaitReleaseIgnoringInterrupts(release);
             } finally {
                 inlineStopped.countDown();
             }
@@ -152,7 +150,7 @@ class ParallelCoordinatorTest {
             assertThat(((CompileFlowException) failure).getContext().get("branches").toString()).contains(
                     "uncooperative-inline");
         } finally {
-            release.set(true);
+            release.countDown();
             assertThat(inlineStopped.await(3, TimeUnit.SECONDS)).isTrue();
         }
     }
@@ -244,14 +242,12 @@ class ParallelCoordinatorTest {
         ProcessEngineExecutors engine = context(1, Duration.ofMillis(100));
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch stopped = new CountDownLatch(1);
-        AtomicBoolean release = new AtomicBoolean();
+        CountDownLatch release = new CountDownLatch(1);
         AtomicBoolean queuedRan = new AtomicBoolean();
         Future<Throwable> running = executeOnHost(List.of(ParallelTask.run("uncooperative", () -> {
             started.countDown();
             try {
-                while (!release.get()) {
-                    Thread.onSpinWait();
-                }
+                awaitReleaseIgnoringInterrupts(release);
             } finally {
                 stopped.countDown();
             }
@@ -268,7 +264,7 @@ class ParallelCoordinatorTest {
             }
             assertThat(queuedRan).isFalse();
         } finally {
-            release.set(true);
+            release.countDown();
             assertThat(stopped.await(3, TimeUnit.SECONDS)).isTrue();
         }
     }
@@ -309,7 +305,7 @@ class ParallelCoordinatorTest {
         context(0, Duration.ofMillis(100));
         CountDownLatch grandchildStarted = new CountDownLatch(1);
         CountDownLatch grandchildStopped = new CountDownLatch(1);
-        AtomicBoolean release = new AtomicBoolean();
+        CountDownLatch release = new CountDownLatch(1);
         CountDownLatch caught = new CountDownLatch(1);
         try {
             Future<Throwable> result =
@@ -318,9 +314,7 @@ class ParallelCoordinatorTest {
                                     ParallelExecutor.execute(List.of(ParallelTask.run("grandchild", () -> {
                                         grandchildStarted.countDown();
                                         try {
-                                            while (!release.get()) {
-                                                Thread.onSpinWait();
-                                            }
+                                            awaitReleaseIgnoringInterrupts(release);
                                         } finally {
                                             grandchildStopped.countDown();
                                         }
@@ -340,7 +334,7 @@ class ParallelCoordinatorTest {
             assertThat(caught.await(3, TimeUnit.SECONDS)).isTrue();
             assertThat(grandchildStopped.getCount()).isOne();
         } finally {
-            release.set(true);
+            release.countDown();
             assertThat(grandchildStopped.await(3, TimeUnit.SECONDS)).isTrue();
         }
     }
@@ -376,13 +370,7 @@ class ParallelCoordinatorTest {
                                     inlineThread.set(Thread.currentThread());
                                     inlineStarted.countDown();
                                     try {
-                                        while (releaseInline.getCount() != 0) {
-                                            try {
-                                                releaseInline.await();
-                                            } catch (InterruptedException expected) {
-                                                // Remain active until the test rescues this noncooperative branch.
-                                            }
-                                        }
+                                        awaitReleaseIgnoringInterrupts(releaseInline);
                                     } finally {
                                         inlineStopped.countDown();
                                     }
@@ -480,6 +468,21 @@ class ParallelCoordinatorTest {
                     .isIn(ErrorCode.CF_EXEC_005, ErrorCode.CF_EXEC_007));
             closed.get(3, TimeUnit.SECONDS);
             assertThat(engine.parallelCoordinator().isTerminated()).isTrue();
+        }
+    }
+
+    private static void awaitReleaseIgnoringInterrupts(CountDownLatch release) {
+        // Keep the branch alive after cancellation without monopolizing a virtual thread's only carrier.
+        boolean interrupted = false;
+        while (release.getCount() != 0) {
+            try {
+                release.await();
+            } catch (InterruptedException expected) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
