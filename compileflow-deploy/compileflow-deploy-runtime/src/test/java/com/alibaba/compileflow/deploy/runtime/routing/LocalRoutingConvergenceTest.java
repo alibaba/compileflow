@@ -46,13 +46,17 @@ class LocalRoutingConvergenceTest {
     private static final Duration TIMEOUT = Duration.ofMillis(100);
 
     private static DesiredRoutingState desired() {
+        return desired(1L);
+    }
+
+    private static DesiredRoutingState desired(long revision) {
         return DesiredRoutingState
             .builder()
             .namespace(ALIAS.namespace())
             .code(ALIAS.code())
             .alias(ALIAS.alias())
             .stableVersion("v1")
-            .revision(1L)
+            .revision(revision)
             .actor("test")
             .updatedAt(1L)
             .build();
@@ -148,6 +152,37 @@ class LocalRoutingConvergenceTest {
             verify(reconciler, times(concurrency + 1)).apply(any());
         } finally {
             shared.complete(null);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void committedLookupRejectsWaitingForItsOwnRevisionWithoutTimingOut(int concurrency) {
+        var reconciler = mock(LocalRoutingReconciler.class);
+        when(reconciler.apply(any())).thenReturn(CompletableFuture.completedFuture(null));
+        try (var convergence = new LocalRoutingConvergence(reconciler, concurrency)) {
+            convergence.resolveCommittedAndAwait(ALIAS, 1L, () -> {
+                assertThatThrownBy(() -> convergence.resolveCommittedAndAwait(ALIAS, 1L, Optional::empty, TIMEOUT))
+                    .isInstanceOfSatisfying(DeploymentException.class, failure -> assertThat(failure.getErrorCode())
+                        .isEqualTo(DeploymentErrorCode.CONVERGENCE_FAILED))
+                    .hasMessageContaining("cannot wait for itself")
+                    .hasNoCause();
+                return Optional.of(desired());
+            }, Duration.ofSeconds(5));
+            verify(reconciler).apply(any());
+        }
+    }
+
+    @Test
+    void committedLookupCanConvergeAnotherRevisionWithSpareCapacity() {
+        var reconciler = mock(LocalRoutingReconciler.class);
+        when(reconciler.apply(any())).thenReturn(CompletableFuture.completedFuture(null));
+        try (var convergence = new LocalRoutingConvergence(reconciler, 2)) {
+            convergence.resolveCommittedAndAwait(ALIAS, 2L, () -> {
+                convergence.resolveCommittedAndAwait(ALIAS, 1L, () -> Optional.of(desired()), Duration.ofSeconds(2));
+                return Optional.of(desired(2L));
+            }, Duration.ofSeconds(5));
+            verify(reconciler, times(2)).apply(any());
         }
     }
 

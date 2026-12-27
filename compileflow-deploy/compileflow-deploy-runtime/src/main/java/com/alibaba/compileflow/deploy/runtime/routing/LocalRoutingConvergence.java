@@ -45,7 +45,7 @@ public final class LocalRoutingConvergence implements AutoCloseable {
     private final Condition capacityChanged = admission.newCondition();
     private int availableSlots;
     private final Map<CommittedAlias, CompletableFuture<Void>> committed = new HashMap<>();
-    private final ThreadLocal<Boolean> workerThread = new ThreadLocal<>();
+    private final ThreadLocal<CompletableFuture<Void>> workerCompletion = new ThreadLocal<>();
 
     public LocalRoutingConvergence(LocalRoutingReconciler reconciler, int concurrency) {
         this.reconciler = Objects.requireNonNull(reconciler, "reconciler");
@@ -59,15 +59,7 @@ public final class LocalRoutingConvergence implements AutoCloseable {
                 new ArrayBlockingQueue<>(concurrency),
                 runnable -> {
                     Thread thread =
-                    new Thread(null,
-                            () -> {
-                                workerThread.set(true);
-                                try {
-                                    runnable.run();
-                                } finally {
-                                    workerThread.remove();
-                                }
-                            }, "compileflow-deploy-convergence-" + sequence.incrementAndGet(), 0L, false);
+                    new Thread(null, runnable, "compileflow-deploy-convergence-" + sequence.incrementAndGet(), 0L, false);
                     thread.setDaemon(true);
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());
@@ -199,6 +191,10 @@ public final class LocalRoutingConvergence implements AutoCloseable {
                 if (key != null) {
                     CompletableFuture<Void> active = committed.get(key);
                     if (active != null) {
+                        // A lookup or synchronous installation cannot wait for its own completion.
+                        if (active == workerCompletion.get()) {
+                            throw failure(alias, "Local-ready convergence cannot wait for itself", null);
+                        }
                         return active;
                     }
                 }
@@ -206,7 +202,7 @@ public final class LocalRoutingConvergence implements AutoCloseable {
                     availableSlots--;
                     return submit(alias, key, resolve);
                 }
-                if (key == null || Boolean.TRUE.equals(workerThread.get())) {
+                if (key == null || workerCompletion.get() != null) {
                     throw failure(alias, "Local-ready convergence capacity is exhausted", null);
                 }
                 // Another caller may admit this exact revision while we wait. Recheck before
@@ -229,7 +225,14 @@ public final class LocalRoutingConvergence implements AutoCloseable {
             committed.put(key, completion);
         }
         try {
-            executor.execute(() -> start(alias, key, resolve, completion));
+            executor.execute(() -> {
+                workerCompletion.set(completion);
+                try {
+                    start(alias, key, resolve, completion);
+                } finally {
+                    workerCompletion.remove();
+                }
+            });
         } catch (RuntimeException | Error rejected) {
             release(key);
             if (rejected instanceof Error fatal) {
@@ -312,7 +315,7 @@ public final class LocalRoutingConvergence implements AutoCloseable {
      */
     @Override
     public void close() {
-        if (Boolean.TRUE.equals(workerThread.get())) {
+        if (workerCompletion.get() != null) {
             throw new IllegalStateException("LocalRoutingConvergence cannot close from its own worker thread");
         }
         admission.lock();
