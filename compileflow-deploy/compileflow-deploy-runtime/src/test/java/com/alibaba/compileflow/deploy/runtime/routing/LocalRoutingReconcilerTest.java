@@ -60,6 +60,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentMatchers;
@@ -671,7 +672,7 @@ class LocalRoutingReconcilerTest {
         when(manager.ensureInstalled(any(), any()))
             .thenReturn(failedConvergence)
             .thenAnswer(invocation -> {
-                invocation.<Runnable>getArgument(1).run();
+                invocation.<BooleanSupplier>getArgument(1).getAsBoolean();
                 return CompletableFuture.completedFuture(null);
             });
         LocalRoutingReconciler reconciler = new LocalRoutingReconciler(manager, new LocalRoutingState(), Set.of());

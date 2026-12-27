@@ -72,6 +72,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -896,6 +897,43 @@ class VersionRuntimeManagerReconciliationTest {
         verify(loader, times(1)).load(argThat(artifact -> "v2".equals(artifact.getRef().version())));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void preservesTheLastVisibleVersionWhenNewDemandArrivesDuringPublication(boolean published) throws Exception {
+        Queue<Runnable> installations = useQueuedInstallations();
+        when(loader.release(any(String.class), any(String.class), any(String.class))).thenAnswer(this::removeRuntime);
+        CompletableFuture<Void> initial = ensureInstalled(Set.of(key("v1")));
+        installations.remove().run();
+        initial.get(1, TimeUnit.SECONDS);
+
+        AtomicReference<CompletableFuture<Void>> latest = new AtomicReference<>();
+        AliasVersionDemand v2 = AliasVersionDemand.forAlias(NAMESPACE, CODE, ALIAS, Set.of(key("v2")));
+        manager.ensureInstalled(v2, () -> {
+            // Admit v3 between the route decision and the publication acknowledgement.
+            latest.set(ensureInstalled(Set.of(key("v3"))));
+            verify(loader, never()).release(NAMESPACE, CODE, "v1");
+            verify(loader, never()).release(NAMESPACE, CODE, "v2");
+            return published;
+        });
+        installations.remove().run();
+        doAnswer(invocation -> {
+            throw new IllegalStateException("v3 unavailable");
+        }).when(loader).prepare(key("v3"));
+        installations.remove().run();
+
+        assertThat(latest.get()).isCompletedExceptionally();
+        String visible = published ? "v2" : "v1";
+        String unused = published ? "v1" : "v2";
+        assertThat(localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, visible)).isTrue();
+        assertThat(localRoutingState.getInstalledVersionState().contains(NAMESPACE, CODE, unused)).isFalse();
+        verify(loader, never()).release(NAMESPACE, CODE, visible);
+        verify(loader).release(NAMESPACE, CODE, unused);
+
+        CompletableFuture<Void> retired = ensureInstalled(Set.of());
+        retired.get(1, TimeUnit.SECONDS);
+        verify(loader).release(NAMESPACE, CODE, visible);
+    }
+
     @Test
     void serializesPublicationAndReconcilesASupersedingGeneration() throws Exception {
         CountDownLatch firstPublicationStarted = new CountDownLatch(1);
@@ -913,11 +951,14 @@ class VersionRuntimeManagerReconciliationTest {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(failure);
             }
+            return true;
         });
         assertThat(firstPublicationStarted.await(2, TimeUnit.SECONDS)).isTrue();
 
-        CompletableFuture<Void> secondConvergence =
-                manager.ensureInstalled(decision, secondPublications::incrementAndGet);
+        CompletableFuture<Void> secondConvergence = manager.ensureInstalled(decision, () -> {
+            secondPublications.incrementAndGet();
+            return true;
+        });
 
         assertThat(firstPublications).hasValue(1);
         assertThat(secondPublications).hasValue(0);
@@ -1048,6 +1089,7 @@ class VersionRuntimeManagerReconciliationTest {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(failure);
             }
+            return true;
         });
         assertThat(publicationStarted.await(2, TimeUnit.SECONDS)).isTrue();
 

@@ -152,6 +152,97 @@ class LocalRoutingConvergenceTest {
     }
 
     @Test
+    void committedCommandAndReplayShareOneAdmissionButNeverCacheTheAuthority() throws Exception {
+        LocalRoutingReconciler reconciler = mock(LocalRoutingReconciler.class);
+        var installed = new CompletableFuture<Void>();
+        var started = new CountDownLatch(1);
+        when(reconciler.apply(any())).thenAnswer(invocation -> {
+            started.countDown();
+            return installed;
+        });
+        ExecutorService callers = Executors.newSingleThreadExecutor();
+        try (LocalRoutingConvergence convergence = new LocalRoutingConvergence(reconciler, 1)) {
+            Future<?> command = callers.submit(() -> convergence.resolveCommittedAndAwait(ALIAS, 1L,
+                    () -> Optional.of(desired()), Duration.ofSeconds(10)));
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            // A duplicate waits on the existing work even at capacity. Its own deadline cannot cancel it.
+            assertThatThrownBy(() -> convergence.resolveCommittedAndAwait(ALIAS, 1L, Optional::empty, TIMEOUT))
+                .isInstanceOf(DeploymentException.class)
+                .hasMessageContaining("timed out");
+            assertThatThrownBy(() -> convergence.resolveCommittedAndAwait(ALIAS, 2L, Optional::empty, TIMEOUT))
+                .hasCauseInstanceOf(TimeoutException.class)
+                .hasMessageContaining("capacity is exhausted");
+            assertThat(installed.isCancelled()).isFalse();
+            installed.complete(null);
+            command.get(5, TimeUnit.SECONDS);
+            // A delayed replay must consult the authoritative Store, including after a retirement.
+            assertThatThrownBy(() -> convergence.resolveCommittedAndAwait(ALIAS, 1L, Optional::empty,
+                    Duration.ofSeconds(5)))
+                .isInstanceOf(DeploymentException.class)
+                .hasRootCauseMessage("Committed rollout has no authoritative alias");
+            verify(reconciler).apply(any());
+        } finally {
+            installed.complete(null);
+            callers.shutdownNow();
+            assertThat(callers.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void closingOrInterruptingAdmissionWakesWaiterWithoutSubmittingLateWork(boolean interrupt) throws Exception {
+        var reconciler = mock(LocalRoutingReconciler.class);
+        var shared = new CompletableFuture<Void>();
+        when(reconciler.apply(any())).thenReturn(shared);
+        var caller = new AtomicReference<Thread>();
+        var interrupted = new AtomicBoolean();
+        var lookedUp = new AtomicBoolean();
+        var callers = Executors.newSingleThreadExecutor();
+        var convergence = new LocalRoutingConvergence(reconciler, 1);
+        try {
+            assertThatThrownBy(() -> convergence.applyAndAwait(desired(), TIMEOUT)).hasCauseInstanceOf(
+                    TimeoutException.class);
+            Awaitility
+                .await()
+                .atMost(2, TimeUnit.SECONDS)
+                .until(() -> shared.getNumberOfDependents() == 1);
+            var result = callers.submit(() -> {
+                caller.set(Thread.currentThread());
+                Throwable failure =
+                        catchThrowable(() -> convergence.resolveCommittedAndAwait(ALIAS, 1L,
+                        () -> {
+                            lookedUp.set(true);
+                            return Optional.of(desired());
+                        }, Duration.ofSeconds(30)));
+                interrupted.set(Thread.interrupted());
+                return failure;
+            });
+            Awaitility
+                .await()
+                .atMost(2, TimeUnit.SECONDS)
+                .until(() -> caller.get() != null && caller.get().getState() == Thread.State.TIMED_WAITING);
+            if (interrupt) {
+                caller.get().interrupt();
+            } else {
+                convergence.close();
+            }
+            assertThat(result.get(2, TimeUnit.SECONDS))
+                .isInstanceOf(DeploymentException.class)
+                .hasMessageContaining(interrupt ? "interrupted" : "could not start");
+            assertThat(interrupted.get()).isEqualTo(interrupt);
+            assertThat(shared.isCancelled()).isFalse();
+            shared.complete(null);
+            assertThat(lookedUp).isFalse();
+            verify(reconciler).apply(any());
+        } finally {
+            shared.complete(null);
+            convergence.close();
+            callers.shutdownNow();
+            assertThat(callers.awaitTermination(2, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
     void callerInterruptionPreservesTheFlagAndSharedConvergence() throws Exception {
         LocalRoutingReconciler reconciler = mock(LocalRoutingReconciler.class);
         CompletableFuture<Void> shared = new CompletableFuture<>();

@@ -58,6 +58,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -74,7 +75,7 @@ import org.slf4j.LoggerFactory;
 public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(VersionRuntimeManager.class);
     private static final int MAX_FAILURE_REASON_LENGTH = 160;
-    private static final Runnable NO_READY_ACTION = () -> {};
+    private static final BooleanSupplier NO_READY_ACTION = () -> true;
     private static final Comparator<ProcessRef.Version> VERSION_ORDER = Comparator
         .comparing(ProcessRef.Version::namespace)
         .thenComparing(ProcessRef.Version::code)
@@ -251,10 +252,11 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
      * including failures from an inline executor.
      *
      * @param decision desired Alias runtime demand
-     * @param readyAction returns normally only after publication, or throws if publication was skipped or failed
+     * @param readyAction publishes the locally ready demand, returning true if it became visible
+     *                    or false if a newer generation superseded it before publication
      * @return a completion whose cancellation or explicit completion cannot change shared convergence
      */
-    public CompletableFuture<Void> ensureInstalled(AliasVersionDemand decision, Runnable readyAction) {
+    public CompletableFuture<Void> ensureInstalled(AliasVersionDemand decision, BooleanSupplier readyAction) {
         Objects.requireNonNull(decision, "decision");
         String ownerId = RuntimeOwnerIds.alias(decision.getNamespace(), decision.getCode(), decision.getAlias());
         return ensureInstalled(ownerId, decision.getDemandedVersions(),
@@ -317,7 +319,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
     }
 
     private CompletableFuture<Void> ensureInstalled(String ownerId, Set<ProcessRef.Version> demandedVersions,
-            Runnable readyAction, DemandKind demandKind) {
+            BooleanSupplier readyAction, DemandKind demandKind) {
         lifecycleGate.enter();
         try {
             ensureOpen();
@@ -1038,14 +1040,21 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
     }
 
     private void publishReadyAttempt(OwnerState state, ReadyAttempt attempt) {
+        boolean published;
         try {
-            attempt.readyAction().run();
+            published = attempt.readyAction().getAsBoolean();
         } catch (RuntimeException failure) {
             failPublication(state, attempt, failure);
             return;
         } catch (Error failure) {
             failPublication(state, attempt, failure);
             throw failure;
+        }
+        if (!published) {
+            // Normal supersession starts reconciliation of the new generation. A skipped publication
+            // without a successor must not complete the current demand successfully.
+            failPublication(state, attempt, new IllegalStateException("Current Alias publication was skipped"));
+            return;
         }
         CompletableFuture<Void> completion = null;
         boolean potentiallyIdle = false;
@@ -1195,7 +1204,8 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
             }
             synchronized (current) {
                 return current.demanded.isEmpty() && current.ownedVersions.isEmpty() && current.waiting.isEmpty()
-                        && current.publishing == null && current.completion.isDone() && !current.attemptFailed
+                        && current.publishing == null && current.readyAction == NO_READY_ACTION
+                        && current.completion.isDone() && !current.attemptFailed
                         ? null
                         : current;
             }
@@ -1471,7 +1481,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
         private long generation;
         private volatile Set<ProcessRef.Version> demanded = Set.of();
         private Set<ProcessRef.Version> localReady = Set.of();
-        private Runnable readyAction = NO_READY_ACTION;
+        private BooleanSupplier readyAction = NO_READY_ACTION;
         private ConvergenceFuture completion = ConvergenceFuture.completed();
         private boolean attemptFailed;
         private ReadyAttempt publishing;
@@ -1482,7 +1492,7 @@ public final class VersionRuntimeManager implements ProcessVersionRuntime, AutoC
         }
     }
 
-    private record ReadyAttempt(long generation, Set<ProcessRef.Version> demanded, Runnable readyAction,
+    private record ReadyAttempt(long generation, Set<ProcessRef.Version> demanded, BooleanSupplier readyAction,
             CompletableFuture<Void> completion) {}
 
     private static final class RuntimeLoadFailure extends Exception {

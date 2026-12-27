@@ -44,6 +44,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -135,14 +136,12 @@ class LocalRoutingPublicationHandoffTest {
         VersionRuntimeManager boundary = mock(VersionRuntimeManager.class);
         doAnswer(invocation -> {
             AliasVersionDemand demand = invocation.getArgument(0);
-            Runnable publish = invocation.getArgument(1);
+            BooleanSupplier publish = invocation.getArgument(1);
             if (!demand.getDemandedVersions().contains(ProcessRef.version("shop", "orders", "v2"))) {
                 return manager.ensureInstalled(demand, publish);
             }
             return manager.ensureInstalled(demand, () -> {
-                if (published) {
-                    publish.run();
-                }
+                boolean visible = published && publish.getAsBoolean();
                 paused.countDown();
                 try {
                     assertThat(resume.await(10, TimeUnit.SECONDS)).isTrue();
@@ -150,9 +149,7 @@ class LocalRoutingPublicationHandoffTest {
                     Thread.currentThread().interrupt();
                     throw new AssertionError(failure);
                 }
-                if (!published) {
-                    publish.run();
-                }
+                return published ? visible : publish.getAsBoolean();
             });
         }).when(boundary).ensureInstalled(any(), any());
         return boundary;

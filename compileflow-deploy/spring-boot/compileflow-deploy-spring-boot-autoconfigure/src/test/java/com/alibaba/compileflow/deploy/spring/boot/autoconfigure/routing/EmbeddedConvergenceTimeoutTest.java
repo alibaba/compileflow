@@ -78,7 +78,6 @@ class EmbeddedConvergenceTimeoutTest {
             .of(EntryPoint.values())
             .flatMap(entry -> Stream
                 .of(BlockingStage.values())
-                .filter(stage -> stage != BlockingStage.ALIAS || entry != EntryPoint.DELIVERY)
                 .map(stage -> Arguments.of(entry, stage)));
     }
 
@@ -140,7 +139,8 @@ class EmbeddedConvergenceTimeoutTest {
                     .embeddedRoutingStatePropagator(repository, convergence, properties)
                     .propagate(alias, 1L);
                 case DELIVERY -> () -> configuration
-                    .embeddedRoutingStateDeliveryTarget(convergence, properties)
+                    .embeddedRoutingStateDeliveryTarget(configuration.embeddedRoutingStatePropagator(repository,
+                            convergence, properties))
                     .deliver(RoutingStateKeys.aliasState("test.", alias.namespace(), alias.code(), alias.alias()),
                             payload);
             };

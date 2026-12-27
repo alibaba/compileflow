@@ -346,11 +346,15 @@ serialized artifact payloads also have separate limits. Raising this setting doe
 Workbench Server sets `runtime.installation-concurrency` to `2` so a foreground rollout and a routing outbox delivery
 can converge at the same time in the default `EMBEDDED` topology. Both operations share the same limit.
 
-Embedded convergence runs on a runtime-owned bounded executor. Timed-out or interrupted callers do not cancel shared
-work or release its admission slot; background completion releases the slot. Full capacity fails immediately with
-`CONVERGENCE_FAILED`. The `runtime.convergence-timeout` setting limits the caller's wait, not the duration of provider I/O
-or compilation: a stuck provider retains capacity until it returns. Configure provider I/O timeouts separately. Executor shutdown stops new admission
-and lets submitted work finish.
+Embedded convergence runs on a bounded executor. A command and Outbox delivery for the same Alias and committed
+revision share an active lookup and installation. Each caller has one `runtime.convergence-timeout` budget for
+admission, authoritative lookup and installation. At capacity, a different committed revision or Alias waits for a slot,
+then reads the latest authority. A later replay also reads the authority again. Lookups without a committed revision
+still fail immediately with `CONVERGENCE_FAILED` at capacity.
+
+A caller that times out or is interrupted before admission leaves no queued work. Once admitted, the operation retains
+its slot until completion, even if the caller stops waiting. Configure provider I/O timeouts separately because a blocked
+provider can retain a slot. Shutdown wakes waiting callers and lets submitted work finish.
 
 Every deployment `Duration` property is consumed with millisecond precision and must therefore be an exact
 whole-millisecond value representable as a Java `long`. `runtime.failure-backoff` additionally has to fit a `long`
@@ -405,7 +409,7 @@ To stop routing delivery for maintenance or an incident, stop the whole control-
 `DISTRIBUTED` do not provide a separate Outbox dispatch switch: Alias changes and routing events commit together,
 and accepting changes without delivering them would leave execution nodes using stale routes.
 
-In `EMBEDDED`, dispatch applies committed events to `LocalRoutingState`. In `DISTRIBUTED`, it updates
+In `EMBEDDED`, dispatch reads the current authoritative Alias and converges `LocalRoutingState` to at least the event revision. In `DISTRIBUTED`, it updates
 `DeploymentProjectionStore` through atomic comparison of exact content. Duplicate deliveries of the same routing state and late lower revisions
 succeed without changing the stored projection. Conflicting states at the same revision fail delivery. Consumers also check revisions because notifications may arrive out of
 order. Custom projection stores must perform compare-and-set atomically on the server; a client-side read followed by

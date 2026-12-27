@@ -53,7 +53,7 @@ Choose the topology according to where calls run and what a successful route-cha
 
 Every topology stores the authoritative Alias state in `DeployStore`. In `EMBEDDED`, a successful route change confirms local convergence to at least the committed revision. A live converged route has its required runtimes installed; a retired converged route rejects new Alias admissions. A concurrent later change may already have superseded this command, so read current Alias state before relying on its returned rollout. When routing delivery is enabled, runtimes read immutable artifacts from the version repository in `SOURCE` mode or from the projection store in `PROJECTION_STORE` mode. `AUTHORITY` requires `SOURCE`; optional Core runtime workers poll the same repository without an Outbox or projection store. All writers sharing a Deploy Store must agree on whether routing delivery is required.
 
-For `EMBEDDED`, `compileflow.deploy.runtime.convergence-timeout` limits how long the caller waits for Alias lookup, artifact retrieval, runtime loading, and making the route available for local execution. `runtime.installation-concurrency` limits concurrent installation work. Requests fail with `CONVERGENCE_FAILED` when that capacity is full. A caller timeout does not cancel shared installation work or provider I/O; configure provider timeouts as well.
+For `EMBEDDED`, `compileflow.deploy.runtime.convergence-timeout` covers waiting for capacity, Alias lookup, artifact retrieval, runtime loading, and making the route available for local execution. A command and an Outbox delivery for the same committed Alias revision share an active installation. When `runtime.installation-concurrency` slots are full, other committed revisions wait for a slot before reading the latest Alias state. Lookups without a committed revision fail immediately with `CONVERGENCE_FAILED` at capacity. A caller timeout does not cancel installation work already admitted or provider I/O. Configure provider timeouts as well.
 
 Choose one first-party database starter or supply a complete custom `DeployStore`. PostgreSQL migrations are in `db/compileflow-deploy/postgres/migration`; MySQL migrations are in `db/compileflow-deploy/mysql/migration`. Each provider starter applies or validates only its own migration location, using the separate `cf_deploy_schema_history` table. The embedded application modules do not create an in-memory production fallback.
 
@@ -140,7 +140,8 @@ Use only disposable databases for these settings, never an application or produc
 The MySQL Store and Workbench clock tests exercise the repeated hour at the end of daylight saving time.
 Run `SELECT CONVERT_TZ('2026-11-01 05:30:00', '+00:00', 'America/New_York');` on the test instance.
 The expected value is `2026-11-01 01:30:00`. If the result is `NULL`, load the named time zone data
-on the disposable instance before running the tests. A fixed UTC offset cannot reproduce this overlap.
+on the disposable instance with `mysql_tzinfo_to_sql` before running the tests. A fixed UTC offset
+cannot reproduce this overlap.
 
 An unconfigured database causes its contract tests to be skipped. Check the test reports for both repository and
 Store contract suites; a successful Maven exit alone does not verify that provider.

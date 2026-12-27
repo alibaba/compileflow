@@ -28,6 +28,9 @@ import com.alibaba.compileflow.deploy.runtime.version.VersionRuntimeManager;
 import com.alibaba.compileflow.deploy.spi.store.DeployStore;
 import com.alibaba.compileflow.deploy.spi.store.ProcessAliasRecord;
 import com.alibaba.compileflow.deploy.controlplane.RoutingStatePropagator;
+import com.alibaba.compileflow.deploy.controlplane.outbox.RoutingStateDeliveryTarget;
+import com.alibaba.compileflow.deploy.protocol.RoutingStateCodec;
+import com.alibaba.compileflow.deploy.protocol.RoutingStateKeys;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
@@ -41,6 +44,8 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -104,6 +109,36 @@ class EmbeddedEngineRoutingStateTest {
             }
             assertThat(context.getBean(VersionRuntimeManager.class).snapshot().getDemandedVersions()).isEmpty();
         });
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void delayedDeliveryCannotReactivateARetiredAliasAfterRestart(boolean readBeforeDelivery) {
+        embeddedRunner()
+            .run(context -> {
+                DeployStore store = context.getBean(DeployStore.class);
+                when(store.findAlias(ALIAS.namespace(), ALIAS.code(), ALIAS.alias())).thenReturn(Optional.of(
+                        aliasRecord(null, 2)));
+                ProcessEngine engine = context.getBean(ProcessEngine.class);
+                if (readBeforeDelivery) {
+                    assertThat(engine.execute(ALIAS, Map.of()).isSuccess()).isFalse();
+                }
+                // The old activation lost its acknowledgement. A fresh node has no memory of revision 2.
+                RoutingStateDeliveryTarget target = context.getBean(RoutingStateDeliveryTarget.class);
+                String key = RoutingStateKeys.aliasState("test.", ALIAS.namespace(), ALIAS.code(), ALIAS.alias());
+                target.deliver(key,
+                        RoutingStateCodec.aliasStateJson(ALIAS.namespace(), ALIAS.code(), ALIAS.alias(),
+                                VERSION.version(), null, null, 1L, "operator", 1L));
+                assertThat(engine.execute(ALIAS, Map.of()).isSuccess()).isFalse();
+                assertThat(context.getBean(VersionRuntimeManager.class).snapshot().getRetainedRuntimeCount()).isZero();
+                // A redelivered retirement likewise cannot mask a newer activation.
+                when(store.findAlias(ALIAS.namespace(), ALIAS.code(), ALIAS.alias()))
+                    .thenReturn(Optional.of(aliasRecord(VERSION.version(), 3)));
+                target.deliver(key,
+                        RoutingStateCodec.aliasTombstoneJson(ALIAS.namespace(), ALIAS.code(), ALIAS.alias(), 2L,
+                                "operator", 2L));
+                assertThat(engine.execute(ALIAS, Map.of()).isSuccess()).isTrue();
+            });
     }
 
     @Test

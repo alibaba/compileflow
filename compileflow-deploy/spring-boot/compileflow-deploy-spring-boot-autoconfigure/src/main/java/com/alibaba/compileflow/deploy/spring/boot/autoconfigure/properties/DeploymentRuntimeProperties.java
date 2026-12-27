@@ -34,7 +34,7 @@ public final class DeploymentRuntimeProperties {
     @NotNull
     private final Duration failureBackoff;
     /**
-     * Maximum embedded caller wait, including alias lookup, artifact resolution and runtime loading.
+     * Maximum embedded caller wait, including admission, alias lookup, artifact resolution and runtime loading.
      */
     @NotNull
     private final Duration convergenceTimeout;

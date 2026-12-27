@@ -262,6 +262,13 @@ activation, or `RoutingOutboxDispatcher`. Core workers discover the committed ro
 - `DISTRIBUTED` returns success once the control transaction commits and requests immediate Outbox dispatch.
   Runtime nodes prepare the route asynchronously; inspect their readiness separately.
 
+On embedded replay, an event revision is a lower bound. Even after a restart, a committed retirement takes precedence
+over an older activation. During route publication the node retains both the previous and incoming versions until the
+publication result identifies the visible route. A superseding request cannot release a version still in use by that route.
+
+If a delivery cannot be acknowledged, the next claim starts after its ID. A successful delivery or the end of the
+scan returns the dispatcher to the oldest eligible record. Database leases still determine which dispatcher owns a record.
+
 Both follow these delivery rules:
 
 - After commit, activation reads the current Alias from the database, not a potentially superseded rollout.

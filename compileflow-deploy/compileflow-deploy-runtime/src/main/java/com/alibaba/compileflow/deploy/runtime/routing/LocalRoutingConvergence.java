@@ -17,17 +17,20 @@ import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 /**
@@ -38,7 +41,10 @@ import java.util.function.Supplier;
 public final class LocalRoutingConvergence implements AutoCloseable {
     private final LocalRoutingReconciler reconciler;
     private final ThreadPoolExecutor executor;
-    private final Semaphore admission;
+    private final ReentrantLock admission = new ReentrantLock(true);
+    private final Condition capacityChanged = admission.newCondition();
+    private int availableSlots;
+    private final Map<CommittedAlias, CompletableFuture<Void>> committed = new HashMap<>();
     private final ThreadLocal<Boolean> workerThread = new ThreadLocal<>();
 
     public LocalRoutingConvergence(LocalRoutingReconciler reconciler, int concurrency) {
@@ -46,7 +52,7 @@ public final class LocalRoutingConvergence implements AutoCloseable {
         if (concurrency <= 0) {
             throw new IllegalArgumentException("concurrency must be positive");
         }
-        admission = new Semaphore(concurrency);
+        availableSlots = concurrency;
         AtomicInteger sequence = new AtomicInteger();
         // A completed operation can admit its successor before its worker has returned.
         executor = new ThreadPoolExecutor(concurrency, concurrency, 0L, TimeUnit.MILLISECONDS,
@@ -88,6 +94,39 @@ public final class LocalRoutingConvergence implements AutoCloseable {
      */
     public void resolveAndAwait(ProcessRef.Alias alias, Supplier<Optional<DesiredRoutingState>> resolve,
             Duration timeout) {
+        resolveAndAwait(alias, resolve, timeout, null);
+    }
+
+    /**
+     * Joins a concurrent activation of the same committed Alias revision. Each caller has its own
+     * deadline for admission, lookup and installation together. Only admitted work runs in the
+     * background. A later replay always looks up the current authoritative state again.
+     *
+     * @param alias requested alias
+     * @param revision positive lower bound from the committed command or Outbox event
+     * @param resolve authoritative lookup for this node
+     * @param timeout maximum caller wait
+     */
+    public void resolveCommittedAndAwait(ProcessRef.Alias alias, long revision,
+            Supplier<Optional<DesiredRoutingState>> resolve, Duration timeout) {
+        if (revision < 1) {
+            throw new IllegalArgumentException("Committed alias revision must be positive");
+        }
+        Objects.requireNonNull(resolve, "resolve");
+        resolveAndAwait(alias, () -> {
+            DesiredRoutingState desired =
+                    resolve
+                .get()
+                .orElseThrow(() -> new IllegalStateException("Committed rollout has no authoritative alias"));
+            if (desired.getRevision() < revision) {
+                throw new IllegalStateException("Authoritative alias revision precedes the committed rollout");
+            }
+            return Optional.of(desired);
+        }, timeout, new CommittedAlias(alias, revision));
+    }
+
+    private void resolveAndAwait(ProcessRef.Alias alias, Supplier<Optional<DesiredRoutingState>> resolve,
+            Duration timeout, CommittedAlias key) {
         Objects.requireNonNull(alias, "alias");
         Objects.requireNonNull(resolve, "resolve");
         Duration wait = Objects.requireNonNull(timeout, "timeout");
@@ -101,22 +140,10 @@ public final class LocalRoutingConvergence implements AutoCloseable {
             throw new IllegalArgumentException("timeout must be a positive whole-millisecond duration");
         }
 
-        long started = System.nanoTime();
-        if (!admission.tryAcquire()) {
-            throw failure(alias, "Local-ready convergence capacity is exhausted", null);
-        }
-        CompletableFuture<Void> completion = new CompletableFuture<>();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         try {
-            executor.execute(() -> start(alias, resolve, completion));
-        } catch (RuntimeException | Error rejected) {
-            admission.release();
-            if (rejected instanceof Error fatal) {
-                throw fatal;
-            }
-            throw failure(alias, "Local-ready convergence could not start", rejected);
-        }
-        try {
-            long remaining = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) - (System.nanoTime() - started);
+            CompletableFuture<Void> completion = admit(alias, key, resolve, deadline);
+            long remaining = deadline - System.nanoTime();
             if (remaining <= 0L) {
                 throw new TimeoutException();
             }
@@ -126,6 +153,9 @@ public final class LocalRoutingConvergence implements AutoCloseable {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw failure(alias, "Local-ready convergence was interrupted", interrupted);
+        } catch (AdmissionTimeoutException timedOut) {
+            throw failure(alias, "Local-ready convergence timed out while waiting for admission: capacity is exhausted",
+                    timedOut);
         } catch (TimeoutException timedOut) {
             throw failure(alias, "Local-ready convergence timed out", timedOut);
         } catch (ExecutionException failed) {
@@ -143,7 +173,87 @@ public final class LocalRoutingConvergence implements AutoCloseable {
         }
     }
 
-    private void start(ProcessRef.Alias alias, Supplier<Optional<DesiredRoutingState>> resolve,
+    // Distinguish saturation from an admitted lookup or installation timing out in Outbox diagnostics.
+    private static final class AdmissionTimeoutException extends TimeoutException {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private record CommittedAlias(ProcessRef.Alias alias, long revision) {}
+
+    private CompletableFuture<Void> admit(ProcessRef.Alias alias, CommittedAlias key,
+            Supplier<Optional<DesiredRoutingState>> resolve, long deadline)
+            throws InterruptedException, AdmissionTimeoutException {
+        // Only callers wait for capacity. A timeout before admission leaves no queued installation.
+        if (!admission.tryLock(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+            throw new AdmissionTimeoutException();
+        }
+        try {
+            while (true) {
+                if (executor.isShutdown()) {
+                    throw failure(alias, "Local-ready convergence could not start", null);
+                }
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0L) {
+                    throw new AdmissionTimeoutException();
+                }
+                if (key != null) {
+                    CompletableFuture<Void> active = committed.get(key);
+                    if (active != null) {
+                        return active;
+                    }
+                }
+                if (availableSlots > 0) {
+                    availableSlots--;
+                    return submit(alias, key, resolve);
+                }
+                if (key == null || Boolean.TRUE.equals(workerThread.get())) {
+                    throw failure(alias, "Local-ready convergence capacity is exhausted", null);
+                }
+                // Another caller may admit this exact revision while we wait. Recheck before
+                // spending a second slot. A different revision must perform a fresh lookup.
+                capacityChanged.awaitNanos(remaining);
+                // An interrupt racing with a signal can restore the flag instead of throwing.
+                if (Thread.interrupted()) {
+                    throw new InterruptedException();
+                }
+            }
+        } finally {
+            admission.unlock();
+        }
+    }
+
+    private CompletableFuture<Void> submit(ProcessRef.Alias alias, CommittedAlias key,
+            Supplier<Optional<DesiredRoutingState>> resolve) {
+        CompletableFuture<Void> completion = new CompletableFuture<>();
+        if (key != null) {
+            committed.put(key, completion);
+        }
+        try {
+            executor.execute(() -> start(alias, key, resolve, completion));
+        } catch (RuntimeException | Error rejected) {
+            release(key);
+            if (rejected instanceof Error fatal) {
+                throw fatal;
+            }
+            throw failure(alias, "Local-ready convergence could not start", rejected);
+        }
+        return completion;
+    }
+
+    private void release(CommittedAlias key) {
+        admission.lock();
+        try {
+            if (key != null) {
+                committed.remove(key);
+            }
+            availableSlots++;
+            capacityChanged.signalAll();
+        } finally {
+            admission.unlock();
+        }
+    }
+
+    private void start(ProcessRef.Alias alias, CommittedAlias key, Supplier<Optional<DesiredRoutingState>> resolve,
             CompletableFuture<Void> completion) {
         CompletableFuture<Void> convergence;
         try {
@@ -159,7 +269,7 @@ public final class LocalRoutingConvergence implements AutoCloseable {
                 })
                 .orElseGet(() -> CompletableFuture.completedFuture(null));
         } catch (RuntimeException | Error failed) {
-            admission.release();
+            release(key);
             completion.completeExceptionally(
                     failed instanceof DeploymentException || failed instanceof Error
                     ? failed
@@ -171,7 +281,7 @@ public final class LocalRoutingConvergence implements AutoCloseable {
         }
         // Do not occupy a worker waiting for installation callbacks or a shared future.
         convergence.whenComplete((ignored, failed) -> {
-            admission.release();
+            release(key);
             if (failed == null) {
                 completion.complete(null);
             } else {
@@ -205,7 +315,13 @@ public final class LocalRoutingConvergence implements AutoCloseable {
         if (Boolean.TRUE.equals(workerThread.get())) {
             throw new IllegalStateException("LocalRoutingConvergence cannot close from its own worker thread");
         }
-        executor.shutdown();
+        admission.lock();
+        try {
+            executor.shutdown();
+            capacityChanged.signalAll();
+        } finally {
+            admission.unlock();
+        }
         boolean interrupted = false;
         try {
             while (!executor.isTerminated()) {

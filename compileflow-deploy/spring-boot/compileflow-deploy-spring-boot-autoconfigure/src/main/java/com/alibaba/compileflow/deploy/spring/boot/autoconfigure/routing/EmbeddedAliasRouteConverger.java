@@ -47,17 +47,7 @@ public final class EmbeddedAliasRouteConverger implements AliasRouteConverger {
 
     public void convergeCommitted(ProcessRef.Alias alias, long committedRevision) {
         ProcessRef.Alias requested = Objects.requireNonNull(alias, "alias");
-        if (committedRevision < 1) {
-            throw new IllegalArgumentException("Committed alias revision must be positive");
-        }
-        convergence.resolveAndAwait(requested, () -> {
-            DesiredRoutingState desired = resolve(requested)
-                .orElseThrow(() -> new IllegalStateException("Committed rollout has no authoritative alias"));
-            if (desired.getRevision() < committedRevision) {
-                throw new IllegalStateException("Authoritative alias revision precedes the committed rollout");
-            }
-            return Optional.of(desired);
-        }, convergenceTimeout);
+        convergence.resolveCommittedAndAwait(requested, committedRevision, () -> resolve(requested), convergenceTimeout);
     }
 
     private Optional<DesiredRoutingState> resolve(ProcessRef.Alias requested) {

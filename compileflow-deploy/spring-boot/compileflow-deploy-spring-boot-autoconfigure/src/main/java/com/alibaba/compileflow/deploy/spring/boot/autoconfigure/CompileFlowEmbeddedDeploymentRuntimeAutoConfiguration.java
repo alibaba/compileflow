@@ -113,9 +113,8 @@ public class CompileFlowEmbeddedDeploymentRuntimeAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(RoutingStateDeliveryTarget.class)
-    public RoutingStateDeliveryTarget embeddedRoutingStateDeliveryTarget(LocalRoutingConvergence convergence,
-            CompileFlowDeploymentProperties properties) {
-        return new LocalReadyRoutingStateDeliveryTarget(convergence, properties.getRuntime().getConvergenceTimeout());
+    public RoutingStateDeliveryTarget embeddedRoutingStateDeliveryTarget(RoutingStatePropagator propagator) {
+        return new LocalReadyRoutingStateDeliveryTarget(propagator);
     }
 
     @Bean
