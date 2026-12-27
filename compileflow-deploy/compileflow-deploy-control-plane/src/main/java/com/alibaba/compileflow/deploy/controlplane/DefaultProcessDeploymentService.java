@@ -108,16 +108,18 @@ public final class DefaultProcessDeploymentService implements ProcessDeploymentS
 
     @Override
     public void ensureArtifactProjected(ProcessRef.Version ref) {
-        ProcessRef.Version versionRef = Objects.requireNonNull(ref, "ref");
-        if (!artifactProjectionCoordinator.isProjectionRequired()) {
-            return;
+        Objects.requireNonNull(ref, "ref");
+        if (artifactProjectionCoordinator.isProjectionRequired()) {
+            ensurePublishedArtifact(ref);
         }
-        ProcessVersionRecord committed = DeploymentStoreResults
-            .version(versionStore, versionRef)
-            .orElseThrow(() -> DeploymentException.fromRef(DeploymentErrorCode.VERSION_NOT_FOUND,
-                    "Published Process Version not found", versionRef));
+    }
+
+    @Override
+    public void ensurePublishedArtifact(ProcessRef.Version ref) {
+        ProcessVersionRecord published =
+                DeploymentStoreResults.requireVersion(versionStore, Objects.requireNonNull(ref, "ref"));
         try {
-            artifactProjectionCoordinator.ensureProjected(committed);
+            artifactProjectionCoordinator.ensureProjected(published);
         } catch (DeploymentException failure) {
             throw failure.withCommitOutcome(CommitOutcome.COMMITTED);
         }

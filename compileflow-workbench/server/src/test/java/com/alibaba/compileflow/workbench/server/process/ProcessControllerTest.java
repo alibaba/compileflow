@@ -323,7 +323,6 @@ class ProcessControllerTest {
                 .isEqualTo(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED));
         ResponseEntity<ProcessVersionResponse> replay =
                 controller.publishProcess("order.approve", "publish-request-1", body);
-        verify(deploymentService, times(2)).ensureArtifactProjected(stored.get().getRef());
 
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(first.getBody().version()).isEqualTo(replay.getBody().version());
@@ -332,6 +331,7 @@ class ProcessControllerTest {
         ArgumentCaptor<PublishProcessVersionCommand> captor =
                 ArgumentCaptor.forClass(PublishProcessVersionCommand.class);
         verify(deploymentService).publish(captor.capture());
+        verify(deploymentService, times(2)).ensureArtifactProjected(captor.getValue().getRef());
         verify(flowDraftService).getProcess("order.approve");
         verifyNoMoreInteractions(flowDraftService);
         verify(preflightService).preflight("order.approve", ProcessModelType.TBBPM, flow("order.approve").xml());
@@ -373,6 +373,7 @@ class ProcessControllerTest {
         verify(deploymentService).publish(any(PublishProcessVersionCommand.class));
         verify(deploymentService, never()).ensureArtifactProjected(any(ProcessRef.Version.class));
         verify(flowDraftService).getProcess("order.approve");
+        verify(deploymentService, never()).ensurePublishedArtifact(any());
     }
 
     @Test

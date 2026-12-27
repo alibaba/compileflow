@@ -325,6 +325,55 @@ class DefaultProcessDeploymentServiceTest {
     }
 
     @Test
+    void defaultArtifactRepairOnlyProjectsTheRequestedPublishedVersion() {
+        var service = mock(ProcessDeploymentService.class, Mockito.CALLS_REAL_METHODS);
+        var ref = ProcessRef.version("tenant", "order", "v1");
+        var published = mock(PublishedProcessVersion.class);
+        when(service.getVersion(ref)).thenReturn(Optional.empty()).thenReturn(Optional.of(published));
+        when(published.getRef()).thenReturn(ProcessRef.version("tenant", "order", "v2")).thenReturn(ref);
+
+        assertThatThrownBy(() -> service.ensurePublishedArtifact(ref))
+            .isInstanceOfSatisfying(DeploymentException.class, error -> assertThat(error.getErrorCode())
+                .isEqualTo(DeploymentErrorCode.VERSION_NOT_FOUND));
+        assertThatThrownBy(() -> service.ensurePublishedArtifact(ref))
+            .isInstanceOfSatisfying(DeploymentException.class, error -> assertThat(error.getErrorCode())
+                .isEqualTo(DeploymentErrorCode.STORAGE_ERROR));
+        verify(service, Mockito.never()).ensureArtifactProjected(ref);
+
+        service.ensurePublishedArtifact(ref);
+        verify(service).ensureArtifactProjected(ref);
+    }
+
+    @Test
+    void retriesArtifactProjectionFromThePersistedVersionWithoutRepublishing() {
+        var versions = mock(ProcessVersionStore.class);
+        var publication = mock(VersionPublicationService.class);
+        var artifacts = mock(ArtifactProjectionCoordinator.class);
+        var service = new DefaultProcessDeploymentService(publication, artifacts, new DeploymentOperationMetrics(),
+                mock(RolloutService.class), versions, mock(ProcessAliasStore.class), Optional.empty());
+        var ref = ProcessRef.version("tenant", "order", "v1");
+        var record = mock(ProcessVersionRecord.class);
+        when(record.getRef()).thenReturn(ref);
+        when(versions.find("tenant", "order", "v1")).thenReturn(Optional.empty()).thenReturn(Optional.of(record));
+        assertThatThrownBy(() -> service.ensurePublishedArtifact(ref))
+            .isInstanceOfSatisfying(DeploymentException.class, error -> assertThat(error.getErrorCode())
+                .isEqualTo(DeploymentErrorCode.VERSION_NOT_FOUND));
+        Mockito.verifyNoInteractions(artifacts);
+
+        Mockito
+            .doThrow(DeploymentException.of(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED, "unavailable"))
+            .doNothing()
+            .when(artifacts)
+            .ensureProjected(record);
+        assertThatThrownBy(() -> service.ensurePublishedArtifact(ref))
+            .isInstanceOfSatisfying(DeploymentException.class, error -> assertThat(error.getCommitOutcome())
+                .isEqualTo(DeploymentException.CommitOutcome.COMMITTED));
+        service.ensurePublishedArtifact(ref);
+        verify(artifacts, Mockito.times(2)).ensureProjected(record);
+        Mockito.verifyNoInteractions(publication);
+    }
+
+    @Test
     void recordsUnexpectedPublicationFailure() {
         VersionPublicationService publication = mock(VersionPublicationService.class);
         ArtifactProjectionCoordinator artifacts = mock(ArtifactProjectionCoordinator.class);

@@ -126,6 +126,10 @@ Publish requires `Idempotency-Key`. Retry with the original key, snapshot token,
 same execution target. That request returns the same Version even after the draft changes or is deleted. Changing the
 snapshot token, changelog, or execution target while reusing the key returns a conflict.
 
+On a matching replay, the server checks the configured artifact transport using the persisted Version before returning
+success. A projection failure after publication has commit outcome `COMMITTED`. Retry the same request to repair delivery
+without reading the latest draft or publishing another Version.
+
 A Version is published by definition in this API. Its response has no separate lifecycle status.
 
 A preflight report contains `LINT` checks for source structure and shared process rules. `RUNTIME_CHECK` checks whether the configured engine can prepare the flow in COMPILED, INTERPRETED, or Durable mode. It does not install a runtime or execute actions. Each stage reports `PASS`, `FAIL`, or `TIMEOUT`.

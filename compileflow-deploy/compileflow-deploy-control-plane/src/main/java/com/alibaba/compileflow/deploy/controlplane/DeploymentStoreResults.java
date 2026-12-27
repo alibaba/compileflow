@@ -45,6 +45,16 @@ final class DeploymentStoreResults {
                 "Version");
     }
 
+    static ProcessVersionRecord requireVersion(ProcessVersionStore store, ProcessRef.Version version) {
+        return version(store, version)
+            .orElseThrow(() -> DeploymentException
+                .builder(DeploymentErrorCode.VERSION_NOT_FOUND, "Target version is not published")
+                .namespace(version.namespace())
+                .code(version.code())
+                .version(version.version())
+                .build());
+    }
+
     static <T> Optional<T> lookup(Optional<T> result, Predicate<T> matches, String subject) {
         if (result == null) {
             throw invalid("Store returned a null " + subject + " lookup");
