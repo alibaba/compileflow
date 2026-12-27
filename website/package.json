@@ -33,6 +33,7 @@
     "unist-util-visit": "5.2.0",
     "github-slugger": "2.0.0",
     "@mermaid-js/mermaid-cli": "12.2.0",
+    "puppeteer": "25.19.0",
     "@playwright/test": "1.66.0",
     "parse5": "8.1.1"
   }

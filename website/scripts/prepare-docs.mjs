@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, rea
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
+import { renderMermaid } from '@mermaid-js/mermaid-cli'
+import puppeteer from 'puppeteer'
 import GithubSlugger from 'github-slugger'
 import { unified } from 'unified'
 import remarkParse from 'remark-parse'
@@ -140,20 +142,30 @@ for (const doc of docs.values()) {
   write(target, front + processor.stringify(doc.tree))
 }
 if (diagrams.size) {
-  const cache = join(website, '.cache/mermaid')
-  mkdir(cache)
-  const config = join(cache, 'config.json')
-  const browser = join(cache, 'browser.json')
-  write(config, JSON.stringify({ securityLevel: 'strict', theme: 'neutral', flowchart: { htmlLabels: false } }))
-  write(browser, JSON.stringify({ executablePath: chromium.executablePath(), args: ['--no-sandbox', '--disable-dev-shm-usage'] }))
-  if (!existsSync(chromium.executablePath())) throw new Error('Install Chromium with pnpm exec playwright install chromium')
-  for (const [id, source] of diagrams) {
-    const input = join(cache, id + '.mmd')
-    const output = join(publicDir, '_diagrams', id + '.svg')
-    write(input, source)
-    execFileSync(join(website, 'node_modules/.bin/mmdc'), ['-i', input, '-o', output, '-c', config, '-p', browser, '-b', 'transparent', '-q'], { cwd: website, stdio: 'inherit' })
-    const svg = readFileSync(output, 'utf8')
-    if (/<script\b|\bon(?:load|error|click)\s*=|javascript:/i.test(svg)) throw new Error('Unexpected executable SVG content: ' + id)
+  const executablePath = chromium.executablePath()
+  if (!existsSync(executablePath)) throw new Error('Install Chromium with pnpm exec playwright install chromium')
+  // Render sequentially in isolated pages of a single browser. Starting a new Chromium
+  // for every diagram made documentation builds depend on repeated cold launches.
+  const browser = await puppeteer.launch({
+    executablePath,
+    timeout: 120_000,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  })
+  try {
+    for (const [id, source] of diagrams) {
+      const { data } = await renderMermaid(browser, source, 'svg', {
+        mermaidConfig: { securityLevel: 'strict', theme: 'neutral', flowchart: { htmlLabels: false } },
+        backgroundColor: 'transparent',
+        viewport: { width: 0, height: 0, deviceScaleFactor: 1 },
+      })
+      const svg = new TextDecoder().decode(data)
+      if (!/<svg\b/i.test(svg) || /<script\b|\bon(?:load|error|click)\s*=|javascript:/i.test(svg)) {
+        throw new Error('Invalid or executable SVG content: ' + id)
+      }
+      write(join(publicDir, '_diagrams', id + '.svg'), svg)
+    }
+  } finally {
+    await browser.close()
   }
 }
 console.log('Prepared ' + docs.size + ' documents and ' + diagrams.size + ' diagrams for ' + version + ' (' + channel + ')')

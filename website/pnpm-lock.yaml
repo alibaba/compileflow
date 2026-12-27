@@ -38,6 +38,9 @@ importers:
       parse5:
         specifier: 8.1.1
         version: 8.1.1
+      puppeteer:
+        specifier: 25.19.0
+        version: 25.19.0
       remark-gfm:
         specifier: 4.0.1
         version: 4.0.1
