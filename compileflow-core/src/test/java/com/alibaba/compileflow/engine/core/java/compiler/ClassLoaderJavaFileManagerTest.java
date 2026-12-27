@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.core.java.compiler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;
@@ -45,12 +46,7 @@ class ClassLoaderJavaFileManagerTest {
     void listingAPackageDoesNotReadUnreferencedClassFiles() throws Exception {
         String unused = LaterDependency.class.getName();
         String entry = unused.replace('.', '/') + ".class";
-        URL unreadable = new URL(null, "test:/" + entry, new URLStreamHandler() {
-            @Override
-            protected URLConnection openConnection(URL url) throws IOException {
-                throw new IOException("Unused class was opened");
-            }
-        });
+        URL unreadable = directory.resolve("missing.class").toUri().toURL();
         ClassLoader parent = new ClassLoader(getClass().getClassLoader()) {
             @Override
             public URL getResource(String name) {
@@ -67,8 +63,9 @@ class ClassLoaderJavaFileManagerTest {
                 .contains(unused, FirstDependency.class.getName());
             JavaFileObject selected =
                     files.getJavaFileForInput(StandardLocation.CLASS_PATH, unused, JavaFileObject.Kind.CLASS);
-            assertThatThrownBy(selected::openInputStream).isInstanceOf(IOException.class).hasMessage(
-                    "Unused class was opened");
+            assertThatThrownBy(selected::openInputStream)
+                .isInstanceOf(FileNotFoundException.class)
+                .hasMessageContaining("missing.class");
         }
     }
 
