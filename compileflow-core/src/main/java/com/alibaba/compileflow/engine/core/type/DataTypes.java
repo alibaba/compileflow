@@ -865,7 +865,11 @@ public final class DataTypes {
             if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
                 return BigInteger.valueOf(((Number) value).longValue());
             }
-            return integralSource(value).toBigIntegerExact();
+            if (value instanceof Float || value instanceof Double) {
+                // Integer targets need the actual binary value, not its shortest decimal rendering.
+                return new BigDecimal(((Number) value).doubleValue()).toBigIntegerExact();
+            }
+            return toBigDecimal(value).toBigIntegerExact();
         } catch (ArithmeticException | NumberFormatException failure) {
             throw conversionFailure(value, BigInteger.class);
         }
@@ -878,16 +882,15 @@ public final class DataTypes {
         if (value instanceof BigInteger integer) {
             return integer.longValueExact();
         }
-        return integralSource(value).longValueExact();
-    }
-
-    private static BigDecimal integralSource(Object value) {
-        // A shortest round-trip decimal may denote a different integer. Widening a float to
-        // double is exact. Keep the usual decimal spelling for BigDecimal targets only.
-        if (value instanceof Double || value instanceof Float) {
-            return new BigDecimal(((Number) value).doubleValue());
+        if (value instanceof Float || value instanceof Double) {
+            double number = ((Number) value).doubleValue();
+            // Long.MAX_VALUE rounds up to 2^63 as a double. The upper bound must be exclusive.
+            if (number >= -0x1.0p63 && number < 0x1.0p63 && number == (long) number) {
+                return (long) number;
+            }
+            throw new ArithmeticException("Expected a finite integral value in the long range");
         }
-        return toBigDecimal(value);
+        return toBigDecimal(value).longValueExact();
     }
 
     private static BigDecimal toBigDecimal(Object value) {

@@ -141,6 +141,27 @@ class DataTypeConversionTest {
     }
 
     @Test
+    void convertsTheExactBinaryIntegerEvenWhenItsDecimalRenderingDiffers() {
+        assertThat(DataTypes.transfer(1_000_000_128f, Integer.class)).isEqualTo(1_000_000_128);
+        assertThat(DataTypes.transfer(-1_000_000_128f, long.class)).isEqualTo(-1_000_000_128L);
+        assertThat(DataTypes.transfer(1_000_000_000_000_000_128d, Long.class)).isEqualTo(1_000_000_000_000_000_128L);
+        assertThat(DataTypes.transfer(-0.0, Long.class)).isEqualTo(0L);
+        assertThat(DataTypes.transfer(-0x1.0p63, Long.class)).isEqualTo(Long.MIN_VALUE);
+        assertThat(DataTypes.transfer(Math.nextDown(0x1.0p63), Long.class)).isEqualTo(Long.MAX_VALUE - 1023);
+        assertThat(DataTypes.transfer(0x1.0p63, BigInteger.class)).isEqualTo(BigInteger.ONE.shiftLeft(63));
+        assertThat(DataTypes.transfer(0x1.0p110f, BigInteger.class)).isEqualTo(BigInteger.ONE.shiftLeft(110));
+        assertThat(DataTypes.transfer(0.1d, BigDecimal.class)).isEqualTo(new BigDecimal("0.1"));
+
+        assertConversionFails(0x1.0p63, Long.class);
+        assertConversionFails(Math.nextDown(-0x1.0p63), Long.class);
+        assertConversionFails(0x1.0p31f, Integer.class);
+        for (Number invalid : List.of(0.5f, Math.nextUp(1d), Double.MIN_VALUE, Float.NaN, Double.POSITIVE_INFINITY)) {
+            assertConversionFails(invalid, Long.class);
+            assertConversionFails(invalid, BigInteger.class);
+        }
+    }
+
+    @Test
     void rejectsAmbiguousBooleanAndCharacterCoercions() {
         assertThat(DataTypes.transfer("TRUE", Boolean.class)).isEqualTo(Boolean.TRUE);
         assertThat(DataTypes.transfer("x", Character.class)).isEqualTo('x');
