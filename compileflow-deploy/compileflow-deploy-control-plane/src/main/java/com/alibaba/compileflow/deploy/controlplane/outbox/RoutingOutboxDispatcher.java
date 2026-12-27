@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.deploy.controlplane.outbox;
 
 import com.alibaba.compileflow.common.diagnostics.BestEffortLogging;
+import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxRecord;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxStore;
 import java.util.List;
@@ -41,6 +42,8 @@ public final class RoutingOutboxDispatcher {
     private final AtomicReference<Thread> dispatchThread = new AtomicReference<>();
     private final Object idleMonitor = new Object();
     private volatile boolean stopped = false;
+    // Consecutive dispatch cycles can run on different threads, even with batchSize=1.
+    private volatile long resumeAfterId;
 
     public RoutingOutboxDispatcher(RoutingOutboxStore outboxRepository, RoutingStateDeliveryTarget deliveryTarget,
             RoutingOutboxDispatchPolicy policy) {
@@ -79,7 +82,7 @@ public final class RoutingOutboxDispatcher {
             if (stopped || Thread.currentThread().isInterrupted()) {
                 break;
             }
-            List<RoutingOutboxRecord> claimed = outboxRepository.claimPending(1, claimantId, policy.claimLeaseMs());
+            List<RoutingOutboxRecord> claimed = claimNext();
             if (claimed.isEmpty()) {
                 break;
             }
@@ -88,9 +91,27 @@ public final class RoutingOutboxDispatcher {
                         "Outbox repository returned more records than the requested claim limit");
             }
             claimedCount++;
-            delivered += dispatchClaimed(claimed.get(0));
+            RoutingOutboxRecord record = claimed.get(0);
+            int acknowledged = dispatchClaimed(record);
+            delivered += acknowledged;
+            resumeAfterId = acknowledged == 1 ? 0L : record.getId();
         }
         return new DispatchResult(claimedCount, delivered, claimedCount >= policy.batchSize());
+    }
+
+    private List<RoutingOutboxRecord> claimNext() {
+        // A slow delivery can exhaust its lease before either acknowledgement is stored.
+        // Advance past it once, then wrap so older retries are not starved by new arrivals.
+        long cursor = resumeAfterId;
+        if (cursor != 0L) {
+            List<RoutingOutboxRecord> next =
+                    outboxRepository.claimPendingAfter(cursor, 1, claimantId, policy.claimLeaseMs());
+            if (!next.isEmpty()) {
+                return next;
+            }
+            resumeAfterId = 0L;
+        }
+        return outboxRepository.claimPending(1, claimantId, policy.claimLeaseMs());
     }
 
     private int dispatchClaimed(RoutingOutboxRecord record) {
@@ -120,8 +141,19 @@ public final class RoutingOutboxDispatcher {
         return 0;
     }
 
+    private static String failureDescription(Exception failure) {
+        // Exception messages and provider context may contain credentials or the routing payload.
+        String type = failure.getClass().getName();
+        if (failure instanceof DeploymentException deployment) {
+            Throwable cause = deployment.getCause();
+            return type + " errorCode=" + deployment.getErrorCode().name()
+                    + (cause == null ? "" : " causeType=" + cause.getClass().getName());
+        }
+        return type;
+    }
+
     private void markDeliveryFailed(RoutingOutboxRecord record, Exception failure) {
-        String failureType = failure.getClass().getName();
+        String failureType = failureDescription(failure);
         String error = "Delivery failed: " + failureType;
         int newAttemptCount = record.getAttemptCount() + 1;
         int transitioned;

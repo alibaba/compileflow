@@ -25,7 +25,15 @@ import java.util.List;
  * @author yusu
  */
 public interface RoutingOutboxStore {
-    List<RoutingOutboxRecord> claimPending(int limit, String claimantId, long leaseDurationMs);
+    default List<RoutingOutboxRecord> claimPending(int limit, String claimantId, long leaseDurationMs) {
+        return claimPendingAfter(0L, limit, claimantId, leaseDurationMs);
+    }
+
+    /**
+     * Claims eligible rows in ascending ID order, strictly after the supplied ID.
+     * A zero cursor starts at the oldest row. The dispatcher owns wraparound.
+     */
+    List<RoutingOutboxRecord> claimPendingAfter(long afterId, int limit, String claimantId, long leaseDurationMs);
 
     long countByStatus(RoutingOutboxRecord.Status status);
 

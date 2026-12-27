@@ -209,6 +209,31 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
     }
 
     @Test
+    void outboxCursorSkipsExpiredClaimsUntilTheNextScan() throws Exception {
+        long first = store().appendPending("cursor", "flow", "prod", "first", "{}");
+        long second = store().appendPending("cursor", "flow", "prod", "second", "{}");
+        long third = store().appendPending("cursor", "flow", "prod", "third", "{}");
+        RoutingOutboxRecord original = store().claimPending(1, "slow", 60_000).get(0);
+        assertThat(original.getId()).isEqualTo(first);
+        try (Connection connection = dataSource.getConnection();
+                PreparedStatement statement =
+                connection.prepareStatement("UPDATE cf_routing_outbox SET lease_until = 0 WHERE id = ?")) {
+            statement.setLong(1, first);
+            assertThat(statement.executeUpdate()).isOne();
+        }
+
+        assertThat(store().claimPendingAfter(first, 2, "scan", 60_000))
+            .extracting(RoutingOutboxRecord::getId)
+            .containsExactly(second, third);
+        assertThat(store().claimPendingAfter(third, 1, "scan", 60_000)).isEmpty();
+
+        RoutingOutboxRecord retry = store().claimPending(1, "retry", 60_000).get(0);
+        assertThat(retry.getId()).isEqualTo(first);
+        assertThat(store().markDelivered(first, original.getLeaseToken())).isZero();
+        assertThat(store().markDelivered(first, retry.getLeaseToken())).isOne();
+    }
+
+    @Test
     void outboxDeliveryAndRetryCommitAfterClockMovesBackward() throws Exception {
         long id = appendOutbox(store());
         long previousClock = store().currentTimeMillis() + TimeUnit.DAYS.toMillis(1);
