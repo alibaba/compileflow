@@ -61,7 +61,7 @@ public class ProcessCallExecuteBenchmark {
      */
     @Setup
     public void setup() {
-        engine = ProcessEngineFactory.create();
+        engine = ProcessEngineFactory.create(BenchmarkEngineConfig.builder().build());
         try {
             for (int level = callDepth; level >= 0; level--) {
                 String code = code(level);
