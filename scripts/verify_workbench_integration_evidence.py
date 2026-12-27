@@ -53,6 +53,18 @@ REQUIRED_CASES: frozenset[TestIdentity] = frozenset(
             "publishes, canaries, promotes, rolls back, and executes the effective versions",
         ),
         (
+            "workbench-deployment-lifecycle.spec.ts",
+            "the wizard requires a new review after a concurrent deployment and can recover a lost receipt",
+        ),
+        (
+            "workbench-import-roundtrip.spec.ts",
+            "TBBPM keeps its process description from browser import through designer save and publication",
+        ),
+        (
+            "workbench-import-roundtrip.spec.ts",
+            "BPMN keeps its process description from browser import through designer save and publication",
+        ),
+        (
             "workbench-operations.spec.ts",
             "bundled Workbench monitors through the trusted edge and cancels global maintenance",
         ),
