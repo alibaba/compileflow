@@ -319,14 +319,12 @@ export async function importProcessXml(file: File): Promise<ProcessDefinition> {
   if (isOperateMockMode()) {
     const xml = await readUtf8File(file)
     const imported = parseImportedProcessXml(xml)
+    imported.description = imported.description?.trim() || undefined
+    if (imported.description && [...imported.description].length > 1024) {
+      throw new Error('Process description cannot exceed 1024 characters')
+    }
     const { createMockProcess } = await import('./mockProcessData')
-    return createMockProcess({
-      code: imported.code,
-      name: imported.name,
-      type: imported.type,
-      xml,
-      description: 'Imported from XML',
-    })
+    return createMockProcess({ ...imported, xml })
   }
   const formData = new FormData()
   formData.append('file', file)
@@ -339,6 +337,7 @@ function parseImportedProcessXml(xml: string): {
   code: string
   name: string
   type: ProcessModelType
+  description?: string
 } {
   const validation = validateXmlInput(xml)
   if (!validation.success) throw new Error(validation.error.message)
@@ -352,6 +351,7 @@ function parseImportedProcessXml(xml: string): {
     return {
       code,
       name: root.getAttribute('name')?.trim() || code,
+      description: root.getAttribute('description') ?? undefined,
       type: 'TBBPM',
     }
   }
@@ -364,9 +364,13 @@ function parseImportedProcessXml(xml: string): {
       throw new Error('Imported BPMN must contain exactly one process')
     }
     const code = requiredXmlAttribute(processes[0], 'id')
+    const documentation = Array.from(processes[0].children).find(
+      (child) => child.namespaceURI === bpmnNamespace && child.localName === 'documentation'
+    )
     return {
       code,
       name: processes[0].getAttribute('name')?.trim() || code,
+      description: documentation?.textContent ?? undefined,
       type: 'BPMN',
     }
   }

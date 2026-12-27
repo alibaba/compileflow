@@ -66,6 +66,27 @@ class ProcessImportParserTest {
     }
 
     @Test
+    void onlyDirectProcessDocumentationSuppliesDraftMetadata() {
+        String xml =
+                """
+                <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:x="urn:other">
+                  <documentation>Definitions</documentation>
+                  <process id="order.flow">
+                    <task id="payment"><documentation>Task</documentation></task>
+                    <x:documentation>Extension</x:documentation>
+                    %s
+                  </process>
+                </definitions>
+                """;
+        assertThat(parser.parse(xml.formatted("")).description()).isNull();
+        String note = "<documentation><![CDATA[Check <inventory>]]> &amp; reserve</documentation>";
+        assertThat(parser.parse(xml.formatted(note)).description()).isEqualTo("Check <inventory> & reserve");
+        assertThatThrownBy(() -> parser.parse(xml.formatted(note + note)))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("multiple documentation");
+    }
+
+    @Test
     void rejectsAmbiguousBpmnDocuments() {
         assertThatThrownBy(() -> parser.parse(
                 "<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\">"

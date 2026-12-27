@@ -96,6 +96,8 @@ A process resource is an editable draft. Publishing creates an immutable Version
 
 Import accepts one TBBPM `<bpm>` document or one BPMN 2.0 `<definitions>` document containing exactly one top-level process. The process code and display name come from the XML, not the filename.
 
+The optional TBBPM root `description` or the BPMN process's direct `documentation` supplies the draft description. The same 1,024 code point limit applies as for a new draft. When loading a draft, Designer preserves any description in the XML, including explicitly empty text. It falls back to draft metadata when the document omits that field.
+
 DTD processing and external resource resolution are disabled. Malformed XML, ambiguous definitions, and unsupported root formats are rejected. Import creates a draft; source validation and runtime preparation checks occur on publication.
 
 ### Check a draft before publication
