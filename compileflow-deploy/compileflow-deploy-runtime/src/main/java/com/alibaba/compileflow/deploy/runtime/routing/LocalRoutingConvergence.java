@@ -207,10 +207,13 @@ public final class LocalRoutingConvergence implements AutoCloseable {
                 }
                 // Another caller may admit this exact revision while we wait. Recheck before
                 // spending a second slot. A different revision must perform a fresh lookup.
-                capacityChanged.awaitNanos(remaining);
+                long nanosLeft = capacityChanged.awaitNanos(remaining);
                 // An interrupt racing with a signal can restore the flag instead of throwing.
                 if (Thread.interrupted()) {
                     throw new InterruptedException();
+                }
+                if (nanosLeft <= 0L) {
+                    throw new AdmissionTimeoutException();
                 }
             }
         } finally {
