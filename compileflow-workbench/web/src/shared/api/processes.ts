@@ -364,19 +364,29 @@ function parseImportedProcessXml(xml: string): {
       throw new Error('Imported BPMN must contain exactly one process')
     }
     const code = requiredXmlAttribute(processes[0], 'id')
-    const documentation = Array.from(processes[0].children).find(
-      (child) => child.namespaceURI === bpmnNamespace && child.localName === 'documentation'
-    )
     return {
       code,
       name: processes[0].getAttribute('name')?.trim() || code,
-      description: documentation?.textContent ?? undefined,
+      description: importedBpmnDescription(processes[0]),
       type: 'BPMN',
     }
   }
   throw new Error(
     'Imported XML must be a TBBPM <bpm> document or a BPMN 2.0 <definitions> document'
   )
+}
+
+function importedBpmnDescription(process: Element): string | undefined {
+  const documentation = Array.from(process.children).filter(
+    (child) => child.namespaceURI === process.namespaceURI && child.localName === 'documentation'
+  )
+  if (documentation.length > 1) {
+    throw new Error('Imported BPMN process has multiple documentation elements')
+  }
+  if (documentation[0]?.childElementCount) {
+    throw new Error('Imported BPMN process documentation must contain text only')
+  }
+  return documentation[0]?.textContent ?? undefined
 }
 
 function requiredXmlAttribute(element: Element, name: string): string {

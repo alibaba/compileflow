@@ -189,6 +189,18 @@ describe('operate api truth strategy', () => {
   })
 
   it.each([
+    [
+      'multiple process documentation elements',
+      '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">' +
+        '<process id="blocked"><documentation/><documentation>Second</documentation></process></definitions>',
+      'multiple documentation elements',
+    ],
+    [
+      'a child element inside process documentation',
+      '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">' +
+        '<process id="blocked"><documentation><b>Nested</b></documentation></process></definitions>',
+      'must contain text only',
+    ],
     ['long description', '<bpm code="blocked" description="' + 'a'.repeat(1025) + '"/>', '1024'],
     ['DOCTYPE', '<!DOCTYPE bpm><bpm code="blocked"/>', 'DOCTYPE declarations'],
     ['ENTITY', '<!ENTITY value "expanded"><bpm code="blocked"/>', 'ENTITY declarations'],
