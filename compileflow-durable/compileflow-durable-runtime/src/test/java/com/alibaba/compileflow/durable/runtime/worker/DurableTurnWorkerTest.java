@@ -13,6 +13,9 @@
  */
 package com.alibaba.compileflow.durable.runtime.worker;
 
+import static com.alibaba.compileflow.durable.runtime.worker.DurableTurnTestEmissions.TERMINAL_FACT;
+import static com.alibaba.compileflow.durable.runtime.worker.DurableTurnTestEmissions.sealingSource;
+import static com.alibaba.compileflow.durable.runtime.worker.DurableTurnTestEmissions.terminalPublicationSource;
 import static com.alibaba.compileflow.durable.runtime.worker.DurableTurnTestFlows.capacityCallFlow;
 import static com.alibaba.compileflow.durable.runtime.worker.DurableTurnTestFlows.childFlow;
 import static com.alibaba.compileflow.durable.runtime.worker.DurableTurnTestFlows.childWaitFlow;
@@ -41,6 +44,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.mockingDetails;
+import com.alibaba.compileflow.durable.api.effect.EffectRecoveryPlan;
 import com.alibaba.compileflow.durable.api.error.DurableErrorCode;
 import com.alibaba.compileflow.durable.api.error.DurableProcessException;
 import com.alibaba.compileflow.durable.api.run.ProcessRunId;
@@ -107,9 +111,6 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.DecimalNode;
 
 public class DurableTurnWorkerTest {
-    private static final DurableStore.Emission TERMINAL_FACT =
-            new DurableStore.Emission("example.terminal/1", new DurableStore.Envelope(new byte[] {1}));
-
     @Test
     void parkedJoinCommitsConsumedResultWhileSiblingStillWaits() {
         DurableProcessRuntime program = loadProgram("turn.join",
@@ -178,6 +179,66 @@ public class DurableTurnWorkerTest {
         return new DurableStore.WaitResult(wait.occurrence(), wait.occurrenceSequence(), program.processId(), 0L,
                 wait.frontierId(), wait.elementId(), wait.event(), WaitOutcome.COMPLETED,
                 new DurableStore.Envelope("{}".getBytes(StandardCharsets.UTF_8)), null, NOW);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void invalidDynamicRecoveryFailsWithConsumedWaitAndNoEffect(ProcessRuntimeMode mode) {
+        DurableProcessRuntime program = loadProgram("turn.dynamic",
+                """
+            <bpm code="turn.dynamic">
+              <var name="plan" dataType="%s" inOutType="return"/>
+              <start id="start"><transition to="approval"/></start>
+              <waitTask id="approval">
+                <output source="selected" target="plan"/>
+                <transition to="dispatch"/>
+              </waitTask>
+              <autoTask id="dispatch">
+                <action type="class" execution="effect" class="%s" method="dispatch">
+                  <input target="id" dataType="java.lang.String" metadata="effectId"/>
+                  <effectPolicy recoveryPlanVariable="plan"/>
+                </action>
+                <transition to="end"/>
+              </autoTask>
+              <end id="end"/>
+            </bpm>
+            """
+                    .formatted(EffectRecoveryPlan.class.getName(), WorkerActions.class.getName()), mode);
+        var programs = cache(program);
+        CapturingTurnStore first = new CapturingTurnStore(Optional.of(startClaim(program, false)), true, NOW);
+        assertThat(run(first, programs, new DurableRuntimeMetrics())).isTrue();
+        DurableStore.WaitCommit wait = (DurableStore.WaitCommit) first.acceptedTurn.issuedOccurrences().get(0);
+        for (EffectRecoveryPlan plan :
+                Arrays.asList(null, EffectRecoveryPlan.reconcile(1, 1, Duration.ofSeconds(1), null),
+                        EffectRecoveryPlan.retry(2, Duration.ofSeconds(1), null))) {
+            byte[] payload =
+                    program
+                .valueSerializer()
+                .encodeWaitPayload("approval", Collections.singletonMap("selected", plan));
+            var result = new DurableStore.WaitResult(wait.occurrence(), 1L, program.processId(), 0L, wait.frontierId(),
+                    wait.elementId(), null, WaitOutcome.COMPLETED, new DurableStore.Envelope(payload), null, NOW);
+            var claim = new DurableStore.RunClaim(lease(), runProcess(program), turnSnapshot(first.acceptedTurn.state()),
+                    1L, List.of(result), false, NOW.plus(LEASE_DURATION));
+            CapturingTurnStore store = new CapturingTurnStore(Optional.of(claim), true, NOW);
+            DurableRuntimeMetrics metrics = new DurableRuntimeMetrics();
+            assertThat(run(store, programs, metrics)).isTrue();
+            assertThat(store.mutation).isEqualTo("commitTurn");
+            assertThat(store.acceptedTurn.consumedOccurrences()).containsExactly(wait.occurrence());
+            assertThat(metrics.count(Operation.TURN, Outcome.FAULT)).isZero();
+            if (plan != null && plan.mode() == EffectRecoveryPlan.Mode.RETRY) {
+                assertThat(store.acceptedTurn.issuedOccurrences())
+                    .singleElement()
+                    .isInstanceOfSatisfying(DurableStore.EffectCommit.class, effect -> assertThat(effect.recoveryPlan())
+                        .isEqualTo(plan));
+            } else {
+                assertThat(store.acceptedTurn.issuedOccurrences()).isEmpty();
+                assertThat(store.acceptedTurn.state()).isInstanceOfSatisfying(DurableStore.FailedTurn.class, failure -> {
+                    assertThat(failure.code()).isEqualTo(
+                            plan == null ? "INVALID_EFFECT_RECOVERY_PLAN" : "MISSING_RECONCILE_ACTION");
+                    assertThat(failure.message()).contains("dispatch", plan == null ? "plan" : "reconcileAction");
+                });
+            }
+        }
     }
 
     @Test
@@ -1764,38 +1825,6 @@ public class DurableTurnWorkerTest {
         assertThat(store.acceptedTurn.sealEmissions()).isTrue();
     }
 
-    private static DurableTurnEmissionSource terminalPublicationSource(int expectedCounter, List<Object> snapshots) {
-        return new DurableTurnEmissionSource() {
-            @Override
-            public List<DurableStore.Emission> deriveEmissions(ProcessRunId runId, UUID processId,
-                    List<Map<String, Object>> previous, List<Map<String, Object>> next, Map<String, Object> terminal) {
-                assertThat(previous).containsExactly(Map.of("counter", 0));
-                assertThat(next).containsExactly(Map.of("counter", expectedCounter));
-                assertThat(terminal).isEmpty();
-                assertThatThrownBy(() -> previous.add(Map.of())).isInstanceOf(UnsupportedOperationException.class);
-                assertThatThrownBy(() -> next.add(Map.of())).isInstanceOf(UnsupportedOperationException.class);
-                assertThatThrownBy(() -> previous.get(0).put("counter", 2)).isInstanceOf(
-                        UnsupportedOperationException.class);
-                assertThatThrownBy(() -> next.get(0).put("counter", 2)).isInstanceOf(
-                        UnsupportedOperationException.class);
-                snapshots.add(previous);
-                snapshots.add(next);
-                snapshots.add(terminal);
-                return List.of(TERMINAL_FACT);
-            }
-
-            @Override
-            public boolean shouldSealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
-                    List<Map<String, Object>> next, Map<String, Object> terminal) {
-                assertThat(previous).isSameAs(snapshots.get(0));
-                assertThat(next).isSameAs(snapshots.get(1));
-                assertThat(terminal).isSameAs(snapshots.get(2)).isEmpty();
-                snapshots.add(Boolean.TRUE);
-                return true;
-            }
-        };
-    }
-
     @Test
     void publicationSealSharesExactSnapshotsAndOriginalLeaseWithAnOutstandingWait() {
         DurableProcessRuntime program = loadProgram("turn.wait", waitFlow());
@@ -1873,25 +1902,6 @@ public class DurableTurnWorkerTest {
         assertThat(store.reason).isEqualTo(RunRetryCode.TURN_EXECUTION_FAULT);
     }
 
-    private static DurableTurnEmissionSource sealingSource(boolean fail) {
-        return new DurableTurnEmissionSource() {
-            @Override
-            public List<DurableStore.Emission> deriveEmissions(ProcessRunId runId, UUID processId,
-                    List<Map<String, Object>> previous, List<Map<String, Object>> next, Map<String, Object> terminal) {
-                return List.of();
-            }
-
-            @Override
-            public boolean shouldSealEmissions(ProcessRunId runId, UUID processId, List<Map<String, Object>> previous,
-                    List<Map<String, Object>> next, Map<String, Object> terminal) {
-                if (fail) {
-                    throw new IllegalStateException("seal candidate unavailable");
-                }
-                return true;
-            }
-        };
-    }
-
     private DurableStore.WaitResult waitResult(UUID occurrenceId) {
         return new DurableStore.WaitResult(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT, occurrenceId),
                 1L, UUID.fromString("00000000-0000-0000-0000-000000000105"), 0L, "root", "approval", "approved",
@@ -1935,6 +1945,10 @@ public class DurableTurnWorkerTest {
     public static final class WorkerActions {
         public int increment(int value) {
             return Math.incrementExact(value);
+        }
+
+        public void dispatch(String id) {
+            throw new AssertionError("Effect must not execute in the Turn lane");
         }
 
         public void mustNotRun() {

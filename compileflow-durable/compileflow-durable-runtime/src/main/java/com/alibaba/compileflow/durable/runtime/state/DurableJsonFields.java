@@ -13,18 +13,16 @@
  */
 package com.alibaba.compileflow.durable.runtime.state;
 
-import java.util.Set;
+import com.alibaba.compileflow.durable.api.validation.DurablePayload;
 
 /**
  * Property names reserved throughout persisted Durable JSON, including nested objects.
  */
 public final class DurableJsonFields {
-    private static final Set<String> TYPE_IDENTIFIERS = Set.of("@class", "@type", "$type");
-
     private DurableJsonFields() {
     }
 
     public static boolean isTypeIdentifier(String name) {
-        return TYPE_IDENTIFIERS.contains(name);
+        return DurablePayload.isReservedKey(name);
     }
 }

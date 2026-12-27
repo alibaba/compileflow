@@ -171,15 +171,58 @@ class DurableProcessEligibilityCheckerTest {
     @Test
     void persistedStateNamesAndWaitSourcesShareTheJsonFieldContract() {
         for (var compiler : List.of(new DurableProcessCompiler(), DurableProcessCompiler.structural())) {
-            for (var semantics : List.of(variableNameSemantics("$type"), waitOutputSemantics(List.of("$type")))) {
-                assertThat(compiler.check(semantics).problems())
+            // "$type" is a valid Process field name. The other reserved JSON keys contain '@'
+            // and are already rejected by the Process frontends.
+            ProcessSemanticPlan semantics = waitOutputSemantics(List.of("$type"));
+            assertThat(compiler.check(semantics).problems())
+                .singleElement()
+                .satisfies(problem -> {
+                    assertThat(problem.code()).isEqualTo("DURABLE_RESERVED_JSON_FIELD");
+                    assertThat(problem.nodeId()).isEqualTo("wait");
+                    assertThat(problem.message()).contains("$type");
+                });
+            assertThatThrownBy(() -> compiler.lower(semantics))
+                .isInstanceOf(DurableProcessEligibilityException.class)
+                .hasMessageContaining("DURABLE_RESERVED_JSON_FIELD")
+                .hasMessageContaining("$type");
+            assertThat(compiler.check(waitOutputSemantics(List.of("$typeName", "$Type"))).isEligible()).isTrue();
+            var variable = variableNameSemantics("$type");
+            assertThat(compiler.check(variable).problems())
+                .extracting(DurableProcessEligibility.Problem::code)
+                .containsExactly("DURABLE_RESERVED_JSON_FIELD");
+            assertThatThrownBy(() -> compiler.lower(variable))
+                .isInstanceOf(DurableProcessEligibilityException.class)
+                .hasMessageContaining("$type");
+        }
+    }
+
+    @Test
+    void reservedKeyAppliesToPersistedEffectInputOnly() {
+        String xml =
+                """
+            <bpm code="durable.action.fields">
+              <start id="start"><transition to="send"/></start>
+              <autoTask id="send">
+                <action type="class" execution="%s" class="example.Work" method="apply">
+                  <input target="$type" dataType="java.lang.String" value="constant"/>
+                </action>
+                <transition to="end"/>
+              </autoTask>
+              <end id="end"/>
+            </bpm>
+            """;
+        for (String execution : List.of("effect", "replayable")) {
+            var source =
+                    FlowSource.of("durable.action.fields", xml.formatted(execution).getBytes(StandardCharsets.UTF_8));
+            var semantics = new TbbpmSemanticFrontend().compile(TbbpmXmlParser.getInstance().parse(source));
+            var problems = DurableProcessCompiler.structural().check(semantics).problems();
+            if ("effect".equals(execution)) {
+                assertThat(problems)
                     .extracting(DurableProcessEligibility.Problem::code)
                     .containsExactly("DURABLE_RESERVED_JSON_FIELD");
-                assertThatThrownBy(() -> compiler.lower(semantics))
-                    .isInstanceOf(DurableProcessEligibilityException.class)
-                    .hasMessageContaining("$type");
+            } else {
+                assertThat(problems).isEmpty();
             }
-            assertThat(compiler.check(waitOutputSemantics(List.of("$typeName", "$Type"))).isEligible()).isTrue();
         }
     }
 
@@ -187,7 +230,8 @@ class DurableProcessEligibilityCheckerTest {
     void waitOutputSourceBoundsMatchCompletionPayloadAndCountUnicodeCodePoints() {
         DurableProcessCompiler compiler = new DurableProcessCompiler();
         for (String source :
-                List.of("a".repeat(DurablePayload.MAX_KEY_CHARACTERS), "𐐀".repeat(DurablePayload.MAX_KEY_CHARACTERS))) {
+                List.of("$typeName", "a".repeat(DurablePayload.MAX_KEY_CHARACTERS),
+                        "𐐀".repeat(DurablePayload.MAX_KEY_CHARACTERS))) {
             ProcessSemanticPlan semantics = waitOutputSemantics(List.of(source));
             assertThat(compiler.check(semantics).problems()).isEmpty();
             DurableValueSerializer serializer = new DurableValueSerializer(compiler.lower(semantics));
