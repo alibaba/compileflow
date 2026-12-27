@@ -18,6 +18,7 @@ import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.core.DefaultProcessEngine;
 import com.alibaba.compileflow.engine.core.runtime.cache.ProcessRuntimeCache;
 import com.alibaba.compileflow.engine.core.runtime.cache.RuntimeCacheKeys;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphPreparer;
 import com.alibaba.compileflow.engine.core.runtime.ownership.ProcessRuntimeOwnership;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -134,6 +135,8 @@ class RuntimeOwnershipIntegrationTest {
         try (ProcessEngine engine = EngineAssembly.create(config, EngineAssembly.assemble(config, routing))) {
             ProcessRuntimeOwnership ownership = ProcessRuntimeOwnership.require(engine);
             ownership.loadOwned("owner-a", ref, definition);
+            ProcessCallGraphPreparer preparer = ProcessCallGraphPreparer.require(engine);
+            var graph = preparer.prepareExact(ref);
 
             assertThatThrownBy(() -> ownership.loadOwned("owner-b", ref, different))
                 .isInstanceOf(com.alibaba.compileflow.engine.CompileFlowException.ValidationException.class)
@@ -144,7 +147,10 @@ class RuntimeOwnershipIntegrationTest {
             ownership.loadOwned("owner-b", ref, definition);
             assertThat(ownership.releaseOwned("owner-a", ref)).isEqualTo(
                     ProcessRuntimeOwnership.ReleaseOutcome.RETAINED);
+            assertThat(preparer.prepareExact(ref)).isSameAs(graph);
             assertThat(ownership.releaseOwned("owner-b", ref)).isEqualTo(ProcessRuntimeOwnership.ReleaseOutcome.REMOVED);
+            ownership.loadOwned("owner-c", ref, definition);
+            assertThat(preparer.prepareExact(ref)).isNotSameAs(graph);
         }
     }
 

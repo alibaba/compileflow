@@ -135,7 +135,8 @@ Pooling virtual threads does not provide this isolation; see [OpenJDK's guidance
 | ------------------------------------------ | ------- | -------------------------------------------------------------------------- |
 | `compileflow.engine.max-resident-runtimes` | `2048`  | Maximum combined number of cached runtimes and runtimes retained by `load` or Deploy in this engine; positive. |
 
-When a new runtime needs a slot, the cache can evict runtimes that have no explicit retention owner. If no eligible
+When a new runtime needs a slot, the cache evicts the oldest unbound entry first. Cache hits do not change this order.
+A binding keeps its runtime resident until its final owner releases it. Other bindings of the same runtime keep their own owners. If no eligible
 runtime can be evicted, loading fails with `CF_RUNTIME_001` (`cause=CAPACITY`); increasing the timeout does not free capacity.
 Release unused retained runtimes or adjust the resident limit after measuring memory use.
 In-flight invocations can retain evicted runtimes until they finish. This cache limit does not bound all live runtimes
@@ -207,8 +208,12 @@ A shared runtime-load task attempts Java compilation once, without retrying with
 After correcting the definition or runtime environment, a later call can start a new load attempt. Deployment convergence and
 Workbench persisted asynchronous invocations use their own bounded retry policies.
 
-`runtime-load-timeout` limits how long a synchronous caller waits. A caller timing out does not cancel a shared load.
-The task continues and, if successful, places the runtime in the node-local cache for later calls.
+`runtime-load-timeout` limits how long a synchronous caller waits. Multi-definition warm-up deduplicates identities and
+uses one wait window for the batch after resolving sources. At most the configured number of load workers drain that
+batch, even with `max-pending=0`. If no worker can accept new work, the executor reports `CF_EXEC_005`.
+A timeout leaves running compilations available to other callers. A caller that receives a successful result can cache it.
+If every caller leaves before completion, a later request can compile again. Workers skip unstarted warm-up items
+that have no remaining callers.
 The JDK compiler cannot reliably be stopped forcibly. Limit its resource use through definition size, concurrent
 runtime loads, and the number of pending loads.
 
