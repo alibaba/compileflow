@@ -406,6 +406,12 @@ function isRouteRevisionConflict(error: unknown): boolean {
   )
 }
 
+function deploymentFailureNotice(outcome: CommitOutcome, conflict: boolean) {
+  if (conflict) return 'deployment.wizard.routeConflict'
+  if (outcome === 'NOT_COMMITTED') return 'deployment.wizard.notCommitted'
+  if (outcome === 'UNKNOWN') return 'deployment.wizard.deployFailed'
+}
+
 function useDeploymentSubmission(formData: DeploymentFormValues, t: TFunction) {
   const { message } = App.useApp()
   const [deployStatus, setDeployStatus] = useState<DeployStatus>('idle')
@@ -476,8 +482,8 @@ function useDeploymentSubmission(formData: DeploymentFormValues, t: TFunction) {
       } else {
         setRouteReview({ ...review, outcome })
       }
-      if (active.current && outcome !== 'COMMITTED')
-        message.error(t('deployment.wizard.deployFailed'))
+      const notice = deploymentFailureNotice(outcome, conflict)
+      if (active.current && notice) message.error(t(notice))
     } finally {
       submitting.current = false
     }

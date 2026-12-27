@@ -819,6 +819,7 @@ describe('DeploymentWizard recovery', () => {
       await reachDeploymentConfirmation()
       fireEvent.click(wizardButton('deployment.deploy'))
       await waitFor(() => expect(message.error).toHaveBeenCalledTimes(1))
+      expect(message.error).toHaveBeenCalledWith(i18n.t('deployment.wizard.routeConflict'))
       expect(getDeploymentRoute).toHaveBeenCalledTimes(1)
       expect(createDeployment).toHaveBeenCalledTimes(1)
 
@@ -920,6 +921,9 @@ describe('DeploymentWizard recovery', () => {
     await reachDeploymentConfirmation()
     fireEvent.click(wizardButton('deployment.deploy'))
     await waitFor(() => expect(message.error).toHaveBeenCalledTimes(1))
+    expect(message.error).toHaveBeenCalledWith(
+      i18n.t(status === 503 ? 'deployment.wizard.deployFailed' : 'deployment.wizard.notCommitted')
+    )
     expect(
       screen.queryByRole('button', { name: i18n.t('deployment.wizard.reloadRoute') })
     ).not.toBeInTheDocument()

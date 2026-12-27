@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { commandIntent, commitOutcome, withCommandIntent } from '@/operate/api/commandRecovery'
+import {
+  commandIntent,
+  commitOutcome,
+  publicationPreviewIntent,
+  withCommandIntent,
+} from '@/operate/api/commandRecovery'
 import { isOperateMockMode } from '@/shared/config/buildConfig'
 
 vi.mock('@/shared/config/buildConfig', async (original) => ({
@@ -22,6 +27,24 @@ describe('pending command identity', () => {
     expect(later.key).not.toBe(first.key)
     first.release()
     expect(commandIntent(['publish', 'draft', 'r1']).key).toBe(later.key)
+  })
+
+  it('promotes a preview key and protects unanswered writes from preview eviction', () => {
+    const preview = publicationPreviewIntent('invoice', 'r1')
+    const submitted = commandIntent(['publish', 'invoice', 'r1'])
+    const deploy = commandIntent(['deploy', 'invoice', '1'])
+    expect(submitted.key).toBe(preview.idempotencyKey)
+
+    const oldest = publicationPreviewIntent('quote', 'r0')
+    for (let i = 1; i <= 128; i++) publicationPreviewIntent('quote', 'r' + i)
+    expect(publicationPreviewIntent('quote', 'r0')).not.toEqual(oldest)
+    expect(publicationPreviewIntent('invoice', 'r1')).toEqual(preview)
+    expect(commandIntent(['publish', 'invoice', 'r1']).key).toBe(submitted.key)
+    expect(commandIntent(['deploy', 'invoice', '1']).key).toBe(deploy.key)
+
+    submitted.release()
+    expect(publicationPreviewIntent('invoice', 'r1')).not.toEqual(preview)
+    deploy.release()
   })
 
   it('keeps the rollback key until a receipt arrives', async () => {

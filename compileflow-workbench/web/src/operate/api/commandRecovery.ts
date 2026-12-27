@@ -39,14 +39,34 @@ export function notifyMutationProblem(
 // Scoped to this SPA lifetime. Never put request bodies or keys in browser storage.
 // A route change can unmount a component before its server response arrives.
 const pending = new Map<string, string>()
-const MAX_PENDING = 128
+const previews = new Map<string, string>()
+const MAX_KEYS_PER_CACHE = 128
+
+function commandIdentity(command: Command) {
+  return JSON.stringify([window.location.origin, isOperateMockMode(), ...command])
+}
+
+function remember(cache: Map<string, string>, identity: string, key: string) {
+  cache.delete(identity)
+  cache.set(identity, key)
+  if (cache.size > MAX_KEYS_PER_CACHE) cache.delete(cache.keys().next().value!)
+}
+
+// A read-only preview can reuse a submitted key, but must never evict an unanswered write.
+export function publicationPreviewIntent(code: string, revision: string) {
+  const identity = commandIdentity(['publish', code, revision])
+  const submitted = pending.get(identity)
+  if (submitted) return { idempotencyKey: submitted }
+  const idempotencyKey = previews.get(identity) ?? createUniqueId()
+  remember(previews, identity, idempotencyKey)
+  return { idempotencyKey }
+}
 
 export function commandIntent(command: Command) {
-  const identity = JSON.stringify([window.location.origin, isOperateMockMode(), ...command])
-  const key = pending.get(identity) ?? createUniqueId()
-  pending.delete(identity)
-  pending.set(identity, key)
-  if (pending.size > MAX_PENDING) pending.delete(pending.keys().next().value!)
+  const identity = commandIdentity(command)
+  const key = pending.get(identity) ?? previews.get(identity) ?? createUniqueId()
+  previews.delete(identity)
+  remember(pending, identity, key)
   return {
     key,
     release() {

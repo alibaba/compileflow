@@ -335,6 +335,8 @@ describe('latest request ordering', () => {
     initial.unmount()
     const reopened = mountPage()
     await waitFor(() => expect(reopened.result.current.loading).toBe(false))
+    for (let i = 0; i < 128; i++) reopened.result.current.publicationIntent('other-' + i, revision)
+    expect(reopened.result.current.publicationIntent(code, revision)).toEqual(preview)
     await act(async () => reopened.result.current.handlePublish(code, revision))
     expect(message.warning).toHaveBeenCalledWith(translate('process.publishCommitted'))
     expect(message.error).not.toHaveBeenCalled()

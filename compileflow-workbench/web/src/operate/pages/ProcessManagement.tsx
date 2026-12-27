@@ -32,7 +32,11 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
-import { commandIntent, commitOutcome } from '@/operate/api/commandRecovery'
+import {
+  commandIntent,
+  commitOutcome,
+  publicationPreviewIntent,
+} from '@/operate/api/commandRecovery'
 import {
   createProcess,
   deleteProcess,
@@ -104,11 +108,6 @@ const PROCESS_FILTER_PARSERS: FilterParsers<ProcessFilterState> = {
 
 interface PublicationFailure extends PublicationDiagnostic {
   pending?: { title: string; discard: () => void }
-}
-
-function publicationIntent(code: string, revision: string) {
-  const intent = commandIntent(['publish', code, revision])
-  return { idempotencyKey: intent.key, release: intent.release }
 }
 
 interface Review {
@@ -316,10 +315,10 @@ function useProcessPublication(
   const handlePublish = useCallback(
     async (code: string, revision: string) => {
       if (!beginMutation()) return
-      const intent = publicationIntent(code, revision)
+      const intent = commandIntent(['publish', code, revision])
       setPublicationFailure(null)
       try {
-        const release = await publishProcess(code, revision, intent.idempotencyKey)
+        const release = await publishProcess(code, revision, intent.key)
         intent.release()
         if (!activeReload.current) return
         message.success(t('process.publishSuccess'))
@@ -476,7 +475,7 @@ export function useProcessManagementData(
     handleDuplicate,
     handleImportXml,
     handlePublish,
-    publicationIntent,
+    publicationIntent: publicationPreviewIntent,
     publicationFailure,
     keywordInput: filters.keywordInput,
     loadError,
