@@ -990,7 +990,7 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
                     assertThat(rows.next()).isTrue();
                 }
             }
-            assertThat(databaseNow()).isBefore(dueAt);
+            assertThat(storeTime()).isBefore(dueAt);
             CountDownLatch submitted = new CountDownLatch(1);
             var completion = executor.submit(() -> {
                 submitted.countDown();
@@ -1098,19 +1098,8 @@ public abstract class DurableJdbcWaitContract extends DurableStoreContract {
         }
     }
 
-    private void awaitDeadline(Instant deadline) throws Exception {
-        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        Instant now = databaseNow();
-        while (now.isBefore(deadline)) {
-            if (System.nanoTime() >= limit) {
-                throw new AssertionError("Database clock did not reach the deadline");
-            }
-            Thread.sleep(Math.max(1, Math.min(1000, Duration.between(now, deadline).toMillis())));
-            now = databaseNow();
-        }
-    }
-
-    private Instant databaseNow() throws Exception {
+    @Override
+    protected final Instant storeTime() throws Exception {
         try (Connection connection = contractDataSource().getConnection()) {
             boolean mysql = connection.getMetaData().getDatabaseProductName().equals("MySQL");
             try (var statement = connection.createStatement();

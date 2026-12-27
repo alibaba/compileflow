@@ -18,6 +18,7 @@ import static com.alibaba.compileflow.durable.spi.store.DurableStore.EffectOpera
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.durable.api.DurableProcessEngine.WorkerState;
+import com.alibaba.compileflow.durable.testkit.EffectCrashChild.Stage;
 import com.alibaba.compileflow.common.codec.Sha256;
 import com.alibaba.compileflow.common.lifecycle.OperationGate;
 import com.alibaba.compileflow.durable.api.command.EffectResolutionDecision;
@@ -76,7 +77,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -125,6 +125,7 @@ public abstract class DurableEffectFaultContract {
     private DataSource database;
     private CommitFaults faults;
     private DurableStore store;
+    private String storeClass;
     private DurableStore.EffectLease lastLease;
     private DurableStore.EffectClaim lastResultClaim;
     private HttpServer service;
@@ -167,6 +168,7 @@ public abstract class DurableEffectFaultContract {
         }
         faults = new CommitFaults(database);
         DurableStore delegate = createStore(faults.dataSource());
+        storeClass = delegate.getClass().getName();
         store = (DurableStore) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {DurableStore.class}, (
                                                                                                                                 proxy,
                                                                                                                                 method,
@@ -527,47 +529,32 @@ public abstract class DurableEffectFaultContract {
     @ParameterizedTest
     @EnumSource(ProcessRuntimeMode.class)
     void sigkillAfterExternalCommitRecoversByQueryWithoutRedispatch(ProcessRuntimeMode mode) throws Exception {
-        DefaultDurableProcessEngine engine = runtime(mode);
-        ProcessRunId runId = issue(engine, false);
-        Path accepted = temporary.resolve("external-response.marker");
-        Path output = temporary.resolve("child.log");
+        ProcessRunId runId = issueBeforeRestart(mode);
+        // This short-lived JVM loads the retained definition and runs exactly one real dispatch.
+        // Bound its heap and JIT work independently of the long-lived build and test JVMs.
         ProcessBuilder childBuilder = new ProcessBuilder(Path
                     .of(System.getProperty("java.home"), "bin", "java")
-                    .toString(), "-cp",
+                    .toString(), "-Xms16m", "-Xmx96m", "-XX:ActiveProcessorCount=1", "-XX:TieredStopAtLevel=1", "-cp",
                 System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
-                DurableEffectFaultContract.class.getName(), createStore(database).getClass().getName(),
-                environmentPrefix(), mode.name(), Actions.endpoint, accepted.toString(), runId.value())
-            .redirectErrorStream(true)
-            .redirectOutput(output.toFile());
+                DurableEffectFaultContract.class.getName(), storeClass, environmentPrefix(), mode.name(),
+                Actions.endpoint, temporary.toString(), runId.value());
         childBuilder.environment().putAll(childEnvironment());
-        Process child = childBuilder.start();
-        try {
-            await(() -> Files.isRegularFile(accepted) || !child.isAlive(),
-                    "child must reach the post-response cut point");
-            assertThat(Files.isRegularFile(accepted))
-                .withFailMessage(() -> "Crash child did not reach the external-response cut point; status="
-                        + effectStatus() + ", readiness=" + text("SELECT readiness_code FROM cf_durable_effect")
-                        + ", dispatchAttempts=" + number("SELECT dispatch_attempts FROM cf_durable_effect")
-                        + ", child output=" + read(output))
-                .isTrue();
+        try (EffectCrashChild child = EffectCrashChild.start(childBuilder, mode, temporary)) {
+            child.awaitResponse();
             assertThat(effectStatus()).isEqualTo("RUNNING");
             assertThat(number("SELECT COUNT(*) FROM cf_test_external_receipt")).isOne();
-            child.destroyForcibly();
-            assertThat(child.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        } finally {
-            terminateChild(child);
+            child.kill();
         }
         await(() -> store.reclaimExpiredEffects(10) == 1, "SIGKILLed owner must be reclaimed");
         assertThat(effectStatus()).isEqualTo("UNKNOWN");
-        // Load the definition before claiming the recovery lease, as the child does for dispatch.
-        var recovery = runtime(mode);
-        manualProcesses.get(recovery).loadRuntime(store
-            .findRunDefinition(runId)
-            .orElseThrow()
-            .rootProcess()
-            .processId());
+        // Load the retained definition in a fresh runtime before claiming the reconciliation lease.
+        DefaultDurableProcessEngine recovery = runtime(mode);
+        var processId = store.findRunDefinition(runId).orElseThrow().rootProcess().processId();
+        manualProcesses.get(recovery).loadRuntime(processId);
         assertThat(runEffect(recovery, RECONCILE)).isTrue();
-        assertThat(effectStatus()).isEqualTo("COMPLETED");
+        assertThat(networkQueries).as("Queries after reclaim in %s", mode).hasValue(1);
+        assertThat(effectStatus()).as("Effect after reconciliation in %s", mode).isEqualTo("COMPLETED");
+        assertThat(recovery.getRun(runId).orElseThrow().status()).isEqualTo(ProcessRunStatus.RUNNABLE);
         finish(runtime(mode), runId);
         assertThat(networkDispatches).hasValue(1);
         assertThat(networkQueries).hasValue(1);
@@ -792,9 +779,12 @@ public abstract class DurableEffectFaultContract {
         try {
             awaitBlockedReconciliation(reconciliation);
             if (failChild) {
-                engine.completeWait(runId, new WaitToken("fault-unused-token"), Map.of());
+                assertThat(engine.completeWait(runId, new WaitToken("fault-unused-token"), Map.of()).status())
+                    .isEqualTo(ProcessRunStatus.RUNNABLE);
                 faults.arm("commitTurn", Fault.AFTER_COMMIT, 1);
-                assertThat(runTurn(engine)).isTrue();
+                // A sibling renewal briefly locks the parent Run. SKIP LOCKED may return no claim.
+                // runTurn returns false only before execution. Never retry an admitted Turn.
+                await(() -> runTurn(engine), "the runnable sibling must be claimed during reconciliation");
                 assertThat(faults.injected).hasValue(1);
                 assertThat(text("SELECT failure_code FROM cf_durable_run")).isEqualTo(
                         FrontierStepResult.WHILE_MAX_ITERATIONS_EXCEEDED);
@@ -881,21 +871,7 @@ public abstract class DurableEffectFaultContract {
                 String target = " WHERE run_id = '" + runId.value() + "'";
                 await(() -> number("SELECT COUNT(*) FROM cf_durable_effect" + target) == 1,
                         "the independent Turn lane must issue the recovery target");
-                AtomicReference<DurableStore.EffectClaim> lost = new AtomicReference<>();
-                await(() -> store
-                            .claimEffect(new DurableStore.EffectClaimRequest("lost-owner", DISPATCH, workerLease))
-                            .map(claim -> {
-                                lost.set(claim);
-                                return true;
-                            })
-                            .orElse(false), "the lost owner must acquire its actual dispatch lease");
-                DurableStore.EffectClaim old = lost.get();
-                assertThat(old.runId()).isEqualTo(runId);
-                assertThat(
-                        number(
-                                "SELECT COUNT(*) FROM cf_durable_effect_attempt" + target + " AND started_at IS NOT NULL")).isZero();
-                // Every policy recovers an invocation whose outcome is unknown, not an unused lease.
-                assertThat(store.beginEffectInvocation(old.lease())).isTrue();
+                DurableStore.EffectClaim old = beginLostDispatch(runId, workerLease);
                 assertThat(
                         number(
                                 "SELECT COUNT(*) FROM cf_durable_effect_attempt" + target + " AND started_at IS NOT NULL")).isOne();
@@ -963,6 +939,32 @@ public abstract class DurableEffectFaultContract {
             assertThat(engine.workerState()).isEqualTo(WorkerState.STOPPED);
         } finally {
             Actions.release.countDown();
+        }
+    }
+
+    private DurableStore.EffectClaim beginLostDispatch(ProcessRunId runId, Duration workerLease) throws Exception {
+        // Establish the independent observer before claiming the short dispatch lease.
+        try (var connection = database.getConnection();
+                var observer = connection.prepareStatement(
+                        "SELECT COUNT(*) FROM cf_durable_effect_attempt" + " WHERE CAST(run_id AS CHAR(36)) = ? AND started_at IS NOT NULL")) {
+            observer.setString(1, runId.value());
+            AtomicReference<DurableStore.EffectClaim> lost = new AtomicReference<>();
+            await(() -> store
+                        .claimEffect(new DurableStore.EffectClaimRequest("lost-owner", DISPATCH, workerLease))
+                        .map(claim -> {
+                            lost.set(claim);
+                            return true;
+                        })
+                        .orElse(false), "the lost owner must acquire its actual dispatch lease");
+            DurableStore.EffectClaim old = lost.get();
+            assertThat(old.runId()).isEqualTo(runId);
+            try (var rows = observer.executeQuery()) {
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getInt(1)).isZero();
+            }
+            // Recover an invocation whose outcome is unknown, not an unused lease.
+            assertThat(store.beginEffectInvocation(old.lease())).as("Begin the claimed lost-owner dispatch").isTrue();
+            return old;
         }
     }
 
@@ -1077,6 +1079,16 @@ public abstract class DurableEffectFaultContract {
                     new DurableProcessEngineConfig.Worker(true, null, workerLease, Duration.ofMillis(20),
                             Duration.ofSeconds(1), 10000, 32, 1, dispatchConcurrency, recoveryConcurrency))
             .build());
+    }
+
+    private ProcessRunId issueBeforeRestart(ProcessRuntimeMode mode) {
+        DefaultDurableProcessEngine issuer = runtime(mode);
+        try (issuer) {
+            return issue(issuer, false);
+        } finally {
+            engines.remove(issuer);
+            manualProcesses.remove(issuer).clearCaches();
+        }
     }
 
     private ProcessRunId issue(DefaultDurableProcessEngine engine, boolean invalidMapping) {
@@ -1209,32 +1221,6 @@ public abstract class DurableEffectFaultContract {
         }
     }
 
-    private static void terminateChild(Process child) {
-        boolean interrupted = Thread.interrupted();
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        try {
-            if (child.isAlive()) {
-                child.destroyForcibly();
-            }
-            while (child.isAlive()) {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) {
-                    break;
-                }
-                try {
-                    child.waitFor(remaining, TimeUnit.NANOSECONDS);
-                } catch (InterruptedException interruption) {
-                    interrupted = true;
-                }
-            }
-            assertThat(child.isAlive()).as("Crash-test child must physically exit before fixture cleanup").isFalse();
-        } finally {
-            if (interrupted) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
     private static void await(BooleanSupplier condition, String description) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
         do {
@@ -1244,14 +1230,6 @@ public abstract class DurableEffectFaultContract {
             Thread.sleep(20);
         } while (System.nanoTime() < deadline);
         throw new AssertionError(description);
-    }
-
-    private static String read(Path path) {
-        try {
-            return Files.readString(path);
-        } catch (Exception failure) {
-            return failure.toString();
-        }
     }
 
     private static Object invoke(Method method, Object target, Object[] arguments) throws Throwable {
@@ -1325,7 +1303,9 @@ public abstract class DurableEffectFaultContract {
     }
 
     public static final class Actions {
+        private static final HttpClient CLIENT = HttpClient.newHttpClient();
         private static volatile String endpoint;
+        private static volatile Path crashDirectory;
         private static final AtomicInteger CALLS = new AtomicInteger();
         private static final AtomicInteger RECONCILES = new AtomicInteger();
         private static volatile boolean park;
@@ -1336,9 +1316,13 @@ public abstract class DurableEffectFaultContract {
 
         public String dispatch(String effectId) throws Exception {
             CALLS.incrementAndGet();
+            Path directory = crashDirectory;
+            if (directory != null) {
+                Stage.SENDING_REQUEST.mark(directory);
+            }
             String result = request(effectId, true);
-            if (System.getProperty("cf.effect.crash.marker") != null) {
-                Files.writeString(Path.of(System.getProperty("cf.effect.crash.marker")), "external-committed");
+            if (directory != null) {
+                Stage.RESPONSE_CONFIRMED.mark(directory);
                 park = true;
             }
             if (park) {
@@ -1391,8 +1375,7 @@ public abstract class DurableEffectFaultContract {
             if (post) {
                 request.POST(HttpRequest.BodyPublishers.noBody());
             }
-            HttpResponse<String> response =
-                    HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
                 throw new IllegalStateException("external service status " + response.statusCode());
             }
@@ -1404,23 +1387,26 @@ public abstract class DurableEffectFaultContract {
      * Child process stops only after a confirmed remote receipt and before Effect result commit.
      */
     public static void main(String[] args) throws Exception {
+        Path directory = Path.of(args[4]);
+        Stage.OPENING_STORE.mark(directory);
         DataSource dataSource = new EnvironmentDataSource(args[1]);
         DurableStore store =
                 (DurableStore) Class.forName(args[0]).getConstructor(DataSource.class).newInstance(dataSource);
-        Actions.endpoint = args[3];
-        Path marker = Path.of(args[4]);
-        System.setProperty("cf.effect.crash.marker", marker.toString());
+        Stage.LOADING_DEFINITION.mark(directory);
         ProcessRunId runId = new ProcessRunId(args[5]);
+        var processId = store.findRunDefinition(runId).orElseThrow().rootProcess().processId();
+        // Prepare the exact retained Process and HTTP client before claiming the short Effect lease.
+        Stage.LOADING_RUNTIME.mark(directory);
         DurableProcessRuntimeManager runtimes = processes(store, ProcessRuntimeMode.valueOf(args[2]));
-        // This proof targets process death after the external response, not cold compilation under a short lease.
-        // Prepare the exact retained Process before claiming the Effect; a preparation failure is visible to the parent.
-        runtimes.loadRuntime(store.findRunDefinition(runId).orElseThrow().rootProcess().processId());
+        runtimes.loadRuntime(processId);
+        Stage.PREPARING_HTTP.mark(directory);
+        Actions.endpoint = args[3];
+        Actions.crashDirectory = directory;
+        Stage.CLAIMING_EFFECT.mark(directory);
         if (!runEffect(store, runtimes, DISPATCH, LEASE)) {
             throw new IllegalStateException("No Effect claimed by crash child");
         }
-        if (!Files.isRegularFile(marker)) {
-            throw new IllegalStateException("Crash child returned before the external-response cut point");
-        }
+        throw new IllegalStateException("Crash child returned instead of waiting for SIGKILL");
     }
 
     private record EnvironmentDataSource(String prefix) implements DataSource {

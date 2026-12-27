@@ -30,6 +30,7 @@ import com.alibaba.compileflow.durable.api.run.ProcessRunTermination;
 import com.alibaba.compileflow.durable.api.run.RunRetryCode;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -41,13 +42,41 @@ import org.junit.jupiter.api.Test;
  * @author yusu
  */
 abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContract {
-    // Pre-deadline checks span several independent database transactions.
+    // Leave room for the JDBC round trips that must finish before the first drain deadline.
     private static final Duration DRAIN_WINDOW = Duration.ofSeconds(5);
 
-    private static void awaitDrainDeadline(ProcessRunTermination intent) throws InterruptedException {
-        assertThat(intent.drainDeadline()).isEqualTo(intent.requestedAt().plus(DRAIN_WINDOW));
-        // Use the Store's interval so the test does not depend on clock alignment with the database.
-        Thread.sleep(Duration.between(intent.requestedAt(), intent.drainDeadline()).toMillis() + 100);
+    /**
+     * Reads the clock used by the Store to decide whether work is eligible.
+     *
+     * @return current scheduling authority time
+     * @throws Exception if the clock cannot be read
+     */
+    protected abstract Instant storeTime() throws Exception;
+
+    final void awaitDeadline(Instant deadline) throws Exception {
+        long started = System.nanoTime();
+        while (true) {
+            Instant now = storeTime();
+            if (!now.isBefore(deadline)) {
+                return;
+            }
+            if (System.nanoTime() - started >= Duration.ofSeconds(10).toNanos()) {
+                throw new AssertionError("Store clock " + now + " did not reach deadline " + deadline);
+            }
+            long remaining = Duration.between(now, deadline).toMillis();
+            Thread.sleep(Math.max(1, Math.min(remaining, 500)));
+        }
+    }
+
+    private void assertAwaitingDeadline(ProcessRunId runId, ProcessRunTermination intent) throws Exception {
+        var early = store().claimRun(new DurableStore.RunClaimRequest("before-deadline", LEASE));
+        // Sample after the attempt so a slow fixture cannot pass without exercising the early boundary.
+        assertThat(storeTime()).as("Store time after the early claim probe").isBefore(intent.drainDeadline());
+        assertThat(early).isEmpty();
+        ProcessRun pending = store().findRun(runId).orElseThrow();
+        assertThat(pending.status()).isEqualTo(ProcessRunStatus.RUNNABLE);
+        assertThat(pending.availableAt()).isEqualTo(intent.drainDeadline());
+        assertThat(pending.termination()).isEqualTo(intent);
     }
 
     /**
@@ -130,20 +159,21 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
                 .isEqualTo(DurableStore.EffectResultReceipt.ACCEPTED);
             DurableStore.RunClaim running = claimRun();
             var firstStop = acceptStop(run, failure).termination();
+            assertThat(firstStop.drainDeadline()).isEqualTo(firstStop.requestedAt().plus(DRAIN_WINDOW));
             assertThat(store().renewRunLeases(Set.of(running.lease()), LEASE)).isEmpty();
             DurableStore.RunClaim drain = claimRun();
             assertThat(drain.continuation()).isEqualTo(running.continuation());
             assertThat(drain.occurrenceResults()).hasSize(1);
             assertThat(store().commitRunTermination(drain.lease())).isTrue();
-            assertThat(store().findRun(run.runId()).orElseThrow().status().isTerminal()).isFalse();
-            assertThat(store().claimRun(new DurableStore.RunClaimRequest("before-original-deadline", LEASE))).isEmpty();
+            assertAwaitingDeadline(run.runId(), firstStop);
             assertThat(store().renewEffectLeases(Set.of(uncertain.lease()), LEASE)).containsExactly(uncertain.lease());
-            awaitDrainDeadline(firstStop);
+            awaitDeadline(firstStop.drainDeadline());
             DurableStore reopened = reopenStore();
             DurableStore.RunClaim seal =
                     reopened
                 .claimRun(new DurableStore.RunClaimRequest("after-original-deadline", LEASE))
                 .orElseThrow();
+            assertThat(seal.lease().runId()).isEqualTo(run.runId());
             assertThat(reopened.commitRunTermination(seal.lease())).isTrue();
             ProcessRun sealed = reopened.findRun(run.runId()).orElseThrow();
             assertThat(sealed.status()).isEqualTo(failure ? ProcessRunStatus.FAILED : ProcessRunStatus.CANCELLED);
@@ -642,16 +672,18 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         var intent = stopping.termination();
         assertThat(intent.policy().authorizationRef()).isEqualTo("test-authorized-stop");
         assertThat(intent.intentId()).isEqualTo(UUID.fromString(run.runId().value()));
+        assertThat(intent.drainDeadline()).isEqualTo(intent.requestedAt().plus(DRAIN_WINDOW));
         DurableStore.RunClaim initialDrain = claimRun();
         assertThat(initialDrain.boundedTermination()).isTrue();
         assertThat(store().commitRunTermination(initialDrain.lease())).isTrue();
         assertThat(store().findRun(run.runId()).orElseThrow().status().isTerminal()).isFalse();
         assertThat(store().requestCancel(new DurableStore.CancelCommand(run.runId())).termination()).isEqualTo(intent);
-        awaitDrainDeadline(intent);
+        awaitDeadline(intent.drainDeadline());
         DurableStore reopened = reopenStore();
         assertThat(reopened.findRun(run.runId()).orElseThrow().termination()).isEqualTo(intent);
         DurableStore.RunClaim due =
                 reopened.claimRun(new DurableStore.RunClaimRequest("recovered-stop", LEASE)).orElseThrow();
+        assertThat(due.lease().runId()).isEqualTo(run.runId());
         assertThat(due.continuation()).isEqualTo(initialDrain.continuation());
         assertThat(reopened.commitRunTermination(due.lease())).isTrue();
         ProcessRun sealed = reopened.findRun(run.runId()).orElseThrow();
@@ -685,7 +717,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         assertPendingEffectsParkUntilDeadline();
     }
 
-    private void assertPendingEffectsParkUntilDeadline() {
+    private void assertPendingEffectsParkUntilDeadline() throws Exception {
         Duration window = Duration.ofHours(1);
         ProcessRun run = startBoundedRun(window);
         issueTwoEffects(run.runId());
@@ -700,8 +732,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         DurableStore.RunClaim drain = claimRun();
         assertThat(drain.boundedTermination()).isTrue();
         assertThat(store().commitRunTermination(drain.lease())).isTrue();
-        assertThat(store().findRun(run.runId()).orElseThrow().status().isTerminal()).isFalse();
-        assertThat(store().claimRun(new DurableStore.RunClaimRequest("before-deadline", LEASE))).isEmpty();
+        assertAwaitingDeadline(run.runId(), intent);
         assertThat(reopenStore().claimRun(new DurableStore.RunClaimRequest("recovered-early", LEASE))).isEmpty();
     }
 
