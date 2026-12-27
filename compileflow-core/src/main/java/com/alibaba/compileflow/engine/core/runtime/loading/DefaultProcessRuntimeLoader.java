@@ -479,10 +479,16 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
                 runtimeLoadExecutor.execute(drain);
             } catch (RejectedExecutionException busy) {
                 // Any accepted worker can finish the batch. A fully occupied pool must fail fast.
-                if (i == 0) {
-                    owners.forEach(item -> item.fail(busy));
+                if (i > 0) {
+                    return;
                 }
-                return;
+                // Waiting for joined loads here could mask the rejection with an unrelated timeout.
+                List<RuntimeLoadFailure> failures = new ArrayList<>();
+                for (WarmUpLoad item : owners) {
+                    item.fail(busy);
+                    failures.add(new RuntimeLoadFailure(item.source().getCode(), busy));
+                }
+                throw batchFailure("Runtime warm-up failed for codes:", failures);
             } catch (RuntimeException | Error failure) {
                 WarmUpLoad item;
                 while ((item = owners.poll()) != null) {

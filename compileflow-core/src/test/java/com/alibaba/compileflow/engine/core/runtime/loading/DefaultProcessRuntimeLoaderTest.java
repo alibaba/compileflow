@@ -1018,6 +1018,43 @@ class DefaultProcessRuntimeLoaderTest {
     }
 
     @Test
+    void rejectedWarmUpDoesNotWaitForOrCancelJoinedCompilation() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ProcessRuntimeFactory factory =
+                (compiled, loader) -> {
+            started.countDown();
+            await(release);
+            return TEST_RUNTIME;
+        };
+        try (TestHarness harness =
+                TestHarness.create(DefaultProcessRuntimeLoaderTest::compilation, factory, Duration.ofSeconds(30), 1, 0)) {
+            ClassLoader loader = getClass().getClassLoader();
+            ProcessRuntimeRequest shared = inline("shared", "<process/>");
+            ProcessRuntimeRequest rejected = inline("rejected", "<process/>");
+            var original = callers.submit(() -> harness.service.loadExactSync(shared, loader));
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                var batch = callers.submit(() -> harness.service.loadExactBatch(loader, shared, rejected));
+                assertThatThrownBy(() -> batch.get(5, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOfSatisfying(CompileFlowException.class, failure -> {
+                        assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.CF_EXEC_005);
+                        assertThat(failure).hasMessageContaining("[rejected]");
+                        assertThat(failure.getSuppressed()).singleElement().isInstanceOf(
+                                RejectedExecutionException.class);
+                    });
+                assertThat(original.isDone()).isFalse();
+            } finally {
+                release.countDown();
+            }
+            ProcessRuntimeEntry compiled = original.get(5, TimeUnit.SECONDS);
+            assertThat(harness.cache.getIfPresent(compiled.getRuntimeIdentity())).isSameAs(compiled);
+            assertThat(harness.cache.size()).isOne();
+        }
+    }
+
+    @Test
     void exactBatchWarmsRuntimesWithoutCreatingBindings() {
         ProcessRuntimeRequest first = inline("order.checkout", "<process id='first'/>");
         ProcessRuntimeRequest second = inline("invoice.create", "<process id='second'/>");
