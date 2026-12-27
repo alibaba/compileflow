@@ -266,8 +266,10 @@ On embedded replay, an event revision is a lower bound. Even after a restart, a 
 over an older activation. During route publication the node retains both the previous and incoming versions until the
 publication result identifies the visible route. A superseding request cannot release a version still in use by that route.
 
-If a delivery cannot be acknowledged, the next claim starts after its ID. A successful delivery or the end of the
-scan returns the dispatcher to the oldest eligible record. Database leases still determine which dispatcher owns a record.
+After the first unacknowledged delivery, the dispatcher looks for a record with a higher ID. If failures continue,
+it alternates between the oldest eligible record and the next higher ID in the scan. Retrying an older record keeps
+the scan position. A successful delivery or the end of the scan resets it to the oldest eligible record.
+Database leases still determine which dispatcher owns each record.
 
 Both follow these delivery rules:
 

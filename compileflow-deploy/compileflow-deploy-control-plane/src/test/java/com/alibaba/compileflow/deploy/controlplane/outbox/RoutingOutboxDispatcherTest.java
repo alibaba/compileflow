@@ -39,6 +39,7 @@ import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxRecord;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxStore;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -306,6 +307,36 @@ class RoutingOutboxDispatcherTest {
         assertThat(single.dispatch().delivered()).isZero();
         verify(deliveryTarget, times(2)).deliver("slow", "{}");
         verify(deliveryTarget).deliver("ready", "{}");
+    }
+
+    @Test
+    void consecutiveFailuresAlternateOldestRetriesWithForwardProgressAcrossSingleRecordCycles() throws Exception {
+        var single = new RoutingOutboxDispatcher(outboxRepository, deliveryTarget, policy(1));
+        var attempted = new ArrayList<Long>();
+        // The first row is eligible again at every poll, and newer rows keep failing too.
+        when(outboxRepository.claimPending(eq(1), anyString(), anyLong())).thenReturn(List.of(
+                pendingRecord(1L, "key1", "{}")));
+        when(outboxRepository.claimPendingAfter(anyLong(), eq(1), anyString(), anyLong())).thenAnswer(call -> {
+            long next = call.<Long>getArgument(0) + 1L;
+            return next <= 4L ? List.of(pendingRecord(next, "key" + next, "{}")) : List.of();
+        });
+        doThrow(new IllegalStateException("projection offline")).when(deliveryTarget).deliver(anyString(), anyString());
+        when(outboxRepository.markFailed(anyLong(), anyString(), anyString(), anyInt(), anyLong())).thenAnswer(call -> {
+            attempted.add(call.getArgument(0));
+            return 1;
+        });
+
+        for (int cycle = 0; cycle < 6; cycle++) {
+            assertThat(single.dispatch()).isEqualTo(new RoutingOutboxDispatcher.DispatchResult(1, 0, true));
+        }
+        assertThat(attempted).containsExactly(1L, 2L, 1L, 3L, 1L, 4L);
+        // The next forward scan runs out of rows. Wrap to the oldest and advance from it again.
+        attempted.clear();
+        for (int cycle = 0; cycle < 3; cycle++) {
+            single.dispatch();
+        }
+        assertThat(attempted).containsExactly(1L, 1L, 2L);
+        verify(outboxRepository, never()).markDelivered(anyLong(), anyString());
     }
 
     @Test

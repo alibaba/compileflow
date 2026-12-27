@@ -44,6 +44,7 @@ public final class RoutingOutboxDispatcher {
     private volatile boolean stopped = false;
     // Consecutive dispatch cycles can run on different threads, even with batchSize=1.
     private volatile long resumeAfterId;
+    private volatile boolean checkOldest;
 
     public RoutingOutboxDispatcher(RoutingOutboxStore outboxRepository, RoutingStateDeliveryTarget deliveryTarget,
             RoutingOutboxDispatchPolicy policy) {
@@ -84,6 +85,7 @@ public final class RoutingOutboxDispatcher {
             }
             List<RoutingOutboxRecord> claimed = claimNext();
             if (claimed.isEmpty()) {
+                resetScan();
                 break;
             }
             if (claimed.size() != 1) {
@@ -94,22 +96,31 @@ public final class RoutingOutboxDispatcher {
             RoutingOutboxRecord record = claimed.get(0);
             int acknowledged = dispatchClaimed(record);
             delivered += acknowledged;
-            resumeAfterId = acknowledged == 1 ? 0L : record.getId();
+            if (acknowledged == 1) {
+                resetScan();
+            } else {
+                // Alternate forward progress with overdue retries, even when every delivery fails.
+                checkOldest = resumeAfterId != 0L && !checkOldest;
+                resumeAfterId = Math.max(resumeAfterId, record.getId());
+            }
         }
         return new DispatchResult(claimedCount, delivered, claimedCount >= policy.batchSize());
     }
 
+    private void resetScan() {
+        resumeAfterId = 0L;
+        checkOldest = false;
+    }
+
     private List<RoutingOutboxRecord> claimNext() {
-        // A slow delivery can exhaust its lease before either acknowledgement is stored.
-        // Advance past it once, then wrap so older retries are not starved by new arrivals.
         long cursor = resumeAfterId;
-        if (cursor != 0L) {
+        if (cursor != 0L && !checkOldest) {
             List<RoutingOutboxRecord> next =
                     outboxRepository.claimPendingAfter(cursor, 1, claimantId, policy.claimLeaseMs());
             if (!next.isEmpty()) {
                 return next;
             }
-            resumeAfterId = 0L;
+            resetScan();
         }
         return outboxRepository.claimPending(1, claimantId, policy.claimLeaseMs());
     }
