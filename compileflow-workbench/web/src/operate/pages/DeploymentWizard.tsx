@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
+import { commandIntent, commitOutcome, type CommitOutcome } from '@/operate/api/commandRecovery'
 import { createDeployment, getDeploymentRoute } from '@/operate/api/deployments'
 import { PublishedVersionReviewButton } from '@/operate/components/PublishedVersionReview'
 import { parseProblemDetail } from '@/shared/api/errorHandler'
@@ -35,7 +36,6 @@ import type {
 } from '@/shared/contracts'
 import { useDebounce } from '@/shared/hooks/useDebounce'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
-import { createUniqueId } from '@/shared/identifiers'
 import { buildDeploymentDetailPath, ROUTES } from '@/shared/navigation/routes'
 
 import styles from './DeploymentWizard.module.css'
@@ -43,7 +43,7 @@ import styles from './DeploymentWizard.module.css'
 const { Option } = Select
 const { TextArea } = Input
 
-type DeployStatus = 'idle' | 'deploying' | 'success' | 'failed'
+type DeployStatus = 'idle' | 'deploying' | 'success'
 
 interface DeploymentFormValues {
   processCode?: string
@@ -62,13 +62,13 @@ interface WizardStep {
   title: string
 }
 
-interface RouteRecovery {
+interface RouteReview {
   fingerprint: string
-  state: 'required' | 'loading' | 'ready'
+  state: 'conflict' | 'loading' | 'failed' | 'ready'
   route?: DeploymentRoute
-  failed?: boolean
-  conflicted?: boolean
-  submitted?: boolean
+  refreshed?: boolean
+  outcome?: CommitOutcome
+  warning?: string
 }
 
 interface DeploymentWizardState {
@@ -98,7 +98,7 @@ interface DeploymentWizardState {
   retryProcesses: () => void
   retryVersions: () => void
   reloadRoute: () => Promise<void>
-  routeRecovery: RouteRecovery | undefined
+  routeReview: RouteReview | undefined
   selectedAliasPreset: ReturnType<typeof getDeploymentAliasPreset> | undefined
   selectedVersion: ProcessVersion | undefined
   selectedStrategy: DeploymentFormValues['strategy']
@@ -117,11 +117,9 @@ function createSteps(t: TFunction): WizardStep[] {
   ]
 }
 
-function createDeploymentRequest(
-  formData: DeploymentFormValues,
-  expectedRouteRevision: string,
-  idempotencyKey: string
-): DeploymentRequest {
+function deploymentFields(
+  formData: DeploymentFormValues
+): Omit<DeploymentRequest, 'expectedRouteRevision' | 'idempotencyKey'> {
   const processCode = formData.processCode
   if (!processCode || !formData.version || !formData.alias) {
     throw new Error('Deployment form is incomplete')
@@ -131,8 +129,6 @@ function createDeploymentRequest(
     version: formData.version,
     alias: formData.alias,
     strategy: formData.strategy ?? 'all_at_once',
-    expectedRouteRevision,
-    idempotencyKey,
     canaryWeightBps: formData.strategy === 'canary' ? formData.canaryWeightBps : undefined,
     notes: formData.notes,
   }
@@ -414,15 +410,14 @@ function useDeploymentSubmission(formData: DeploymentFormValues, t: TFunction) {
   const { message } = App.useApp()
   const [deployStatus, setDeployStatus] = useState<DeployStatus>('idle')
   const [createdDeploymentId, setCreatedDeploymentId] = useState<string>()
-  const [routeRecovery, setRouteRecovery] = useState<RouteRecovery>()
-  const submission = useRef<{ fingerprint: string; request: DeploymentRequest } | null>(null)
+  const [routeReview, setRouteReview] = useState<RouteReview>()
   const submitting = useRef(false)
   const active = useRef(true)
   const fingerprint =
     formData.processCode && formData.version && formData.alias
-      ? JSON.stringify(createDeploymentRequest(formData, '0', ''))
+      ? JSON.stringify(deploymentFields(formData))
       : undefined
-  const recovery = routeRecovery?.fingerprint === fingerprint ? routeRecovery : undefined
+  const review = routeReview?.fingerprint === fingerprint ? routeReview : undefined
 
   useEffect(() => {
     active.current = true
@@ -431,90 +426,77 @@ function useDeploymentSubmission(formData: DeploymentFormValues, t: TFunction) {
     }
   }, [])
 
-  const prepareReview = useCallback(
-    async (values: DeploymentFormValues, force = false) => {
+  const readRoute = useCallback(
+    async (values: DeploymentFormValues, refresh = false) => {
       if (submitting.current) return
-      const fields = createDeploymentRequest(values, '0', '')
-      const nextFingerprint = JSON.stringify(fields)
-      // Returning to Review must retain an uncertain request or a definitive conflict.
-      if (!force && routeRecovery?.fingerprint === nextFingerprint) return
-      const conflicted = force && routeRecovery?.conflicted
+      const fields = deploymentFields(values)
+      const fingerprint = JSON.stringify(fields)
+      // Back -> Review must never silently rebase a previously submitted command.
+      if (!refresh && routeReview?.fingerprint === fingerprint) return
       submitting.current = true
-      setRouteRecovery({ fingerprint: nextFingerprint, state: 'loading', conflicted })
+      setDeployStatus('idle')
+      setRouteReview({ fingerprint, state: 'loading', refreshed: refresh })
       try {
         const route = await getDeploymentRoute(fields.processCode, fields.alias)
-        submission.current = {
-          fingerprint: nextFingerprint,
-          request: {
-            ...fields,
-            expectedRouteRevision: route?.revision ?? '0',
-            idempotencyKey: createUniqueId(),
-          },
-        }
-        setRouteRecovery({ fingerprint: nextFingerprint, state: 'ready', route, conflicted })
-        setDeployStatus('idle')
+        const warning =
+          deploymentWarning(route, fields.strategy, fields.version) ??
+          (route?.stableVersion === fields.version ? 'deployment.wizard.alreadyStable' : undefined)
+        setRouteReview({ fingerprint, state: 'ready', route, warning, refreshed: refresh })
       } catch {
-        setRouteRecovery({
-          fingerprint: nextFingerprint,
-          state: 'required',
-          failed: true,
-          conflicted,
-        })
+        setRouteReview({ fingerprint, state: 'failed', refreshed: refresh })
       } finally {
         submitting.current = false
       }
     },
-    [routeRecovery]
+    [routeReview]
   )
 
   const handleDeploy = useCallback(async () => {
-    const intent = submission.current
-    if (
-      submitting.current ||
-      recovery?.state !== 'ready' ||
-      !intent ||
-      intent.fingerprint !== fingerprint ||
-      (formData.strategy === 'canary' && !recovery.route?.stableVersion)
-    )
-      return
+    if (submitting.current || review?.state !== 'ready' || review.warning) return
     submitting.current = true
     setDeployStatus('deploying')
-    // An uncertain response must replay the exact body, including the reviewed CAS revision.
-    setRouteRecovery({ ...recovery, submitted: true })
+    const expectedRouteRevision = review.route?.revision ?? '0'
+    const intent = commandIntent(['deploy', review.fingerprint, expectedRouteRevision])
     try {
-      const deployment = await createDeployment(intent.request)
+      const deployment = await createDeployment({
+        ...deploymentFields(formData),
+        expectedRouteRevision,
+        idempotencyKey: intent.key,
+      })
+      intent.release()
       setCreatedDeploymentId(deployment.id)
       setDeployStatus('success')
     } catch (error) {
-      setDeployStatus('failed')
-      if (isRouteRevisionConflict(error)) {
-        setRouteRecovery({ fingerprint: intent.fingerprint, state: 'required', conflicted: true })
+      const outcome = review.outcome === 'COMMITTED' ? 'COMMITTED' : commitOutcome(error)
+      const conflict = outcome === 'NOT_COMMITTED' && isRouteRevisionConflict(error)
+      if (conflict) intent.release()
+      setDeployStatus('idle')
+      if (conflict) {
+        setRouteReview({ fingerprint: review.fingerprint, state: 'conflict' })
+      } else {
+        setRouteReview({ ...review, outcome })
       }
-      if (active.current) message.error(t('deployment.wizard.deployFailed'))
+      if (active.current && outcome !== 'COMMITTED')
+        message.error(t('deployment.wizard.deployFailed'))
     } finally {
       submitting.current = false
     }
-  }, [fingerprint, formData.strategy, message, recovery, t])
-
-  const reloadRoute = useCallback(async () => {
-    if (recovery?.state === 'required') await prepareReview(formData, true)
-  }, [formData, prepareReview, recovery])
+  }, [formData, message, review, t])
 
   const resetDeployment = useCallback(() => {
     setCreatedDeploymentId(undefined)
     setDeployStatus('idle')
-    setRouteRecovery(undefined)
-    submission.current = null
+    setRouteReview(undefined)
   }, [])
 
   return {
     createdDeploymentId,
     deployStatus,
     handleDeploy,
-    prepareReview,
-    reloadRoute,
+    readRoute,
+    reloadRoute: () => readRoute(formData, true),
     resetDeployment,
-    routeRecovery: recovery,
+    routeReview: review,
   }
 }
 
@@ -594,11 +576,11 @@ function useDeploymentWizardState(
       const reviewedValues = { ...formData, ...values }
       setFormData(reviewedValues)
       setCurrent((step) => step + 1)
-      if (current === 1) await deployment.prepareReview(reviewedValues)
+      if (current === 1) await deployment.readRoute(reviewedValues)
     } finally {
       advancing.current = false
     }
-  }, [current, deployment.prepareReview, form, formData])
+  }, [current, deployment.readRoute, form, formData])
 
   const handlePrev = useCallback(() => setCurrent((step) => step - 1), [])
 
@@ -637,7 +619,7 @@ function useDeploymentWizardState(
     retryProcesses: processOptions.retryProcesses,
     retryVersions: processVersions.retryVersions,
     reloadRoute: deployment.reloadRoute,
-    routeRecovery: deployment.routeRecovery,
+    routeReview: deployment.routeReview,
     selectedAliasPreset,
     selectedVersion,
     selectedStrategy,
@@ -843,20 +825,12 @@ function AliasStep({ state, t }: { state: DeploymentWizardState; t: TFunction })
   )
 }
 
-function routeReviewMessage(recovery: RouteRecovery): string {
-  if (recovery.state === 'loading') return 'deployment.wizard.routeReading'
-  if (!recovery.failed) return 'deployment.wizard.routeConflictDescription'
-  return recovery.conflicted
-    ? 'deployment.wizard.routeReloadFailed'
-    : 'deployment.wizard.initialRouteFailed'
-}
-
 function RoutePreviewDetails({
-  recovery,
+  review,
   formData,
   t,
 }: {
-  recovery: RouteRecovery
+  review: RouteReview
   formData: DeploymentFormValues
   t: TFunction
 }) {
@@ -865,26 +839,30 @@ function RoutePreviewDetails({
     <>
       <p>
         {t(
-          recovery.submitted
+          review.outcome
             ? 'deployment.wizard.submittedRoute'
             : 'deployment.wizard.reviewRefreshedRoute'
         )}
       </p>
-      {recovery.route ? (
+      {review.route ? (
         <dl className={styles.confirmGrid}>
           <dt>{t('deployment.wizard.currentStableVersion')}</dt>
-          <dd>{recovery.route.stableVersion ?? t('deployment.retiredAlias')}</dd>
+          <dd>{review.route.stableVersion ?? t('deployment.retiredAlias')}</dd>
           <dt>{t('deployment.wizard.currentCandidateVersion')}</dt>
-          <dd>{recovery.route.candidateVersion ?? t('deployment.wizard.noCandidate')}</dd>
+          <dd>{review.route.candidateVersion ?? t('deployment.wizard.noCandidate')}</dd>
           <dt>{t('deployment.wizard.currentCandidateWeight')}</dt>
-          <dd>{recovery.route.candidateWeightBps ?? 0} bps</dd>
+          <dd>
+            {review.route.candidateWeightBps ?? 0} bps
+            {review.route.candidateWeightBps != null &&
+              ' (' + review.route.candidateWeightBps / 100 + '%)'}
+          </dd>
         </dl>
       ) : (
         <p>{t('deployment.wizard.routeAbsent')}</p>
       )}
       <dl className={styles.confirmGrid}>
         <dt>{t('deployment.wizard.targetStableVersion')}</dt>
-        <dd>{canary ? (recovery.route?.stableVersion ?? '—') : formData.version}</dd>
+        <dd>{canary ? (review.route?.stableVersion ?? '—') : formData.version}</dd>
         <dt>{t('deployment.wizard.targetCandidateVersion')}</dt>
         <dd>{canary ? formData.version : t('deployment.wizard.noCandidate')}</dd>
         <dt>{t('deployment.wizard.targetCandidateWeight')}</dt>
@@ -894,82 +872,109 @@ function RoutePreviewDetails({
   )
 }
 
-function RouteRecoveryNotice({
-  recovery,
+const outcomeMessage = {
+  COMMITTED: 'deployment.commitPending',
+  UNKNOWN: 'deployment.commitUnknown',
+  NOT_COMMITTED: 'deployment.wizard.notCommitted',
+} as const
+
+function RouteReviewNotice({
+  review,
   formData,
   reload,
   t,
 }: {
-  recovery: RouteRecovery
+  review: RouteReview
   formData: DeploymentFormValues
   reload: () => Promise<void>
   t: TFunction
 }) {
-  if (recovery.state !== 'ready') {
+  if (review.state === 'loading') {
+    return <Alert type="info" showIcon title={t('deployment.wizard.routeReading')} />
+  }
+  const reloadButton = (
+    <Button onClick={() => void reload()}>{t('deployment.wizard.reloadRoute')}</Button>
+  )
+  if (review.state !== 'ready') {
+    const conflict = review.state === 'conflict'
     return (
       <Alert
-        type={recovery.state === 'loading' ? 'info' : 'warning'}
+        type="warning"
         showIcon
-        title={t(
-          recovery.conflicted ? 'deployment.wizard.routeConflict' : 'deployment.wizard.routeReview'
-        )}
-        description={t(routeReviewMessage(recovery))}
-        action={
-          <Button
-            loading={recovery.state === 'loading'}
-            disabled={recovery.state === 'loading'}
-            onClick={() => void reload()}
-          >
-            {t('deployment.wizard.reloadRoute')}
-          </Button>
+        title={conflict ? t('deployment.wizard.routeConflict') : t('deployment.wizard.routeReview')}
+        description={
+          conflict
+            ? t('deployment.wizard.routeConflictDescription')
+            : review.refreshed
+              ? t('deployment.wizard.routeReloadFailed')
+              : t('deployment.wizard.initialRouteFailed')
         }
+        action={reloadButton}
       />
     )
   }
+
+  const { route, outcome, warning } = review
+  const revision = route?.revision ?? '0'
+  const preview = <RoutePreviewDetails review={review} formData={formData} t={t} />
+  if (outcome)
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        title={t('deployment.wizard.originalRoute', { revision })}
+        description={
+          <>
+            <p>{t(outcomeMessage[outcome])}</p>
+            {preview}
+          </>
+        }
+      />
+    )
   return (
     <Alert
-      type="info"
+      type={warning ? 'warning' : 'info'}
       showIcon
-      title={t('deployment.wizard.refreshedRouteRevision', {
-        revision: recovery.route?.revision ?? '0',
-      })}
-      description={<RoutePreviewDetails recovery={recovery} formData={formData} t={t} />}
+      title={t('deployment.wizard.refreshedRouteRevision', { revision })}
+      action={warning && reloadButton}
+      description={
+        <>
+          {warning && (
+            <p>
+              {t(
+                warning === 'deployment.needStable'
+                  ? 'deployment.wizard.canaryNeedsStable'
+                  : warning
+              )}
+            </p>
+          )}
+          {preview}
+        </>
+      }
     />
   )
 }
 
-function isDeploymentReviewReady(
-  formData: DeploymentFormValues,
-  recovery: RouteRecovery | undefined
-): boolean {
-  return (
-    recovery?.state === 'ready' &&
-    (formData.strategy !== 'canary' || Boolean(recovery.route?.stableVersion))
-  )
-}
-
 function RouteConfirmation({ state, t }: { state: DeploymentWizardState; t: TFunction }) {
-  if (!state.routeRecovery) return null
+  const review = state.routeReview
+  if (!review) return null
   return (
     <>
-      <RouteRecoveryNotice
-        recovery={state.routeRecovery}
+      <RouteReviewNotice
+        review={review}
         formData={state.formData}
         reload={state.reloadRoute}
         t={t}
       />
-      {state.routeRecovery.state === 'ready' &&
-        (isDeploymentReviewReady(state.formData, state.routeRecovery) ? (
-          <Alert
-            title={t('deployment.wizard.readyTitle')}
-            description={t('deployment.wizard.readyDesc')}
-            type="success"
-            showIcon
-            icon={<CheckOutlined />}
-          />
-        ) : (
-          <Alert type="warning" showIcon title={t('deployment.wizard.canaryNeedsStable')} />
-        ))}
+      {review.state === 'ready' && !review.warning && !review.outcome && (
+        <Alert
+          title={t('deployment.wizard.readyTitle')}
+          description={t('deployment.wizard.readyDesc')}
+          type="success"
+          showIcon
+          icon={<CheckOutlined />}
+        />
+      )}
     </>
   )
 }
@@ -1071,19 +1076,17 @@ function WizardActions({
   t: TFunction
 }) {
   const deploying = state.deployStatus === 'deploying'
-  const readingRoute = state.routeRecovery?.state === 'loading'
-  const routeNeedsReview = !isDeploymentReviewReady(state.formData, state.routeRecovery)
+  const busy = deploying || state.routeReview?.state === 'loading'
+  const routeNeedsReview =
+    state.routeReview?.state !== 'ready' || Boolean(state.routeReview.warning)
 
   return (
     <div className={styles.actions}>
-      <Button
-        onClick={() => navigate(ROUTES.OPERATE_DEPLOYMENTS)}
-        disabled={deploying || readingRoute}
-      >
+      <Button onClick={() => navigate(ROUTES.OPERATE_DEPLOYMENTS)} disabled={busy}>
         {t('common.cancel')}
       </Button>
       <Space wrap>
-        {state.current > 0 && !deploying && !readingRoute && (
+        {state.current > 0 && !busy && (
           <Button onClick={state.handlePrev}>{t('common.previous')}</Button>
         )}
         {state.current < stepCount - 1 && (
@@ -1111,9 +1114,13 @@ function WizardActions({
               )
             }
             loading={deploying}
-            disabled={deploying || readingRoute || !!routeNeedsReview}
+            disabled={busy || routeNeedsReview}
           >
-            {deploying ? t('deployment.wizard.deploying') : t('deployment.deploy')}
+            {deploying
+              ? t('deployment.wizard.deploying')
+              : state.routeReview?.outcome === 'COMMITTED'
+                ? t('deployment.wizard.retryReceipt')
+                : t('deployment.deploy')}
           </Button>
         )}
       </Space>

@@ -3,6 +3,7 @@ import type { MessageInstance } from 'antd/es/message/interface'
 import type { TFunction } from 'i18next'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { notifyMutationProblem, withCommandIntent } from '@/operate/api/commandRecovery'
 import {
   abortCanary,
   evaluateCanaryHealth,
@@ -22,7 +23,6 @@ import type {
   DeploymentRoute,
 } from '@/shared/contracts'
 import { toError } from '@/shared/errors'
-import { createUniqueId } from '@/shared/identifiers'
 import { createLogger } from '@/shared/logging/logger'
 
 const logger = createLogger('DeploymentDetail')
@@ -294,7 +294,7 @@ function useDeploymentMutationRunner(
       } catch (error) {
         if (!isCurrent()) return undefined
         logger.error(notice.log, toError(error), { deploymentId: id })
-        message.error(t(notice.failure))
+        notifyMutationProblem(error, message, t, notice.failure)
         await loadDetail(false)
         return undefined
       } finally {
@@ -326,8 +326,6 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
   const state = useDeploymentDetailState(id, message, t)
   const { canaryValue, deployment, loadDetail, loadState, route, setHealth } = state
   const [action, setAction] = useState<DeploymentAction>()
-  const rollbackIntents = useRef(new Map<string, string>())
-  const retirementIntents = useRef(new Map<string, string>())
   const beginAction = useDeploymentActionLifetime(id, setAction)
   const runMutation = useDeploymentMutationRunner(id, beginAction, state, message, t)
   const retirementRoute = getRetirementRoute(deployment, route)
@@ -393,12 +391,9 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
         if (isCanaryInProgress) {
           return abortCanary(id, deployment.revision, 'Operator restored the stable version')
         }
-        const intent = `${id}\u0000${deployment.routeRevision}`
-        const idempotencyKey = rollbackIntents.current.get(intent) ?? createUniqueId()
-        rollbackIntents.current.set(intent, idempotencyKey)
-        const updated = await rollbackDeployment(id, deployment.routeRevision, idempotencyKey)
-        rollbackIntents.current.delete(intent)
-        return updated
+        return withCommandIntent(['rollback', id, deployment.routeRevision], (key) =>
+          rollbackDeployment(id, deployment.routeRevision, key)
+        )
       },
       {
         success: isCanaryInProgress ? 'deployment.abortSuccess' : 'deployment.rollbackSuccess',
@@ -414,17 +409,11 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
     return runMutation(
       'retire-alias',
       async () => {
-        const intent = `${id}\u0000${retirementRoute.revision}`
-        const key = retirementIntents.current.get(intent) ?? createUniqueId()
-        retirementIntents.current.set(intent, key)
-        const retired = await retireDeploymentAlias(
-          deployment.processCode,
-          deployment.alias,
-          retirementRoute.revision,
-          key
+        const { processCode, alias } = deployment
+        const { revision } = retirementRoute
+        return withCommandIntent(['retire', processCode, alias, revision], (key) =>
+          retireDeploymentAlias(processCode, alias, revision, key)
         )
-        retirementIntents.current.delete(intent)
-        return retired
       },
       {
         success: 'deployment.retireSuccess',

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 import { markerProcessXml } from './integration/support/markerProcess'
-import { assertNoPageErrors, shot, TIMEOUT, trackErrors } from './journey-helpers'
+import { assertNoPageErrors, namedCanvasNode, shot, TIMEOUT, trackErrors } from './journey-helpers'
 
 const SERVER = process.env.COMPILEFLOW_E2E_SERVER_URL ?? 'http://127.0.0.1:8083'
 
@@ -78,12 +78,7 @@ test.describe('All-in-one Workbench smoke', () => {
     await expect(page.locator('.ant-tag').filter({ hasText: code }).first()).toBeVisible({
       timeout: TIMEOUT,
     })
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText('Marker', { exact: true }) })
-        .first()
-    ).toBeVisible({
+    await expect(namedCanvasNode(page, 'Marker').first()).toBeVisible({
       timeout: TIMEOUT,
     })
     await shot(page, '251-aio-designer')

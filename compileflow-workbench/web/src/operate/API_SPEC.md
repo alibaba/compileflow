@@ -220,6 +220,14 @@ The response does not expose a total history count or silently truncate an unbou
 was read appear on a later request after its cursor without shifting previously read events. Workbench loads another
 history page only after an explicit Load More action and retains previously read pages when a continuation fails.
 
+### Confirming and recovering changes
+
+Before enabling Deploy, the wizard reads the Alias and displays the route revision, stable Version and any candidate with its weight. An absent Alias has revision zero. A retired Alias retains its positive revision. Confirmation submits the reviewed revision unchanged. A concurrent modification requires a fresh read and another explicit confirmation.
+
+Workbench keeps the 128 most recent unacknowledged publish, deploy, rollback and retirement request identities in memory for the current application session. The same operation and request fields, including the original revision, reuse the key after navigating between pages. Acknowledging a request releases its key. Choosing **Forget request** after a publication problem permits another publication of the same snapshot and does not undo an earlier commit.
+
+A full browser reload, opening another tab or leaving the application can lose those keys. Check published versions, deployment history and the current Alias before creating a new request. Clients that need recovery across sessions should retain their own original keys and request bodies.
+
 ### Deployment Response Recovery
 
 An error response does not always mean the route change failed. Deployment domain errors include a `commitOutcome` Problem Detail property: `COMMITTED`, `NOT_COMMITTED`, or `UNKNOWN`. `COMMITTED` confirms the authoritative mutation, not projection or local readiness. `NOT_COMMITTED` concerns this attempt only; an earlier attempt may already have succeeded. When the outcome is unknown or no response was received, inspect authoritative state before retrying. In `EMBEDDED` mode, the Server first saves the deployment, Alias, audit event, and routing Outbox record in one transaction. It then waits for the selected version to become executable locally. If no runtime installation slot is available or that wait times out, the response can be `503 CONVERGENCE_FAILED` even though the route was saved.

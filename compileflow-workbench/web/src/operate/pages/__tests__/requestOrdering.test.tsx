@@ -42,9 +42,9 @@ vi.mock('@/shared/api/processes', () => ({
 }))
 
 const message = {
-  warning: vi.fn(),
   error: vi.fn(),
   success: vi.fn(),
+  warning: vi.fn(),
 } as unknown as MessageInstance
 
 vi.mock('antd', async (importOriginal) => {
@@ -158,10 +158,15 @@ describe('latest request ordering', () => {
         processCode: source.code,
         projectionPending: true,
         messages: [t('process.projectionRetry')],
+        pending: { title: 'process.projectionPending', discard: expect.any(Function) },
       })
       await act(async () => result.current.handlePublish(source.code, source.revision))
       expect(result.current.publicationFailure?.projectionPending).toBeUndefined()
       expect(publish.mock.calls[1]).toEqual(publish.mock.calls[0])
+      act(() => result.current.publicationFailure?.pending?.discard())
+      expect(result.current.publicationFailure).toBeNull()
+      const fresh = result.current.publicationIntent(source.code, source.revision)
+      expect(fresh.idempotencyKey).not.toBe(publish.mock.calls[0][2])
       publish.mockReset()
     }
   )
@@ -291,6 +296,55 @@ describe('latest request ordering', () => {
       'Process COMPILE stage failed.',
       translate('process.preflightNextSteps'),
     ])
+    vi.mocked(publishProcess).mockReset()
+  })
+
+  it('replays a lost publication across remounts and clears only acknowledged requests', async () => {
+    const catalog = listMockProcesses()
+    const { code, revision } = catalog.data[0]
+    vi.mocked(listProcesses).mockResolvedValue(catalog)
+    vi.mocked(publishProcess)
+      .mockRejectedValueOnce(new Error('response lost'))
+      .mockRejectedValueOnce({
+        isAxiosError: true,
+        response: {
+          status: 503,
+          data: {
+            title: 'Projection error',
+            detail: 'Unavailable',
+            commitOutcome: 'COMMITTED',
+          },
+        },
+      })
+      .mockResolvedValue({
+        processCode: code,
+        version: 'v1',
+        modelType: 'TBBPM',
+        createdAt: '2026-09-07T00:00:00Z',
+        publishedBy: 'tester',
+      })
+    const mountPage = () =>
+      renderHook(() => useProcessManagementData(translate, vi.fn()), {
+        wrapper: routerWrapper,
+      })
+    const initial = mountPage()
+    await waitFor(() => expect(initial.result.current.loading).toBe(false))
+    const preview = initial.result.current.publicationIntent(code, revision)
+    await act(async () => initial.result.current.handlePublish(code, revision))
+    expect(message.warning).toHaveBeenCalledWith(translate('process.publishUnknown'))
+    initial.unmount()
+    const reopened = mountPage()
+    await waitFor(() => expect(reopened.result.current.loading).toBe(false))
+    await act(async () => reopened.result.current.handlePublish(code, revision))
+    expect(message.warning).toHaveBeenCalledWith(translate('process.publishCommitted'))
+    expect(message.error).not.toHaveBeenCalled()
+    await act(async () => reopened.result.current.handlePublish(code, revision))
+    await act(async () => reopened.result.current.handlePublish(code, revision))
+    const [first, retry, receipt, next] = vi.mocked(publishProcess).mock.calls
+    expect(first[2]).toBe(preview.idempotencyKey)
+    expect(retry).toEqual(first)
+    expect(receipt).toEqual(first)
+    expect(next[2]).not.toBe(first[2])
     vi.mocked(publishProcess).mockReset()
   })
 

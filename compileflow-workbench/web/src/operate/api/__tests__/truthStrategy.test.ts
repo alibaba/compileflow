@@ -152,6 +152,16 @@ describe('operate api truth strategy', () => {
     await expect(updateProcess(draft.code, request)).rejects.toThrow('Process revision mismatch')
   })
 
+  it.each([undefined, '0', '01', 2, '9223372036854775808'])(
+    'rejects an invalid route revision %s before the wizard can confirm it',
+    async (revision) => {
+      mockIsOperateMockMode.mockReturnValue(false)
+      const { getDeploymentRoute } = await import('@/operate/api/deployments')
+      mockApiClient.get.mockResolvedValueOnce({ processCode: 'order', alias: 'live', revision })
+      await expect(getDeploymentRoute('order', 'live')).rejects.toThrow()
+    }
+  )
+
   it('detects BPMN imports from XML content in mock mode', async () => {
     mockIsOperateMockMode.mockReturnValue(true)
     const { importProcessXml } = await import('@/shared/api/processes')
@@ -159,7 +169,9 @@ describe('operate api truth strategy', () => {
       [
         '<?xml version="1.0"?>',
         '<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL">',
-        '<process id="imported.order" name="Imported Order"/>',
+        '<process id="imported.order" name="Imported Order">',
+        '<startEvent id="s"><documentation>Start</documentation></startEvent>',
+        '<documentation>Confirm stock &amp; charge</documentation></process>',
         '</definitions>',
       ].join(''),
       'misleading.tbbpm.xml'
@@ -170,12 +182,14 @@ describe('operate api truth strategy', () => {
     expect(imported).toMatchObject({
       code: 'imported.order',
       name: 'Imported Order',
+      description: 'Confirm stock & charge',
       type: 'BPMN',
       revision: expect.any(String),
     })
   })
 
   it.each([
+    ['long description', '<bpm code="blocked" description="' + 'a'.repeat(1025) + '"/>', '1024'],
     ['DOCTYPE', '<!DOCTYPE bpm><bpm code="blocked"/>', 'DOCTYPE declarations'],
     ['ENTITY', '<!ENTITY value "expanded"><bpm code="blocked"/>', 'ENTITY declarations'],
     [
@@ -216,7 +230,7 @@ describe('operate api truth strategy', () => {
     const { importProcessXml } = await import('@/shared/api/processes')
     const xml = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<bpm code="imported.unicode" name="支付🚀\uFFFD">',
+      '<bpm code="imported.unicode" name="支付🚀\uFFFD" description="核实库存">',
       '<!-- <!DOCTYPE literal> --><start id="start"><transition to="task"/></start>',
       '<scriptTask id="task"><action type="script" language="qlexpress">',
       '<code><![CDATA["<!ENTITY literal>"]]></code></action><transition to="end"/></scriptTask>',
@@ -226,6 +240,7 @@ describe('operate api truth strategy', () => {
     await expect(importProcessXml(fileForImport('\uFEFF' + xml))).resolves.toMatchObject({
       code: 'imported.unicode',
       name: '支付🚀\uFFFD',
+      description: '核实库存',
       type: 'TBBPM',
       xml,
     })

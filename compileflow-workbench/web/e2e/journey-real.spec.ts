@@ -15,6 +15,7 @@ import {
   assertNoPageErrors,
   confirmModalOk,
   exportDesignerXml,
+  namedCanvasNode,
   shot,
   TIMEOUT,
   trackErrors,
@@ -1560,14 +1561,13 @@ test.describe('Real-mode Operate UI tour', () => {
     await page.waitForURL(new RegExp(`/learn/examples/${target.id}`), { timeout: TIMEOUT })
     await shot(page, '182-real-cmdk-example')
 
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeHidden({ timeout: TIMEOUT })
     await page.keyboard.press('Control+k')
     await expect(searchInput).toBeVisible({ timeout: TIMEOUT })
+    await expect(dialog).not.toHaveClass(/ant-zoom-(appear|enter)/)
     await searchInput.fill('')
-    await page
-      .getByRole('dialog')
-      .getByText(/流程管理|Processes/i)
-      .first()
-      .click()
+    await dialog.getByRole('button', { name: /流程管理|Processes/i }).click()
     await page.waitForURL(/\/operate\/processes/, { timeout: TIMEOUT })
     await shot(page, '183-real-cmdk-quicklink')
     await assertNoPageErrors(errors)
@@ -1750,21 +1750,12 @@ test.describe('Real-mode Operate UI tour', () => {
     await shot(page, '210-real-palette-added')
 
     // Palette creation selects the new node and opens its properties for immediate editing.
-    await expect(
-      page
-        .locator('.ant-card')
-        .filter({ hasText: /属性|Properties/i })
-        .first()
-    ).toBeVisible({
-      timeout: TIMEOUT,
-    })
+    const inspector = page.getByRole('region', { name: /^(属性|Properties)$/i })
+    await expect(inspector).toBeVisible({ timeout: TIMEOUT })
     await page.getByRole('tab', { name: /通用|General/i }).click()
-    const nameInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /节点名称|Node name/i })
-      .locator('input')
-    await expect(nameInput.first()).toBeVisible({ timeout: TIMEOUT })
-    await nameInput.first().fill(taskName)
+    const nameInput = page.getByRole('textbox', { name: /^(节点名称|Node name)$/i })
+    await expect(nameInput).toBeVisible({ timeout: TIMEOUT })
+    await nameInput.fill(taskName)
     await expect(page.locator('.x6-node').filter({ hasText: taskName }).first()).toBeVisible({
       timeout: TIMEOUT,
     })
@@ -1772,23 +1763,14 @@ test.describe('Real-mode Operate UI tour', () => {
 
     // Class-method action on the new autoTask.
     await page.getByRole('tab', { name: /任务|Task/i }).click()
-    await expect(
-      page
-        .locator('.tbbpm-designer-right-sider')
-        .getByText(/自动任务|Auto task/i)
-        .first()
-    ).toBeVisible({ timeout: TIMEOUT })
-    const classInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /类名|Class name/i })
-      .locator('input')
-    const methodInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /方法名|Method name/i })
-      .locator('input')
-    await expect(classInput.first()).toBeVisible({ timeout: TIMEOUT })
-    await classInput.first().fill(className)
-    await methodInput.first().fill(method)
+    await expect(inspector.getByRole('region', { name: /自动任务|Auto task/i })).toBeVisible({
+      timeout: TIMEOUT,
+    })
+    const classInput = inspector.getByRole('textbox', { name: /类名|Class name/i })
+    const methodInput = inspector.getByRole('textbox', { name: /方法名|Method name/i })
+    await expect(classInput).toBeVisible({ timeout: TIMEOUT })
+    await classInput.fill(className)
+    await methodInput.fill(method)
     await shot(page, '212-real-action-class')
 
     // Auto Task remains application-owned when switching implementation type.
@@ -1798,31 +1780,17 @@ test.describe('Real-mode Operate UI tour', () => {
       .filter({ hasText: taskName })
       .first()
       .click({ position: { x: 8, y: 8 } })
-    const selectedNameInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /节点名称|Node name/i })
-      .locator('input')
-      .first()
-    await expect(selectedNameInput).toHaveValue(taskName, { timeout: TIMEOUT })
+    await expect(nameInput).toHaveValue(taskName, { timeout: TIMEOUT })
     await page.getByRole('tab', { name: /任务|Task/i }).click()
     await page.getByRole('combobox', { name: /^动作类型$|^Action type$/i }).click()
     await chooseOpenSelectOption(page, /bean/i)
-    const componentInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /Bean 名称|Bean name/i })
-      .locator('input')
-    const componentClassInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /类名|Class name/i })
-      .locator('input')
-    const componentMethodInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /方法名|Method name/i })
-      .locator('input')
-    await expect(componentInput.first()).toBeVisible({ timeout: TIMEOUT })
-    await componentInput.first().fill(componentName)
-    await componentClassInput.first().fill(componentClass)
-    await componentMethodInput.first().fill(componentMethod)
+    const componentInput = inspector.getByRole('textbox', { name: /Bean 名称|Bean name/i })
+    const componentClassInput = inspector.getByRole('textbox', { name: /类名|Class name/i })
+    const componentMethodInput = inspector.getByRole('textbox', { name: /方法名|Method name/i })
+    await expect(componentInput).toBeVisible({ timeout: TIMEOUT })
+    await componentInput.fill(componentName)
+    await componentClassInput.fill(componentClass)
+    await componentMethodInput.fill(componentMethod)
     await shot(page, '213-real-action-switched')
 
     const saveResponse = page.waitForResponse(
@@ -1979,17 +1947,10 @@ test.describe('Real-mode Operate UI tour', () => {
 
     await page.getByTestId('designer-tab-visual').click()
     await expect(page.locator('.x6-graph')).toBeVisible({ timeout: TIMEOUT })
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText(appliedName, { exact: true }) })
-        .first()
-    ).toBeVisible({
+    await expect(namedCanvasNode(page, appliedName).first()).toBeVisible({
       timeout: TIMEOUT,
     })
-    await expect(
-      page.locator('.x6-node').filter({ has: page.getByText('Marker', { exact: true }) })
-    ).toHaveCount(0)
+    await expect(namedCanvasNode(page, 'Marker')).toHaveCount(0)
     await shot(page, '233-real-xml-visual')
 
     const saveResponse = page.waitForResponse(
@@ -2090,12 +2051,7 @@ test.describe('Real-mode Operate UI tour', () => {
       .getByText(/Marker/i)
       .first()
       .click()
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText('Marker', { exact: true }) })
-        .first()
-    ).toBeVisible({
+    await expect(namedCanvasNode(page, 'Marker').first()).toBeVisible({
       timeout: TIMEOUT,
     })
 
@@ -2463,12 +2419,7 @@ test.describe('Real-mode Operate UI tour', () => {
       `/build/designer?source=operateProcessCode&processCode=${encodeURIComponent(code)}&modelType=tbbpm`
     )
     await page.waitForSelector('.x6-graph', { timeout: TIMEOUT })
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText('Marker', { exact: true }) })
-        .first()
-    ).toBeVisible({
+    await expect(namedCanvasNode(page, 'Marker').first()).toBeVisible({
       timeout: TIMEOUT,
     })
 
@@ -2527,26 +2478,14 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page.locator('.ant-message-notice').filter({ hasText: /XML 已导入|XML imported/i })
     ).toBeVisible({ timeout: TIMEOUT })
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText(importedName, { exact: true }) })
-        .first()
-    ).toBeVisible({ timeout: TIMEOUT })
-    await expect(
-      page.locator('.x6-node').filter({ has: page.getByText('Marker', { exact: true }) })
-    ).toHaveCount(0)
+    await expect(namedCanvasNode(page, importedName).first()).toBeVisible({ timeout: TIMEOUT })
+    await expect(namedCanvasNode(page, 'Marker')).toHaveCount(0)
     await expect(page.locator('.x6-node').filter({ hasText: '自动任务' })).toHaveCount(0)
     await shot(page, '284-real-import-xml')
 
     // Replacing the whole document is one edit: users can recover the exact pre-import graph.
     await undoBtn.click()
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText('Marker', { exact: true }) })
-        .first()
-    ).toBeVisible({
+    await expect(namedCanvasNode(page, 'Marker').first()).toBeVisible({
       timeout: TIMEOUT,
     })
     await expect(page.locator('.x6-node').filter({ hasText: '自动任务' }).first()).toBeVisible({
@@ -2578,12 +2517,7 @@ test.describe('Real-mode Operate UI tour', () => {
       timeout: TIMEOUT,
     })
     await undoBtn.click()
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText('Marker', { exact: true }) })
-        .first()
-    ).toBeVisible({
+    await expect(namedCanvasNode(page, 'Marker').first()).toBeVisible({
       timeout: TIMEOUT,
     })
     await redoBtn.click()
@@ -2633,11 +2567,7 @@ test.describe('Real-mode Operate UI tour', () => {
     const graphNodes = page.locator('.x6-node')
     const beforeCount = await graphNodes.count()
 
-    await page
-      .locator('.x6-node')
-      .filter({ has: page.getByText('Marker', { exact: true }) })
-      .first()
-      .click()
+    await namedCanvasNode(page, 'Marker').first().click()
     await page.getByRole('button', { name: /复制（Ctrl\+C）|Copy \(Ctrl\+C\)/i }).click()
     await expect(
       page.locator('.ant-message-notice').filter({ hasText: /已复制|copied/i })
@@ -2701,12 +2631,7 @@ test.describe('Real-mode Operate UI tour', () => {
       `/build/designer?source=operateProcessCode&processCode=${encodeURIComponent(code)}&modelType=tbbpm`
     )
     await page.waitForSelector('.x6-graph', { timeout: TIMEOUT })
-    await expect(
-      page
-        .locator('.x6-node')
-        .filter({ has: page.getByText('Marker', { exact: true }) })
-        .first()
-    ).toBeVisible({
+    await expect(namedCanvasNode(page, 'Marker').first()).toBeVisible({
       timeout: TIMEOUT,
     })
 
@@ -2735,11 +2660,8 @@ test.describe('Real-mode Operate UI tour', () => {
     const bridge = page.locator('.x6-node').filter({ hasText: '自动任务' }).first()
     await expect(bridge).toBeVisible({ timeout: TIMEOUT })
     await page.getByRole('tab', { name: /通用|General/i }).click()
-    const nameInput = page
-      .locator('.ant-form-item')
-      .filter({ hasText: /节点名称|Node name/i })
-      .locator('input')
-    await nameInput.first().fill(bridgeName)
+    const nameInput = page.getByRole('textbox', { name: /^(节点名称|Node name)$/i })
+    await nameInput.fill(bridgeName)
     await expect(page.locator('.x6-node').filter({ hasText: bridgeName }).first()).toBeVisible({
       timeout: TIMEOUT,
     })
@@ -2905,8 +2827,13 @@ test.describe('Real-mode Operate UI tour', () => {
       .toBe(1)
     await shot(page, '311-real-align-left')
 
+    const zoom = page.getByRole('button', { name: /^(重置缩放|Reset zoom)$/i })
+    await zoom.click()
+    await expect(zoom).toContainText('100%')
     await page.getByRole('button', { name: /^(放大|Zoom in)$/i }).click()
+    await expect(zoom).toContainText('110%')
     await page.getByRole('button', { name: /^(缩小|Zoom out)$/i }).click()
+    await expect(zoom).toContainText('100%')
     await toolbar.getByRole('button', { name: /适应画布|Fit to canvas/i }).click()
     await toolbar.getByRole('button', { name: '更多画布操作' }).click()
     await page.getByRole('menuitem', { name: /重置视图|Reset view/i }).click()
