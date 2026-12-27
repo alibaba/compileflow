@@ -672,9 +672,10 @@ When more than one attempt is configured, a request may execute more than once; 
 actions must be idempotent using a stable business key in process parameters. The HTTP fields and bounds are defined by
 the [Workbench Server OpenAPI contract](specifications/workbench-server-openapi.md).
 
-Async invocation backlog stays in the database. `async-invocation.concurrency` bounds all locally admitted attempts;
-dispatch queries are sized from free execution slots and stop while full. The executor's bounded handoff buffer adds no
-extra admission capacity. Distributed Deploy similarly keeps waiting demand in `VersionRuntimeManager`, with admission
+Async invocation backlog stays in the database. `async-invocation.concurrency` limits the number of local attempts.
+When all slots are busy, dispatch stops querying. Otherwise, it reads up to the configured concurrency to skip
+recovered attempts that still occupy local slots. Each round admits at most as many attempts as there were free
+slots at its start. The executor's bounded handoff buffer adds no extra admission capacity. Distributed Deploy similarly keeps waiting demand in `VersionRuntimeManager`, with admission
 bounded by `runtime.installation-concurrency`, not an independently configured executor queue.
 
 All duration properties under `compileflow.workbench.server.async-invocation.*` are positive whole-millisecond values that must also fit a Java `long` when expressed in nanoseconds.

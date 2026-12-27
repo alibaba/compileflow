@@ -595,7 +595,9 @@ Spring Boot 随后停止接收新的 HTTP 请求，并在标准 `spring.lifecycl
 配置多次尝试后，同一请求可能执行一次或多次，不保证外部操作只发生一次。包含外部操作的动作必须使用流程参数中的稳定业务键实现幂等。HTTP 字段及取值边界由
 [Workbench Server OpenAPI 契约](specifications/workbench-server-openapi.md)定义。
 
-异步调用的积压保留在数据库。`async-invocation.concurrency` 限制全部本地执行尝试；投递查询按空闲执行槽位取数，满载时停止查询。执行器的有界交接缓冲不增加准入容量。分布式 Deploy 同样由 `VersionRuntimeManager` 保留等待需求，以 `runtime.installation-concurrency` 限制准入，不另设可配置执行器队列。
+异步调用的积压保留在数据库。`async-invocation.concurrency` 限制本地并发执行的尝试数。
+满载时停止查询。有空闲槽位时，每轮最多按配置的并发数读取候选任务，以便跳过租约恢复后仍占用本地槽位的任务。
+实际投递数不超过本轮开始时的空闲槽位数。执行器的有界交接缓冲不增加准入容量。分布式 Deploy 同样由 `VersionRuntimeManager` 保留等待需求，以 `runtime.installation-concurrency` 限制准入，不另设可配置执行器队列。
 
 `compileflow.workbench.server.async-invocation.*` 下的时长配置必须是正整数毫秒值，且转换为纳秒后仍能以 Java `long` 表示。租约时长至少为 `2ms`，
 续租节拍固定为 `max(1ms, floor(leaseMillis / 3) ms)`，没有独立配置项。

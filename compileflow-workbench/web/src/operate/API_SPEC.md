@@ -286,6 +286,8 @@ A worker can renew a lease or submit a result only while the lease is unexpired 
 
 If saved `paramsJson` or `routingJson` is malformed, retrying will not repair it. The Server moves the invocation to `dead_letter` without spending its transient retry budget. Detail reads still work when saved routing or result JSON cannot be read; `payloadErrors` names the affected fields without returning their contents. List summaries decode routing metadata only, so their diagnostics do not inspect or report business-result JSON.
 
+If the engine has returned but the worker cannot encode its response, the Server moves the invocation directly to `dead_letter` with `ASYNC_RESULT_ENCODING_FAILED`, preserving its trace ID and duration. The worker does not automatically repeat the business call. Check for external changes before manually requeueing it.
+
 Requeueing a dead letter starts a new redrive generation with a fresh retry budget. It increments `redriveCount` and preserves `totalAttemptCount` and earlier attempt records. An external action may run more than once, so use stable business keys from the process parameters to detect and handle duplicates.
 
 ### Redrive only the observed generation

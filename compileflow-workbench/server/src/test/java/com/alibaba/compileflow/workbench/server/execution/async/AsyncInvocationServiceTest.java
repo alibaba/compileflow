@@ -218,6 +218,29 @@ class AsyncInvocationServiceTest {
     }
 
     @Test
+    void recoveredInvocationStillDispatchedLocallyCannotBlockTheNextReadyRow() {
+        AsyncInvocationRepository repository = repository();
+        List<String> ready = List.of("inv-recovered", "inv-next", "inv-later");
+        when(repository.findReadyInvocationIds(anyString(), anyLong(), any(PageRequest.class))).thenAnswer(call -> {
+            PageRequest page = call.getArgument(2);
+            return ready.stream().limit(page.getPageSize()).toList();
+        });
+        List<Runnable> tasks = new ArrayList<>();
+        AsyncInvocationWorker worker = new AsyncInvocationWorker(repository, mock(AsyncInvocationStore.class),
+                mock(PublishedProcessExecutionService.class), readyProcessVersionRuntime(), tasks::add, 2,
+                TEST_LEASE_DURATION);
+        // The expired task is still on this executor even though the store now offers it for retry.
+        assertThat(worker.dispatch("inv-recovered")).isTrue();
+        assertThat(worker.dispatchQueuedInvocations()).isTrue();
+        assertThat(tasks).hasSize(2);
+        tasks.remove(0).run();
+        assertThat(worker.dispatch("inv-next")).isFalse();
+        assertThat(worker.dispatch("inv-later")).isTrue();
+        tasks.forEach(Runnable::run);
+        assertThat(worker.dispatchedCount()).isZero();
+    }
+
+    @Test
     void failedSubmissionDoesNotLeakExecutionCapacity() {
         AtomicInteger attempts = new AtomicInteger();
         List<Runnable> tasks = new ArrayList<>();
@@ -775,6 +798,30 @@ class AsyncInvocationServiceTest {
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
         assertThat(result.currentAttemptCount()).isEqualTo(1);
         verify(executionService).execute(pinFor("payment.once"), anyMap(), any(ProcessExecutionOptions.class));
+    }
+
+    @Test
+    void unencodableResultRetainsExecutionEvidenceAndNeverRetriesTheBusinessAction() {
+        AsyncInvocationRepository repository = repository();
+        PublishedProcessExecutionService executionService = mock(PublishedProcessExecutionService.class);
+        ProcessExecutionResponse invalid = new ProcessExecutionResponse(true, "Done", "trace-nan", "inv-nan",
+                "payment.output", 12L, response(true, "trace-nan", "v1").routing(), null, Map.of("output", Double.NaN),
+                null, null);
+        when(executionService.execute(pinFor("payment.output"), anyMap(), any(ProcessExecutionOptions.class)))
+            .thenReturn(invalid);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
+
+        service.submit("payment.output", request("inv-nan", 3, 0L));
+        fixture.worker().dispatchQueuedInvocations();
+
+        AsyncInvocationResponse result = service.get("inv-nan").orElseThrow();
+        assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
+        assertThat(result.currentAttemptCount()).isEqualTo(1);
+        assertThat(result.errorCode()).isEqualTo("ASYNC_RESULT_ENCODING_FAILED");
+        assertThat(result.traceId()).isEqualTo("trace-nan");
+        assertThat(result.durationMs()).isEqualTo(12L);
+        verify(executionService).execute(pinFor("payment.output"), anyMap(), any(ProcessExecutionOptions.class));
     }
 
     @Test
