@@ -14,7 +14,6 @@
 package com.alibaba.compileflow.engine.core.java.codegen;
 
 import com.alibaba.compileflow.engine.core.java.JavaSourceLiteral;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -23,9 +22,8 @@ import java.util.List;
  * @author yusu
  */
 final class JavaSourceFormatting {
-    private static final int LITERAL_WIDTH = 96;
-    // Even at three modified UTF-8 bytes per code unit, each folded constant fits in the class file.
-    private static final int MAX_LINES_PER_CONSTANT = 128;
+    // Limit the number of escaped source lines folded by javac in each append.
+    private static final int CHARS_PER_APPEND = 1_024;
 
     private JavaSourceFormatting() {
     }
@@ -35,45 +33,25 @@ final class JavaSourceFormatting {
     }
 
     static String stringInitializer(StringBuilder code, String methodName, String value) {
-        List<String> chunks = readableChunks(value);
-        String separator = "\n            + ";
-        if (chunks.size() <= MAX_LINES_PER_CONSTANT) {
-            return String.join(separator, chunks);
+        if (value.length() <= CHARS_PER_APPEND) {
+            return JavaSourceLiteral.readableStringExpression(value, 3);
         }
         // javac recursively attributes fluent calls. Keep each append a separate statement.
         line(code, 1, "private static String " + methodName + "() {");
         line(code, 2, "StringBuilder source = new StringBuilder(" + value.length() + ");");
-        for (int from = 0; from < chunks.size(); from += MAX_LINES_PER_CONSTANT) {
-            int to = Math.min(from + MAX_LINES_PER_CONSTANT, chunks.size());
+        for (int from = 0; from < value.length(); ) {
+            int to = from + Math.min(CHARS_PER_APPEND, value.length() - from);
+            if (to < value.length() && Character.isSurrogatePair(value.charAt(to - 1), value.charAt(to))) {
+                to--;
+            }
             line(code, 2, "source.append(");
-            line(code, 3, String.join(separator, chunks.subList(from, to)) + ");");
+            line(code, 3, JavaSourceLiteral.readableStringExpression(value.substring(from, to), 3) + ");");
+            from = to;
         }
         line(code, 2, "return source.toString();");
         line(code, 1, "}");
         line(code, 1, "");
         return methodName + "()";
-    }
-
-    private static List<String> readableChunks(String value) {
-        List<String> chunks = new ArrayList<>();
-        int from = 0;
-        do {
-            int to = Math.min(from + LITERAL_WIDTH, value.length());
-            while (true) {
-                if (to < value.length() && Character.isSurrogatePair(value.charAt(to - 1), value.charAt(to))) {
-                    to--;
-                }
-                String chunk = literal(value.substring(from, to));
-                if (chunk.length() <= LITERAL_WIDTH + 2) {
-                    chunks.add(chunk);
-                    from = to;
-                    break;
-                }
-                // Non-ASCII characters, quotes and control characters expand when escaped.
-                to = from + (to - from) / 2;
-            }
-        } while (from < value.length());
-        return chunks;
     }
 
     static void methodDeclaration(StringBuilder code, int indent, String modifiersAndReturnType, String name,

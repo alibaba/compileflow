@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.core.java;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import com.alibaba.compileflow.engine.core.java.compiler.GeneratedClassCompiler;
 import org.junit.jupiter.api.Test;
 
 class JavaSourceLiteralTest {
@@ -35,6 +36,22 @@ class JavaSourceLiteralTest {
 
         assertThat(expression).startsWith("new StringBuilder(70000)").contains(".append(").endsWith(".toString()");
         assertThat(longestQuotedSegment(expression)).isLessThanOrEqualTo(16_000);
+    }
+
+    @Test
+    void compilesWrappedEscapedTextAcrossSurrogateAndConstantBoundaries() throws Exception {
+        String value = "x".repeat(95) + "😀" + "汉".repeat(15_902) + "😀" + "\"\n\\汉😀".repeat(9_000);
+        String expression = JavaSourceLiteral.readableStringExpression(value, 3);
+        String source = "package probe; public class Script { public static String value() { return\n" + "            "
+                + expression + ";\n} }";
+
+        assertThat(source.lines().mapToInt(String::length).max().orElseThrow()).isLessThanOrEqualTo(120);
+        assertThat(expression
+            .lines()
+            .filter(line -> line.contains(".append("))
+            .count()).isEqualTo(5);
+        Class<?> script = new GeneratedClassCompiler().compile("probe.Script", source, getClass().getClassLoader());
+        assertThat(script.getMethod("value").invoke(null)).isEqualTo(value);
     }
 
     private int longestQuotedSegment(String expression) {

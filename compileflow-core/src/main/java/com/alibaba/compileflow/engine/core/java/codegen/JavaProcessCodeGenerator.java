@@ -61,7 +61,7 @@ import java.util.stream.Collectors;
  * @author yusu
  */
 public final class JavaProcessCodeGenerator {
-    public static final String GENERATOR_VERSION = "compileflow.process-java/v7";
+    public static final String GENERATOR_VERSION = "compileflow.process-java/v8";
     private static final int MAX_NODES_PER_FLOW_METHOD = 200;
     private static final String NORMAL = "_CF_NORMAL";
     private static final String BREAK = "_CF_BREAK";
