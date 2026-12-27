@@ -19,6 +19,8 @@ import com.alibaba.compileflow.deploy.protocol.RoutingStateUpdate;
 import com.alibaba.compileflow.deploy.spi.projection.DeploymentProjectionStore;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.concurrent.TimeoutException;
+import java.util.function.LongSupplier;
 
 /**
  * Delivers routing-state projections through a distributed projection store.
@@ -29,15 +31,22 @@ public final class ProjectionStoreRoutingStateDeliveryTarget implements RoutingS
     private static final int MAX_COMPARE_AND_SET_ATTEMPTS = 2;
     private final DeploymentProjectionStore projectionStore;
     private final Duration operationTimeout;
+    private final LongSupplier nanoTime;
 
     /**
      * Creates a projection store-backed delivery target.
      *
      * @param projectionStore  required deployment projection store
-     * @param operationTimeout positive deadline for each projection store operation
+     * @param operationTimeout positive budget shared by all reads and writes for one delivery
      */
     public ProjectionStoreRoutingStateDeliveryTarget(DeploymentProjectionStore projectionStore,
             Duration operationTimeout) {
+        this(projectionStore, operationTimeout, System::nanoTime);
+    }
+
+    ProjectionStoreRoutingStateDeliveryTarget(DeploymentProjectionStore projectionStore, Duration operationTimeout,
+            LongSupplier nanoTime) {
+        this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
         this.projectionStore = Objects.requireNonNull(projectionStore, "projectionStore");
         this.operationTimeout = Objects.requireNonNull(operationTimeout, "operationTimeout");
         if (operationTimeout.isZero() || operationTimeout.isNegative()) {
@@ -68,14 +77,23 @@ public final class ProjectionStoreRoutingStateDeliveryTarget implements RoutingS
                 && first.getActor().equals(second.getActor()) && first.getUpdatedAt() == second.getUpdatedAt();
     }
 
+    private Duration remaining(long started) throws TimeoutException {
+        Duration budget = operationTimeout.minusNanos(nanoTime.getAsLong() - started);
+        if (budget.isNegative() || budget.isZero()) {
+            throw new TimeoutException("Routing projection delivery deadline exceeded");
+        }
+        return budget;
+    }
+
     @Override
     public void deliver(String routingKey, String payload) throws Exception {
+        long started = nanoTime.getAsLong();
         String key = Objects.requireNonNull(routingKey, "routingKey");
         String desiredPayload = Objects.requireNonNull(payload, "payload");
         RoutingStateUpdate desired = parseForKey(key, desiredPayload);
 
         for (int attempt = 0; attempt < MAX_COMPARE_AND_SET_ATTEMPTS; attempt++) {
-            String currentPayload = projectionStore.read(key, operationTimeout);
+            String currentPayload = projectionStore.read(key, remaining(started));
             if (currentPayload != null) {
                 RoutingStateUpdate current = parseForKey(key, currentPayload);
                 int revisionOrder = Long.compare(current.getAliasRevision(), desired.getAliasRevision());
@@ -91,7 +109,8 @@ public final class ProjectionStoreRoutingStateDeliveryTarget implements RoutingS
                 }
             }
 
-            if (projectionStore.compareAndSet(key, currentPayload, desiredPayload, "application/json", operationTimeout)) {
+            if (projectionStore.compareAndSet(key, currentPayload, desiredPayload, "application/json",
+                    remaining(started))) {
                 return;
             }
         }
