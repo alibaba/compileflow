@@ -152,6 +152,10 @@ Run 的诊断时间戳来自数据库时钟，可能随时钟回拨而变小，�
 
 ## 等待与完成
 
+单个 Run 最多持有 4,096 条尚未消费的外部操作记录，已完成但未消费的结果仍占名额。
+达到上限时，Worker 优先消费可用结果中签发序号最小的一条。没有可用结果时，Run 等待唤醒。
+Store 在同一事务中消费结果、复核容量并写入新操作。
+
 至少有一个共享 Store 的节点需要运行 Worker，并声明 `DurableOutboxSink` 实现，才能投递等待通知。
 实现类必须是 `public`，提供 `public` 无参构造器，并用 `@ExtensionRealization` 标注。将实现类名加入
 `META-INF/services/com.alibaba.compileflow.common.extension.Extension`。
@@ -199,7 +203,9 @@ Durable 不要求另建令牌表，也不提供消息订阅、缓冲、消息有
 Wait 输出不另行声明类型。source 与 target 分别在当前 Wait 内唯一，业务输出不能写入本 Wait 的 `outcomeVariable` 或 `resolvedAtVariable`。
 Durable 允许每个 Wait 最多声明 1,024 个输出，每个输出 source 最长 256 个 Unicode 码点，与完成接口的上限一致。
 
-流程变量名、Wait 输出 source 和 Effect 输入 target 不能使用持久化保留键 `@class`、`@type` 或 `$type`。若字段名、JSON 结构和各类型值所需的最少字节数已超过默认的 256 KiB 限额，准备阶段就会拒绝该 Wait。提交时仍按实际值检查完整载荷。
+流程变量名、Wait 输出 source 和 Effect 输入 target 不能使用持久化保留键 `@class`、`@type` 或 `$type`。注册时发现这些名称会报告 `DURABLE_RESERVED_JSON_FIELD`，请先修改定义中的字段名。
+
+若字段名、JSON 结构和各类型值所需的最少字节数已超过默认的 256 KiB 限额，准备阶段就会拒绝该 Wait。提交时仍按实际值检查完整载荷。
 
 只要 Run 和已完成的 Wait 记录仍可查询，使用同一令牌重复提交同一规范化结果，就不会再次写入；提交不同结果则会冲突。对象字段顺序不影响比较，但列表元素顺序、小数的 scale 和显式 null 会影响比较。完成值不做隐式数值拓宽或窄化。
 
@@ -334,6 +340,8 @@ Workbench 的“参数值来源”中选择“引擎生成的请求标识”即�
 - 动态方案选择 `RECONCILE` 时，节点必须声明固定的 `reconcileAction`，否则以 `MISSING_RECONCILE_ACTION` 请求 Run 失败处理。
 
 这两类错误都发生在创建 Effect 之前，不会触发派发、自动重试或回退到人工恢复。如果本次执行已消费 Wait 等边界结果，失败提交仍记录这些结果。参数限制见 [Effect 策略参考](specifications/tbbpm.md#34-durable-timer-与-effect-action)。
+
+请修正恢复方案或输入后再启动新的 Run。
 
 准备流程结构时，引擎不会解析或创建应用组件。但在解析宿主组件、构造 Java 对象、执行脚本或调用方法时，应用代码可能已经向外部系统发出请求。如果随后发生异常、超时或工作节点失联，且无法确认外部结果，Effect 就会进入 `UNKNOWN`。如果业务明确拒绝了请求，应正常返回符合声明类型的业务结果，再由流程中的条件分支处理。
 

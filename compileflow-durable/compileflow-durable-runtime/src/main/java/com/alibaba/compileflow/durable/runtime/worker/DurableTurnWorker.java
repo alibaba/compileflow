@@ -196,13 +196,30 @@ public final class DurableTurnWorker {
             Map<UUID, DurableProcessRuntime> turnPrograms) throws Exception {
         Map<Long, List<DurableStore.OccurrenceResult>> storedResults =
                 indexResults(claim.occurrenceResults(), continuation, turnPrograms);
+        ProcessInvocation priority = null;
+        if (atOccurrenceCapacity(continuation)) {
+            // A claim can expose only a prefix of completed results. Resume the oldest offered
+            // frontier before runnable peers, otherwise the next issue could exceed capacity.
+            if (claim.occurrenceResults().isEmpty()) {
+                // A previously runnable snapshot may already be full. Do not repeat emission
+                // callbacks on this unchanged snapshot. The Store rechecks wakeups under lock.
+                return submitTurn(claim.lease(),
+                        new DurableStore.TurnCommit(List.of(), List.of(),
+                                new DurableStore.WaitingTurn(claim.continuation())));
+            }
+            DurableStore.OccurrenceResult first = claim.occurrenceResults().get(0);
+            ProcessInvocation owner = continuation.requireInvocation(first.processInvocationId());
+            priority = owner.withContinuation(prioritize(owner.continuation(), new FrontierId(first.frontierId())));
+        }
         List<DurableStore.OccurrenceKey> consumedResults = new ArrayList<>();
         PendingReturn pendingReturn = null;
         TurnBudget budget = new TurnBudget(options.turnMaxSteps(), options.maxActiveIterations());
 
         while (budget.hasRemainingSteps() || pendingReturn != null) {
-            ProcessInvocation invocation =
-                    selectInvocation(continuation, storedResults, pendingReturn, options.maxActiveIterations());
+            ProcessInvocation invocation = priority != null
+                    ? priority
+                    : selectInvocation(continuation, storedResults, pendingReturn, options.maxActiveIterations());
+            priority = null;
             DurableProcessRuntime program = requireTurnProgram(turnPrograms, invocation.processId());
             List<DurableStore.OccurrenceResult> invocationResults =
                     storedResults.getOrDefault(invocation.invocationId(), List.of());
@@ -536,9 +553,15 @@ public final class DurableTurnWorker {
             return encodingFailureState();
         }
         DurableStore.Envelope encoded = new DurableStore.Envelope(payload);
-        return continuation.hasRunnableInvocation(options.maxActiveIterations())
+        return !atOccurrenceCapacity(continuation) && continuation.hasRunnableInvocation(options.maxActiveIterations())
                 ? new DurableStore.RunnableTurn(encoded)
                 : new DurableStore.WaitingTurn(encoded);
+    }
+
+    private static boolean atOccurrenceCapacity(RunContinuation continuation) {
+        // Avoid a second traversal for Runs whose frontiers cannot possibly reach the bound.
+        return continuation.invocations().size() * ContinuationSnapshot.MAX_FRONTIERS >= DurableStore.MAX_OUTSTANDING_OCCURRENCES
+                && continuation.outstandingOccurrenceCount() >= DurableStore.MAX_OUTSTANDING_OCCURRENCES;
     }
 
     private static DurableStore.TurnCommit encodingFailure(List<DurableStore.OccurrenceKey> consumedResults) {

@@ -103,7 +103,6 @@ import javax.sql.DataSource;
  * @author yusu
  */
 public final class PostgresDurableStore implements DurableStore {
-    private static final int MAX_OUTSTANDING_OCCURRENCES = 4096;
     private static final byte[] EMPTY_ENVELOPE = new Envelope("{}".getBytes(StandardCharsets.UTF_8)).bytes();
     private static final String RUN_VIEW =
             """

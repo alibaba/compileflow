@@ -15,6 +15,7 @@ package com.alibaba.compileflow.durable.testkit;
 
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.PROCESS_ID;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.ROOT_INVOCATION_ID;
+import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.bytes;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.concurrentExecutor;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.consumeClaimedResults;
 import static com.alibaba.compileflow.durable.testkit.DurableStoreContractFixtures.envelope;
@@ -44,7 +45,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
- * Inherited Store contracts for invocation-qualified frontiers and strict Wait deadlines.
+ * Inherited Store contracts for invocation-qualified frontiers, result capacity and strict Wait deadlines.
  *
  * <p>These contracts use only the Store protocol and remain available to non-JDBC providers.</p>
  *
@@ -57,6 +58,52 @@ abstract class DurableWaitStoreContract extends DurableAuthorityStoreContract {
      * @return Store over the existing durable facts
      */
     protected abstract DurableStore reopenStore();
+
+    @Test
+    void outstandingCapacityIsFreedOnlyWhenTheTurnConsumesTheCompletion() {
+        ProcessRun run = startRun();
+        String token = Sha256.hexDigest(bytes("capacity-wait"));
+        var wait = new DurableStore.WaitCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.WAIT,
+                        UUID.randomUUID()), 1, PROCESS_ID, ROOT_INVOCATION_ID, "approval", "approval", "accepted", token,
+                null, envelope("notification"));
+        int capacity = DurableStore.MAX_OUTSTANDING_OCCURRENCES;
+        for (int offset = 0; offset < capacity; offset += 256) {
+            int end = Math.min(offset + 256, capacity);
+            List<DurableStore.OccurrenceCommit> batch = new java.util.ArrayList<>();
+            for (int sequence = offset + 1; sequence <= end; sequence++) {
+                batch.add(sequence == 1 ? wait : capacityTimer(sequence));
+            }
+            DurableStore.TurnState state = end < capacity
+                    ? new DurableStore.RunnableTurn(envelope("filling"))
+                    : new DurableStore.WaitingTurn(envelope("full"));
+            assertThat(store().commitTurn(claimRun().lease(), new DurableStore.TurnCommit(List.of(), batch, state))).isTrue();
+        }
+        assertThat(store().findRun(run.runId()).orElseThrow().status()).isEqualTo(ProcessRunStatus.WAITING);
+        store().completeWait(new DurableStore.WaitCompletion(run.runId(), token, envelope("result")));
+        DurableStore reopened = reopenStore();
+        DurableStore.RunClaim resumed = reopened.claimRun(claimRequest()).orElseThrow();
+        assertThat(resumed.occurrenceResults())
+            .extracting(DurableStore.OccurrenceResult::occurrence)
+            .containsExactly(wait.occurrence());
+        var replacement = capacityTimer(capacity + 1);
+        var waiting = new DurableStore.WaitingTurn(envelope("replaced"));
+        assertThatThrownBy(() -> reopened.commitTurn(resumed.lease(),
+                new DurableStore.TurnCommit(List.of(), List.of(replacement), waiting)))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getErrorCode())
+                .isEqualTo(DurableErrorCode.INVALID_ARGUMENT));
+        assertThat(reopened.commitTurn(resumed.lease(),
+                new DurableStore.TurnCommit(List.of(wait.occurrence()), List.of(replacement), waiting)))
+            .isTrue();
+        ProcessRun replaced = reopened.findRun(run.runId()).orElseThrow();
+        assertThat(replaced.status()).isEqualTo(ProcessRunStatus.WAITING);
+        assertThat(replaced.activeWork().timers()).isEqualTo(capacity);
+    }
+
+    private static DurableStore.TimerCommit capacityTimer(int sequence) {
+        return new DurableStore.TimerCommit(new DurableStore.OccurrenceKey(DurableStore.OccurrenceKind.TIMER,
+                        UUID.randomUUID()), sequence, PROCESS_ID, ROOT_INVOCATION_ID, "timer-" + sequence, "timer",
+                Duration.ofHours(1), null);
+    }
 
     @Test
     void invocationQualifiesFrontierInSameAndSeparateTurnsWithoutCrossPairCollisions() {
