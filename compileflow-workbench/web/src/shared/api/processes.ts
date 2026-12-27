@@ -315,19 +315,6 @@ export async function duplicateProcess(
   )
 }
 
-export async function exportProcessXml(code: string): Promise<Blob> {
-  if (isOperateMockMode()) {
-    const { getMockProcessByCode } = await import('./mockProcessData')
-    const flow = getMockProcessByCode(code)
-    const xml =
-      flow.xml && !flow.xml.endsWith('...')
-        ? flow.xml
-        : '<?xml version="1.0" encoding="UTF-8"?><flow/>'
-    return new Blob([xml], { type: 'application/xml' })
-  }
-  return apiClient.getBlob(`/api/processes/${code}/export`)
-}
-
 export async function importProcessXml(file: File): Promise<ProcessDefinition> {
   if (isOperateMockMode()) {
     const xml = await readUtf8File(file)

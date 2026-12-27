@@ -8,6 +8,7 @@ import { store, UndoActionCreators } from '@/app/store'
 import i18n, { i18nReady } from '@/shared/i18n'
 
 import {
+  addConnection,
   deleteConnection,
   loadOperateProcess,
   replaceImportedProcess,
@@ -107,6 +108,56 @@ describe.each(['exclusive', 'inclusive'] as const)(
       await i18n.changeLanguage('en')
       loadDocument('document', 'amount > 100', gatewayType)
       store.dispatch(UndoActionCreators.clearHistory())
+    })
+
+    it('distinguishes an incomplete condition from an explicitly chosen default', () => {
+      store.dispatch(
+        addConnection({
+          id: 'second',
+          sourceId: 'gateway',
+          targetId: 'accepted',
+          condition: 'ready',
+        })
+      )
+      render(panel())
+      const field = screen.getByDisplayValue('amount > 100')
+      fireEvent.change(field, { target: { value: '' } })
+      const current = () => selectCurrentProcess(store.getState())!.connections[0]
+      expect(current().condition).toBe('')
+      expect(field).toHaveAttribute('aria-invalid', 'true')
+      const row = within(screen.getAllByRole('group')[0])
+      fireEvent.click(row.getByRole('button', { name: 'Set as default branch' }))
+      expect(current().condition).toBeUndefined()
+      expect(
+        screen.queryByRole('button', { name: 'Set as default branch' })
+      ).not.toBeInTheDocument()
+      fireEvent.click(row.getByRole('button', { name: 'Use condition' }))
+      expect(current().condition).toBe('')
+      fireEvent.change(field, { target: { value: 'ready2' } })
+      expect(current().condition).toBe('ready2')
+    })
+
+    it('allows removing an invalid condition on a join without offering to create one', () => {
+      for (const sourceId of ['first', 'second']) {
+        store.dispatch(addConnection({ id: sourceId, sourceId, targetId: 'gateway' }))
+      }
+      render(panel())
+      expect(screen.getByText(i18n.t('designer.props.common.gatewayJoinNoConfig'))).toBeVisible()
+      expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+      const remove = i18n.t('designer.edge.removeCondition')
+      fireEvent.click(screen.getByRole('button', { name: remove }))
+      expect(selectCurrentProcess(store.getState())!.connections[0].condition).toBeUndefined()
+      expect(screen.queryByRole('button', { name: remove })).not.toBeInTheDocument()
+    })
+
+    it('preserves mixed line endings in the advanced expression editor', () => {
+      loadDocument('mixed-breaks', 'ready &&\r\namount > 0 &&\ractive', gatewayType)
+      render(panel())
+      const input = openBuilder()
+      fireEvent.change(input, { target: { value: 'ready &&\namount > 0 &&\nactive2' } })
+      expect(selectCurrentProcess(store.getState())!.connections[0].condition).toBe(
+        'ready &&\r\namount > 0 &&\ractive2'
+      )
     })
 
     it('reflects undo and redo in the open builder without restoring an old connection snapshot', async () => {

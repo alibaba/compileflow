@@ -19,6 +19,7 @@ import com.alibaba.compileflow.engine.core.type.DataTypes;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 
@@ -51,15 +52,24 @@ public final class LoopSemantics {
         Objects.requireNonNull(itemType, "itemType");
 
         List<T> snapshot = new ArrayList<>();
+        ExecutionCancellation.checkpoint();
         if (source instanceof Iterable<?> iterable) {
-            for (Object item : iterable) {
-                addItem(snapshot, item, itemType, loopId);
+            Iterator<?> iterator = iterable.iterator();
+            while (true) {
+                // Both hasNext and next may call application code that consumes an interrupt.
+                ExecutionCancellation.checkpoint();
+                if (!iterator.hasNext()) {
+                    break;
+                }
+                ExecutionCancellation.checkpoint();
+                addItem(snapshot, iterator.next(), itemType, loopId);
             }
             return Collections.unmodifiableList(snapshot);
         }
         if (source.getClass().isArray()) {
             int length = Array.getLength(source);
             for (int index = 0; index < length; index++) {
+                ExecutionCancellation.checkpoint();
                 addItem(snapshot, Array.get(source, index), itemType, loopId);
             }
             return Collections.unmodifiableList(snapshot);

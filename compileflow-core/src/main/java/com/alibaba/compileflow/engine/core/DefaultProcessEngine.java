@@ -38,7 +38,7 @@ import com.alibaba.compileflow.common.extension.ExtensionException;
 import com.alibaba.compileflow.common.extension.ExtensionManager;
 import com.alibaba.compileflow.engine.spi.event.ProcessEventListener;
 import com.alibaba.compileflow.engine.core.semantic.ProcessCallInspector;
-import com.alibaba.compileflow.engine.core.semantic.ProcessCallContract;
+import com.alibaba.compileflow.engine.core.runtime.call.ProcessCallGraphResolver;
 import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
 import com.alibaba.compileflow.engine.core.event.ProcessEventPublisher;
 import com.alibaba.compileflow.engine.core.concurrent.ProcessEngineExecutors;
@@ -47,13 +47,11 @@ import com.alibaba.compileflow.common.lifecycle.OperationGate;
 import com.alibaba.compileflow.engine.core.runtime.context.TraceIds;
 import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallPlan;
-import com.alibaba.compileflow.engine.core.semantic.plan.ProcessCallTarget;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import com.alibaba.compileflow.engine.core.preflight.ProcessPreflightService;
 import com.alibaba.compileflow.engine.core.runtime.compiled.CompiledProcessRuntimeFactory;
 import com.alibaba.compileflow.engine.core.runtime.interpreted.InterpretedProcessRuntimeFactory;
 import com.alibaba.compileflow.engine.core.runtime.failure.ProcessFailureClassifier;
-import com.alibaba.compileflow.engine.core.runtime.failure.ProcessCallDepthException;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntime;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeFactory;
@@ -95,12 +93,9 @@ import com.google.common.cache.CacheBuilder;
 import java.lang.invoke.MethodType;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -155,6 +150,7 @@ public final class DefaultProcessEngine
     private final ProcessRuntimeResolver processRuntimeResolver;
     private final LocalRoutingState localRoutingState;
     private final AliasAdmission aliasAdmission;
+    private final ProcessCallGraphResolver callGraphResolver;
     private final ProcessPreflightService preflightService;
     private final OperationGate lifecycleGate = new OperationGate("ProcessEngine");
     private final ProcessRuntimeOperations runtimeView = new RuntimeView();
@@ -215,9 +211,6 @@ public final class DefaultProcessEngine
                     createdExecutors.runtimeLoad(), config.getRuntimeLoadTimeout());
             ProcessRuntimeResolver createdRuntimeResolver = new ProcessRuntimeResolver(createdRuntimeCache,
                     createdProcessRuntimeLoader, dependencies.localRoutingState(), dependencies.aliasAdmission());
-            ProcessPreflightService createdPreflightService = new ProcessPreflightService(createdProcessRuntimeLoader,
-                    this.semanticCompilers::compile, createdExecutors.preflight());
-
             this.executors = createdExecutors;
             this.eventPublisher = createdEventPublisher;
             this.runtimeCache = createdRuntimeCache;
@@ -225,7 +218,9 @@ public final class DefaultProcessEngine
             this.processRuntimeResolver = createdRuntimeResolver;
             this.localRoutingState = dependencies.localRoutingState();
             this.aliasAdmission = dependencies.aliasAdmission();
-            this.preflightService = createdPreflightService;
+            this.callGraphResolver = new ProcessCallGraphResolver(graphLimits(), this::installedCallTarget);
+            this.preflightService = new ProcessPreflightService(runtimeLoader, semanticCompilers::compile,
+                    executors.preflight(), callGraphResolver);
         } catch (RuntimeException | Error startupFailure) {
             closeAfterFailedConstruction(createdProcessRuntimeLoader, createdRuntimeCache, createdExecutors,
                     startupFailure);
@@ -484,12 +479,10 @@ public final class DefaultProcessEngine
             ProcessRuntime runtime = target.processNode().runtimeEntry().getRuntime();
             ProcessRuntime.Outcome result;
             if (trigger == null) {
-                validateProcessInput(runtime.getSemanticPlan(), variables);
-                result = runtime.execute(variables);
+                result = runtime.execute(bindVariables(runtime.getSemanticPlan(), variables, true));
             } else {
                 validateTriggerableProcess(request, trigger.nodeId(), runtime);
-                validateTriggerState(runtime.getSemanticPlan(), variables);
-                result = runtime.trigger(trigger, variables);
+                result = runtime.trigger(trigger, bindVariables(runtime.getSemanticPlan(), variables, false));
             }
 
             long durationMs = executionContext.duration();
@@ -922,14 +915,11 @@ public final class DefaultProcessEngine
         ProcessRef.Version exact = Objects.requireNonNull(root, "root");
         enterOperation();
         try {
-            ProcessRuntimeRequest request = ProcessRuntimeRequest.from(exact);
-            ProcessRuntimeEntry entry =
-                    runtimeCache.getIfPresent(RuntimeCacheKeys.forProcess(exact.namespace(), exact.code(),
-                            exact.version()));
+            ProcessRuntimeEntry entry = runtimeCache.getIfPresent(RuntimeCacheKeys.forProcess(exact));
             if (entry == null) {
                 throw new CompileFlowException(ErrorCode.CF_EXEC_012, "Exact Process runtime is not installed: " + exact);
             }
-            return resolveProcessCallGraph(request, entry, exact.version());
+            return resolveProcessCallGraph(exact.namespace(), entry, exact);
         } finally {
             lifecycleGate.exit();
         }
@@ -937,15 +927,17 @@ public final class DefaultProcessEngine
 
     private ProcessExecutionTarget resolveExecutionTarget(ProcessRuntimeRequest request) {
         return processRuntimeResolver.resolve(classLoader, request, resolution -> {
-            ProcessCallGraph callGraph = resolveProcessCallGraph(request, resolution.entry(), resolution.version());
+            ProcessRef.Version version =
+                    resolution.aliasSelection() == null
+                    ? request.getVersionRef()
+                    : resolution.aliasSelection().version();
+            ProcessCallGraph callGraph = resolveProcessCallGraph(request.getNamespace(), resolution.entry(), version);
             return new ProcessExecutionTarget(callGraph, callGraph.root(), resolution.aliasSelection());
         });
     }
 
-    private ProcessCallGraph resolveProcessCallGraph(ProcessRuntimeRequest request, ProcessRuntimeEntry rootEntry,
-            String version) {
-        ProcessRef.Version rootVersion =
-                version == null ? null : ProcessRef.version(request.getNamespace(), request.getCode(), version);
+    private ProcessCallGraph resolveProcessCallGraph(String namespace, ProcessRuntimeEntry rootEntry,
+            ProcessRef.Version rootVersion) {
         if (rootVersion != null) {
             CachedProcessCallGraph cached = processCallGraphs.getIfPresent(rootVersion);
             if (cached != null && cached.rootIdentity().equals(rootEntry.getRuntimeIdentity())) {
@@ -953,15 +945,9 @@ public final class DefaultProcessEngine
             }
         }
         long generation = processCallGraphGenerationSnapshot();
-        ProcessCallGraph.ProcessNode root =
-                processNode(request.getNamespace(), request.getCode(), rootVersion, rootEntry);
-        Map<ProcessCallGraph.CallSite, ProcessCallGraph.ProcessNode> calls = new LinkedHashMap<>();
-        Map<String, ProcessCallGraph.ProcessNode> nodes = new LinkedHashMap<>();
-        nodes.put(root.id(), root);
-        resolveProcessCalls(root, calls, nodes, new HashSet<>(), new LinkedHashSet<>(), classLoader);
-        validateProcessCallDepth(root, calls, nodes);
-        ProcessCallGraph resolved = new ProcessCallGraph(root, calls);
-        if (rootVersion != null && calls.values().stream().allMatch(node -> node.version() != null)) {
+        ProcessCallGraph resolved =
+                callGraphResolver.resolve(namespace, rootVersion, rootEntry, this::loadClasspathCall);
+        if (rootVersion != null) {
             synchronized (processCallGraphMutationLock) {
                 if (generation == processCallGraphGeneration) {
                     processCallGraphs.put(rootVersion,
@@ -985,167 +971,15 @@ public final class DefaultProcessEngine
         }
     }
 
-    private void resolveProcessCalls(ProcessCallGraph.ProcessNode caller,
-            Map<ProcessCallGraph.CallSite, ProcessCallGraph.ProcessNode> calls,
-            Map<String, ProcessCallGraph.ProcessNode> nodes, Set<String> resolved, Set<String> visiting,
-            ClassLoader effectiveClassLoader) {
-        if (resolved.contains(caller.id())) {
-            return;
-        }
-        if (!visiting.add(caller.id())) {
-            throw new CompileFlowException(ErrorCode.CF_EXEC_014,
-                    "Process call graph contains a cycle at " + caller.id());
-        }
-        try {
-            // Bound expansion itself; the later DAG pass still checks shared descendants' longest paths.
-            if (visiting.size() > maxProcessCallDepth) {
-                throw new ProcessCallDepthException(visiting
-                            .stream()
-                            .map(id -> nodes.get(id).code())
-                            .toList(), maxProcessCallDepth);
-            }
-            for (ProcessSemanticPlan.NodePlan node : caller
-                .runtimeEntry()
-                .getRuntime()
-                .getSemanticPlan()
-                .getNodes()
-                .values()) {
-                if (!(node.operation() instanceof ProcessCallPlan call)) {
-                    continue;
-                }
-                if (calls.size() >= MAX_PROCESS_CALL_SITES) {
-                    throw new CompileFlowException(ErrorCode.CF_EXEC_014,
-                            "Process call graph exceeds the maximum of " + MAX_PROCESS_CALL_SITES + " call sites");
-                }
-                validateCallAuthority(caller, call);
-                ProcessCallGraph.ProcessNode target = resolveProcessCall(caller, node.id(), call, effectiveClassLoader);
-                ProcessCallGraph.CallSite callSite = new ProcessCallGraph.CallSite(caller.id(), node.id());
-                if (calls.putIfAbsent(callSite, target) != null) {
-                    throw new IllegalStateException("Duplicate Process call site: " + callSite);
-                }
-                nodes.putIfAbsent(target.id(), target);
-                resolveProcessCalls(target, calls, nodes, resolved, visiting, effectiveClassLoader);
-            }
-            resolved.add(caller.id());
-        } finally {
-            visiting.remove(caller.id());
-        }
+    private ProcessRuntimeEntry loadClasspathCall(ProcessDefinition.Classpath definition) {
+        return runtimeLoader.loadExactSync(ProcessRuntimeRequest.from(definition), classLoader);
     }
 
-    private void validateProcessCallDepth(ProcessCallGraph.ProcessNode root,
-            Map<ProcessCallGraph.CallSite, ProcessCallGraph.ProcessNode> calls,
-            Map<String, ProcessCallGraph.ProcessNode> nodes) {
-        Map<String, List<ProcessCallGraph.ProcessNode>> targetsByCaller = new LinkedHashMap<>();
-        Map<String, Integer> incoming = new LinkedHashMap<>();
-        for (Map.Entry<ProcessCallGraph.CallSite, ProcessCallGraph.ProcessNode> entry : calls.entrySet()) {
-            String callerId = entry.getKey().callerId();
-            ProcessCallGraph.ProcessNode target = entry.getValue();
-            targetsByCaller
-                .computeIfAbsent(callerId, ignored -> new ArrayList<>())
-                .add(target);
-            incoming.merge(target.id(), 1, Integer::sum);
-        }
-
-        Map<String, Integer> depths = new LinkedHashMap<>();
-        Map<String, List<String>> paths = new LinkedHashMap<>();
-        depths.put(root.id(), 1);
-        paths.put(root.id(), List.of(root.code()));
-        ArrayDeque<ProcessCallGraph.ProcessNode> ready = new ArrayDeque<>();
-        for (ProcessCallGraph.ProcessNode node : nodes.values()) {
-            if (!incoming.containsKey(node.id())) {
-                ready.addLast(node);
-            }
-        }
-        while (!ready.isEmpty()) {
-            ProcessCallGraph.ProcessNode caller = ready.removeFirst();
-            Integer callerDepth = depths.get(caller.id());
-            if (callerDepth == null) {
-                continue;
-            }
-            List<String> callerPath = paths.get(caller.id());
-            for (ProcessCallGraph.ProcessNode target : targetsByCaller.getOrDefault(caller.id(), List.of())) {
-                int targetDepth = callerDepth + 1;
-                List<String> targetPath = new ArrayList<>(callerPath);
-                targetPath.add(target.code());
-                if (targetDepth > depths.getOrDefault(target.id(), 0)) {
-                    depths.put(target.id(), targetDepth);
-                    paths.put(target.id(), targetPath);
-                    if (targetDepth > maxProcessCallDepth) {
-                        throw new ProcessCallDepthException(targetPath, maxProcessCallDepth);
-                    }
-                }
-                int remainingIncoming = incoming.merge(target.id(), -1, Integer::sum);
-                if (remainingIncoming == 0) {
-                    ready.addLast(target);
-                }
-            }
-        }
-    }
-
-    private ProcessCallGraph.ProcessNode resolveProcessCall(ProcessCallGraph.ProcessNode caller, String callSiteId,
-            ProcessCallPlan call, ClassLoader effectiveClassLoader) {
-        if (call.target() instanceof ProcessCallTarget.Classpath classpath) {
-            return resolveClasspathCall(caller, callSiteId, call, classpath, effectiveClassLoader);
-        }
-        if (call.target() instanceof ProcessCallTarget.Version version) {
-            return resolveVersionCall(caller, callSiteId, call, version);
-        }
-        throw new IllegalStateException("Unsupported Process call target: " + call.target().getClass().getName());
-    }
-
-    private static void validateCallAuthority(ProcessCallGraph.ProcessNode caller, ProcessCallPlan call) {
-        if (caller.version() != null && call.target() instanceof ProcessCallTarget.Classpath) {
-            throw new CompileFlowException(ErrorCode.CF_EXEC_014,
-                    "An exact Process Version may contain only versioned Process calls: caller=" + caller.code()
-                    + ", target=" + call.code());
-        }
-    }
-
-    private ProcessCallGraph.ProcessNode resolveClasspathCall(ProcessCallGraph.ProcessNode caller, String callSiteId,
-            ProcessCallPlan call, ProcessCallTarget.Classpath classpath, ClassLoader effectiveClassLoader) {
-        ProcessRuntimeRequest request = ProcessRuntimeRequest.from(ProcessDefinition.classpath(caller
-                    .runtimeEntry()
-                    .getRuntimeIdentity()
-                    .getModelType(), call.code(), classpath.resourcePath()));
-        ProcessRuntimeEntry entry = runtimeLoader.loadExactSync(request, effectiveClassLoader);
-        validateResolvedCall(caller, call, callSiteId, entry);
-        return processNode(caller.namespace(), call.code(), null, entry);
-    }
-
-    private ProcessCallGraph.ProcessNode resolveVersionCall(ProcessCallGraph.ProcessNode caller, String callSiteId,
-            ProcessCallPlan call, ProcessCallTarget.Version version) {
-        ProcessRef.Version target = ProcessRef.version(caller.namespace(), call.code(), version.version());
-        String key = RuntimeCacheKeys.forProcess(target.namespace(), target.code(), target.version());
-        ProcessRuntimeEntry entry = localRoutingState
+    private ProcessRuntimeEntry installedCallTarget(ProcessRef.Version target) {
+        String key = RuntimeCacheKeys.forProcess(target);
+        return localRoutingState
             .getInstalledVersionState()
-            .getIfInstalled(target.namespace(), target.code(), target.version(), () -> runtimeCache.getIfPresent(key));
-        if (entry == null) {
-            throw new CompileFlowException(ErrorCode.CF_EXEC_012,
-                    "Versioned Process call target is not ready: caller=" + caller.id() + ", callSiteId=" + callSiteId
-                    + ", target=" + target.namespace() + '/' + target.code() + '@' + target.version());
-        }
-        validateResolvedCall(caller, call, callSiteId, entry);
-        return processNode(target.namespace(), target.code(), target, entry);
-    }
-
-    private static void validateResolvedCall(ProcessCallGraph.ProcessNode caller, ProcessCallPlan call,
-            String callSiteId, ProcessRuntimeEntry entry) {
-        try {
-            ProcessCallContract.validate(callSiteId, call, entry.getRuntime().getSemanticPlan(),
-                    entry.getRuntimeIdentity().getClassLoader());
-            ProcessCallContract.validateInputs(callSiteId, call, caller.runtimeEntry().getRuntime().getSemanticPlan(),
-                    entry.getRuntime().getSemanticPlan(), entry.getRuntimeIdentity().getClassLoader());
-        } catch (IllegalArgumentException failure) {
-            throw new CompileFlowException(ErrorCode.CF_EXEC_014, failure.getMessage(), failure);
-        }
-    }
-
-    private static ProcessCallGraph.ProcessNode processNode(String namespace, String code, ProcessRef.Version version,
-            ProcessRuntimeEntry entry) {
-        String id = version == null
-                ? "source:" + code + '@' + entry.getRuntimeIdentity().getSourceDigest()
-                : "version:" + version.namespace() + '/' + version.code() + '@' + version.version();
-        return new ProcessCallGraph.ProcessNode(id, namespace, code, version, entry);
+            .getIfInstalled(target, () -> runtimeCache.getIfPresent(key));
     }
 
     private record ProcessExecutionTarget(ProcessCallGraph callGraph, ProcessCallGraph.ProcessNode processNode,
@@ -1164,35 +998,31 @@ public final class DefaultProcessEngine
     }
 
     /**
-     * Enforces the closed caller-input contract derived from the exact Process model.
-     *
-     * <p>Only {@code param} variables are caller-owned at ProcessEngine execution admission. Process
-     * outputs and internal state remain definition- and execution-owned even when the caller uses
-     * the untyped Map API.</p>
+     * Process entry accepts parameters only. A trigger may seed any declared root variable.
+     * Reading entries instead of calling get on a borrowed Map avoids lazy defaults and
+     * access-order mutations. Values (including nulls) are borrowed without deep copying.
      */
-    private static void validateProcessInput(ProcessSemanticPlan plan, Map<String, ?> variables) {
-        validateVariableKeys(plan.getVariables(), variables, true);
-    }
-
-    /**
-     * Validates the state seed supplied to a Process trigger-entry invocation.
-     *
-     * <p>A trigger starts a fresh downstream invocation rather than resuming a Durable Run, so it
-     * may seed any root state field declared by the Process. It must still reject undeclared keys
-     * instead of silently discarding caller mistakes.</p>
-     */
-    private static void validateTriggerState(ProcessSemanticPlan plan, Map<String, ?> variables) {
-        validateVariableKeys(plan.getVariables(), variables, false);
-    }
-
-    private static void validateVariableKeys(Map<String, ProcessSemanticPlan.VariablePlan> declaredVariables,
-            Map<String, ?> variables, boolean parametersOnly) {
+    private static Map<String, Object> bindVariables(ProcessSemanticPlan plan, Map<?, ?> variables,
+            boolean parametersOnly) {
+        if (variables.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, ProcessSemanticPlan.VariablePlan> declaredVariables = plan.getVariables();
+        Map<String, Object> bound = new LinkedHashMap<>();
         int rejectedCount = 0;
         Set<String> rejectedNames = new TreeSet<>();
-        for (Object candidate : variables.keySet()) {
-            ProcessSemanticPlan.VariablePlan variable = candidate instanceof String name ? declaredVariables.get(name) : null;
-            if (variable != null && (!parametersOnly || variable.role() == ProcessSemanticPlan.VariableRole.PARAM)) {
-                continue;
+        for (Map.Entry<?, ?> entry : variables.entrySet()) {
+            Object candidate = entry.getKey();
+            if (candidate instanceof String name) {
+                ProcessSemanticPlan.VariablePlan variable = declaredVariables.get(name);
+                if (variable != null && (!parametersOnly || variable.role() == ProcessSemanticPlan.VariableRole.PARAM)) {
+                    if (bound.containsKey(name)) {
+                        throw new CompileFlowException.ValidationException("variables",
+                                "Duplicate variable name: " + name);
+                    }
+                    bound.put(name, entry.getValue());
+                    continue;
+                }
             }
             rejectedCount++;
             if (rejectedNames.size() < VARIABLE_DIAGNOSTIC_LIMIT) {
@@ -1200,7 +1030,7 @@ public final class DefaultProcessEngine
             }
         }
         if (rejectedCount == 0) {
-            return;
+            return bound;
         }
 
         List<String> diagnostics = new ArrayList<>(rejectedNames);
@@ -1213,7 +1043,7 @@ public final class DefaultProcessEngine
     }
 
     private ProcessRuntimeCache.ReleaseResult releaseRuntime(ProcessRef.Version ref, String ownerId) {
-        String key = RuntimeCacheKeys.forProcess(ref.namespace(), ref.code(), ref.version());
+        String key = RuntimeCacheKeys.forProcess(ref);
         ProcessRuntimeCache.ReleaseResult[] released = new ProcessRuntimeCache.ReleaseResult[1];
         localRoutingState
             .getInstalledVersionState()
@@ -1305,10 +1135,7 @@ public final class DefaultProcessEngine
                     .invocationId(resolveInvocationId(options))
                     .namespace(request.getNamespace())
                     .processCode(request.getCode())
-                    .processVersion(
-                            request.getVersion() == null
-                            ? null
-                            : ProcessRef.version(request.getNamespace(), request.getCode(), request.getVersion()))
+                    .processVersion(request.getVersionRef())
                     .startedAt(now)
                     .completedAt(now)
                     .build());
@@ -1327,9 +1154,7 @@ public final class DefaultProcessEngine
             .processVersion(request.getVersion())
             .parentContext(parentContext)
             .maxProcessCallDepth(maxProcessCallDepth)
-            .admittedAlias(
-                    request.getAlias() == null ? null : ProcessRef.alias(request.getNamespace(), request.getCode(),
-                            request.getAlias()))
+            .admittedAlias(request.getAliasRef())
             .modelType(request.getDefinition() == null ? null : request.getDefinition().modelType())
             .processCallInvoker(this)
             .admission(lifecycleGate.currentAdmission())

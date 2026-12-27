@@ -91,9 +91,10 @@ public final class ScriptExecutorRegistry {
      * @return registered executor
      */
     public ScriptExecutor getScriptExecutor(String name) {
-        String language = ScriptExecutor.requireCanonicalLanguage(name);
-        ScriptExecutor executor = scriptExecutorMap.get(language);
+        // All keys are canonical at registration. An exact hit needs no second grammar check.
+        ScriptExecutor executor = scriptExecutorMap.get(name);
         if (executor == null) {
+            String language = ScriptExecutor.requireCanonicalLanguage(name);
             throw new CompileFlowException.ConfigurationException(ErrorCode.CF_CONFIG_003,
                     "No script executor is registered for language '" + language + "'. Available languages: "
                     + scriptExecutorMap.keySet());

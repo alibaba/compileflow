@@ -1,8 +1,10 @@
-import { Input, Select } from 'antd'
+import { Select } from 'antd'
 
 import type { VariableMapping } from '@/shared/processes/types/action'
 
 import { usePropertyLabels } from '../../hooks/usePropertyLabels'
+
+import { XmlValueTextArea } from './XmlValueTextArea'
 
 interface MappedVariableTargetEditorProps {
   variable: VariableMapping
@@ -27,18 +29,18 @@ export function MappedVariableTargetEditor({
         onChange={onChange}
         options={processVariableNames.map((name) => ({ label: name, value: name }))}
         placeholder={labels.phMappingReference}
-        aria-label={labels.colMappingReference}
+        aria-label={labels.colMappingTarget}
         style={{ width: '100%' }}
       />
     )
   }
 
   return (
-    <Input
+    <XmlValueTextArea
       size="small"
       value={variable.source || ''}
-      onChange={(event) => onChange(event.target.value)}
-      placeholder={labels.phMappingReference}
+      onChange={onChange}
+      placeholder={labels.phInputExpression}
       aria-label={labels.colMappingReference}
     />
   )

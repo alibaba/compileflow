@@ -20,6 +20,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import com.alibaba.compileflow.deploy.api.ProcessDeploymentService;
+import com.alibaba.compileflow.deploy.api.command.PublishProcessVersionCommand;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.controlplane.VersionPublicationService;
@@ -46,6 +48,47 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class PublicationPayloadLimitsTest {
+    @Test
+    void previewAndPublishIdentifyUnversionedAndMissingCallsWithTheDefaultSpringValidator() {
+        DeployStore store = mock(DeployStore.class);
+        when(store.routingDelivery()).thenReturn(DeployStore.RoutingDelivery.AUTHORITY_ONLY);
+        new ApplicationContextRunner()
+            .withConfiguration(AutoConfigurations.of(CompileFlowDeployPropertiesAutoConfiguration.class,
+                    CompileFlowDeployStoreAutoConfiguration.class, CompileFlowDeploymentMetricsAutoConfiguration.class,
+                    CompileFlowDeployControlPlaneAutoConfiguration.class))
+            .withPropertyValues("compileflow.deploy.enabled=true", "compileflow.deploy.topology=AUTHORITY")
+            .withBean(DeployStore.class, () -> store)
+            .withBean(ProcessEngine.class, () -> ProcessEngineFactory.create(ProcessEngineConfig.defaults()))
+            .run(context -> {
+                assertThat(context).hasNotFailed();
+                var service = context.getBean(ProcessDeploymentService.class);
+                var ref = ProcessRef.version("sales", "parent", "v1");
+                var source = parentDefinition(1);
+                var local = ProcessDefinition.inline(source.modelType(), source.code(),
+                        source.content().replace("version=\"v1\"", "classpath=\"flows/child.bpm\""));
+                var localRequest = new PublishProcessVersionCommand(ref, local, "alice", Map.of());
+                var versionedRequest = new PublishProcessVersionCommand(ref, source, "alice", Map.of());
+                var missing = ProcessRef.version("sales", "child", "v1");
+                assertCallFailure(() -> service.previewPublication(localRequest), DeploymentErrorCode.INVALID_ARGUMENT,
+                        null);
+                assertCallFailure(() -> service.publish(localRequest), DeploymentErrorCode.INVALID_ARGUMENT, null);
+                assertCallFailure(() -> service.previewPublication(versionedRequest),
+                        DeploymentErrorCode.DEPENDENCY_NOT_FOUND, missing);
+                assertCallFailure(() -> service.publish(versionedRequest), DeploymentErrorCode.DEPENDENCY_NOT_FOUND,
+                        missing);
+                verify(store, never()).save(any(ProcessVersionRecord.class));
+            });
+    }
+
+    private static void assertCallFailure(Runnable operation, DeploymentErrorCode code, ProcessRef.Version target) {
+        assertThatThrownBy(operation::run).isInstanceOfSatisfying(DeploymentException.class, failure -> {
+            assertThat(failure.getErrorCode()).isEqualTo(code);
+            assertThat(failure.getCommitOutcome()).isEqualTo(DeploymentException.CommitOutcome.NOT_COMMITTED);
+            assertThat(failure.getCallSiteId()).isEqualTo("call0");
+            assertThat(failure.getDependency()).isEqualTo(target);
+        });
+    }
+
     @Test
     void sourceDerivedBindingsMustFitTheCompleteArtifactBeforePublication() {
         ProcessEngineConfig config = ProcessEngineConfig.defaults();

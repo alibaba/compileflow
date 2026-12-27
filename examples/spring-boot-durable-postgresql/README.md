@@ -56,8 +56,43 @@ remain there. No application process needs to be left running after this command
 4. The publication service reuses an existing result after it is recreated and rejects the same Effect ID with a different request.
 5. The application validates the existing Durable schema with automatic migrations and workers disabled.
 
-The recovery test stops the original engine's workers and uses a new engine and application context in the same JVM.
-It does not terminate or restart the JVM; the lost-reply behavior is configured by the test.
+The second test replaces the engine and application context inside one JVM. A test adapter drops the first reply.
+
+### Crash after publication commits
+
+For an isolated run with local PostgreSQL tools, use [`./cf verify`](../flow-runner/README.md#verify-deployment-recovery-and-storage).
+It creates temporary databases and removes them after verification.
+
+[`PublicationCrashRecoveryTest`](src/test/java/com/alibaba/compileflow/examples/durable/PublicationCrashRecoveryTest.java)
+kills a worker JVM while the publication call is still in progress. Use a fresh, disposable PostgreSQL database
+with no other workers attached. Export the three settings above, then run this command from the repository root.
+
+```bash
+./mvnw test \
+  -pl examples/spring-boot-durable-postgresql \
+  -Pexamples -am \
+  -Dtest=PublicationCrashRecoveryTest \
+  -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+Check for `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0` in the class summary. This test skips when all three
+settings are absent, even when Docker is available.
+
+1. The first JVM starts a publication Run and receives its approval token. A submission for a different Run fails
+   with `INVALID_WAIT_TOKEN` and leaves the Wait open. Repeating the correct approval succeeds. A conflicting
+   rejection fails with `WAIT_COMPLETION_MISMATCH`.
+2. The service commits the publication and blocks before returning to Durable. The engine still reports a running
+   Effect. A separate JDBC connection verifies the committed draft and publication. The test driver then forcibly
+   terminates the first JVM and waits for it to exit.
+3. A fresh JVM starts workers with migrations disabled and a version source that fails on every request. It resumes
+   the saved Run without submitting another approval or preparing another draft. The publication retry uses the
+   original Effect ID. The test checks the exact output, no remaining active work, zero version lookups and one row
+   for each original Effect. Comparing each row's PostgreSQL `xmin` before and after recovery also catches a
+   rewrite that leaves the same ID and value.
+
+Only the first JVM handles the review token. The driver passes no credentials or Wait tokens on child command lines.
+The database survives the worker crash. This check covers application recovery against an available database.
+PostgreSQL failover and delivery to a third-party publisher need separate tests.
 
 ## Publication approval example
 

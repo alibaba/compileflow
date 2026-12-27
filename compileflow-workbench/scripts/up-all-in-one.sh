@@ -122,8 +122,8 @@ upsert_env_password() {
 
 warn_volume_password() {
   echo "Note: Postgres keeps the password from the first volume init." >&2
-  echo "If auth fails against an existing volume, reset it with:" >&2
-  echo "  docker compose -f $COMPOSE_FILE down -v" >&2
+  echo "If authentication fails, restore the original password or update it through PostgreSQL administration." >&2
+  echo "See $WORKBENCH/DEPLOYMENT.md for credential recovery and database volume guidance." >&2
 }
 
 ensure_database_password() {

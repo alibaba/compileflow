@@ -17,6 +17,8 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/integration-tests.yml
+    with:
+      release-candidate: true
 
   durable-candidate-evidence:
     name: Verify same-commit Durable candidate

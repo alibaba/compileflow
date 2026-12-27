@@ -199,6 +199,8 @@ Durable 不要求另建令牌表，也不提供消息订阅、缓冲、消息有
 Wait 输出不另行声明类型。source 与 target 分别在当前 Wait 内唯一，业务输出不能写入本 Wait 的 `outcomeVariable` 或 `resolvedAtVariable`。
 Durable 允许每个 Wait 最多声明 1,024 个输出，每个输出 source 最长 256 个 Unicode 码点，与完成接口的上限一致。
 
+流程变量名、Wait 输出 source 和 Effect 输入 target 不能使用持久化保留键 `@class`、`@type` 或 `$type`。若字段名、JSON 结构和各类型值所需的最少字节数已超过默认的 256 KiB 限额，准备阶段就会拒绝该 Wait。提交时仍按实际值检查完整载荷。
+
 只要 Run 和已完成的 Wait 记录仍可查询，使用同一令牌重复提交同一规范化结果，就不会再次写入；提交不同结果则会冲突。对象字段顺序不影响比较，但列表元素顺序、小数的 scale 和显式 null 会影响比较。完成值不做隐式数值拓宽或窄化。
 
 已使用完的 Wait 记录可能在 Run 尚未结束时就被清理，清理后令牌失效。已取消的 Wait 不接受完成请求，一次 Wait 的令牌也不能用于另一次 Wait。
@@ -210,8 +212,9 @@ PostgreSQL 和 MySQL 的 Wait、Timer 调度共用 UTC 范围 `1000-01-01T00:00:
 向上取整后的毫秒到期时间也必须在范围内。相对时长必须非负、精确到整毫秒且不超过 `P36500D`，以数据库时间计算的最终期限同样不得越界。
 普通业务变量中的 `Instant` 只有在用作调度时间时才受此限制。
 
-超出范围的绝对时间字面量在准备阶段以 `DURABLE_TIME_INVALID` 拒绝。表达式得到非法调度值，或相对期限越界时，
-以 `INVALID_TIME_VALUE` 请求正常的 Run 失败处理：保留本次已消费的边界结果，遵循配置的停止策略，不会变成反复执行的 Store 重试。
+Wait 和 Timer 的固定时长或绝对时刻超出调度范围时，Durable 在准备阶段以 `DURABLE_TIME_INVALID` 拒绝该节点。
+表达式求值后得到非法时间，或将时长加到数据库时间后越界时，Worker 以 `INVALID_TIME_VALUE` 请求 Run 失败处理。
+这次提交保留已经消费的边界结果，遵循配置的停止策略。
 TBBPM 和 BPMN 使用相同规则，完整说明见 [Wait 与 Timer 契约](specifications/tbbpm.md#33-wait-入口)。
 
 ### 区分外部完成与超时
@@ -323,9 +326,18 @@ Workbench 的“参数值来源”中选择“引擎生成的请求标识”即�
 <effectPolicy recoveryPlanVariable="recoveryPlan"/>
 ```
 
-调用方可以传入 `EffectRecoveryPlan.retry(3, Duration.ofSeconds(5), Duration.ofMinutes(30))` 作为该变量的值，也可在进入 Effect 前由可重放 Action 计算方案。`EffectRecoveryPlan` 位于 `com.alibaba.compileflow.durable.api.effect`，时长参数使用 `java.time.Duration`。状态机在创建 Effect 前读取并校验当前值，Store 将方案与此次 Effect 一起固定保存；之后修改变量不会改变已创建 Effect 的恢复策略。方案缺失或为 null 时不会自动回退为人工处理。动态方案不能与静态恢复属性同时声明；如果方案可能选择 `RECONCILE`，仍须声明固定的 `reconcileAction`。参数限制见 [Effect 策略参考](specifications/tbbpm.md#34-durable-timer-与-effect-action)。
+调用方可以传入 `EffectRecoveryPlan.retry(3, Duration.ofSeconds(5), Duration.ofMinutes(30))` 作为该变量的值，也可在进入 Effect 前由可重放 Action 计算方案。`EffectRecoveryPlan` 位于 `com.alibaba.compileflow.durable.api.effect`，时长参数使用 `java.time.Duration`。
+
+每次到达 Effect 节点时，引擎先读取当前变量并校验方案，再计算动作输入。Store 将方案与这次 Effect 一起保存，之后修改变量不会改变已保存的方案。动态方案不能与静态恢复属性同时声明。
+
+- 执行到该节点时，变量缺失、为 null 或值不是 `EffectRecoveryPlan`，引擎以 `INVALID_EFFECT_RECOVERY_PLAN` 请求 Run 失败处理。
+- 动态方案选择 `RECONCILE` 时，节点必须声明固定的 `reconcileAction`，否则以 `MISSING_RECONCILE_ACTION` 请求 Run 失败处理。
+
+这两类错误都发生在创建 Effect 之前，不会触发派发、自动重试或回退到人工恢复。如果本次执行已消费 Wait 等边界结果，失败提交仍记录这些结果。参数限制见 [Effect 策略参考](specifications/tbbpm.md#34-durable-timer-与-effect-action)。
 
 准备流程结构时，引擎不会解析或创建应用组件。但在解析宿主组件、构造 Java 对象、执行脚本或调用方法时，应用代码可能已经向外部系统发出请求。如果随后发生异常、超时或工作节点失联，且无法确认外部结果，Effect 就会进入 `UNKNOWN`。如果业务明确拒绝了请求，应正常返回符合声明类型的业务结果，再由流程中的条件分支处理。
+
+设置 `RETRY` 时，`UNKNOWN` 到恢复处理、重新排队到再次派发可以各等一次 `recoveryDelay`。例如延迟 5 秒时，最早可能要到第 10 秒才能再次派发。若 `maxRecoveryDuration` 只有 8 秒，即使还剩派发次数，也会先转人工复核。还要为轮询和排队预留时间。
 
 `unknownSince` 记录本轮结果未知状态的开始时间。领取恢复任务、按 RETRY 策略重新排队、再次派发，以及因所需实现尚未就绪而在调用前等待重试，都不会重置它。只有确认结果或作出人工决定，才能结束本轮结果未知的状态。
 
@@ -481,6 +493,8 @@ Run 不保存原始路由键和属性。普通 Start 在创建记录中保存实
 
 ## 持久化类型
 
+流程变量、`foreach` 的 `itemType` 和需要按类型复制的 Action 输入必须使用明确的泛型参数。例如，保存字符串列表时声明 `java.util.List<String>`。声明中包含 `?`、`? extends T` 或 `? super T` 时，准备阶段返回 `UNSUPPORTED_PROCESS`，诊断字段 `problemCode` 为 `DURABLE_WILDCARD_TYPE_UNSUPPORTED`。子流程调用的 Java 表达式仍可使用通配符，引擎会检查推断出的类型能否传给目标参数。
+
 持久化的值必须能够稳定完成编码和解码：将值编码为字节，解码成对象，再次编码后，必须得到完全相同的规范字节。如果 setter、构造器、默认值或其他转换逻辑丢失、增加或不断改变数据，编解码器就会拒绝保存。POJO 和 record 都要通过这项检查。
 
 小数的 scale、集合顺序和显式 `null` 都是需要保留的数据。构造器、访问器和编解码逻辑在相同条件下应产生相同结果，且不能产生外部副作用；所有影响流程判断的字段都必须保存。重新编解码只能验证数据表示是否稳定，应用代码是否产生副作用仍需单独检查。
@@ -533,6 +547,8 @@ admission.stage(connection, candidate, true);
 ### 由集成组件管理事务
 
 若希望由集成组件管理事务，使用 `admission.inTransaction(work)`。它从绑定的 Store 取得连接，最多执行一次同步回调，不自动重试；准备失败时可能不执行回调。通过 `PostgresAdmissionResult` 返回 `Committed`、`RolledBack` 或 `OutcomeUnknown`。
+
+回调应向外抛出导致事务中止的 SQL 异常。提交前，集成组件会在同一个事务中执行查询，检查事务是否仍可用。若回调吞掉了此类异常，检查失败后会尝试回滚。只有确认回滚后才返回 `RolledBack`，无法确认结果时返回 `OutcomeUnknown`。
 
 连接清理结果会单独报告；清理失败不会推翻已经确认的提交。事务结果不明时，不返回回调产生的值，调用方应根据原请求 ID 回查受理记录。
 

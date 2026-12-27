@@ -11,6 +11,7 @@
 
 # Executable scripts should stay LF across platforms.
 *.sh text eol=lf
+/cf text eol=lf
 mvnw text eol=lf
 
 # Binary assets and archives must never be line-ending normalized.

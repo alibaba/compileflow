@@ -1,0 +1,79 @@
+.list {
+  list-style: none;
+  display: grid;
+  gap: var(--spacing-3);
+  margin: 0;
+  padding: 0;
+}
+
+.item {
+  min-width: 0;
+  padding: var(--spacing-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.heading strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--font-family-code);
+  color: var(--text-primary);
+}
+
+.fields {
+  margin: var(--spacing-3) 0 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  min-width: 0;
+}
+
+.fields dt {
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.fields dd {
+  min-width: 0;
+  margin: 0 0 var(--spacing-2);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.fields dd :global(.ant-typography) {
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--spacing-2);
+}
+
+.actions :global(.ant-btn) {
+  width: 100%;
+  min-height: 44px;
+}
+.heading :global(.ant-tag) {
+  margin-inline-end: 0;
+  flex-shrink: 0;
+}
+
+.fields :is(a, code) {
+  overflow-wrap: anywhere;
+}
+
+.eventIdentity {
+  display: block;
+  max-width: 260px;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs);
+}

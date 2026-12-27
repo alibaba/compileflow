@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -30,6 +32,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--jar", type=Path, help="Packaged compileflow-workbench-server executable JAR")
     parser.add_argument("--java", type=Path, help="Java executable to use")
     parser.add_argument("--startup-timeout", type=float, default=45.0)
+    parser.add_argument("--expected-jdk", help="Require this JDK feature version")
+    parser.add_argument("--report", type=Path, help="Write JSON evidence after a successful smoke test")
     return parser.parse_args()
 
 
@@ -139,18 +143,19 @@ def wait_until_executed(
     )
 
 
-def stop_process(process: subprocess.Popen[bytes]) -> None:
-    if process.poll() is not None:
-        return
+def stop_process(process: subprocess.Popen[bytes]) -> dict[str, Any]:
+    exit_code = process.poll()
+    if exit_code is not None:
+        return {"action": "already-exited", "exitCode": exit_code}
     process.terminate()
     try:
-        process.wait(timeout=15)
+        return {"action": "terminate", "exitCode": process.wait(timeout=15)}
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait(timeout=5)
+        return {"action": "kill", "exitCode": process.wait(timeout=5)}
 
 
-def run_smoke_test(jar: Path, java: str, startup_timeout: float) -> None:
+def run_smoke_test(jar: Path, java: str, startup_timeout: float) -> dict[str, Any]:
     if not FLOW_FIXTURE.is_file():
         raise RuntimeError(f"Flow fixture does not exist: {FLOW_FIXTURE}")
     required_database_settings = (
@@ -278,20 +283,64 @@ def run_smoke_test(jar: Path, java: str, startup_timeout: float) -> None:
                 if health.get("status") != "UP":
                     raise RuntimeError(f"Server became unhealthy after compilation: {health}")
             except BaseException:
-                stop_process(process)
                 log.flush()
                 print(log_path.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
                 raise
             finally:
-                stop_process(process)
+                cleanup = stop_process(process)
 
-    print(f"Executable JAR smoke test passed: java={java}, jar={jar.name}, result=NESTED-OK")
+    return {
+        "processCode": FLOW_CODE,
+        "version": routing["effectiveVersion"],
+        "routeRevision": routing["routeRevision"],
+        "result": result["message"],
+        "health": health["status"],
+        "cleanup": cleanup,
+    }
+
+
+def java_version(java: str) -> str:
+    executable = shutil.which(java)
+    if not executable:
+        raise RuntimeError(f"Java executable not found: {java}")
+    release = Path(executable).resolve().parent.parent / "release"
+    match = re.search(r'^JAVA_VERSION="([^"]+)"$', release.read_text(encoding="utf-8"), re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"Missing JAVA_VERSION in {release}")
+    return match.group(1)
+
+
+def jar_sha256(jar: Path) -> str:
+    digest = hashlib.sha256()
+    with jar.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main() -> int:
     args = parse_args()
     try:
-        run_smoke_test(resolve_jar(args.jar), resolve_java(args.java), args.startup_timeout)
+        jar = resolve_jar(args.jar)
+        java = resolve_java(args.java)
+        if args.report or args.expected_jdk:
+            version = java_version(java)
+            if args.expected_jdk and version.split(".")[0] != args.expected_jdk:
+                raise RuntimeError(f"Expected JDK {args.expected_jdk}, found {version}")
+        evidence = None
+        if args.report:
+            evidence = {
+                "commit": os.environ.get("GITHUB_SHA"),
+                "javaVersion": version,
+                "jar": jar.name,
+                "jarSha256": jar_sha256(jar),
+            }
+        result = run_smoke_test(jar, java, args.startup_timeout)
+        if evidence is not None:
+            evidence.update(result)
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
+        print(f"Executable JAR smoke test passed: java={java}, jar={jar.name}, result={result['result']}")
     except (OSError, RuntimeError, URLError, TimeoutError) as failure:
         print(f"Executable JAR smoke test failed: {failure}", file=sys.stderr)
         return 1

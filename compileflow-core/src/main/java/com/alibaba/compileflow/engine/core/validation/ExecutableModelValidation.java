@@ -131,13 +131,19 @@ public final class ExecutableModelValidation {
     public static void validateWaitDeadline(String timeout, String timeoutExpression, String deadlineAt,
             String expression, String outcomeVariable, String resolvedAtVariable, List<OutputMapping> outputs,
             Map<String, Variable> variables, String nodeId, List<ValidationFailure> messages) {
+        WaitDeadline deadline;
+        try {
+            deadline = WaitDeadline.from(timeout, timeoutExpression, deadlineAt, expression);
+        } catch (IllegalArgumentException invalid) {
+            messages.add(ValidationFailure.of(invalid.getMessage() + ", id=" + nodeId).at(nodeId, "wait.deadline"));
+            return;
+        }
         try {
             List<StateOutputBinding> bindings =
                     validateWaitOutputs(outputs, outcomeVariable, resolvedAtVariable, variables);
-            new AwaitPlan(null, WaitDeadline.from(timeout, timeoutExpression, deadlineAt, expression), outcomeVariable,
-                    resolvedAtVariable, bindings);
+            new AwaitPlan(null, deadline, outcomeVariable, resolvedAtVariable, bindings);
         } catch (IllegalArgumentException invalid) {
-            messages.add(ValidationFailure.of(invalid.getMessage() + ", id=" + nodeId));
+            messages.add(ValidationFailure.of(invalid.getMessage() + ", id=" + nodeId).at(nodeId, "wait.output"));
         }
     }
 
@@ -200,6 +206,9 @@ public final class ExecutableModelValidation {
      */
     public static void validateEffectPolicy(String modelKind, String location, Action action,
             List<ValidationFailure> messages) {
+        if (action != null && action.getExecution() == ActionExecution.EFFECT && action.getInvocationPolicy() != null) {
+            messages.add(failure(modelKind, location + " execution=\"effect\" must not declare invocationPolicy"));
+        }
         if (action == null || action.getEffectPolicy() == null) {
             return;
         }

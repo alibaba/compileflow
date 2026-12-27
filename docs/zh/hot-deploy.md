@@ -116,13 +116,28 @@ compileflow:
 
 ## 发布不可变版本
 
+可以先核对即将发布的制品。假设 `order.rule` 的 `priceOrder` 节点调用定价流程，
+检查结果会给出该节点绑定的确切版本。默认控制面会拒绝类路径引用和仓库中不存在的子版本。
+
+```java
+var ref = ProcessRef.version("default", "order.rule", "2026-07-15-001");
+var source = ProcessDefinition.inline(ProcessModelType.TBBPM, "order.rule", flowXml);
+var command = new PublishProcessVersionCommand(ref, source, "alice", metadata);
+var review = deploymentService.previewPublication(command);
+var pricingVersion = review.callBindings().stream()
+        .filter(call -> "priceOrder".equals(call.callSiteId()))
+        .findFirst()
+        .orElseThrow()
+        .target();
+```
+
+检查不会保存版本、投递制品或更改 Alias。调用 `review.alreadyPublished()` 可判断仓库是否已有同一版本和定义。
+这项检查不预留版本号。审核后如需确保发布内容与检查结果一致，把 `review.artifactDigest()` 作为摘要前置条件传给发布命令。
+制品摘要包含直接调用的精确版本绑定，与引擎预检返回的源文件摘要含义不同。
+
 ```java
 PublishedProcessVersion published = deploymentService.publish(
-        new PublishProcessVersionCommand(
-                ProcessRef.version("default", "order.rule", "2026-07-15-001"),
-                ProcessDefinition.inline(ProcessModelType.TBBPM, "order.rule", flowXml),
-                "alice",
-                metadata));
+        new PublishProcessVersionCommand(ref, source, review.artifactDigest(), "alice", metadata));
 ```
 
 发布时先校验版本标识、内容大小和操作人；如果提供了 `expectedArtifactDigest`，还会校验该预期制品摘要，再保存原始流程内容。已发布版本不维护可变的就绪状态。

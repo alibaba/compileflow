@@ -304,6 +304,7 @@ class ProcessTopologyValidator {
 
       if (isFork) {
         const convergence = this.findMatchingConvergence(gateway.id, gateway.type)
+        this.warnRepeatedBranchTargets(gateway, convergence)
         if (!convergence) {
           this.issues.push({
             level: ValidationLevel.ERROR,
@@ -322,6 +323,45 @@ class ProcessTopologyValidator {
         }
       }
     })
+  }
+
+  private warnRepeatedBranchTargets(
+    gateway: UnifiedProcessDefinition['nodes'][number],
+    convergence: string | undefined
+  ) {
+    const byTarget = new Map<string, string[]>()
+    for (const edge of this.connectionIndex.outgoing.get(gateway.id) ?? []) {
+      // A default branch cannot run together with any conditional branch.
+      if (gateway.type === 'inclusive' && edge.condition === undefined) continue
+      if (gateway.type === 'bpmn:InclusiveGateway' && gateway.properties.default === edge.id)
+        continue
+      const target = this.nodeMap.get(edge.targetId)
+      if (
+        !target ||
+        target.id === convergence ||
+        target.type === 'end' ||
+        target.type === 'bpmn:EndEvent'
+      )
+        continue
+      const ids = byTarget.get(target.id)
+      if (ids) ids.push(edge.id)
+      else byTarget.set(target.id, [edge.id])
+    }
+    for (const [target, ids] of byTarget) {
+      if (ids.length < 2) continue
+      this.issues.push({
+        level: ValidationLevel.WARNING,
+        type: 'property',
+        code: 'gateway.repeatedBranchTarget',
+        params: {
+          gateway: this.getNodeName(gateway.id),
+          target: this.getNodeName(target),
+          count: ids.length,
+        },
+        nodeIds: [gateway.id, target],
+        connectionIds: ids,
+      })
+    }
   }
 
   private findMatchingConvergence(forkGatewayId: string, gatewayType: string): string | undefined {

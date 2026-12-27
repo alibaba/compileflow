@@ -39,6 +39,11 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 @EnabledIfEnvironmentVariable(named = "COMPILEFLOW_DEPLOY_MYSQL_URL", matches = ".+")
 public class LocalMySqlDeployStoreContractTest extends JdbcDeployStoreContract {
     @Override
+    protected String referenceClockSql() {
+        return "SELECT UTC_TIMESTAMP(3)";
+    }
+
+    @Override
     protected DataSource createEmptyDataSource() {
         var source = new MysqlDataSource();
         source.setURL(System.getenv("COMPILEFLOW_DEPLOY_MYSQL_URL"));
@@ -80,7 +85,7 @@ public class LocalMySqlDeployStoreContractTest extends JdbcDeployStoreContract {
     @Test
     void epochClockAgreesAcrossWorkerJvmAndConnectionTimeZones() throws Exception {
         for (String[] zones : new String[][] {{"Pacific/Honolulu", "+08:00"}, {"Asia/Shanghai", "-05:00"}}) {
-            long before = System.currentTimeMillis();
+            long before = referenceTimeMillis();
             Process process = new ProcessBuilder(System.getProperty("java.home") + "/bin/java",
                     "-Duser.timezone=" + zones[0], "-cp", System.getProperty("java.class.path"),
                     LocalMySqlDeployStoreContractTest.class.getName(), zones[1])
@@ -91,8 +96,7 @@ public class LocalMySqlDeployStoreContractTest extends JdbcDeployStoreContract {
                     Assertions.assertThat(process.waitFor(10, TimeUnit.SECONDS)).isTrue();
                     String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
                     Assertions.assertThat(process.exitValue()).isZero();
-                    Assertions.assertThat(Long.parseLong(output)).isBetween(before - 1_000,
-                            System.currentTimeMillis() + 1_000);
+                    Assertions.assertThat(Long.parseLong(output)).isBetween(before, referenceTimeMillis());
                 } finally {
                     if (process.isAlive()) {
                         process.destroyForcibly();

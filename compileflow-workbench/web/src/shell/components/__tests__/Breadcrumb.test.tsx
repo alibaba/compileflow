@@ -19,13 +19,20 @@ function renderTrail(path: string) {
 }
 
 describe('Breadcrumb', () => {
-  it.each(['/unknown', '/build/designer/new'])('renders no trail for %s', (path) => {
-    const { container } = renderTrail(path)
-    expect(container.firstChild).toBeNull()
-  })
+  it.each(['/unknown', '/build/designer/new', '/operate/deployments/id/extra'])(
+    'renders no trail for %s',
+    (path) => {
+      const { container } = renderTrail(path)
+      expect(container.firstChild).toBeNull()
+    }
+  )
 
   it.each<[string, string[]]>([
     ['/learn', ['nav.learn']],
+    ['/LEARN/', ['nav.learn']],
+    ['/operate/deployments/', ['nav.ops', 'nav.ops.deployment']],
+    ['/operate/deployments/Id/', ['nav.ops', 'nav.ops.deployment', 'nav.ops.deploymentDetail']],
+    ['/learn/examples/123/', ['nav.learn', 'nav.learn.examples', 'nav.learn.exampleDetail']],
     ['/learn/examples', ['nav.learn', 'nav.learn.examples']],
     ['/build/designer', ['nav.workspace', 'nav.workspace.designer']],
     ['/learn/examples/123', ['nav.learn', 'nav.learn.examples', 'nav.learn.exampleDetail']],

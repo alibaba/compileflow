@@ -101,6 +101,7 @@ ProcessEngine 的 Trigger 调用可以为任意已声明根变量设置初值。
 
 每个可执行或图形节点必须有 `id`，布局属性 `g` 可选。节点 ID 必须在完整模型中全局唯一，包括嵌套循环。
 `id` 和连线的 `to` 均不能为空白，最多 512 个 Unicode 码点，不允许首尾空白、控制字符或 Unicode 格式字符。
+执行节点不得使用内部根作用域标识 `$root`。诊断只返回适于显示的节点 ID，省略位置时仍可根据错误码和字段检查源码。
 标识按原值精确匹配，不进行裁剪或归一化。除下文特别说明外，`name` 与 `description` 均为可选。
 
 `transition` 表示节点之间的连线（转移），必须写在源节点内：
@@ -199,7 +200,7 @@ Durable Wait 截止时间和 Timer 唤醒时间共用 UTC 调度范围：`1000-0
 `9999-12-31T23:59:59.499Z`，包含两端。Timer 向上取整后的有效到期时间，以及持有 Run 锁时以数据库时间计算的相对调度结果，也必须落在此范围内。
 普通业务变量中的 `Instant` 保留其声明类型的取值域；只有将值用作调度时间时才适用这项限制。
 
-语法合法但超出上述范围的绝对时间字面量，在准备阶段以 eligibility 问题码 `DURABLE_TIME_INVALID` 拒绝。
+Durable 准备阶段对 Wait 和 Timer 一并检查固定值。语法合法但超出上述范围的绝对时间，或大于 `P36500D` 的相对时长，均以 `DURABLE_TIME_INVALID` 拒绝。
 表达式求值后得到不合法的范围、精度或时长，或相对时间相加后越界时，以诊断码 `INVALID_TIME_VALUE` 请求正常的 Run 失败处理。
 Worker 保留本次已经消费的边界结果，并遵循配置的停止策略，不会反复重试同一个非法时间值。
 
@@ -281,7 +282,8 @@ Durable Wait 收到合法完成或到达期限后，都会结束本次等待并�
 输出元素必须写在 transition 前面，业务输出不能写入当前 Wait 的 `outcomeVariable` 或 `resolvedAtVariable`。
 并发写入遵循普通流程变量的冲突规则。对有期限、有业务输出且未设置 `outcomeVariable` 的 Wait，Workbench 会在属性面板提示超时会保留旧值；引擎在语义准备时也会记录 `WAIT_TIMEOUT_PRESERVES_OUTPUT` 告警。告警不改变准备结果、流程语义或定义指纹。
 Durable 将每个 Wait 的输出数量限制为 1,024 个、每个输出 source 限制为 256 个 Unicode 码点，与完成接口的上限一致。
-完成载荷的 JSON 编码还受同一默认 256 KiB 总字节预算约束。若仅字段名与对象结构的最小可能编码就已超出预算，准备阶段会拒绝该定义；
+Wait 输出 source 不能使用持久化保留键 `@class`、`@type` 或 `$type`。
+完成载荷的 JSON 编码还受同一默认 256 KiB 总字节预算约束。准备时会计算字段名、对象结构和各目标类型所需值的编码下界，合计超出预算就拒绝该定义。
 实际完成时仍会对包含业务值的完整载荷校验此预算。
 
 不需要等待结果或裁决时间时，省略对应属性。若声明 `outcomeVariable` 或 `resolvedAtVariable`，必须填写合法的非空白变量名；
@@ -400,6 +402,7 @@ Java `String`，也可使用兼容的父类型，如 `java.lang.CharSequence`。
 从当前可见的 `com.alibaba.compileflow.durable.api.effect.EffectRecoveryPlan` 变量读取方案；
 此时不能再声明静态恢复属性。状态机在创建 Effect 前校验该方案，Store 将它与此次 Effect 一起固定保存。
 如果方案可能选择 `RECONCILE`，策略仍必须提供一个静态的 `reconcileAction`。
+缺少有效方案或所需的对账动作时，分别以 `INVALID_EFFECT_RECOVERY_PLAN` 或 `MISSING_RECONCILE_ACTION` 请求 Run 失败处理。此时尚未创建 Effect。
 
 Durable 的 Wait、Timer 与 Effect 边界都可以位于支持的循环中。`ProcessEngine` 在准备阶段拒绝 `timerTask`、带期限的 Wait 和 Effect Action，
 并仅支持第 3.3 节所述受限的 Wait trigger 入口。
@@ -512,6 +515,11 @@ ProcessEngine 创建分支状态时复制字段值，不会对字段引用的全
 解析完整调用图时，引擎检查能够从声明类型确定的输入、输出冲突（包括已知泛型参数冲突）。
 保留支持的类型转换、原始类型和动态表达式；具体值仍按运行时转换规则检查。仅预检根定义不等于检查完整调用图。
 
+例如，父流程的 `items` 为 `List<String>`，子流程的 `numbers` 为 `List<Integer>`。无论输入 `source` 写成
+`items`、`(items)` 还是 `items.subList(0, 1)`，完整调用图检查都会在父流程第一个业务动作之前拒绝已知冲突。
+普通引擎可通过 `ProcessPreflightOptions.builder().includeProcessCalls(true).build()` 主动检查。引擎只分析表达式类型，不会为了检查而执行该表达式。
+`target` 按被调参数名绑定。实际值、`null` 和无法静态确定的类型仍按运行时规则检查。
+
 直接提供的定义可以调用精确的类路径定义或精确版本。`ProcessEngine` 要求版本目标已在本地加载；
 Durable 在准备阶段通过配置的 `DurableVersionDefinitionSource` 获取目标定义。
 精确版本定义和已发布制品只能依赖调用方命名空间内的精确版本。
@@ -572,8 +580,7 @@ TBBPM 用 `while` 表示按条件重复，用 `foreach` 表示遍历集合；不
 不能与流程变量或外层循环变量重名。
 
 `collection` 必须引用已声明的流程变量或可见的外层循环变量，其类型必须为 `Iterable` 或数组；`itemType` 必须是合法 Java 类名。数组元素类型必须可赋值给 item 类型，基本类型先转换为对应的包装类型再比较。
-集合恰好声明一个直接类型参数时，该参数必须与 `itemType` 兼容；
-其他声明仍然有效，运行时会逐个检查快照元素是否符合 `itemType`。
+引擎沿继承关系解析 `Iterable<E>`。可确定的元素类型必须能赋给 `itemType`，通配符按上界检查。无法确定元素类型时，运行时仍逐个检查快照元素。
 并行模式要求输入声明兼容 `java.util.List`，以保持恢复前后的输入索引不变。
 
 需要收集每次迭代的结果时，添加一个 `output` 子元素：

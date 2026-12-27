@@ -71,7 +71,7 @@ Core 提供引擎实现，格式模块提供语义编译器，集成模块提供
 | `ProcessRuntimeOperations`, `ProcessTooling`                                                                | 管理本地运行时，以及检查定义、查看生成源码等不执行流程的操作                                          |
 | `CompileFlowException`, `ErrorCode`, `ProcessModelType`                                                         | 错误分类与流程模型类型                                                          |
 | `config.*`                                                                                                      | 不可变的 `ProcessEngineConfig` 配置及校验器                                         |
-| `preflight.*`                                                                                                   | `ProcessPreflightOptions`, `ProcessPreflightReport`                             |
+| `preflight.*`                                                                                                   | `ProcessPreflightOptions`, `ProcessPreflightReport`, `ProcessPreflightGraph`   |
 | `spi.*` | `ProcessComponentResolver`：按名称和类型查找流程调用的业务对象 |
 | `spi.event.*`                                                                                                   | 类型固定的 `ProcessEvent` 生命周期事件与 `ProcessEventListener`               |
 | `spi.execution.*`                                                                                               | 重试策略、最终失败处理器、应用上下文传播，以及有明确字段和取值限制的执行信息                            |
@@ -87,7 +87,8 @@ Core 提供引擎实现，格式模块提供语义编译器，集成模块提供
 `engine.bootstrap.ProcessEngineProvider` 在启动时连接匹配版本的 API 与 Core，不供应用实现 SPI。
 格式模块注册语义编译器，不会为每种格式分别创建引擎。
 
-普通预检检查传入的根流程定义。`ProcessPreflightOptions.strict()` 启用 `LINT` 和 `RUNTIME_CHECK`。
+`ProcessEngine` 默认只预检传入的根流程定义。`ProcessPreflightOptions.strict()` 启用 `LINT` 和 `RUNTIME_CHECK`。
+在构建器中设置 `includeProcessCalls(true)`，即可让 `RUNTIME_CHECK` [逐层检查声明的流程调用](../advanced-features.md#在启动时检查完整调用图)。
 运行时检查使用选定的 `COMPILED` 或 `INTERPRETED` 后端，可以复用与当前定义匹配的运行时缓存。
 未命中缓存时，检查会临时创建运行时，但不会将其保留或放入缓存。
 需要提前准备指定定义的运行时并缓存结果时，使用 `warmUp`；它不建立流程编码或 Version 绑定。
@@ -289,7 +290,7 @@ Spring 自动配置 Bean 和 Durable 数据库表都属于内部实现。
 | -------------------------------- | ------------------------------ | ----------------------------------------------- |
 | `compileflow.engine.*`           | 引擎实例                       | 严格绑定（`ignoreUnknownFields=false`）         |
 | `compileflow.deploy.*`           | 部署控制/运行时                | 拓扑与角色开关均显式声明                        |
-| `compileflow.durable.*`          | Durable 应用/维护运行时        | 默认关闭；角色、迁移、Worker 和留存必须显式选择 |
+| `compileflow.durable.*`          | Durable 应用/维护运行时        | Durable 默认关闭。启用后默认启动 Worker。仅管理节点应配置 `compileflow.durable.worker.enabled=false` |
 | `compileflow.workbench.server.*` | `compileflow-workbench-server` | 认证、HTTP 限制、持久化异步调用                 |
 | `compileflow.workbench.execution.*`、`compileflow.workbench.preview.*` | Workbench 执行绑定 | 宿主执行目标、准入及操作开关、Durable 预览限制 |
 

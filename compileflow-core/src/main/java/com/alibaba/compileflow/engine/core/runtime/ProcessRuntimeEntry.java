@@ -22,6 +22,7 @@ import java.util.Objects;
  */
 public final class ProcessRuntimeEntry {
     private final ProcessRuntime runtime;
+    private ProcessCallInputTypes callInputTypes;
     private final ProcessRuntimeIdentity runtimeIdentity;
 
     public ProcessRuntimeEntry(ProcessRuntime runtime, ProcessRuntimeIdentity runtimeIdentity) {
@@ -31,6 +32,16 @@ public final class ProcessRuntimeEntry {
 
     public ProcessRuntime getRuntime() {
         return runtime;
+    }
+
+    /**
+     * Resolve once per prepared caller, only when its call graph is linked.
+     */
+    public synchronized ProcessCallInputTypes getCallInputTypes() {
+        if (callInputTypes == null) {
+            callInputTypes = ProcessCallInputTypes.resolve(runtime.getSemanticPlan(), runtimeIdentity.getClassLoader());
+        }
+        return callInputTypes;
     }
 
     public String getDigest() {

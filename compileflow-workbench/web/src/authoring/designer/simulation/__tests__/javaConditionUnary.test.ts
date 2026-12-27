@@ -3,11 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 
 import { createSimulationEngine, ExecutionState } from '../ProcessSimulationEngine'
-import {
-  evaluateSafeExpression,
-  evaluateSafeJavaCondition,
-  SafeExpressionError,
-} from '../safeExpressionEvaluator'
+import { evaluateSafeJavaCondition, SafeExpressionError } from '../safeExpressionEvaluator'
 
 describe('Java condition unary minus', () => {
   it.each([
@@ -32,10 +28,6 @@ describe('Java condition unary minus', () => {
     expect(evaluateSafeJavaCondition(expression, variables, [{ name: 'left', type: 'int' }])).toBe(
       true
     )
-  })
-
-  it('keeps numeric unary operations in script preview', () => {
-    expect(evaluateSafeExpression('-left', { left: -2147483648 })).toBe(2147483648)
   })
 
   it('does not choose a gateway branch using JavaScript unary overflow behavior', async () => {

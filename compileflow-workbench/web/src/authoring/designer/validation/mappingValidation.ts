@@ -1,3 +1,4 @@
+import { unsupportedMappingFields } from '@/shared/processes/serialization/actionXml'
 import { type VariableMapping, mappingValueConflict } from '@/shared/processes/types/action'
 import {
   isJavaIdentifier,
@@ -89,6 +90,16 @@ function validateMappingInput(
   processCall: boolean,
   findings: MappingFinding[]
 ): void {
+  // Keep existing, more specific diagnostics for fields already checked below.
+  const unsupported = unsupportedMappingFields(mapping, processCall).filter(
+    (name) =>
+      name !== 'value' &&
+      name !== 'dataType' &&
+      !(name === 'metadata' && mapping.direction === 'input')
+  )
+  if (unsupported.length) {
+    findings.push({ code: 'mapping.unsupportedFields', params: { fields: unsupported.join(', ') } })
+  }
   validateSourceChoice(mapping, processCall, findings)
   if (mapping.direction !== 'input') return
   if (!processCall) validateInputLiteral(mapping, findings)

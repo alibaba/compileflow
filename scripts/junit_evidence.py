@@ -10,6 +10,15 @@ from pathlib import Path
 COUNT_ATTRIBUTES = ("tests", "failures", "errors", "skipped")
 
 
+def index_surefire_reports(root: Path) -> dict[str, list[Path]]:
+    """Index exact simple class names, keeping collisions across packages and modules."""
+    reports: dict[str, list[Path]] = {}
+    for path in sorted(root.glob("**/target/surefire-reports/TEST-*.xml")):
+        classname = path.stem.removeprefix("TEST-").rsplit(".", 1)[-1]
+        reports.setdefault(classname, []).append(path)
+    return reports
+
+
 @dataclass(frozen=True)
 class JUnitCase:
     """One test result with the status needed by release evidence gates."""
@@ -55,7 +64,9 @@ def flat_test_suites(
     return suites, []
 
 
-def parse_junit_report(path: Path) -> tuple[list[JUnitCase], list[str]]:
+def parse_junit_report(
+    path: Path, *, required_properties: dict[str, str] | None = None,
+) -> tuple[list[JUnitCase], list[str]]:
     """Parse one JUnit report and validate its structural accounting."""
     if not path.is_file():
         return [], [f"missing JUnit report: {path}"]
@@ -74,6 +85,13 @@ def parse_junit_report(path: Path) -> tuple[list[JUnitCase], list[str]]:
         cases.extend(suite_cases)
         label = f"{path}: suite {suite.get('name') or index!r}"
         _compare_counts(label, suite, suite_cases, errors)
+        for key, expected in (required_properties or {}).items():
+            values = [
+                prop.get("value") for prop in suite.findall("properties/property")
+                if prop.get("name") == key
+            ]
+            if values != [expected]:
+                errors.append(f"{label}: expected {key}={expected!r}, found {values!r}")
     if root.tag == "testsuites":
         _compare_counts(f"{path}: report root", root, cases, errors)
 

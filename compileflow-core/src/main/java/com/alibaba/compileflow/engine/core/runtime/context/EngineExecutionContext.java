@@ -389,14 +389,14 @@ public final class EngineExecutionContext {
     }
 
     public ProcessExecution processExecution(ProcessTrigger reachedTrigger) {
-        String version = boundExecution.version();
+        BoundExecution current = boundExecution;
         return ProcessExecution
             .builder()
             .traceId(traceId)
             .invocationId(invocationId)
             .namespace(namespace)
             .processCode(processCode)
-            .processVersion(version == null ? null : ProcessRef.version(namespace, processCode, version))
+            .processVersion(current.versionRef(namespace, processCode))
             .startedAt(startedAt)
             .reachedTrigger(reachedTrigger)
             .completedAt(completionTime(startedAt, startedAtNanos, System.nanoTime()))
@@ -414,6 +414,14 @@ public final class EngineExecutionContext {
             ProcessCalls processCalls) {
         private static BoundExecution unbound(String version, String sourceDigest) {
             return new BoundExecution(version, sourceDigest, null, UNBOUND_PROCESS_CALLS);
+        }
+
+        private ProcessRef.Version versionRef(String namespace, String processCode) {
+            if (processCalls instanceof BoundProcessCalls calls) {
+                return calls.caller().version();
+            }
+            // Admission can fail before a graph has been bound. Preserve the requested version then.
+            return version == null ? null : ProcessRef.version(namespace, processCode, version);
         }
 
         private boolean bound() {

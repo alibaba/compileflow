@@ -8,7 +8,6 @@ interface Token {
 }
 
 type Variables = ReadonlyMap<string, unknown> | Record<string, unknown>
-type EvaluationMode = 'script-preview' | 'java-condition'
 type JavaReferenceKind = 'string' | 'character' | 'boolean'
 type JavaNumericKind = 'byte' | 'short' | 'int' | 'long' | 'float' | 'double'
 type JavaContainerKind = 'list' | 'map' | 'array'
@@ -26,7 +25,7 @@ const JAVA_REFERENCE_KINDS = new Map<string, JavaReferenceKind>([
   ['java.lang.Boolean', 'boolean'],
 ])
 
-const JAVA_NUMERIC_KINDS = new Map<string, JavaNumericKind>([
+export const JAVA_NUMERIC_KINDS: ReadonlyMap<string, JavaNumericKind> = new Map([
   ['byte', 'byte'],
   ['Byte', 'byte'],
   ['java.lang.Byte', 'byte'],
@@ -46,14 +45,14 @@ const JAVA_NUMERIC_KINDS = new Map<string, JavaNumericKind>([
   ['Double', 'double'],
   ['java.lang.Double', 'double'],
 ])
-const JAVA_INTEGER_RANGES = {
+export const JAVA_INTEGER_RANGES = {
   byte: [-128, 127],
   short: [-32768, 32767],
   int: [-2147483648, 2147483647],
   long: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
 } as const
 
-const MAX_EXPRESSION_LENGTH = 10_000
+export const MAX_EXPRESSION_LENGTH = 10_000
 const MAX_TOKENS = 512
 const UNEVALUATED = Symbol('unevaluated preview value')
 const THREE_CHAR_OPERATORS = new Set(['===', '!=='])
@@ -61,17 +60,6 @@ const TWO_CHAR_OPERATORS = new Set(['&&', '||', '>=', '<=', '==', '!='])
 const ONE_CHAR_OPERATORS = new Set(['>', '<', '+', '-', '*', '/', '%', '!'])
 const PUNCTUATION = new Set(['(', ')', '.', ','])
 const DANGEROUS_MEMBER_NAMES = new Set(['__proto__', 'constructor', 'prototype'])
-const FUNCTION_ARITIES = new Map<string, number>([
-  ['contains', 2],
-  ['isEmpty', 1],
-  ['isNotEmpty', 1],
-  ['length', 1],
-  ['parseDouble', 1],
-  ['parseFloat', 1],
-  ['parseInt', 1],
-  ['toLowerCase', 1],
-  ['toUpperCase', 1],
-])
 const METHOD_SIGNATURES = new Map<string, { arity: number; javaPrimitive: boolean }>([
   ['contains', { arity: 1, javaPrimitive: true }],
   ['containsKey', { arity: 1, javaPrimitive: true }],
@@ -86,26 +74,11 @@ const METHOD_SIGNATURES = new Map<string, { arity: number; javaPrimitive: boolea
   ['toLowerCase', { arity: 0, javaPrimitive: false }],
   ['toUpperCase', { arity: 0, javaPrimitive: false }],
 ])
-const METHOD_ARITIES = new Map(
-  [...METHOD_SIGNATURES].map(([name, signature]) => [name, signature.arity])
-)
-const ALLOWED_FUNCTIONS = new Set(FUNCTION_ARITIES.keys())
-const ALLOWED_METHODS = new Set(METHOD_ARITIES.keys())
-
 export class SafeExpressionError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'SafeExpressionError'
   }
-}
-
-function normalizeProcessExpression(expression: string): string {
-  const trimmed = expression.trim()
-  return trimmed.startsWith('${') && trimmed.endsWith('}') ? trimmed.slice(2, -1).trim() : trimmed
-}
-
-export function evaluateSafeExpression(expression: string, variables: Variables = {}): unknown {
-  return evaluate(expression, variables, 'script-preview')
 }
 
 /**
@@ -119,46 +92,30 @@ export function evaluateSafeJavaCondition(
   variables: Variables = {},
   declarations: readonly Pick<ProcessVariable, 'name' | 'type'>[] = []
 ): boolean {
-  const value = evaluate(expression, variables, 'java-condition', declarations)
-  if (typeof value !== 'boolean') {
-    throw new SafeExpressionError('Java condition must evaluate to boolean')
-  }
-  return value
-}
-
-function evaluate(
-  expression: string,
-  variables: Variables,
-  mode: EvaluationMode,
-  declarations: readonly Pick<ProcessVariable, 'name' | 'type'>[] = []
-): unknown {
   if (typeof expression !== 'string' || expression.length > MAX_EXPRESSION_LENGTH) {
     throw new SafeExpressionError(
       `Expression must contain at most ${MAX_EXPRESSION_LENGTH} characters`
     )
   }
   // Java's lexical whitespace excludes Unicode spacing and line separator characters.
-  const trimmed =
-    mode === 'java-condition'
-      ? expression.replace(/^[ \t\f\r\n]+|[ \t\f\r\n]+$/g, '')
-      : expression.trim()
-  if (mode === 'java-condition' && (trimmed.startsWith('${') || trimmed.startsWith('#{'))) {
+  const trimmed = expression.replace(/^[ \t\f\r\n]+|[ \t\f\r\n]+$/g, '')
+  if (trimmed.startsWith('${') || trimmed.startsWith('#{')) {
     throw new SafeExpressionError(
       'Java conditions must use the raw expression body without ${...} or #{...} wrappers'
     )
   }
-  const normalized = mode === 'script-preview' ? normalizeProcessExpression(trimmed) : trimmed
-  if (!normalized) {
-    throw new SafeExpressionError('Expression is empty')
-  }
-  const value = new Parser(tokenize(normalized, mode), variables, mode, declarations).parse()
-  if (typeof value === 'number') toFiniteNumber(value, mode)
-  return value
+  if (!trimmed) throw new SafeExpressionError('Expression is empty')
+  return new Parser(tokenizeScalarExpression(trimmed), variables, declarations).parse()
 }
 
-function tokenize(input: string, mode: EvaluationMode): Token[] {
+// Script expressions share Java's restrictive literal and whitespace rules.
+// Callers still have to validate which tokens and operations their language accepts.
+export function tokenizeScalarExpression(input: string): Token[] {
+  if (input.length > MAX_EXPRESSION_LENGTH) {
+    throw new SafeExpressionError('Expression exceeds the browser simulation limit')
+  }
   const tokens: Token[] = []
-  const whitespace = mode === 'java-condition' ? /[ \t\f\r\n]/ : /\s/
+  const whitespace = /[ \t\f\r\n]/
   let index = 0
 
   while (index < input.length) {
@@ -168,10 +125,9 @@ function tokenize(input: string, mode: EvaluationMode): Token[] {
       continue
     }
 
-    if (char === '"' || char === "'") {
-      if (mode === 'java-condition' && char === "'") {
-        throw new SafeExpressionError('Java character literals are outside the preview subset')
-      }
+    if (char === "'")
+      throw new SafeExpressionError('Java character literals are outside the preview subset')
+    if (char === '"') {
       const parsed = readString(input, index)
       tokens.push({ type: 'string', value: parsed.value })
       index = parsed.nextIndex
@@ -180,7 +136,7 @@ function tokenize(input: string, mode: EvaluationMode): Token[] {
 
     if (/\d/.test(char) || (char === '.' && /\d/.test(input[index + 1] ?? ''))) {
       const parsed = readNumber(input, index)
-      validateNumericLiteral(parsed.value, mode)
+      validateNumericLiteral(parsed.value)
       tokens.push({ type: 'number', value: parsed.value })
       index = parsed.nextIndex
       continue
@@ -193,7 +149,7 @@ function tokenize(input: string, mode: EvaluationMode): Token[] {
       continue
     }
 
-    const symbol = readSymbol(input, index, mode)
+    const symbol = readSymbol(input, index)
     if (symbol) {
       tokens.push(symbol.token)
       index = symbol.nextIndex
@@ -210,30 +166,26 @@ function tokenize(input: string, mode: EvaluationMode): Token[] {
   return tokens
 }
 
-function validateNumericLiteral(value: string, mode: EvaluationMode): void {
-  if (mode === 'java-condition' && /^0\d/.test(value)) {
+function validateNumericLiteral(value: string): void {
+  if (/^0\d/.test(value)) {
     throw new SafeExpressionError(
       'Java leading-zero numeric literals are outside the preview subset'
     )
   }
-  const numberValue = toFiniteNumber(Number(value), mode)
-  if (mode === 'java-condition' && numberValue === 0 && /[1-9]/.test(value)) {
+  const numberValue = toFiniteNumber(Number(value))
+  if (numberValue === 0 && /[1-9]/.test(value)) {
     throw new SafeExpressionError('Java floating-point literal is too small to represent')
   }
 }
 
-function readSymbol(
-  input: string,
-  index: number,
-  mode: EvaluationMode
-): { token: Token; nextIndex: number } | null {
+function readSymbol(input: string, index: number): { token: Token; nextIndex: number } | null {
   const threeChar = input.slice(index, index + 3)
   if (THREE_CHAR_OPERATORS.has(threeChar)) {
     return { token: { type: 'operator', value: threeChar }, nextIndex: index + 3 }
   }
 
   const twoChar = input.slice(index, index + 2)
-  if (mode === 'java-condition' && twoChar === '--') {
+  if (twoChar === '--') {
     throw new SafeExpressionError('Java decrement is outside the preview subset')
   }
   if (TWO_CHAR_OPERATORS.has(twoChar)) {
@@ -348,26 +300,27 @@ class Parser {
   constructor(
     private readonly tokens: Token[],
     private readonly variables: Variables,
-    private readonly mode: EvaluationMode,
     declarations: readonly Pick<ProcessVariable, 'name' | 'type'>[]
   ) {
     this.variableTypes = new Map(declarations.map(({ name, type }) => [name, type.trim()]))
   }
 
-  parse(): unknown {
+  parse(): boolean {
     const result = this.parseOr(true)
     this.expect('eof')
-    if (this.mode === 'java-condition') this.validateBoolean(result)
-    return result.value
+    // The engine selects only Boolean.TRUE. Unboxing null inside an
+    // operator still fails before the outer condition reaches this point.
+    if (result.javaReferenceKind === 'boolean' && result.value === null) return false
+    return javaBooleanOperand(result) === true
   }
 
   private parseOr(evaluate: boolean): ParsedValue {
     let left = this.parseAnd(evaluate)
     while (this.matchOperator('||')) {
-      this.validateBoolean(left)
+      javaBooleanOperand(left)
       const shortCircuited = evaluate && toBoolean(left.value)
       const right = this.parseAnd(evaluate && !shortCircuited)
-      this.validateBoolean(right)
+      javaBooleanOperand(right)
       left = parsedValue(evaluate ? shortCircuited || toBoolean(right.value) : false, true)
     }
     return left
@@ -376,10 +329,10 @@ class Parser {
   private parseAnd(evaluate: boolean): ParsedValue {
     let left = this.parseEquality(evaluate)
     while (this.matchOperator('&&')) {
-      this.validateBoolean(left)
+      javaBooleanOperand(left)
       const shortCircuited = evaluate && !toBoolean(left.value)
       const right = this.parseEquality(evaluate && !shortCircuited)
-      this.validateBoolean(right)
+      javaBooleanOperand(right)
       left = parsedValue(evaluate ? !shortCircuited && toBoolean(right.value) : false, true)
     }
     return left
@@ -393,114 +346,59 @@ class Parser {
     ) {
       const operator = this.advance().value
       const right = this.parseRelational(evaluate)
-      if (this.mode === 'java-condition' && (operator === '===' || operator === '!==')) {
+      if (operator === '===' || operator === '!==') {
         throw new SafeExpressionError(`Operator ${operator} is not valid Java`)
       }
       // Java validates equality types even when short-circuiting skips evaluation.
-      const equal =
-        this.mode === 'java-condition'
-          ? javaConditionEqual(left, right)
-          : evaluate && equalValues(left.value, right.value, operator)
-      left = parsedValue(
-        evaluate ? (operator === '!=' || operator === '!==' ? !equal : equal) : false,
-        true
-      )
+      const equal = javaConditionEqual(left, right)
+      left = parsedValue(evaluate ? (operator === '!=' ? !equal : equal) : false, true)
     }
     return left
   }
 
   private parseRelational(evaluate: boolean): ParsedValue {
-    let left = this.parseAdditive(evaluate)
+    let left = this.parseComparisonOperand(evaluate)
     while (
       this.current().type === 'operator' &&
       ['>', '>=', '<', '<='].includes(this.current().value)
     ) {
       const operator = this.advance().value
-      const right = this.parseAdditive(evaluate)
-      const value =
-        this.mode === 'java-condition'
-          ? compareJavaNumbers(left, right, operator)
-          : evaluate && compareValues(left.value, right.value, operator)
+      const right = this.parseComparisonOperand(evaluate)
+      const value = compareJavaNumbers(left, right, operator)
       left = parsedValue(evaluate ? value : false, true)
     }
     return left
   }
 
-  private parseAdditive(evaluate: boolean): ParsedValue {
-    let left = this.parseMultiplicative(evaluate)
-    while (this.current().type === 'operator' && ['+', '-'].includes(this.current().value)) {
-      const operator = this.advance().value
-      const right = this.parseMultiplicative(evaluate)
-      if (this.mode === 'java-condition') {
-        throw new SafeExpressionError(
-          `Java arithmetic operator ${operator} is type-dependent and cannot be simulated safely`
-        )
-      }
-      let value: unknown = UNEVALUATED
-      if (evaluate) {
-        if (operator === '+') {
-          value =
-            typeof left.value === 'string' || typeof right.value === 'string'
-              ? `${toDisplayValue(left.value, this.mode)}${toDisplayValue(right.value, this.mode)}`
-              : toFiniteNumber(left.value, this.mode) + toFiniteNumber(right.value, this.mode)
-        } else {
-          value = toFiniteNumber(left.value, this.mode) - toFiniteNumber(right.value, this.mode)
-        }
-        if (typeof value === 'number') toFiniteNumber(value, this.mode)
-      }
-      left = parsedValue(value)
+  private parseComparisonOperand(evaluate: boolean): ParsedValue {
+    const operand = this.parseUnary(evaluate)
+    const { type, value } = this.current()
+    if (type === 'operator' && ['+', '-', '*', '/', '%'].includes(value)) {
+      throw new SafeExpressionError(
+        `Java arithmetic operator ${value} is type-dependent and cannot be simulated safely`
+      )
     }
-    return left
-  }
-
-  private parseMultiplicative(evaluate: boolean): ParsedValue {
-    let left = this.parseUnary(evaluate)
-    while (this.current().type === 'operator' && ['*', '/', '%'].includes(this.current().value)) {
-      const operator = this.advance().value
-      const rightValue = this.parseUnary(evaluate)
-      if (this.mode === 'java-condition') {
-        throw new SafeExpressionError(
-          `Java arithmetic operator ${operator} is type-dependent and cannot be simulated safely`
-        )
-      }
-      let value: unknown = UNEVALUATED
-      if (evaluate) {
-        const right = toFiniteNumber(rightValue.value, this.mode)
-        if ((operator === '/' || operator === '%') && right === 0) {
-          throw new SafeExpressionError('Division by zero is not allowed')
-        }
-        if (operator === '*') value = toFiniteNumber(left.value, this.mode) * right
-        if (operator === '/') value = toFiniteNumber(left.value, this.mode) / right
-        if (operator === '%') value = toFiniteNumber(left.value, this.mode) % right
-        toFiniteNumber(value, this.mode)
-      }
-      left = parsedValue(value)
-    }
-    return left
+    return operand
   }
 
   private parseUnary(evaluate: boolean): ParsedValue {
     if (this.matchOperator('!')) {
       const operand = this.parseUnary(evaluate)
-      this.validateBoolean(operand)
+      javaBooleanOperand(operand)
       return parsedValue(evaluate ? !toBoolean(operand.value) : false, true)
     }
     if (this.matchOperator('-')) {
-      if (this.mode === 'java-condition') {
-        const literal = this.current()
-        if (
-          literal.type !== 'number' ||
-          (!literal.value.includes('.') && Number(literal.value) > 2147483648)
-        ) {
-          throw new SafeExpressionError(
-            'Java unary minus supports only safe direct numeric literals in browser simulation'
-          )
-        }
-        this.advance()
-        return parsedValue(evaluate ? -toFiniteNumber(Number(literal.value), this.mode) : 0, true)
+      const literal = this.current()
+      if (
+        literal.type !== 'number' ||
+        (!literal.value.includes('.') && Number(literal.value) > 2147483648)
+      ) {
+        throw new SafeExpressionError(
+          'Java unary minus supports only safe direct numeric literals in browser simulation'
+        )
       }
-      const operand = this.parseUnary(evaluate)
-      return parsedValue(evaluate ? -toFiniteNumber(operand.value, this.mode) : UNEVALUATED, true)
+      this.advance()
+      return parsedValue(evaluate ? -toFiniteNumber(Number(literal.value)) : 0, true)
     }
     return this.parsePostfix(evaluate)
   }
@@ -512,39 +410,31 @@ class Parser {
       validateMemberName(name)
       if (this.matchPunctuation('(')) {
         const args = this.parseArguments(evaluate)
-        validateCallSignature(name, args, ALLOWED_METHODS, METHOD_ARITIES, 'method')
-        if (this.mode === 'java-condition') validateJavaReferenceMethod(name, result, args)
+        const signature = METHOD_SIGNATURES.get(name)
+        if (!signature) throw new SafeExpressionError(`Unsupported method: ${name}`)
+        if (args.length !== signature.arity)
+          throw new SafeExpressionError(`${name} expects ${signature.arity} argument(s)`)
+        validateJavaReferenceMethod(name, result, args)
         let value: unknown
         if (evaluate) {
-          value = callMethod(name, result, args, this.mode)
+          value = callJavaConditionMethod(name, result, args)
         } else {
-          if (this.mode === 'java-condition') {
-            validateSkippedJavaMethod(
-              name,
-              result.value,
-              args.map((argument) => argument.value)
-            )
-          }
+          validateSkippedJavaMethod(
+            name,
+            result.value,
+            args.map((argument) => argument.value)
+          )
           value = skippedCallValue(name)
         }
-        result = parsedValue(value, METHOD_SIGNATURES.get(name)!.javaPrimitive)
+        result = parsedValue(value, signature.javaPrimitive)
       } else {
-        if (this.mode === 'java-condition' && name !== 'length') {
+        if (name !== 'length') {
           throw new SafeExpressionError(
             `Java object field access cannot be simulated safely in the browser: ${name}`
           )
         }
-        if (this.mode === 'java-condition') {
-          requireJavaContainerEvidence('length', result, ['array'])
-        }
-        result = parsedValue(
-          evaluate
-            ? readMember(result.value, name, this.mode)
-            : this.mode === 'java-condition'
-              ? 0
-              : UNEVALUATED,
-          this.mode === 'java-condition'
-        )
+        requireJavaContainerEvidence('length', result, ['array'])
+        result = parsedValue(evaluate ? arrayLength(result.value) : 0, true)
       }
     }
     return result
@@ -553,11 +443,7 @@ class Parser {
   private parsePrimary(evaluate: boolean): ParsedValue {
     const token = this.current()
     if (token.type === 'number') {
-      if (
-        this.mode === 'java-condition' &&
-        !token.value.includes('.') &&
-        Number(token.value) > 2147483647
-      ) {
+      if (!token.value.includes('.') && Number(token.value) > 2147483647) {
         throw new SafeExpressionError('Java integer literal exceeds int range')
       }
       this.advance()
@@ -570,20 +456,8 @@ class Parser {
     if (token.type === 'identifier') {
       this.advance()
       if (this.matchPunctuation('(')) {
-        const args = this.parseArguments(evaluate)
-        if (this.mode === 'java-condition') {
-          throw new SafeExpressionError(
-            `Unqualified function calls are not supported in Java condition simulation: ${token.value}`
-          )
-        }
-        validateCallSignature(token.value, args, ALLOWED_FUNCTIONS, FUNCTION_ARITIES, 'function')
-        return parsedValue(
-          evaluate
-            ? callFunction(
-                token.value,
-                args.map((argument) => argument.value)
-              )
-            : skippedCallValue(token.value)
+        throw new SafeExpressionError(
+          `Unqualified function calls are not supported in Java condition simulation: ${token.value}`
         )
       }
       validateMemberName(token.value)
@@ -621,12 +495,7 @@ class Parser {
     if (name === 'true') return true
     if (name === 'false') return false
     if (name === 'null') return null
-    if (name === 'undefined') {
-      if (this.mode === 'java-condition') {
-        throw new SafeExpressionError('undefined is not a Java literal')
-      }
-      return undefined
-    }
+    if (name === 'undefined') throw new SafeExpressionError('undefined is not a Java literal')
     this.assertIdentifierKnown(name)
     if (this.variables instanceof Map) {
       return this.variables.get(name)
@@ -636,21 +505,11 @@ class Parser {
       : undefined
   }
 
-  private validateBoolean(value: ParsedValue): void {
-    if (this.mode === 'java-condition') {
-      javaBooleanOperand(value)
-      return
-    }
-    if (value.value === UNEVALUATED)
-      throw new SafeExpressionError('Cannot establish the boolean type of a skipped expression')
-    toBoolean(value.value)
-  }
-
   private skippedIdentifier(name: string): unknown {
     if (name === 'true') return true
     if (name === 'false') return false
     if (name === 'null') return null
-    if (name === 'undefined' && this.mode === 'java-condition') {
+    if (name === 'undefined') {
       throw new SafeExpressionError('undefined is not a Java literal')
     }
     this.assertIdentifierKnown(name)
@@ -663,12 +522,11 @@ class Parser {
 
   private assertIdentifierKnown(name: string): void {
     if (name === 'true' || name === 'false' || name === 'null') return
-    if (name === 'undefined' && this.mode !== 'java-condition') return
     const known =
       this.variables instanceof Map
         ? this.variables.has(name)
         : Object.prototype.hasOwnProperty.call(this.variables, name)
-    if (!known && this.mode === 'java-condition') {
+    if (!known) {
       throw new SafeExpressionError(`Unknown Java condition variable: ${name}`)
     }
   }
@@ -708,56 +566,6 @@ class Parser {
   }
 }
 
-function callFunction(name: string, args: unknown[]): unknown {
-  validateCallable(name, ALLOWED_FUNCTIONS, 'function')
-  switch (name) {
-    case 'contains':
-      requireArity(name, args, 2)
-      return containsValue(args[0], args[1])
-    case 'isEmpty':
-      requireArity(name, args, 1)
-      return isEmpty(args[0])
-    case 'isNotEmpty':
-      requireArity(name, args, 1)
-      return !isEmpty(args[0])
-    case 'length':
-      requireArity(name, args, 1)
-      return readLength(args[0])
-    case 'toUpperCase':
-      requireArity(name, args, 1)
-      return String(args[0] ?? '').toUpperCase()
-    case 'toLowerCase':
-      requireArity(name, args, 1)
-      return String(args[0] ?? '').toLowerCase()
-    case 'parseInt':
-      requireArity(name, args, 1)
-      return parseInteger(args[0])
-    case 'parseDouble':
-    case 'parseFloat':
-      requireArity(name, args, 1)
-      return toFiniteNumber(args[0])
-    default:
-      throw new SafeExpressionError(`Unsupported function: ${name}`)
-  }
-}
-
-type MethodHandler = (target: unknown, args: unknown[]) => unknown
-
-const PREVIEW_METHOD_HANDLERS: Readonly<Record<string, MethodHandler>> = {
-  contains: (target, args) => containsValue(target, args[0]),
-  containsKey: (target, args) => hasOwnMember(target, args[0]),
-  containsValue: (target, args) => objectValues(target).some((value) => looseEqual(value, args[0])),
-  startsWith: (target, args) => String(target ?? '').startsWith(String(args[0] ?? '')),
-  endsWith: (target, args) => String(target ?? '').endsWith(String(args[0] ?? '')),
-  toUpperCase: (target) => String(target ?? '').toUpperCase(),
-  toLowerCase: (target) => String(target ?? '').toLowerCase(),
-  equals: (target, args) => looseEqual(target, args[0]),
-  get: (target, args) => readMapValue(target, args[0], undefined),
-  isEmpty: (target) => isEmpty(target),
-  length: (target) => readLength(target),
-  size: (target) => readLength(target),
-}
-
 type JavaMethodHandler = (target: ParsedValue, args: ParsedValue[]) => unknown
 
 const JAVA_METHOD_HANDLERS: Readonly<Record<string, JavaMethodHandler>> = {
@@ -770,22 +578,6 @@ const JAVA_METHOD_HANDLERS: Readonly<Record<string, JavaMethodHandler>> = {
   length: (target) => javaStringNoArgumentMethod('length', target.value),
   size: (target) => javaSize(target.value),
   isEmpty: (target) => javaIsEmpty(target.value),
-}
-
-function callMethod(
-  name: string,
-  target: ParsedValue,
-  args: ParsedValue[],
-  mode: EvaluationMode
-): unknown {
-  validateCallable(name, ALLOWED_METHODS, 'method')
-  if (mode === 'java-condition') return callJavaConditionMethod(name, target, args)
-  const handler = PREVIEW_METHOD_HANDLERS[name]
-  if (!handler) throw new SafeExpressionError(`Unsupported method: ${name}`)
-  return handler(
-    target.value,
-    args.map((argument) => argument.value)
-  )
 }
 
 function callJavaConditionMethod(name: string, target: ParsedValue, args: ParsedValue[]): unknown {
@@ -910,88 +702,17 @@ function javaIsEmpty(target: unknown): boolean {
   throw unsupportedTarget('isEmpty', target)
 }
 
-function validateCallable(name: string, allowed: ReadonlySet<string>, kind: string): void {
-  validateMemberName(name)
-  if (!allowed.has(name)) {
-    throw new SafeExpressionError(`Unsupported ${kind}: ${name}`)
-  }
-}
-
-function validateCallSignature(
-  name: string,
-  args: unknown[],
-  allowed: ReadonlySet<string>,
-  arities: ReadonlyMap<string, number>,
-  kind: string
-): void {
-  validateCallable(name, allowed, kind)
-  const expected = arities.get(name)
-  if (expected === undefined) {
-    throw new SafeExpressionError(`Unsupported ${kind}: ${name}`)
-  }
-  requireArity(name, args, expected)
-}
-
 function validateMemberName(name: string): void {
   if (DANGEROUS_MEMBER_NAMES.has(name)) {
     throw new SafeExpressionError(`Unsafe member name: ${name}`)
   }
 }
 
-function requireArity(name: string, args: unknown[], expected: number): void {
-  if (args.length !== expected) {
-    throw new SafeExpressionError(`${name} expects ${expected} argument(s)`)
-  }
-}
-
-function readMember(target: unknown, name: string, mode: EvaluationMode): unknown {
-  if (target == null) {
-    if (mode === 'java-condition') {
-      throw new SafeExpressionError(`Java member ${name} cannot be read from null`)
-    }
-    return undefined
-  }
-  if (name === 'length') {
-    if (mode === 'java-condition' && !Array.isArray(target)) {
-      throw new SafeExpressionError('Java .length field is supported only for arrays')
-    }
-    return readLength(target)
-  }
-  if (mode === 'java-condition') {
-    throw new SafeExpressionError(
-      `Java object field access cannot be simulated safely in the browser: ${name}`
-    )
-  }
-  if (typeof target === 'object' && Object.prototype.hasOwnProperty.call(target, name)) {
-    return (target as Record<string, unknown>)[name]
-  }
-  return undefined
-}
-
-function containsValue(container: unknown, item: unknown): boolean {
-  if (Array.isArray(container)) {
-    return container.some((entry) => looseEqual(entry, item))
-  }
-  return String(container ?? '').includes(String(item ?? ''))
-}
-
-function isEmpty(value: unknown): boolean {
-  return value == null || value === '' || (Array.isArray(value) && value.length === 0)
-}
-
-function readLength(value: unknown): number {
-  if (typeof value === 'string' || Array.isArray(value)) {
-    return value.length
-  }
-  return 0
-}
-
-function parseInteger(value: unknown): number {
-  const parsed = Number.parseInt(String(value ?? ''), 10)
-  if (!Number.isFinite(parsed)) {
-    throw new SafeExpressionError(`Value is not an integer: ${String(value)}`)
-  }
-  return parsed
+function arrayLength(target: unknown): number {
+  if (target == null) throw new SafeExpressionError('Java member length cannot be read from null')
+  if (!Array.isArray(target))
+    throw new SafeExpressionError('Java .length field is supported only for arrays')
+  return target.length
 }
 
 function toBoolean(value: unknown): boolean {
@@ -1009,12 +730,11 @@ function skippedCallValue(name: string): unknown {
       'endsWith',
       'equals',
       'isEmpty',
-      'isNotEmpty',
       'startsWith',
     ].includes(name)
   )
     return false
-  if (['length', 'size', 'parseDouble', 'parseFloat', 'parseInt'].includes(name)) return 0
+  if (['length', 'size'].includes(name)) return 0
   if (['toLowerCase', 'toUpperCase'].includes(name)) return ''
   return UNEVALUATED
 }
@@ -1044,26 +764,17 @@ function validateSkippedStringArgument(name: string, target: unknown, argument: 
     requireStringArgument(name, argument)
 }
 
-function equalValues(left: unknown, right: unknown, operator: string): boolean {
-  return operator === '===' || operator === '!==' ? Object.is(left, right) : looseEqual(left, right)
-}
-
-function toFiniteNumber(value: unknown, mode: EvaluationMode = 'script-preview'): number {
-  if (mode === 'java-condition' && typeof value !== 'number') {
+function toFiniteNumber(value: unknown): number {
+  if (typeof value !== 'number') {
     throw new SafeExpressionError(`Java numeric operator received ${describeValue(value)}`)
   }
-  const numberValue = typeof value === 'number' ? value : Number(String(value ?? '').trim())
-  if (!Number.isFinite(numberValue)) {
+  if (!Number.isFinite(value)) {
     throw new SafeExpressionError(`Value is not numeric: ${String(value)}`)
   }
-  if (
-    mode === 'java-condition' &&
-    Number.isInteger(numberValue) &&
-    !Number.isSafeInteger(numberValue)
-  ) {
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
     throw new SafeExpressionError('Java integer exceeds the browser safe-integer range')
   }
-  return numberValue
+  return value
 }
 
 function javaBooleanOperand(operand: ParsedValue): boolean | typeof UNEVALUATED {
@@ -1092,7 +803,7 @@ function javaNumericOperand(operand: ParsedValue): number | typeof UNEVALUATED {
   }
   // Validate the declaration before allowing a skipped nullable value.
   if (operand.value === UNEVALUATED) return UNEVALUATED
-  const value = toFiniteNumber(operand.value, 'java-condition')
+  const value = toFiniteNumber(operand.value)
   if (kind && kind !== 'float' && kind !== 'double') {
     const [minimum, maximum] = JAVA_INTEGER_RANGES[kind]
     if (!Number.isInteger(value) || value < minimum || value > maximum) {
@@ -1171,45 +882,6 @@ function requireJavaReferenceValue(value: ParsedValue): void {
   throw new SafeExpressionError('Declared Java reference type does not match the browser value')
 }
 
-function compareValues(left: unknown, right: unknown, operator: string): boolean {
-  const leftNumber = asOptionalNumber(left)
-  const rightNumber = asOptionalNumber(right)
-  const leftComparable = leftNumber ?? String(left ?? '')
-  const rightComparable = rightNumber ?? String(right ?? '')
-  if (operator === '>') return leftComparable > rightComparable
-  if (operator === '>=') return leftComparable >= rightComparable
-  if (operator === '<') return leftComparable < rightComparable
-  return leftComparable <= rightComparable
-}
-
-function asOptionalNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : null
-  }
-  return null
-}
-
-function looseEqual(left: unknown, right: unknown): boolean {
-  if (left == null || right == null) {
-    return left == null && right == null
-  }
-  const leftNumber = asOptionalNumber(left)
-  const rightNumber = asOptionalNumber(right)
-  if (leftNumber !== null && rightNumber !== null) {
-    return leftNumber === rightNumber
-  }
-  return Object.is(left, right)
-}
-
-function toDisplayValue(value: unknown, mode: EvaluationMode): string {
-  if (mode === 'java-condition' && value === null) return 'null'
-  return value == null ? '' : String(value)
-}
-
 function requireStringTarget(name: string, target: unknown): asserts target is string {
   if (typeof target !== 'string') throw unsupportedTarget(name, target)
 }
@@ -1234,25 +906,4 @@ function describeValue(value: unknown): string {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function hasOwnMember(target: unknown, key: unknown): boolean {
-  if (!isPlainObject(target) || typeof key !== 'string') {
-    throw new SafeExpressionError('Map operation requires an object target and string key')
-  }
-  return Object.prototype.hasOwnProperty.call(target, key)
-}
-
-function objectValues(target: unknown): unknown[] {
-  if (!isPlainObject(target)) {
-    throw new SafeExpressionError('Map operation requires an object target')
-  }
-  return Object.values(target)
-}
-
-function readMapValue(target: unknown, key: unknown, missing: null | undefined): unknown {
-  if (!isPlainObject(target) || typeof key !== 'string') {
-    throw new SafeExpressionError('Map get requires an object target and string key')
-  }
-  return Object.prototype.hasOwnProperty.call(target, key) ? target[key] : missing
 }

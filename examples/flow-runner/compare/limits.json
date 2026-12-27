@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "model": "TBBPM",
+  "code": "example.quote",
+  "probes": [
+    {
+      "id": "gold-threshold",
+      "input": {"customerTier": "GOLD"},
+      "vary": {"field": "subtotalCents", "from": 1499, "to": 1510, "step": 1},
+      "rules": [
+        {"kind": "NON_DECREASING", "field": "payableCents"},
+        {"kind": "MAX_INCREASE", "field": "discountCents", "limit": 150}
+      ]
+    },
+    {
+      "id": "gold-large-order",
+      "input": {"customerTier": "GOLD", "subtotalCents": 10000},
+      "rules": [
+        {"kind": "MAX_DECREASE", "field": "payableCents", "limit": 150}
+      ]
+    }
+  ]
+}

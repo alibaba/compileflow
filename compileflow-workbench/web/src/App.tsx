@@ -3,8 +3,8 @@ import { LanguageProvider } from '@/shared/contexts/LanguageContext'
 import { SidebarProvider } from '@/shared/contexts/SidebarContext'
 import { ThemeProvider } from '@/shared/contexts/ThemeContext'
 import type { Example } from '@/shared/contracts'
+import AppShell from '@/shell/AppShell'
 import type { SearchableProcess } from '@/shell/components/GlobalSearch'
-import AppShell from '@shell/AppShell'
 
 async function loadExamples(): Promise<Example[]> {
   const { getAllExamples } = await import('@/shared/api/examples')

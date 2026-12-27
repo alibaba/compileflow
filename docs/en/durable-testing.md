@@ -53,7 +53,7 @@ MySQL 8.4 uses a separate Store implementation. Its contract tests run through T
 
 For an existing disposable MySQL database, set `COMPILEFLOW_DURABLE_MYSQL_URL`, `COMPILEFLOW_DURABLE_MYSQL_USER`, and `COMPILEFLOW_DURABLE_MYSQL_PASSWORD`. Supply a separate migration account through `COMPILEFLOW_DURABLE_MYSQL_MIGRATION_USER` and `COMPILEFLOW_DURABLE_MYSQL_MIGRATION_PASSWORD`.
 
-These suites clean and migrate the database. The Store contract deliberately uses non-UTC sessions. Never connect the tests to a database containing valuable data. The migration account runs DDL and creates triggers; the runtime account needs neither `SUPER` nor a change to global trust settings.
+These suites clean and migrate the database. The Store contract deliberately uses non-UTC sessions. Never connect the tests to a database containing valuable data. The migration account creates triggers and test receipt tables and changes column defaults for clock tests. The runtime account only needs `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on the test database. It needs neither `SUPER` nor a change to global trust settings.
 
 ```bash
 ./mvnw test \

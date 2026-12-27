@@ -17,6 +17,8 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
+import com.alibaba.compileflow.deploy.api.command.PublishProcessVersionCommand;
+import com.alibaba.compileflow.deploy.api.version.ProcessPublicationPreview;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
@@ -34,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -48,9 +51,29 @@ public final class VersionPublicationService {
     private final ProcessVersionStore repository;
     private final ProcessPublicationValidator publicationValidator;
     private final int maxDefinitionBytes;
+    private final Optional<ReleasePolicy> releasePolicy;
 
     public VersionPublicationService(ProcessVersionStore repository, ProcessPublicationValidator publicationValidator,
             int maxDefinitionBytes) {
+        this(repository, publicationValidator, maxDefinitionBytes, Optional.empty());
+    }
+
+    /**
+     * Checks new candidates on preview and on publication, before any immutable Version is saved.
+     *
+     * @param repository authority for immutable Versions and exact call targets
+     * @param publicationValidator validator supplying source-derived calls
+     * @param maxDefinitionBytes maximum size of the UTF-8 definition
+     * @param policy required host decision for every new candidate
+     */
+    public VersionPublicationService(ProcessVersionStore repository, ProcessPublicationValidator publicationValidator,
+            int maxDefinitionBytes, ReleasePolicy policy) {
+        this(repository, publicationValidator, maxDefinitionBytes, Optional.of(policy));
+    }
+
+    private VersionPublicationService(ProcessVersionStore repository, ProcessPublicationValidator publicationValidator,
+            int maxDefinitionBytes, Optional<ReleasePolicy> releasePolicy) {
+        this.releasePolicy = releasePolicy;
         this.repository = Objects.requireNonNull(repository, "repository");
         this.publicationValidator = Objects.requireNonNull(publicationValidator, "publicationValidator");
         if (maxDefinitionBytes <= 0) {
@@ -85,9 +108,34 @@ public final class VersionPublicationService {
 
     public ProcessVersionRecord publish(ProcessRef.Version ref, ProcessDefinition.Inline definition,
             String expectedArtifactDigest, Map<String, String> metadata, String actor) {
+        Prepared prepared = prepare(ref, definition, expectedArtifactDigest, metadata, actor);
+        ProcessVersionRecord candidate = prepared.version();
+        if (prepared.alreadyPublished()) {
+            return candidate;
+        }
+        // The Store owns the immutable winner and commit knowledge once a write is attempted.
+        ProcessVersionRecord stored = repository.save(candidate);
+        DeploymentStoreResults.require(stored != null && ref.equals(stored.getRef())
+                && definition.equals(stored.getProcessDefinition())
+                && candidate.getArtifactDigest().equals(stored.getArtifactDigest()),
+                "Store returned a different immutable published Version");
+        return stored;
+    }
+
+    ProcessPublicationPreview preview(PublishProcessVersionCommand command) {
+        Prepared prepared = prepare(command.getRef(), command.getDefinition(), command.getExpectedArtifactDigest(),
+                command.getMetadata(), command.getActor());
+        ProcessVersionRecord version = prepared.version();
+        return new ProcessPublicationPreview(version.getRef(), version.getArtifactDigest(), version.getCallBindings(),
+                prepared.alreadyPublished());
+    }
+
+    private record Prepared(ProcessVersionRecord version, boolean alreadyPublished) {}
+
+    private Prepared prepare(ProcessRef.Version ref, ProcessDefinition.Inline definition, String expectedArtifactDigest,
+            Map<String, String> metadata, String actor) {
         ProcessRef.Version versionRef = Objects.requireNonNull(ref, "ref");
         ProcessDefinition.Inline source = Objects.requireNonNull(definition, "definition");
-        boolean writeAttempted = false;
         try {
             if (!versionRef.code().equals(source.code())) {
                 throw DeploymentException.fromRef(DeploymentErrorCode.INVALID_ARGUMENT,
@@ -119,7 +167,7 @@ public final class VersionPublicationService {
                             "Process Version is already published with a different definition", versionRef);
                 }
                 requireExpectedDigest(versionRef, normalizedExpectedDigest, existing.getArtifactDigest());
-                return existing;
+                return new Prepared(existing, true);
             }
 
             List<ProcessCallBinding> callBindings = validateDefinition(versionRef, source);
@@ -150,18 +198,11 @@ public final class VersionPublicationService {
                 throw DeploymentException.fromRef(DeploymentErrorCode.INVALID_ARGUMENT, failure.getMessage(), versionRef,
                         failure);
             }
-            writeAttempted = true;
-            ProcessVersionRecord stored = repository.save(candidate);
-            DeploymentStoreResults.require(stored != null && versionRef.equals(stored.getRef())
-                    && source.equals(stored.getProcessDefinition()) && digest.equals(stored.getArtifactDigest()),
-                    "Store returned a different immutable published Version");
-            return stored;
+            releasePolicy.ifPresent(policy -> ReleaseAdmission.check(repository, candidate, policy));
+            return new Prepared(candidate, false);
         } catch (DeploymentException failure) {
-            throw writeAttempted ? failure : failure.withCommitOutcome(DeploymentException.CommitOutcome.NOT_COMMITTED);
+            throw failure.withCommitOutcome(DeploymentException.CommitOutcome.NOT_COMMITTED);
         } catch (RuntimeException failure) {
-            if (writeAttempted) {
-                throw failure;
-            }
             throw DeploymentException
                 .fromRef(DeploymentErrorCode.INTERNAL_ERROR, "Could not prepare Process Version publication", versionRef,
                         failure)
@@ -181,6 +222,10 @@ public final class VersionPublicationService {
         try {
             validation = Objects.requireNonNull(publicationValidator.validate(ref, definition),
                     "ProcessPublicationValidator must return a validation result");
+        } catch (ProcessPublicationValidator.NonVersionedCallException failure) {
+            throw DeploymentException
+                .fromRef(DeploymentErrorCode.INVALID_ARGUMENT, failure.getMessage(), ref, failure)
+                .withCallSite(failure.callSiteId(), null);
         } catch (IllegalArgumentException failure) {
             throw DeploymentException.fromRef(DeploymentErrorCode.INVALID_ARGUMENT, failure.getMessage(), ref, failure);
         } catch (RuntimeException failure) {
@@ -203,11 +248,14 @@ public final class VersionPublicationService {
                 throw DeploymentException.fromRef(DeploymentErrorCode.INVALID_ARGUMENT,
                         "Published Process call must inherit the caller namespace", ref);
             }
-            if (verifiedTargets.add(target)) {
+            // With a host policy, resolve direct and transitive targets together, once per exact Version.
+            if (releasePolicy.isEmpty() && verifiedTargets.add(target)) {
                 DeploymentStoreResults
                     .version(repository, target)
-                    .orElseThrow(() -> DeploymentException.fromRef(DeploymentErrorCode.DEPENDENCY_NOT_FOUND,
-                            "Published called-Process version does not exist: " + target, ref));
+                    .orElseThrow(() -> DeploymentException
+                        .fromRef(DeploymentErrorCode.DEPENDENCY_NOT_FOUND,
+                                "Published called-Process version does not exist: " + target, ref)
+                        .withCallSite(binding.callSiteId(), target));
             }
         }
         return validation.callBindings();

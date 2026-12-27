@@ -40,6 +40,7 @@ REQUIRED_FILES = {
     "NOTICE",
     "README.md",
     "SECURITY.md",
+    "cf",
     "compileflow-workbench/package.json",
     "compileflow-workbench/pnpm-lock.yaml",
     "compileflow-workbench/pnpm-workspace.yaml",
@@ -119,7 +120,8 @@ def validate_archive(archive_path: Path, version: str) -> int:
                 relative = PurePosixPath(*relative_parts).as_posix()
                 regular_files.add(relative)
                 file_sizes[relative] = member.size
-                if member.mode & 0o111:
+                # The user extracting the archive owns the files. Group or other bits alone do not apply.
+                if member.mode & 0o100:
                     executable_files.add(relative)
 
     for name in sorted(seen):
@@ -137,6 +139,8 @@ def validate_archive(archive_path: Path, version: str) -> int:
         raise ValueError("source archive contains empty required files: " + ", ".join(empty))
     if "mvnw" not in executable_files:
         raise ValueError("source archive Maven wrapper is not executable: mvnw")
+    if "cf" not in executable_files:
+        raise ValueError("source archive launcher is not executable: cf")
     return len(regular_files)
 
 

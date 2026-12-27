@@ -2079,8 +2079,29 @@
         "required" : [ "decision", "expectedRevision", "reason" ],
         "type" : "object"
       },
+      "PreflightDiagnosticResponse" : {
+        "properties" : {
+          "fieldPath" : {
+            "type" : "string"
+          },
+          "nodeId" : {
+            "type" : "string"
+          },
+          "problemCode" : {
+            "type" : "string"
+          },
+          "safeMessage" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "problemCode", "safeMessage" ],
+        "type" : "object"
+      },
       "PreflightItemResponse" : {
         "properties" : {
+          "diagnostic" : {
+            "$ref" : "#/components/schemas/PreflightDiagnosticResponse"
+          },
           "durationMs" : {
             "format" : "int64",
             "type" : "integer"
@@ -2323,6 +2344,34 @@
         "required" : [ "code", "modelType", "xml" ],
         "type" : "object"
       },
+      "ProcessPublicationPreviewResponse" : {
+        "properties" : {
+          "alreadyPublished" : {
+            "type" : "boolean"
+          },
+          "artifactDigest" : {
+            "type" : "string"
+          },
+          "callBindings" : {
+            "items" : {
+              "$ref" : "#/components/schemas/PublishedProcessCallBindingResponse"
+            },
+            "type" : "array"
+          },
+          "processCode" : {
+            "type" : "string"
+          },
+          "revision" : {
+            "format" : "uuid",
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "alreadyPublished", "artifactDigest", "callBindings", "processCode", "revision", "version" ],
+        "type" : "object"
+      },
       "ProcessRunRetryState" : {
         "properties" : {
           "code" : {
@@ -2506,6 +2555,24 @@
         "required" : [ "expectedRevision" ],
         "type" : "object"
       },
+      "PublishedProcessCallBindingResponse" : {
+        "properties" : {
+          "callSiteId" : {
+            "type" : "string"
+          },
+          "namespace" : {
+            "type" : "string"
+          },
+          "processCode" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "callSiteId", "namespace", "processCode", "version" ],
+        "type" : "object"
+      },
       "PublishedProcessListResponse" : {
         "properties" : {
           "codes" : {
@@ -2522,6 +2589,46 @@
           }
         },
         "required" : [ "codes", "hasMore", "nextCursor" ],
+        "type" : "object"
+      },
+      "PublishedProcessVersionDetailResponse" : {
+        "properties" : {
+          "artifactDigest" : {
+            "type" : "string"
+          },
+          "callBindings" : {
+            "items" : {
+              "$ref" : "#/components/schemas/PublishedProcessCallBindingResponse"
+            },
+            "type" : "array"
+          },
+          "changelog" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string"
+          },
+          "modelType" : {
+            "enum" : [ "TBBPM", "BPMN" ],
+            "type" : "string"
+          },
+          "processCode" : {
+            "type" : "string"
+          },
+          "publishedBy" : {
+            "type" : "string"
+          },
+          "sourceRevision" : {
+            "type" : "string"
+          },
+          "version" : {
+            "type" : "string"
+          },
+          "xmlContent" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "artifactDigest", "callBindings", "createdAt", "modelType", "processCode", "publishedBy", "version", "xmlContent" ],
         "type" : "object"
       },
       "PurgeExecutionLogsRequest" : {
@@ -5271,6 +5378,55 @@
         "tags" : [ "process-controller" ]
       }
     },
+    "/api/processes/{code}/publication-preview" : {
+      "post" : {
+        "operationId" : "previewProcessPublication",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "code",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "header",
+          "name" : "Idempotency-Key",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PublishProcessRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ProcessPublicationPreviewResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "401" : {
+            "$ref" : "#/components/responses/ApiAuthenticationProblem"
+          },
+          "default" : {
+            "$ref" : "#/components/responses/ApiProblem"
+          }
+        },
+        "tags" : [ "process-controller" ]
+      }
+    },
     "/api/processes/{code}/publish" : {
       "post" : {
         "operationId" : "publishProcess",
@@ -5425,6 +5581,45 @@
           }
         },
         "tags" : [ "published-process-controller" ]
+      }
+    },
+    "/api/published-processes/{code}/versions/{version}" : {
+      "get" : {
+        "operationId" : "getPublishedProcessVersion",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "code",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "in" : "path",
+          "name" : "version",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/PublishedProcessVersionDetailResponse"
+                }
+              }
+            },
+            "description" : "OK"
+          },
+          "401" : {
+            "$ref" : "#/components/responses/ApiAuthenticationProblem"
+          },
+          "default" : {
+            "$ref" : "#/components/responses/ApiProblem"
+          }
+        },
+        "tags" : [ "published-process-version-controller" ]
       }
     }
   },

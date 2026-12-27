@@ -28,16 +28,18 @@ import java.util.Objects;
 public final class ProcessRuntimeRequest {
     private final String namespace;
     private final String code;
-    private final String version;
-    private final String alias;
+    private final ProcessRef.Version version;
+    private final ProcessRef.Alias alias;
     private final ProcessDefinition definition;
     private final AliasSelection aliasSelection;
     private final AliasRoutingOptions aliasRouting;
 
-    private ProcessRuntimeRequest(String namespace, String code, String version, String alias,
+    // References and definitions validate identity at construction. The identity-only
+    // factory validates raw input before it can enter this immutable request.
+    private ProcessRuntimeRequest(String namespace, String code, ProcessRef.Version version, ProcessRef.Alias alias,
             ProcessDefinition definition, AliasSelection aliasSelection, AliasRoutingOptions aliasRouting) {
-        this.namespace = ProcessIdentifiers.requireNamespace(namespace);
-        this.code = ProcessIdentifiers.requireCode(code);
+        this.namespace = namespace;
+        this.code = code;
         this.version = version;
         this.alias = alias;
         this.definition = definition;
@@ -54,11 +56,11 @@ public final class ProcessRuntimeRequest {
     public static ProcessRuntimeRequest from(ProcessRef ref) {
         ProcessRef reference = Objects.requireNonNull(ref, "ref");
         if (reference instanceof ProcessRef.Version version) {
-            return new ProcessRuntimeRequest(version.namespace(), version.code(), version.version(), null, null, null,
+            return new ProcessRuntimeRequest(version.namespace(), version.code(), version, null, null, null,
                     AliasRoutingOptions.defaults());
         }
         ProcessRef.Alias alias = (ProcessRef.Alias) reference;
-        return new ProcessRuntimeRequest(alias.namespace(), alias.code(), null, alias.alias(), null, null,
+        return new ProcessRuntimeRequest(alias.namespace(), alias.code(), null, alias, null, null,
                 AliasRoutingOptions.defaults());
     }
 
@@ -87,7 +89,7 @@ public final class ProcessRuntimeRequest {
         if (!ref.code().equals(source.code())) {
             throw new IllegalArgumentException("Version reference code and definition code must match");
         }
-        return new ProcessRuntimeRequest(ref.namespace(), ref.code(), ref.version(), null, source, null,
+        return new ProcessRuntimeRequest(ref.namespace(), ref.code(), ref, null, source, null,
                 AliasRoutingOptions.defaults());
     }
 
@@ -96,7 +98,8 @@ public final class ProcessRuntimeRequest {
      */
     public static ProcessRuntimeRequest forProcessIdentity(String namespace, String code, ProcessRef.Version version) {
         if (version == null) {
-            return new ProcessRuntimeRequest(namespace, code, null, null, null, null, AliasRoutingOptions.defaults());
+            return new ProcessRuntimeRequest(ProcessIdentifiers.requireNamespace(namespace),
+                    ProcessIdentifiers.requireCode(code), null, null, null, null, AliasRoutingOptions.defaults());
         }
         if (!version.namespace().equals(namespace) || !version.code().equals(code)) {
             throw new IllegalArgumentException("Version must identify the same process");
@@ -120,8 +123,8 @@ public final class ProcessRuntimeRequest {
             .equals(effective.code())) {
             throw new IllegalArgumentException("Alias selection must identify the requested process");
         }
-        return new ProcessRuntimeRequest(effective.namespace(), effective.code(), effective.version(),
-                requestedAlias.alias(), null, admitted, AliasRoutingOptions.defaults());
+        return new ProcessRuntimeRequest(effective.namespace(), effective.code(), effective, requestedAlias, null,
+                admitted, AliasRoutingOptions.defaults());
     }
 
     /**
@@ -131,8 +134,11 @@ public final class ProcessRuntimeRequest {
      * @return version-bound request
      */
     public ProcessRuntimeRequest withVersion(String effectiveVersion) {
+        if (alias == null && version != null && version.version().equals(effectiveVersion)) {
+            return this;
+        }
         ProcessRef.Version ref = ProcessRef.version(namespace, code, effectiveVersion);
-        return new ProcessRuntimeRequest(ref.namespace(), ref.code(), ref.version(), null, definition, null,
+        return new ProcessRuntimeRequest(ref.namespace(), ref.code(), ref, null, definition, null,
                 AliasRoutingOptions.defaults());
     }
 
@@ -143,6 +149,9 @@ public final class ProcessRuntimeRequest {
         Objects.requireNonNull(options, "options");
         if (alias == null && !options.isEmpty()) {
             throw new IllegalArgumentException("Alias routing options require a ProcessRef.Alias root");
+        }
+        if (options == aliasRouting) {
+            return this;
         }
         return new ProcessRuntimeRequest(namespace, code, version, alias, definition, aliasSelection, options);
     }
@@ -171,6 +180,13 @@ public final class ProcessRuntimeRequest {
      * @return version, or {@code null}
      */
     public String getVersion() {
+        return version == null ? null : version.version();
+    }
+
+    /**
+     * Returns the validated exact reference, or null before version selection.
+     */
+    public ProcessRef.Version getVersionRef() {
         return version;
     }
 
@@ -180,6 +196,13 @@ public final class ProcessRuntimeRequest {
      * @return alias, or {@code null}
      */
     public String getAlias() {
+        return alias == null ? null : alias.alias();
+    }
+
+    /**
+     * Returns the original Alias reference, including for a preselected target.
+     */
+    public ProcessRef.Alias getAliasRef() {
         return alias;
     }
 
@@ -216,7 +239,7 @@ public final class ProcessRuntimeRequest {
 
     @Override
     public String toString() {
-        return "ProcessRuntimeRequest{namespace='" + namespace + "', code='" + code + "', version='" + version
-                + "', alias='" + alias + "', definition=" + definition + '}';
+        return "ProcessRuntimeRequest{namespace='" + namespace + "', code='" + code + "', version='" + getVersion()
+                + "', alias='" + getAlias() + "', definition=" + definition + '}';
     }
 }

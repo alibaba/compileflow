@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ConfigProvider } from 'antd'
 import type { MessageInstance } from 'antd/es/message/interface'
+import { Activity } from 'react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -84,7 +85,7 @@ function deploymentProblem(status: number, code: string): Error {
   })
 }
 
-async function reachDeploymentConfirmation() {
+async function reachDeploymentConfirmation(renderPage = renderWizard, waitForRoute = true) {
   const process = processes.data[0]
   vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
   vi.mocked(listProcessVersions).mockResolvedValue({
@@ -100,7 +101,7 @@ async function reachDeploymentConfirmation() {
     hasMore: false,
     nextCursor: null,
   })
-  renderWizard(`/operate/deploy-wizard?processCode=${process.code}`)
+  const rendered = renderPage(`/operate/deploy-wizard?processCode=${process.code}`)
   await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
   const version = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
   fireEvent.keyDown(version, { key: 'ArrowDown', keyCode: 40 })
@@ -113,7 +114,8 @@ async function reachDeploymentConfirmation() {
   })
   await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
   fireEvent.click(wizardButton('common.next'))
-  await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+  if (waitForRoute) await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+  return rendered
 }
 
 const initialRoute = {
@@ -128,6 +130,495 @@ const initialRoute = {
 describe('DeploymentWizard recovery', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+  })
+
+  it('settles a route read completed while the confirmation view is hidden', async () => {
+    let finishRoute!: (route: typeof initialRoute) => void
+    const pendingRoute = new Promise<typeof initialRoute>((resolve) => {
+      finishRoute = resolve
+    })
+    vi.mocked(getDeploymentRoute).mockReturnValue(pendingRoute)
+    const page = (mode: 'visible' | 'hidden') => (
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <MemoryRouter
+          initialEntries={[`/operate/deploy-wizard?processCode=${processes.data[0].code}`]}
+        >
+          <Activity mode={mode}>
+            <DeploymentWizard />
+          </Activity>
+        </MemoryRouter>
+      </ConfigProvider>
+    )
+    const { rerender } = await reachDeploymentConfirmation(() => render(page('visible')), false)
+    await waitFor(() => expect(getDeploymentRoute).toHaveBeenCalledTimes(1))
+    expect(wizardButton('deployment.deploy')).toBeDisabled()
+    rerender(page('hidden'))
+    await act(async () => {
+      finishRoute(initialRoute)
+      await pendingRoute
+    })
+    rerender(page('visible'))
+    await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+    expect(
+      screen.getByText(i18n.t('deployment.wizard.refreshedRouteRevision', { revision: '1' }))
+    ).toBeVisible()
+    expect(createDeployment).not.toHaveBeenCalled()
+    expect(getDeploymentRoute).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the route baseline before submitting and uses that exact revision', async () => {
+    vi.mocked(getDeploymentRoute).mockResolvedValue(initialRoute)
+    vi.mocked(createDeployment).mockRejectedValue(new Error('response lost'))
+    await reachDeploymentConfirmation()
+    expect(getDeploymentRoute).toHaveBeenCalledTimes(1)
+    expect(createDeployment).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(i18n.t('deployment.wizard.refreshedRouteRevision', { revision: '1' }))
+    ).toBeVisible()
+    expect(screen.getByText('v1')).toBeVisible()
+    expect(screen.getByText(i18n.t('deployment.wizard.targetStableVersion'))).toBeVisible()
+    fireEvent.click(wizardButton('deployment.deploy'))
+    await waitFor(() =>
+      expect(createDeployment).toHaveBeenCalledWith(
+        expect.objectContaining({ expectedRouteRevision: '1' })
+      )
+    )
+    expect(getDeploymentRoute).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps deployment blocked until an initial route read can be reviewed', async () => {
+    vi.mocked(getDeploymentRoute)
+      .mockRejectedValueOnce(new Error('route offline'))
+      .mockResolvedValue(initialRoute)
+    const process = processes.data[0]
+    vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+    vi.mocked(listProcessVersions).mockResolvedValue({
+      data: [
+        {
+          processCode: process.code,
+          version: 'v2',
+          modelType: process.type,
+          createdAt: '2026-09-07T00:00:00Z',
+          publishedBy: 'tester',
+        },
+      ],
+      hasMore: false,
+      nextCursor: null,
+    })
+    renderWizard(`/operate/deploy-wizard?processCode=${process.code}`)
+    const version = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
+    await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
+    fireEvent.keyDown(version, { key: 'ArrowDown', keyCode: 40 })
+    await screen.findByRole('option', { name: 'v2' })
+    fireEvent.keyDown(version, { key: 'Enter', keyCode: 13 })
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+    fireEvent.click(wizardButton('common.next'))
+    fireEvent.change(await screen.findByRole('combobox', { name: i18n.t('deployment.alias') }), {
+      target: { value: 'production' },
+    })
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+    fireEvent.click(wizardButton('common.next'))
+    expect(await screen.findByText(i18n.t('deployment.wizard.initialRouteFailed'))).toBeVisible()
+    expect(wizardButton('deployment.deploy')).toBeDisabled()
+    expect(createDeployment).not.toHaveBeenCalled()
+    fireEvent.click(wizardButton('deployment.wizard.reloadRoute'))
+    await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+    expect(screen.getByText('v1')).toBeVisible()
+    expect(createDeployment).not.toHaveBeenCalled()
+  })
+
+  it('loads and selects the 101st process and version using catalog cursors', async () => {
+    const codes = Array.from(
+      { length: 101 },
+      (_, index) => `flow-${String(index).padStart(3, '0')}`
+    )
+    vi.mocked(listPublishedProcesses).mockImplementation(async (params) =>
+      params?.cursor
+        ? { codes: [codes[100]], hasMore: false, nextCursor: null }
+        : params?.codePrefix
+          ? { codes: [codes[100]], hasMore: false, nextCursor: null }
+          : { codes: codes.slice(0, 100), hasMore: true, nextCursor: 'process-page-2' }
+    )
+    const versions = Array.from({ length: 101 }, (_, index) => ({
+      processCode: codes[100],
+      version: `v${String(index).padStart(3, '0')}`,
+      modelType: 'TBBPM' as const,
+      createdAt: '2026-09-07T00:00:00Z',
+      publishedBy: 'tester',
+    }))
+    vi.mocked(listProcessVersions).mockImplementation(async (_code, params) =>
+      params?.cursor
+        ? { data: [versions[100]], hasMore: false, nextCursor: null }
+        : { data: versions.slice(0, 100), hasMore: true, nextCursor: 'version-page-2' }
+    )
+    renderWizard()
+    const process = screen.getByRole('combobox', {
+      name: i18n.t('deployment.wizard.selectProcessLabel'),
+    })
+    await waitFor(() => expect(listPublishedProcesses).toHaveBeenCalled())
+    fireEvent.mouseDown(process)
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('executions.moreChoices') }))
+    await waitFor(() =>
+      expect(listPublishedProcesses).toHaveBeenCalledWith(
+        expect.objectContaining({ cursor: 'process-page-2' })
+      )
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: i18n.t('executions.moreChoices') })
+      ).not.toBeInTheDocument()
+    )
+    fireEvent.keyDown(process, { key: 'ArrowUp', keyCode: 38 })
+    await screen.findByRole('option', { name: codes[100] })
+    fireEvent.keyDown(process, { key: 'Enter', keyCode: 13 })
+    await waitFor(() =>
+      expect(listProcessVersions).toHaveBeenCalledWith(codes[100], expect.any(Object))
+    )
+    const version = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
+    fireEvent.mouseDown(version)
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('executions.moreChoices') }))
+    await waitFor(() =>
+      expect(listProcessVersions).toHaveBeenCalledWith(
+        codes[100],
+        expect.objectContaining({ cursor: 'version-page-2' })
+      )
+    )
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: i18n.t('executions.moreChoices') })
+      ).not.toBeInTheDocument()
+    )
+    fireEvent.keyDown(version, { key: 'ArrowUp', keyCode: 38 })
+    await screen.findByRole('option', { name: 'v100' })
+    fireEvent.keyDown(version, { key: 'Enter', keyCode: 13 })
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+  })
+
+  it('keeps a visible version selectable during search and selected after results replace it', async () => {
+    const process = processes.data[0]
+    const published = {
+      processCode: process.code,
+      version: 'v1',
+      modelType: process.type,
+      createdAt: '2026-09-07T00:00:00Z',
+      publishedBy: 'tester',
+    }
+    type VersionPage = Awaited<ReturnType<typeof listProcessVersions>>
+    let finishSearch!: (page: VersionPage) => void
+    const pendingSearch = new Promise<VersionPage>((resolve) => {
+      finishSearch = resolve
+    })
+    vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+    vi.mocked(listProcessVersions).mockImplementation(async (_code, params) =>
+      params?.versionPrefix === 'v2'
+        ? pendingSearch
+        : { data: [published], hasMore: true, nextCursor: 'initial-page-2' }
+    )
+    renderWizard(`/operate/deploy-wizard?processCode=${process.code}`)
+    await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
+    const selector = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
+    fireEvent.keyDown(selector, { key: 'ArrowDown', keyCode: 40 })
+    const visibleOption = await screen.findByText('v1', {
+      selector: '.ant-select-item-option-content',
+    })
+    await waitFor(() => expect(visibleOption).toBeVisible())
+    expect(screen.getByRole('button', { name: i18n.t('executions.moreChoices') })).toBeVisible()
+
+    fireEvent.change(selector, { target: { value: 'v2' } })
+    expect(
+      screen.queryByRole('button', { name: i18n.t('executions.moreChoices') })
+    ).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(listProcessVersions).toHaveBeenCalledWith(
+        process.code,
+        expect.objectContaining({ versionPrefix: 'v2', cursor: undefined })
+      )
+    )
+    expect(visibleOption).toBeVisible()
+    fireEvent.click(visibleOption)
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+
+    await act(async () => {
+      finishSearch({
+        data: [{ ...published, version: 'v2' }],
+        hasMore: false,
+        nextCursor: null,
+      })
+      await pendingSearch
+    })
+    expect(wizardButton('common.next')).toBeEnabled()
+    expect(selector.closest('.ant-select')).toHaveTextContent('v1')
+    fireEvent.keyDown(selector, { key: 'ArrowDown', keyCode: 40 })
+    await waitFor(() =>
+      expect(screen.getByText('v2', { selector: '.ant-select-item-option-content' })).toBeVisible()
+    )
+    expect(
+      screen.queryByText('v1', { selector: '.ant-select-item-option-content' })
+    ).not.toBeInTheDocument()
+    fireEvent.keyDown(selector, { key: 'Escape', keyCode: 27 })
+    fireEvent.click(wizardButton('common.next'))
+    fireEvent.change(await screen.findByRole('combobox', { name: i18n.t('deployment.alias') }), {
+      target: { value: 'production' },
+    })
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+    fireEvent.click(wizardButton('common.next'))
+    await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+    expect(
+      screen.getByText(i18n.t('deployment.wizard.processType')).nextElementSibling
+    ).toHaveTextContent(published.modelType)
+
+    fireEvent.click(wizardButton('common.previous'))
+    fireEvent.click(wizardButton('common.previous'))
+    const restoredSelector = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
+    expect(restoredSelector.closest('.ant-select')).toHaveTextContent('v1')
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+    fireEvent.keyDown(restoredSelector, { key: 'ArrowDown', keyCode: 40 })
+    expect(
+      screen.queryByText('v1', { selector: '.ant-select-item-option-content' })
+    ).not.toBeInTheDocument()
+    fireEvent.keyDown(restoredSelector, { key: 'Escape', keyCode: 27 })
+    fireEvent.click(wizardButton('common.next'))
+    await screen.findByRole('combobox', { name: i18n.t('deployment.alias') })
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+    fireEvent.click(wizardButton('common.next'))
+    await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+    expect(
+      screen.getByText(i18n.t('deployment.wizard.processType')).nextElementSibling
+    ).toHaveTextContent(published.modelType)
+  })
+
+  it('isolates selected metadata for the same version in another process and after reset', async () => {
+    const first = processes.data[0]
+    const second = processes.data[1]
+    vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+    vi.mocked(listProcessVersions).mockImplementation(async (code) => ({
+      data: [
+        {
+          processCode: code,
+          version: 'v1',
+          modelType: code === first.code ? 'TBBPM' : 'BPMN',
+          createdAt: '2026-09-07T00:00:00Z',
+          publishedBy: 'tester',
+        },
+      ],
+      hasMore: false,
+      nextCursor: null,
+    }))
+    vi.mocked(createDeployment).mockResolvedValue({
+      id: 'selected-version-deployment',
+      processCode: second.code,
+      version: 'v1',
+      alias: 'production',
+      operation: 'deploy',
+      status: 'completed',
+      strategy: 'all_at_once',
+      revision: '1',
+      baseRouteRevision: '0',
+      routeRevision: '1',
+      createdAt: '2026-09-07T00:00:00Z',
+      createdBy: 'tester',
+    })
+    renderWizard(`/operate/deploy-wizard?processCode=${first.code}`)
+    const selectVersion = async () => {
+      const input = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
+      fireEvent.keyDown(input, { key: 'ArrowDown', keyCode: 40 })
+      const option = await screen.findByText('v1', { selector: '.ant-select-item-option-content' })
+      await waitFor(() => expect(option).toBeVisible())
+      fireEvent.click(option)
+      await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+    }
+    const confirmSelection = async (modelType: string) => {
+      fireEvent.click(wizardButton('common.next'))
+      fireEvent.change(await screen.findByRole('combobox', { name: i18n.t('deployment.alias') }), {
+        target: { value: 'production' },
+      })
+      await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+      fireEvent.click(wizardButton('common.next'))
+      await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+      expect(
+        screen.getByText(i18n.t('deployment.wizard.processType')).nextElementSibling
+      ).toHaveTextContent(modelType)
+    }
+    const selectProcess = async (code: string) => {
+      fireEvent.keyDown(
+        screen.getByRole('combobox', { name: i18n.t('deployment.wizard.selectProcessLabel') }),
+        { key: 'ArrowDown', keyCode: 40 }
+      )
+      const option = await screen.findByText(code, { selector: '.ant-select-item-option-content' })
+      await waitFor(() => expect(option).toBeVisible())
+      fireEvent.click(option)
+      await waitFor(() =>
+        expect(listProcessVersions).toHaveBeenCalledWith(code, expect.any(Object))
+      )
+      expect(wizardButton('common.next')).toBeDisabled()
+      expect(
+        screen.getByRole('combobox', { name: i18n.t('deployment.version') }).closest('.ant-select')
+      ).not.toHaveTextContent('v1')
+    }
+
+    await selectVersion()
+    await confirmSelection('TBBPM')
+    fireEvent.click(wizardButton('common.previous'))
+    fireEvent.click(wizardButton('common.previous'))
+    await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
+    await selectProcess(second.code)
+    await selectVersion()
+    await confirmSelection('BPMN')
+    fireEvent.click(wizardButton('deployment.deploy'))
+    await waitFor(() => expect(wizardButton('deployment.wizard.continueDeploy')).toBeVisible())
+    fireEvent.click(wizardButton('deployment.wizard.continueDeploy'))
+    expect(wizardButton('common.next')).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: i18n.t('deployment.version') })).toBeDisabled()
+    await selectProcess(first.code)
+    await selectVersion()
+    await confirmSelection('TBBPM')
+  })
+
+  it('uses only the searched cursor and retains it when a later page needs retry', async () => {
+    const process = processes.data[0]
+    const published = {
+      processCode: process.code,
+      version: 'v1',
+      modelType: process.type,
+      createdAt: '2026-09-07T00:00:00Z',
+      publishedBy: 'tester',
+    }
+    type VersionPage = Awaited<ReturnType<typeof listProcessVersions>>
+    let finishSearch!: (page: VersionPage) => void
+    const pendingSearch = new Promise<VersionPage>((resolve) => {
+      finishSearch = resolve
+    })
+    let pageAttempts = 0
+    vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+    vi.mocked(listProcessVersions).mockImplementation(async (_code, params) => {
+      if (!params?.versionPrefix) {
+        return { data: [published], hasMore: true, nextCursor: 'initial-page-2' }
+      }
+      if (!params.cursor) return pendingSearch
+      pageAttempts += 1
+      if (pageAttempts === 1) throw new Error('page temporarily unavailable')
+      return {
+        data: [{ ...published, version: 'v2.1' }],
+        hasMore: false,
+        nextCursor: null,
+      }
+    })
+    renderWizard(`/operate/deploy-wizard?processCode=${process.code}`)
+    await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
+    const selector = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
+    fireEvent.keyDown(selector, { key: 'ArrowDown', keyCode: 40 })
+    await screen.findByText('v1', { selector: '.ant-select-item-option-content' })
+    fireEvent.change(selector, { target: { value: 'v2' } })
+    await waitFor(() =>
+      expect(listProcessVersions).toHaveBeenCalledWith(
+        process.code,
+        expect.objectContaining({ versionPrefix: 'v2', cursor: undefined })
+      )
+    )
+    expect(
+      screen.queryByRole('button', { name: i18n.t('executions.moreChoices') })
+    ).not.toBeInTheDocument()
+    await act(async () => {
+      finishSearch({
+        data: [{ ...published, version: 'v2' }],
+        hasMore: true,
+        nextCursor: 'searched-page-2',
+      })
+      await pendingSearch
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('executions.moreChoices') }))
+    const failure = await screen.findByText(/加载失败/i)
+    expect(screen.getByText('v2', { selector: '.ant-select-item-option-content' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/i }))
+    await waitFor(() => expect(failure).not.toBeInTheDocument())
+    const pageRequests = vi
+      .mocked(listProcessVersions)
+      .mock.calls.filter(([, params]) => params?.cursor)
+    expect(pageRequests).toEqual([
+      [process.code, { limit: 100, versionPrefix: 'v2', cursor: 'searched-page-2' }],
+      [process.code, { limit: 100, versionPrefix: 'v2', cursor: 'searched-page-2' }],
+    ])
+    expect(screen.getByText('v2', { selector: '.ant-select-item-option-content' })).toBeVisible()
+    expect(screen.getByText('v2.1', { selector: '.ant-select-item-option-content' })).toBeVisible()
+  })
+
+  it('isolates another process immediately and ignores the previous search response', async () => {
+    const first = processes.data[0]
+    const second = processes.data[1]
+    const published = {
+      processCode: first.code,
+      version: 'first-version',
+      modelType: first.type,
+      createdAt: '2026-09-07T00:00:00Z',
+      publishedBy: 'tester',
+    }
+    type VersionPage = Awaited<ReturnType<typeof listProcessVersions>>
+    let finishFirst!: (page: VersionPage) => void
+    let finishSecond!: (page: VersionPage) => void
+    const firstSearch = new Promise<VersionPage>((resolve) => {
+      finishFirst = resolve
+    })
+    const secondSearch = new Promise<VersionPage>((resolve) => {
+      finishSecond = resolve
+    })
+    vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
+    vi.mocked(listProcessVersions).mockImplementation(async (code, params) => {
+      if (code === second.code) return secondSearch
+      if (params?.versionPrefix) return firstSearch
+      return { data: [published], hasMore: false, nextCursor: null }
+    })
+    renderWizard(`/operate/deploy-wizard?processCode=${first.code}`)
+    await waitFor(() => expect(listProcessVersions).toHaveBeenCalled())
+    const selector = screen.getByRole('combobox', { name: i18n.t('deployment.version') })
+    fireEvent.keyDown(selector, { key: 'ArrowDown', keyCode: 40 })
+    await screen.findByText('first-version', { selector: '.ant-select-item-option-content' })
+    fireEvent.change(selector, { target: { value: 'pending' } })
+    await waitFor(() =>
+      expect(listProcessVersions).toHaveBeenCalledWith(
+        first.code,
+        expect.objectContaining({ versionPrefix: 'pending' })
+      )
+    )
+    fireEvent.keyDown(
+      screen.getByRole('combobox', { name: i18n.t('deployment.wizard.selectProcessLabel') }),
+      { key: 'ArrowDown', keyCode: 40 }
+    )
+    const otherProcess = await screen.findByText(second.code, {
+      selector: '.ant-select-item-option-content',
+    })
+    await waitFor(() => expect(otherProcess).toBeVisible())
+    fireEvent.click(otherProcess)
+    await waitFor(() =>
+      expect(listProcessVersions).toHaveBeenCalledWith(second.code, expect.any(Object))
+    )
+    fireEvent.keyDown(selector, { key: 'ArrowDown', keyCode: 40 })
+    expect(
+      screen.queryByText('first-version', { selector: '.ant-select-item-option-content' })
+    ).not.toBeInTheDocument()
+    expect(wizardButton('common.next')).toBeDisabled()
+
+    await act(async () => {
+      finishFirst({ data: [published], hasMore: false, nextCursor: null })
+      await firstSearch
+    })
+    expect(
+      screen.queryByText('first-version', { selector: '.ant-select-item-option-content' })
+    ).not.toBeInTheDocument()
+    await act(async () => {
+      finishSecond({
+        data: [{ ...published, processCode: second.code, version: 'second-version' }],
+        hasMore: false,
+        nextCursor: null,
+      })
+      await secondSearch
+    })
+    expect(
+      await screen.findByText('second-version', { selector: '.ant-select-item-option-content' })
+    ).toBeVisible()
+    expect(
+      screen.queryByText('first-version', { selector: '.ant-select-item-option-content' })
+    ).not.toBeInTheDocument()
   })
 
   it('advances only one step when Next is clicked twice during validation', async () => {

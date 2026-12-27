@@ -79,7 +79,10 @@ class ProjectionStoreRoutingStateSubscriberTest {
         secondOrder.put("tier", "premium");
         secondOrder.put("region", "east");
         String initial = targetedPayload(firstOrder);
-        String buffered = targetedPayload(secondOrder);
+        assertThat(targetedPayload(secondOrder)).isEqualTo(initial);
+        // A pre-upgrade writer could serialize the parameter map in insertion order.
+        String buffered =
+                initial.replace("\"region\":\"east\",\"tier\":\"premium\"", "\"tier\":\"premium\",\"region\":\"east\"");
         assertThat(buffered).isNotEqualTo(initial);
 
         assertThat(startWithInitialAndBufferedPayload(initial, buffered))

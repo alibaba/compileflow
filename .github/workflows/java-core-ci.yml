@@ -15,6 +15,8 @@ on:
       - 'compileflow-bpmn/**'
       - 'examples/**'
       - '.github/workflows/java-core-ci.yml'
+      - 'scripts/junit_evidence.py'
+      - 'scripts/verify_engine_test_evidence.py'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
@@ -35,6 +37,8 @@ on:
       - 'compileflow-bpmn/**'
       - 'examples/**'
       - '.github/workflows/java-core-ci.yml'
+      - 'scripts/junit_evidence.py'
+      - 'scripts/verify_engine_test_evidence.py'
       - '.mvn/**'
       - 'mvnw'
       - 'mvnw.cmd'
@@ -149,26 +153,21 @@ jobs:
             -am \
             -B -V --no-transfer-progress
 
-      - name: Run newer-runtime concurrency contracts
+      - name: Run dynamic-code runtime compatibility smoke and concurrency contracts
         if: matrix.java != '17'
         run: |
+          engine_tests=$(python3 scripts/verify_engine_test_evidence.py --java "${{ matrix.java }}" --core-only --selector)
           ./mvnw test \
             -pl compileflow-core -am \
-            -Dtest=ProcessEngineExecutorsTest,CoordinatorThreadPoolExecutorTest,ParallelExecutorTest,ParallelCoordinatorTest,ActionExecutorTest,OperationGateTest \
+            -Dtest="$engine_tests" \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -B -V --no-transfer-progress
 
-      - name: Run dynamic-code runtime compatibility smoke
-        if: matrix.java != '17'
-        run: |
-          ./mvnw test \
-            -pl compileflow-core -am \
-            -Dtest=JavaSourceScriptExecutorTest,JavaSourceCommentTest,GeneratedClassCompilerTest,InMemoryCompilationTest,ProcessActionInvokerTest,RuntimeExpressionCompilerTest \
-            -Dsurefire.failIfNoSpecifiedTests=false \
-            -B -V --no-transfer-progress
+      - name: Verify Core runtime contract reports
+        run: python3 scripts/verify_engine_test_evidence.py --java "${{ matrix.java }}" --core-only
 
       - name: Upload test reports
-        if: always() && matrix.java == '17'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: java-core-surefire-jdk-${{ matrix.java }}

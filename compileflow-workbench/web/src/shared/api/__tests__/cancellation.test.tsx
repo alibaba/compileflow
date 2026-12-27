@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import { CanceledError } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { GlobalErrorHandler, handleApiError, isTransientApiError } from '../errorHandler'
+import { GlobalErrorHandler, handleApiError } from '../errorHandler'
 
 const notification = vi.hoisted(() => ({ error: vi.fn() }))
 vi.mock('antd', () => ({ App: { useApp: () => ({ notification }) } }))
@@ -16,10 +16,9 @@ const cancellations = [
 describe('expected cancellation', () => {
   beforeEach(() => vi.clearAllMocks())
 
-  it.each(cancellations)('is not a transient request failure: $name', (error) => {
+  it.each(cancellations)('classifies canceled requests explicitly: $name', (error) => {
     const classified = handleApiError(error)
     expect(classified.code).toBe('REQUEST_CANCELLED')
-    expect(isTransientApiError(classified)).toBe(false)
   })
 
   it.each(cancellations)('does not notify for canceled async work: $name', (reason) => {

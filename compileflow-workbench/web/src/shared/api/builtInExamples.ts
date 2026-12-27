@@ -76,7 +76,7 @@ const builtInExamples: readonly Example[] = [
     explanation:
       'The exclusive gateway selects High amount when amount is at least 100 and Standard amount otherwise. Open the designer, select Debug, enter {"amount":150} in the initial variables, and start browser simulation. The event log shows the selected sequence flow.',
     nextSteps:
-      'Reset and simulate again with {"amount":50}. Add a breakpoint at the decision gateway, start the simulation, and then continue. The browser uses the explicit initial variables; the Java engine can use the declared default.',
+      'Reset and simulate again with {"amount":50}. Add a breakpoint at the decision gateway, start the simulation, and then continue. Use {} to see both the browser and Java engine apply the declared default of 150.',
     documentation:
       'See the [BPMN format guide](https://github.com/alibaba/compileflow/blob/master/docs/en/specifications/process-formats.md) and [node support matrix](https://github.com/alibaba/compileflow/blob/master/docs/en/node-support.md).',
   },

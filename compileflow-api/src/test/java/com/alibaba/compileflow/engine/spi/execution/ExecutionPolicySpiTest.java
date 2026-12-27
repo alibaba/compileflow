@@ -16,6 +16,13 @@ package com.alibaba.compileflow.engine.spi.execution;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.engine.ProcessModelType;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class ExecutionPolicySpiTest {
@@ -28,6 +35,74 @@ class ExecutionPolicySpiTest {
                 ProcessModelType.TBBPM, SOURCE_DIGEST, "支付😀", 3L, 2);
 
         assertThat(action.getInvocationKey()).isEqualTo("cfai_MP3e-WH2zWu-ot6Qt2ZaL8dCdd1dkBL4veaFZpi7Qe8");
+    }
+
+    @Test
+    void derivesAttemptsWithoutChangingTheInvocationOrThreadBinding() {
+        ActionExecutionContext first = new ActionExecutionContext("request:42", "commerce", "order.pay",
+                ProcessModelType.TBBPM, SOURCE_DIGEST, "支付😀", 3L, 1);
+
+        try (ActionExecutionContext.Scope scope = ActionExecutionContext.open(first)) {
+            assertThat(scope).isNotNull();
+            ActionExecutionContext retry = first.withAttemptNumber(2);
+            assertThat(ActionExecutionContext.current()).isSameAs(first);
+            assertThat(first.getAttemptNumber()).isEqualTo(1);
+            assertThat(retry.getAttemptNumber()).isEqualTo(2);
+            assertThat(retry.getProcessInvocationId()).isEqualTo(first.getProcessInvocationId());
+            assertThat(retry.getNamespace()).isEqualTo(first.getNamespace());
+            assertThat(retry.getProcessCode()).isEqualTo(first.getProcessCode());
+            assertThat(retry.getModelType()).isEqualTo(first.getModelType());
+            assertThat(retry.getSourceDigest()).isEqualTo(first.getSourceDigest());
+            assertThat(retry.getNodeId()).isEqualTo(first.getNodeId());
+            assertThat(retry.getInvocationOrdinal()).isEqualTo(first.getInvocationOrdinal());
+            assertThat(retry.getInvocationKey()).isEqualTo("cfai_MP3e-WH2zWu-ot6Qt2ZaL8dCdd1dkBL4veaFZpi7Qe8");
+            assertThat(first.getInvocationKey()).isSameAs(retry.getInvocationKey());
+            assertThatThrownBy(() -> retry.withAttemptNumber(0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("attemptNumber must be positive");
+        }
+        assertThat(ActionExecutionContext.currentOptional()).isEmpty();
+    }
+
+    @Test
+    void sharesOneKeyWhenActionAndRetryFailureObserversReadItConcurrently() throws Exception {
+        ActionExecutionContext action = new ActionExecutionContext("request:42", "commerce", "order.pay",
+                ProcessModelType.TBBPM, SOURCE_DIGEST, "支付😀", 3L, 2);
+        FailureContext failure = new FailureContext(action.withAttemptNumber(3), new IllegalStateException());
+        int readers = 8;
+        CyclicBarrier start = new CyclicBarrier(readers);
+        ExecutorService pool = Executors.newFixedThreadPool(readers);
+        try {
+            List<Future<String>> results = new ArrayList<>();
+            for (int i = 0; i < readers; i++) {
+                boolean observeFailure = i % 2 == 0;
+                results.add(pool.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    return observeFailure ? failure.getInvocationKey() : action.getInvocationKey();
+                }));
+            }
+            for (Future<String> result : results) {
+                assertThat(result.get(10, TimeUnit.SECONDS))
+                    .isEqualTo("cfai_MP3e-WH2zWu-ot6Qt2ZaL8dCdd1dkBL4veaFZpi7Qe8")
+                    .isSameAs(action.getInvocationKey());
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void preservesLongestV1IdentityWhenFirstReadIsAfterScopeExit() {
+        ActionExecutionContext action = new ActionExecutionContext("C".repeat(128), "A".repeat(128), "B".repeat(128),
+                ProcessModelType.BPMN, "b".repeat(64), "😀".repeat(512), Long.MAX_VALUE, Integer.MAX_VALUE);
+        try (ActionExecutionContext.Scope scope = ActionExecutionContext.open(action)) {
+            assertThat(scope).isNotNull();
+            assertThat(ActionExecutionContext.current()).isSameAs(action);
+        }
+        assertThat(ActionExecutionContext.currentOptional()).isEmpty();
+        FailureContext failure = new FailureContext(action, new IllegalStateException());
+        assertThat(failure.getInvocationKey()).isEqualTo("cfai_TPxra3u0VxtQzdaG5vUZY3zb4HOg_Vmo6OUcH2_RAlE");
+        assertThat(failure.getInvocationKey()).isSameAs(action.getInvocationKey());
     }
 
     @Test

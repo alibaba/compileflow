@@ -59,7 +59,10 @@ public class GatewayTriggerTest {
                                 "approval_reason", "excellent_credit", "combined_approved_excellent_credit"),
                     Arguments.of("low amount approval", 5000, 650, "waitLowAmountApproval", "lowAmountApprovalComplete",
                             null, null, "combined_approved_loan_application"),
-                    Arguments.of("rejection", 20000, 500, "waitRejection", "rejectionComplete", "rejection_reason",
+                    Arguments.of("high amount wins over low score", 20000, 500, "waitHighAmountApproval",
+                            "highAmountApprovalComplete", "approval_reason", "amount_priority",
+                            "combined_approved_amount_priority"),
+                    Arguments.of("rejection", 9999, 500, "waitRejection", "rejectionComplete", "rejection_reason",
                             "poor_credit", "combined_poor_credit_loan_application"));
     }
 
@@ -107,14 +110,19 @@ public class GatewayTriggerTest {
             .with("low_approval_result", "approved")
             .build();
 
+        ProcessDefinition definition =
+                ProcessDefinition.classpath(ProcessModelType.TBBPM, code, code.replace(".", "/") + ".bpm");
+        ProcessTrigger expected = ProcessTrigger.on(triggerNodeId, triggerEvent);
+        var fromStart = engine.execute(definition, context);
+        assertThat(fromStart.isSuccess()).as(caseName).isTrue();
+        assertThat(fromStart.getExecution().getReachedTrigger()).contains(expected);
+
         Map<String, Object> triggerContext = new HashMap<>(context);
         if (extraKey != null) {
             triggerContext.put(extraKey, extraValue);
         }
 
-        ProcessResult<Map<String, Object>> result = engine.trigger(ProcessDefinition.classpath(ProcessModelType.TBBPM,
-                        code, code.replace(".", "/") + ".bpm"), ProcessTrigger.on(triggerNodeId, triggerEvent),
-                triggerContext);
+        ProcessResult<Map<String, Object>> result = engine.trigger(definition, expected, triggerContext);
         // Assert (unified interface): success + return var key exists + value determined
         TriggerAssertions.assertSuccessAndHasKey(result, "finalResult", caseName + " should succeed");
         assertThat(result.getOutput()).containsEntry("finalResult", expectedFinal);

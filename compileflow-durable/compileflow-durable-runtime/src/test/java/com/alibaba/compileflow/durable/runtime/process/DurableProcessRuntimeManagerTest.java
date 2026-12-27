@@ -26,6 +26,8 @@ import com.alibaba.compileflow.durable.runtime.kernel.RunContinuation;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
 import com.alibaba.compileflow.durable.runtime.observability.DurableRuntimeMetrics;
 import com.alibaba.compileflow.durable.runtime.program.DurableInterpretedProgramCompiler;
+import com.alibaba.compileflow.durable.runtime.program.DurableJavaProgramCompiler;
+import com.alibaba.compileflow.durable.runtime.program.DurableProgramCompiler;
 import com.alibaba.compileflow.durable.spi.admission.DurableVersionDefinitionSource;
 import com.alibaba.compileflow.durable.spi.store.DurableCatalogStore;
 import com.alibaba.compileflow.durable.spi.store.DurableStore;
@@ -36,6 +38,7 @@ import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.config.ProcessDefinitionConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -52,12 +55,39 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 class DurableProcessRuntimeManagerTest {
     private static final Instant NOW = Instant.parse("2026-08-16T00:00:00Z");
     private static final ProcessRef.Version PROCESS = ProcessRef.version("test", "prepare.once", "v1");
     private static final ProcessDefinition.Inline DEFINITION = definition(PROCESS.code());
+
+    @Test
+    void sameCodeInAnotherVersionDoesNotMakeItsNodeALocationInTheRoot() {
+        var store = mock(DurableCatalogStore.class);
+        var cache = mock(DurableProcessRuntimeCache.class);
+        var child = callerWithListExpression("(missing)");
+        var root = ProcessDefinition.inline(ProcessModelType.TBBPM, "root",
+                callDefinitionXml("root", "root", "version=\"v1\"").replace("\"call\"", "\"invoke\""));
+        var manager = manager(store, cache, versionSource(ProcessRef.version("root", "v1"), child));
+        assertThatThrownBy(() -> manager.prepare(child))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> assertThat(failure.getContext())
+                .containsEntry("processCode", "root")
+                .containsEntry("causeCode", "CF_VALIDATION_002")
+                .containsEntry("nodeId", "invoke")
+                .containsEntry("fieldPath", "input.source"));
+        assertThatThrownBy(() -> manager.prepare(root)).isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+            assertThat(failure.getContext())
+                .containsEntry("processCode", "root")
+                .containsEntry("causeCode", "CF_VALIDATION_002")
+                .doesNotContainKeys("nodeId", "fieldPath");
+            assertThat(failure.getCause())
+                .isInstanceOfSatisfying(DurableProcessException.class, childFailure -> assertThat(childFailure.getContext())
+                    .containsEntry("nodeId", "invoke"));
+        });
+        Mockito.verifyNoInteractions(store, cache);
+    }
 
     @Test
     void readOnlyPreparationNeverAccessesStoreOrRecoveryCache() {
@@ -72,6 +102,74 @@ class DurableProcessRuntimeManagerTest {
         assertThat(direct.definitionCount()).isEqualTo(1);
         assertThat(direct.code()).isEqualTo(PROCESS.code());
         Mockito.verifyNoInteractions(store, cache);
+    }
+
+    @Test
+    void rejectsWildcardValueDeclarationsBeforeRegistrationOrPreparation() {
+        var store = mock(DurableCatalogStore.class);
+        var cache = mock(DurableProcessRuntimeCache.class);
+        var manager = manager(store, cache);
+        for (String type :
+                List.of("java.util.List&lt;?&gt;", "java.util.List&lt;? extends String&gt;",
+                        "java.util.Map&lt;String, java.util.List&lt;? super Integer&gt;[]&gt;")) {
+            var definition = valueDefinition(type);
+            for (Runnable operation : List.<Runnable>of(() -> manager.prepare(definition), () -> manager.register(
+                    definition))) {
+                assertThatThrownBy(operation::run).isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+                    assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS);
+                    assertThat(failure.getContext())
+                        .containsEntry("problemCode", "DURABLE_WILDCARD_TYPE_UNSUPPORTED")
+                        .containsEntry("processCode", "values");
+                    assertThat(failure).hasMessageContaining("Process variable 'items'");
+                });
+            }
+        }
+        Mockito.verifyNoInteractions(store, cache);
+    }
+
+    @Test
+    void preparationReportsUnsupportedValueSchemasThroughTheDurableErrorContract() {
+        var store = mock(DurableCatalogStore.class);
+        var cache = mock(DurableProcessRuntimeCache.class);
+        var manager = manager(store, cache);
+        for (String type : List.of("java.util.List", "java.util.Map&lt;Integer, String&gt;", "java.lang.Object")) {
+            assertThatThrownBy(() -> manager.prepare(valueDefinition(type)))
+                .isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+                    assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS);
+                    assertThat(failure.getContext())
+                        .containsEntry("problemCode", "DURABLE_VALUE_TYPE_UNSUPPORTED")
+                        .containsEntry("processCode", "values");
+                    assertThat(failure.getCause()).isInstanceOf(IllegalArgumentException.class);
+                });
+        }
+        Mockito.verifyNoInteractions(store, cache);
+    }
+
+    @Test
+    void valueOnlyPreparationRejectsUnsupportedSchemasWithoutLoadingAnExecutable() {
+        var store = new MemoryCatalogStore();
+        var cache = new InMemoryDurableProcessRuntimeCache(1);
+        var manager = manager(store, cache);
+        var stored = manager.register(valueDefinition("java.util.List"));
+
+        assertThatThrownBy(() -> manager.loadValueSerializer(stored.processId()))
+            .isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+                assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.UNSUPPORTED_PROCESS);
+                assertThat(failure.getContext()).containsEntry("problemCode", "DURABLE_VALUE_TYPE_UNSUPPORTED");
+            });
+        assertThat(cache.size()).isZero();
+    }
+
+    private static ProcessDefinition.Inline valueDefinition(String type) {
+        return ProcessDefinition.inline(ProcessModelType.TBBPM, "values",
+                """
+                <bpm code="values">
+                  <var name="items" dataType="%s" inOutType="param"/>
+                  <start id="start"><transition to="end"/></start>
+                  <end id="end"/>
+                </bpm>
+                """
+                    .formatted(type));
     }
 
     @Test
@@ -158,6 +256,66 @@ class DurableProcessRuntimeManagerTest {
         DurableProcessRuntimeManager missingChild = manager(store, cache, versionSource(PROCESS, parent));
         assertThatThrownBy(() -> missingChild.prepare(PROCESS)).isInstanceOf(DurableProcessException.class);
         Mockito.verifyNoInteractions(store, cache);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void preparationChecksCallExpressionTypesBeforeErasureWithoutRegisteringTheGraph(ProcessRuntimeMode mode) {
+        DurableCatalogStore store = mock(DurableCatalogStore.class);
+        DurableProcessRuntimeCache cache = mock(DurableProcessRuntimeCache.class);
+        var child = ProcessDefinition.inline(ProcessModelType.TBBPM, "child",
+                """
+                <bpm code="child">
+                  <var name="numbers" dataType="java.util.List&lt;java.lang.Integer&gt;" inOutType="param"/>
+                  <start id="start"><transition to="end"/></start>
+                  <end id="end"/>
+                </bpm>
+                """);
+        DurableProgramCompiler compiler = mode == ProcessRuntimeMode.COMPILED
+                ? new DurableJavaProgramCompiler()
+                : new DurableInterpretedProgramCompiler();
+        var manager = new DurableProcessRuntimeManager(store, cache, compiler, ProcessDefinitionConfig.defaults(),
+                getClass().getClassLoader(), 32, versionSource(ProcessRef.version("child", "v1"), child));
+        for (String source :
+                List.of("items", "(items)", "items /* label */", "items.subList(0, 1)",
+                        "((java.util.List&lt;? extends String&gt;) items).subList(0, 1)",
+                        "((java.util.List&lt;? super String&gt;) items)")) {
+            assertThatThrownBy(() -> manager.prepare(callerWithListExpression(source)))
+                .as("%s with %s", mode, source)
+                .isInstanceOfSatisfying(DurableProcessException.class, failure -> {
+                    assertThat(failure.getErrorCode()).isEqualTo(DurableErrorCode.INVALID_ARGUMENT);
+                    assertThat(failure.getContext())
+                        .containsEntry("nodeId", "invoke")
+                        .containsEntry("fieldPath", "input.source")
+                        .containsEntry("problemCode", "INVALID_PROCESS_CALL_MAPPING");
+                    assertThat(failure)
+                        .hasMessageContaining("call 'invoke'")
+                        .hasMessageContaining("cannot map to 'numbers'")
+                        .hasMessageContaining("java.lang.String")
+                        .hasMessageContaining("java.lang.Integer")
+                        .hasMessageNotContaining(source);
+                });
+        }
+        assertThat(manager.prepare(callerWithListExpression("java.util.List.of(42)")).definitionCount()).isEqualTo(2);
+        String wildcard = "((java.util.List&lt;? extends Integer&gt;) java.util.List.of(42)).subList(0, 1)";
+        assertThat(manager.prepare(callerWithListExpression(wildcard)).definitionCount()).isEqualTo(2);
+        Mockito.verifyNoInteractions(store, cache);
+    }
+
+    private static ProcessDefinition.Inline callerWithListExpression(String source) {
+        return ProcessDefinition.inline(ProcessModelType.TBBPM, "root",
+                """
+                <bpm code="root">
+                  <var name="items" dataType="java.util.List&lt;java.lang.String&gt;" inOutType="param"/>
+                  <start id="start"><transition to="invoke"/></start>
+                  <bpmCall id="invoke" code="child" version="v1">
+                    <input source="%s" target="numbers"/>
+                    <transition to="end"/>
+                  </bpmCall>
+                  <end id="end"/>
+                </bpm>
+                """
+                    .formatted(source));
     }
 
     @Test

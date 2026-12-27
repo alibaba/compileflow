@@ -61,7 +61,12 @@ const EVENT_KIND: Record<string, 'status-success' | 'status-warning' | 'default'
 function DeploymentSummary({ deployment, t }: { deployment: Deployment; t: TFunction }) {
   const aliasPreset = getDeploymentAliasPreset(deployment.alias)
   return (
-    <Descriptions bordered column={2} size="small" className={styles.descriptions}>
+    <Descriptions
+      bordered
+      column={{ xs: 1, sm: 1, md: 1, lg: 2 }}
+      size="small"
+      className={styles.descriptions}
+    >
       <Descriptions.Item label={t('deployment.version')}>
         {deployment.version ?? t('deployment.retiredAlias')}
       </Descriptions.Item>
@@ -95,12 +100,12 @@ function DeploymentSummary({ deployment, t }: { deployment: Deployment; t: TFunc
       </Descriptions.Item>
       <Descriptions.Item label={t('process.createdBy')}>{deployment.createdBy}</Descriptions.Item>
       {deployment.notes && (
-        <Descriptions.Item label={t('deployment.notes')} span={2}>
+        <Descriptions.Item label={t('deployment.notes')} span="filled">
           {deployment.notes}
         </Descriptions.Item>
       )}
       {deployment.status === 'in_progress' && deployment.canaryWeightBps != null && (
-        <Descriptions.Item label={t('deployment.canaryWeightBps')} span={2}>
+        <Descriptions.Item label={t('deployment.canaryWeightBps')} span="filled">
           {deployment.canaryWeightBps} bps ({deployment.canaryWeightBps / 100}%)
         </Descriptions.Item>
       )}
@@ -135,10 +140,16 @@ function CanaryHealth({ health, t }: { health: CanaryHealthEvaluationResponse; t
       <Alert
         type={alertType}
         showIcon
-        title={t(`deployment.health.${health.decision}`)}
+        title={t(
+          isStandaloneMode() && health.decision === 'healthy'
+            ? 'deployment.health.demoHealthy'
+            : isStandaloneMode() && health.decision === 'unhealthy'
+              ? 'deployment.health.demoUnhealthy'
+              : `deployment.health.${health.decision}`
+        )}
         description={healthReason(health.reason, t)}
       />
-      <Descriptions bordered column={2} size="small">
+      <Descriptions bordered column={{ xs: 1, sm: 1, md: 1, lg: 2 }} size="small">
         <Descriptions.Item label={t('deployment.health.metricsScope')}>
           {t(`deployment.health.metricsScope.${health.metricsScope}`)}
         </Descriptions.Item>

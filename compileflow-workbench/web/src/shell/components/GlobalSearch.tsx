@@ -514,7 +514,9 @@ export function GlobalSearch({
 
     if (searchResults.length > 0) {
       closeSearch()
-      void navigate(createLearnExampleDetailPath(searchResults[0].id))
+      void navigate(createLearnExampleDetailPath(searchResults[0].id), {
+        state: { examplesPath: createLearnExamplesPath({ search: query }) },
+      })
       return
     }
     if (processResults.length > 0) {
@@ -540,10 +542,13 @@ export function GlobalSearch({
 
   const handleResultClick = useCallback(
     (exampleId: string) => {
+      const query = searchValue.trim()
       closeSearch()
-      void navigate(createLearnExampleDetailPath(exampleId))
+      void navigate(createLearnExampleDetailPath(exampleId), {
+        state: { examplesPath: createLearnExamplesPath({ search: query }) },
+      })
     },
-    [closeSearch, navigate]
+    [closeSearch, navigate, searchValue]
   )
 
   const handleProcessResultClick = useCallback(

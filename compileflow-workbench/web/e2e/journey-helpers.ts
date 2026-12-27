@@ -5,11 +5,26 @@ import { expect, type Page, test } from '@playwright/test'
 export const TIMEOUT = 25_000
 
 export async function exportDesignerXml(page: Page): Promise<string> {
-  await page.locator('.header-more-btn').click()
+  const trigger = page.locator('.header-more-btn')
+  const compact = (await trigger.getAttribute('aria-haspopup')) === 'dialog'
+  await trigger.click()
+  const label = /^(导出 XML|Export XML)$/
+  let command = page.getByText(label)
+  if (compact) {
+    const dialog = page
+      .getByRole('dialog')
+      .filter({ has: page.getByRole('button', { name: label }) })
+    await expect(dialog).toBeVisible({ timeout: TIMEOUT })
+    // Wait until the command sheet finishes scaling before clicking its button.
+    await expect(dialog).not.toHaveClass(/ant-zoom-appear/, { timeout: TIMEOUT })
+    command = dialog.getByRole('button', { name: label })
+  }
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: TIMEOUT }),
-    page.getByText(/^(导出 XML|Export XML)$/).click(),
+    command.click(),
   ])
+  // Document shortcuts resume after the command surface has finished closing.
+  await expect(command).toBeHidden({ timeout: TIMEOUT })
   return readFile(await download.path(), 'utf8')
 }
 

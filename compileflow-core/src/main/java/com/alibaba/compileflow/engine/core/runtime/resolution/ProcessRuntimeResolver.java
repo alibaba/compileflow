@@ -59,10 +59,10 @@ public final class ProcessRuntimeResolver {
         this.aliasAdmission = Objects.requireNonNull(aliasAdmission, "aliasAdmission");
     }
 
-    private static CompileFlowException runtimeNotReady(ProcessRuntimeRequest request) {
+    private static CompileFlowException runtimeNotReady(ProcessRef.Version version) {
         return new CompileFlowException(ErrorCode.CF_EXEC_012,
-                "Requested process version is not ready on this node: ns=" + request.getNamespace() + " code="
-                + request.getCode() + " version=" + request.getVersion());
+                "Requested process version is not ready on this node: ns=" + version.namespace() + " code="
+                + version.code() + " version=" + version.version());
     }
 
     /**
@@ -83,31 +83,28 @@ public final class ProcessRuntimeResolver {
         Objects.requireNonNull(admissionBinder, "admissionBinder");
         int routeHandoffRetriesRemaining = ALIAS_RESOLUTION_RETRIES;
         while (true) {
-            VersionResolution resolution = resolveEffectiveVersion(requested);
-            ProcessRuntimeRequest effective =
-                    resolution.version() == null ? requested : requested.withVersion(resolution.version());
+            AliasSelection selection = resolveAlias(requested);
+            ProcessRef.Version version = selection == null ? requested.getVersionRef() : selection.version();
             try {
                 ProcessRuntimeEntry entry;
-                if (effective.hasDefinition()) {
+                if (requested.hasDefinition()) {
                     // Explicit definitions are resolved from one immutable byte snapshot.
-                    entry = runtimeLoader.loadExactSync(effective, classLoader);
+                    entry = runtimeLoader.loadExactSync(requested, classLoader);
                 } else {
-                    String bindingKey =
-                            RuntimeCacheKeys.forProcess(effective.getNamespace(), effective.getCode(),
-                                    effective.getVersion());
+                    Objects.requireNonNull(version, "version");
+                    String bindingKey = RuntimeCacheKeys.forProcess(version);
                     entry = localRoutingState
                         .getInstalledVersionState()
-                        .getIfInstalled(effective.getNamespace(), effective.getCode(), effective.getVersion(), () -> cache.getIfPresent(
-                                bindingKey));
+                        .getIfInstalled(version, () -> cache.getIfPresent(bindingKey));
                     if (entry == null) {
-                        throw runtimeNotReady(effective);
+                        throw runtimeNotReady(version);
                     }
                 }
                 return admissionBinder.apply(
-                        new ProcessRuntimeResolution(entry, resolution.version(), resolution.aliasSelection()));
+                        new ProcessRuntimeResolution(entry, version == null ? null : version.version(), selection));
             } catch (CompileFlowException failure) {
                 if (failure.getErrorCode() != ErrorCode.CF_EXEC_012 || routeHandoffRetriesRemaining == 0
-                        || !routeChangedSinceResolution(requested, resolution)) {
+                        || !routeChangedSinceResolution(requested, selection)) {
                     throw failure;
                 }
                 routeHandoffRetriesRemaining--;
@@ -115,41 +112,17 @@ public final class ProcessRuntimeResolver {
         }
     }
 
-    private VersionResolution resolveEffectiveVersion(ProcessRuntimeRequest request) {
-        if (request.getVersion() != null) {
-            if (request.getAliasSelection() != null) {
-                return VersionResolution.selected(request.getAliasSelection());
-            }
-            return VersionResolution.explicit(request.getVersion());
+    private AliasSelection resolveAlias(ProcessRuntimeRequest request) {
+        if (request.getAliasRef() == null || request.getAliasSelection() != null) {
+            return request.getAliasSelection();
         }
-        if (request.getAlias() == null) {
-            return VersionResolution.unversioned();
-        }
-
-        ProcessRef.Alias alias = ProcessRef.alias(request.getNamespace(), request.getCode(), request.getAlias());
-        AliasSelection resolved = aliasAdmission.admit(alias, request.getAliasRouting());
-        return VersionResolution.selected(resolved);
+        return aliasAdmission.admit(request.getAliasRef(), request.getAliasRouting());
     }
 
-    private boolean routeChangedSinceResolution(ProcessRuntimeRequest request, VersionResolution resolution) {
-        if (request.getAliasSelection() != null || resolution.aliasSelection() == null) {
+    private boolean routeChangedSinceResolution(ProcessRuntimeRequest request, AliasSelection selection) {
+        if (request.getAliasSelection() != null || selection == null) {
             return false;
         }
-        ProcessRef.Alias alias = ProcessRef.alias(request.getNamespace(), request.getCode(), request.getAlias());
-        return aliasAdmission.routeChangedSince(alias, resolution.aliasSelection());
-    }
-
-    private record VersionResolution(String version, AliasSelection aliasSelection) {
-        private static VersionResolution explicit(String version) {
-            return new VersionResolution(version, null);
-        }
-
-        private static VersionResolution unversioned() {
-            return new VersionResolution(null, null);
-        }
-
-        private static VersionResolution selected(AliasSelection selection) {
-            return new VersionResolution(selection.version().version(), selection);
-        }
+        return aliasAdmission.routeChangedSince(request.getAliasRef(), selection);
     }
 }

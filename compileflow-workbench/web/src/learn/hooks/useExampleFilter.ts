@@ -14,6 +14,7 @@ function durationMinutes(duration?: string): number {
 interface UseExampleFilterOptions {
   examples: Example[]
   sourceExamples?: Example[]
+  bookmarkedIds?: ReadonlySet<string> | null
   selectedLevel?: number
   selectedCategory?: Example['category']
   selectedProcessType?: Example['modelType']
@@ -24,6 +25,7 @@ interface UseExampleFilterOptions {
 export function useExampleFilter({
   examples,
   sourceExamples = examples,
+  bookmarkedIds,
   selectedLevel,
   selectedCategory,
   selectedProcessType,
@@ -32,6 +34,10 @@ export function useExampleFilter({
 }: UseExampleFilterOptions): Example[] {
   return useMemo(() => {
     let filtered = examples
+
+    if (bookmarkedIds !== undefined) {
+      filtered = filtered.filter((example) => bookmarkedIds?.has(example.id))
+    }
 
     if (selectedLevel !== undefined) {
       filtered = filtered.filter((e) => e.level === selectedLevel)
@@ -63,6 +69,7 @@ export function useExampleFilter({
   }, [
     examples,
     sourceExamples,
+    bookmarkedIds,
     selectedLevel,
     selectedCategory,
     selectedProcessType,

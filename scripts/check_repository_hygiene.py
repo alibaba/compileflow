@@ -18,9 +18,11 @@ from urllib.parse import unquote, urlsplit
 if __package__:
     from .markdown_source import markdown_links
     from .source_paths import inventory, is_local_artifact, is_private_source_path
+    from .verify_engine_test_evidence import MODE_TEST, required_tests as required_engine_tests
 else:
     from markdown_source import markdown_links
     from source_paths import inventory, is_local_artifact, is_private_source_path
+    from verify_engine_test_evidence import MODE_TEST, required_tests as required_engine_tests
 
 ROOT = Path(__file__).resolve().parents[1]
 INTERNAL_DECLARATION_RE = re.compile(
@@ -122,16 +124,53 @@ def workflow_test_class_matches(class_path: str, pattern: str) -> bool:
     return matched[-1]
 
 
+def engine_selector_errors(workflow: Path, prefix: str, sources: set[str]) -> list[str]:
+    """Admit only the Engine selector produced in the same Maven step."""
+    script = "scripts/verify_engine_test_evidence.py"
+    core_only = workflow.name == "java-core-ci.yml"
+    if core_only:
+        expected = ['engine_tests=$(python3 ' + script + ' --java "${{ matrix.java }}" --core-only --selector)']
+    elif workflow.name == "integration-tests.yml":
+        expected = [
+            "engine_tests=" + MODE_TEST.rsplit(".", 1)[-1],
+            f'engine_tests=$(python3 {script} --java "$JDK" --selector)',
+        ]
+    else:
+        return [f"{workflow}: unexpected CI test selector: $engine_tests"]
+
+    # Do not accept a commented command, an assignment in a previous step, or
+    # another assignment that shadows the selector before Maven consumes it.
+    body = re.split(r"(?m)^ *(?:- +)?run: *", prefix)[-1]
+    lines = [line.strip() for line in body.replace("\\\n", " ").splitlines()]
+    bindings = [line for line in lines if re.search(r"\bengine_tests\b", line)]
+    if (script not in sources or not body.startswith("|\n") or bindings != expected
+            or not lines[-1].startswith("./mvnw test ")):
+        return [f"{workflow}: $engine_tests must come from {script} --selector in the same step"]
+
+    required = {
+        f"{module}/src/test/java/{name.replace('.', '/')}.java"
+        for java in ("17", "21", "25")
+        for module, classes in required_engine_tests(java, core_only).items()
+        for name in classes
+    }
+    return [f"{workflow}: CI test selector matches no source: {path}" for path in sorted(required - sources)]
+
+
 def find_missing_workflow_tests(root: Path) -> list[str]:
     """Check each explicit Surefire class selector, including quoted globs."""
+    sources = set(inventory(root))
     test_classes = {
         f"/{name}".split("/src/test/java/", 1)[1].removesuffix(".java")
-        for name in inventory(root)
+        for name in sources
         if name.endswith(".java") and "/src/test/java/" in f"/{name}"
     }
     errors: list[str] = []
     for workflow in sorted((root / ".github/workflows").glob("*.yml")):
-        for match in re.finditer(r'''-Dtest=("[^"]*"|'[^']*'|[^\s\\]+)''', workflow.read_text(encoding="utf-8")):
+        text = workflow.read_text(encoding="utf-8")
+        for match in re.finditer(r'''-Dtest=("[^"]*"|'[^']*'|[^\s\\]+)''', text):
+            if match.group(1) == '"$engine_tests"':
+                errors.extend(engine_selector_errors(workflow.relative_to(root), text[:match.start()], sources))
+                continue
             for selector in shlex.split(match.group(1))[0].split(","):
                 if selector.startswith("!"):
                     continue
@@ -417,7 +456,7 @@ INTEGRATION_CI_REQUIRED_GATES = [
         "Integration CI must execute the basic Spring Boot example",
     ),
     ("java: ['17', '21', '25']", "Integration CI must build all supported LTS runtimes"),
-    ("Run Java 25 runtime compatibility smoke", "Integration CI must smoke Java 25 process execution"),
+    ("Run Java 21 and 25 runtime compatibility smoke", "Integration CI must smoke Java 21 and 25 process execution"),
     ("java-version: ${{ matrix.java }}", "Integration CI must select the matrix JDK"),
     ("jacoco-aggregate/jacoco.xml", "Integration CI must publish aggregate production-code coverage"),
     ("contains no production line coverage", "Integration CI must reject empty aggregate coverage"),

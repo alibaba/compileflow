@@ -20,6 +20,37 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class JavaTypeParserTest {
+    @Test
+    void comparesBothWildcardBoundsWithoutGuessingRuntimeContents() {
+        ClassLoader loader = getClass().getClassLoader();
+        String integers = "java.util.List<? extends Integer>";
+        assertThat(DataTypes.canMapDeclaredType("java.util.List<? extends java.util.ArrayList<String>>",
+                "java.util.List<? extends java.util.List<Integer>>", loader))
+            .isFalse();
+        assertThat(DataTypes.canMapDeclaredType("java.util.List<? extends java.util.ArrayList<Integer>>",
+                "java.util.List<? extends java.util.List<? extends java.lang.Number>>", loader))
+            .isTrue();
+        for (String other :
+                List.of("java.util.Collection<? extends String>", "java.util.List<? super String>",
+                        "java.util.ArrayList<? super java.lang.Number>",
+                        "java.util.List<? extends java.lang.CharSequence>")) {
+            assertThat(DataTypes.canMapDeclaredType(integers, other, loader)).as(other).isFalse();
+            assertThat(DataTypes.canMapDeclaredType(other, integers, loader)).as(other).isFalse();
+        }
+        for (String other :
+                List.of("java.util.List", "java.util.Collection<?>", "java.util.List<? super Integer>",
+                        "java.util.List<? extends java.lang.Number>", "java.util.List<? extends java.io.Serializable>")) {
+            assertThat(DataTypes.canMapDeclaredType(integers, other, loader)).as(other).isTrue();
+            assertThat(DataTypes.canMapDeclaredType(other, integers, loader)).as(other).isTrue();
+        }
+        assertThat(DataTypes.canMapDeclaredType("java.util.List<? super String>", "java.util.List<? super Integer>",
+                loader))
+            .isTrue();
+        assertThat(DataTypes.canMapDeclaredType("java.util.List<? extends java.lang.CharSequence>",
+                "java.util.List<? extends java.io.Serializable>", loader))
+            .isTrue();
+    }
+
     private static void assertUnsupported(String type) {
         assertThatThrownBy(() -> DataTypes.getJavaClass(type)).isInstanceOf(
                 DataTypeException.UnsupportedTypeException.class);

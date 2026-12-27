@@ -23,6 +23,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.MachineTurnResult;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
+import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
@@ -133,11 +134,45 @@ public class TbbpmProcessDurableDifferentialTest {
 
     @Test
     void inclusiveUsesTheSameSelectedSetAndDefaultLaw() throws Exception {
-        String definition = inclusiveFlow();
+        String definition = inclusiveFlow("right", "fallback");
         assertEquivalent(definition, Map.of("seed", "order", "leftEnabled", true, "rightEnabled", true),
                 Map.of("left", "order-left", "right", "order-right", "fallback", ""));
         assertEquivalent(definition, Map.of("seed", "order", "leftEnabled", false, "rightEnabled", false),
                 Map.of("left", "", "right", "", "fallback", "order-fallback"));
+    }
+
+    @Test
+    void inclusiveDefaultAndConditionalBranchMayWriteTheSameVariable() throws Exception {
+        String definition = inclusiveFlow("right", "left");
+        assertEquivalent(definition, Map.of("seed", "order", "leftEnabled", true, "rightEnabled", true),
+                Map.of("left", "order-left", "right", "order-right", "fallback", ""));
+        assertEquivalent(definition, Map.of("seed", "order", "leftEnabled", false, "rightEnabled", false),
+                Map.of("left", "order-fallback", "right", "", "fallback", ""));
+        assertEquivalent(definition, Map.of("seed", "order", "leftEnabled", false, "rightEnabled", true),
+                Map.of("left", "", "right", "order-right", "fallback", ""));
+        assertEquivalent(definition, Map.of("seed", "order", "leftEnabled", true, "rightEnabled", false),
+                Map.of("left", "order-left", "right", "", "fallback", ""));
+    }
+
+    @Test
+    void inclusiveConditionalBranchesCannotWriteTheSameVariable() throws Exception {
+        String definition = inclusiveFlow("left", "fallback");
+        TbbpmModel model = parse(definition);
+        assertThat(DurableCompilerTestSupport.check(model).problems())
+            .singleElement()
+            .satisfies(problem -> {
+                assertThat(problem.code()).isEqualTo("DURABLE_CONCURRENT_VARIABLE_WRITE_CONFLICT");
+                assertThat(problem.nodeId()).isEqualTo("fork");
+            });
+        ProcessDefinition source = ProcessDefinition.inline(ProcessModelType.TBBPM, model.getCode(), definition);
+        for (ProcessRuntimeMode mode : ProcessRuntimeMode.values()) {
+            try (ProcessEngine engine =
+                    ProcessEngineFactory.create(ProcessEngineConfig.builder().runtimeMode(mode).build())) {
+                var result = engine.execute(source, Map.of("seed", "order", "leftEnabled", true, "rightEnabled", true));
+                assertThat(result.isSuccess()).as("Process mode=%s", mode).isFalse();
+                assertThat(result.getError().getCode()).isEqualTo(ErrorCode.CF_VALIDATION_005.getCode());
+            }
+        }
     }
 
     @Test
@@ -421,7 +456,7 @@ public class TbbpmProcessDurableDifferentialTest {
                     labelTask("rightTask", "right", "right", "join"));
     }
 
-    private static String inclusiveFlow() {
+    private static String inclusiveFlow(String rightOutput, String fallbackOutput) {
         return """
             <bpm code="differential.inclusive">
               %s
@@ -441,8 +476,8 @@ public class TbbpmProcessDurableDifferentialTest {
             </bpm>
             """
             .formatted(labelVariables("left", "right", "fallback"), labelTask("leftTask", "left", "left", "join"),
-                    labelTask("rightTask", "right", "right", "join"),
-                    labelTask("fallbackTask", "fallback", "fallback", "join"));
+                    labelTask("rightTask", rightOutput, "right", "join"),
+                    labelTask("fallbackTask", fallbackOutput, "fallback", "join"));
     }
 
     private static String nestedParallelFlow() {

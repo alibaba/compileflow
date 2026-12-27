@@ -23,11 +23,28 @@ function editorProps() {
 function createEditor(initialValue: string) {
   let value = initialValue
   const viewState = { cursor: 14, scrollTop: 96 }
-  const notifyChange = (nextValue: string) => {
+  type Change = Parameters<NonNullable<EditorProps['onChange']>>[1]
+  let onChange: ((change: Change) => void) | undefined
+  let version = 1
+  const notifyChange = (nextValue: string, changes: unknown[] = [], nextVersion = version + 1) => {
     value = nextValue
-    editorProps().onChange?.(nextValue, {} as Parameters<NonNullable<EditorProps['onChange']>>[1])
+    version = nextVersion
+    onChange?.({ changes } as Change)
+  }
+  const model = {
+    getValue: () => value,
+    getAlternativeVersionId: () => version,
+    onDidChangeContent: (listener: (change: Change) => void) => {
+      onChange = listener
+      return {
+        dispose: () => {
+          onChange = undefined
+        },
+      }
+    },
   }
   const editor = {
+    getModel: () => model,
     getValue: vi.fn(() => value),
     setValue: vi.fn(notifyChange),
     saveViewState: vi.fn(() => viewState),
@@ -48,6 +65,53 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('script editor document and text history boundaries', () => {
+  it('preserves mixed line endings before the enhanced editor loads and emits each edit once', () => {
+    const onChange = vi.fn()
+    render(
+      <ScriptSourceEditor
+        language="java"
+        value={'A\r\nB\rC'}
+        ariaLabel="Script"
+        onChange={onChange}
+      />
+    )
+    const change = editorProps().onChange!
+    act(() => change('A\nB!\nC', {} as Parameters<typeof change>[1]))
+    expect(onChange).toHaveBeenCalledWith('A\r\nB!\rC')
+    const editor = createEditor('A\nB\nC')
+    editor.mount()
+    act(() => change('A\nB?\nC', {} as Parameters<typeof change>[1]))
+    expect(onChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves independent line separators through multi-cursor edits, undo, redo and history replacement', () => {
+    const onChange = vi.fn()
+    const script = (value: string) => (
+      <ScriptSourceEditor language="java" value={value} ariaLabel="Script" onChange={onChange} />
+    )
+    const original = 'A\r\nB\rC\nD'
+    const view = render(script(original))
+    expect(editorProps().defaultValue).toBe('A\nB\nC\nD')
+    const editor = createEditor('A\nB\nC\nD')
+    editor.mount()
+    const changes = [
+      { range: { startLineNumber: 3, endLineNumber: 4 }, text: '' },
+      { range: { startLineNumber: 1, endLineNumber: 1 }, text: '\nX' },
+    ]
+    act(() => editor.type('A\nX\nB\nCD', changes))
+    const edited = 'A\nX\r\nB\rCD'
+    expect(onChange).toHaveBeenLastCalledWith(edited)
+    view.rerender(script(edited))
+    act(() => editor.type('A\nB\nC\nD', [], 1))
+    expect(onChange).toHaveBeenLastCalledWith(original)
+    act(() => editor.type('A\nX\nB\nCD', changes, 2))
+    expect(onChange).toHaveBeenLastCalledWith(edited)
+    view.rerender(script('A\nX\nB\nCD'))
+    expect(editor.setValue).toHaveBeenCalledExactlyOnceWith('A\nX\nB\nCD')
+    act(() => editor.type('A\nX\nB\nCD!'))
+    expect(onChange).toHaveBeenLastCalledWith('A\nX\nB\nCD!')
+  })
+
   it('retains the local model when typed text returns through props or is saved', () => {
     const onChange = vi.fn()
     const view = render(

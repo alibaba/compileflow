@@ -10,15 +10,15 @@ for (const selector of ['version', 'alias'] as const) {
       page.on('pageerror', (error) => pageErrors.push(error.message))
       const params = '{"amount":1.00,"large":9007199254740993,"tiny":1e-400,"zero":-0.0}'
       await page.goto('/operate/executions?processCode=payment-process-tbbpm&version=v1')
-      await expect(page.getByRole('heading', { name: '已发布流程执行', exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: '流程执行', exact: true })).toBeVisible()
       if (selector === 'alias') {
         await page.getByRole('radio', { name: 'Alias', exact: true }).check()
         await page.getByLabel('版本或 Alias', { exact: true }).fill('production')
       }
-      await page.getByLabel('输入参数 JSON', { exact: true }).fill(params)
+      await page.getByLabel('输入参数（JSON）', { exact: true }).fill(params)
       await page.getByRole('button', { name: '执行已发布流程', exact: true }).click()
       await expect(page).toHaveURL(/invocationId=/)
-      await expect(page.getByText('已找到持久化调用记录', { exact: true })).toBeVisible()
+      await expect(page.getByText('已找到调用记录', { exact: true })).toBeVisible()
       const invocationId = new URL(page.url()).searchParams.get('invocationId')!
       const readCurrent = () =>
         page.evaluate(async (id) => {
@@ -37,12 +37,12 @@ for (const selector of ['version', 'alias'] as const) {
       await expect(page.locator('pre').last()).toContainText('"params":' + params)
 
       // AntD's exiting loading icon can temporarily remain in the accessible name.
-      const query = page.getByRole('button', { name: /查询此调用$/ })
+      const query = page.getByRole('button', { name: /查询调用状态$/ })
       for (let count = 0; count < 2; count++) {
         await expect(query).not.toHaveClass(/ant-btn-loading/)
         await query.click()
         await expect(query).not.toHaveClass(/ant-btn-loading/)
-        await expect(page.getByText('已找到持久化调用记录', { exact: true })).toBeVisible()
+        await expect(page.getByText('已找到调用记录', { exact: true })).toBeVisible()
         expect(await readCurrent()).toEqual(before)
         expect(new URL(page.url()).searchParams.get('invocationId')).toBe(invocationId)
       }

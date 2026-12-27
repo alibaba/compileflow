@@ -30,6 +30,7 @@ import com.alibaba.compileflow.deploy.api.version.PublishedProcessPage;
 import com.alibaba.compileflow.deploy.api.version.PublishedProcessQuery;
 import com.alibaba.compileflow.deploy.api.routing.ProcessAliasState;
 import com.alibaba.compileflow.deploy.api.version.PublishedProcessVersion;
+import com.alibaba.compileflow.deploy.api.version.ProcessPublicationPreview;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionPage;
 import com.alibaba.compileflow.deploy.api.version.PublishedVersionQuery;
 import java.util.Optional;
@@ -73,6 +74,18 @@ public interface ProcessDeploymentService {
      * @return published version when present
      */
     Optional<PublishedProcessVersion> getVersion(ProcessRef.Version ref);
+
+    /**
+     * Ensures the artifact projection of an already committed Version after a publication retry.
+     * The caller must verify the original request identity before requesting repair. This operation
+     * neither publishes new source nor changes an Alias. Implementations that project artifacts
+     * must override the default, which is for direct readers of the authoritative Store.
+     *
+     * @param ref previously verified immutable Version
+     */
+    default void ensureArtifactProjected(ProcessRef.Version ref) {
+        java.util.Objects.requireNonNull(ref, "ref");
+    }
 
     /**
      * Lists immutable versions for one process identity with explicit pagination.
@@ -192,6 +205,23 @@ public interface ProcessDeploymentService {
      * @return newly created rollback rollout
      */
     ProcessRollout rollbackRollout(RollbackRolloutCommand command);
+
+    /**
+     * Checks a publication request without storing or projecting an artifact or changing any route.
+     * A matching immutable Version returns its original digest and bindings. For a new Version,
+     * validation includes the source, exact direct dependencies and encoded artifact limits.
+     * This check neither reserves a Version nor establishes runtime readiness. A later
+     * {@link #publish(PublishProcessVersionCommand)} independently checks the command.
+     *
+     * @param command publication request including actor, metadata and optional digest precondition
+     * @return observed artifact identity and direct call sites
+     * @throws DeploymentException if the check fails. The default service reports
+     *         {@link DeploymentException.CommitOutcome#NOT_COMMITTED} for this read-only attempt.
+     * @throws UnsupportedOperationException when the implementation does not support a read-only check
+     */
+    default ProcessPublicationPreview previewPublication(PublishProcessVersionCommand command) {
+        throw new UnsupportedOperationException("Read-only publication preview is not supported");
+    }
 
     /**
      * Publishes a new immutable process version without changing an Alias.

@@ -63,11 +63,3 @@
   border-radius: var(--radius-lg);
   font-weight: var(--font-weight-medium);
 }
-
-.congrats {
-  display: block;
-  text-align: center;
-  font-size: var(--font-size-sm);
-  color: var(--text-tertiary);
-  margin-top: var(--spacing-3);
-}

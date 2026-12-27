@@ -23,6 +23,10 @@ import java.util.List;
  * @author yusu
  */
 final class JavaSourceFormatting {
+    private static final int LITERAL_WIDTH = 96;
+    // Even at three modified UTF-8 bytes per code unit, each folded constant fits in the class file.
+    private static final int MAX_LINES_PER_CONSTANT = 128;
+
     private JavaSourceFormatting() {
     }
 
@@ -30,32 +34,46 @@ final class JavaSourceFormatting {
         return JavaSourceLiteral.stringExpression(value);
     }
 
-    static String readableStringExpression(String value, int continuationIndent) {
-        final int readableChunkSize = 96;
-        if (value.length() <= readableChunkSize) {
-            return JavaSourceLiteral.stringExpression(value);
+    static String stringInitializer(StringBuilder code, String methodName, String value) {
+        List<String> chunks = readableChunks(value);
+        String separator = "\n            + ";
+        if (chunks.size() <= MAX_LINES_PER_CONSTANT) {
+            return String.join(separator, chunks);
         }
+        // javac recursively attributes fluent calls. Keep each append a separate statement.
+        line(code, 1, "private static String " + methodName + "() {");
+        line(code, 2, "StringBuilder source = new StringBuilder(" + value.length() + ");");
+        for (int from = 0; from < chunks.size(); from += MAX_LINES_PER_CONSTANT) {
+            int to = Math.min(from + MAX_LINES_PER_CONSTANT, chunks.size());
+            line(code, 2, "source.append(");
+            line(code, 3, String.join(separator, chunks.subList(from, to)) + ");");
+        }
+        line(code, 2, "return source.toString();");
+        line(code, 1, "}");
+        line(code, 1, "");
+        return methodName + "()";
+    }
+
+    private static List<String> readableChunks(String value) {
         List<String> chunks = new ArrayList<>();
-        for (int from = 0; from < value.length(); ) {
-            int to = Math.min(from + readableChunkSize, value.length());
-            if (to < value.length() && Character.isHighSurrogate(value.charAt(to - 1))) {
-                to--;
+        int from = 0;
+        do {
+            int to = Math.min(from + LITERAL_WIDTH, value.length());
+            while (true) {
+                if (to < value.length() && Character.isSurrogatePair(value.charAt(to - 1), value.charAt(to))) {
+                    to--;
+                }
+                String chunk = literal(value.substring(from, to));
+                if (chunk.length() <= LITERAL_WIDTH + 2) {
+                    chunks.add(chunk);
+                    from = to;
+                    break;
+                }
+                // Non-ASCII characters, quotes and control characters expand when escaped.
+                to = from + (to - from) / 2;
             }
-            chunks.add(JavaSourceLiteral.stringExpression(value.substring(from, to)));
-            from = to;
-        }
-        String padding = "    ".repeat(continuationIndent);
-        if (value.length() <= 16_000) {
-            return String.join("\n" + padding + "+ ", chunks);
-        }
-        StringBuilder expression = new StringBuilder("new StringBuilder(" + value.length() + ")");
-        chunks.forEach(chunk -> expression
-            .append('\n')
-            .append(padding)
-            .append(".append(")
-            .append(chunk)
-            .append(')'));
-        return expression.append('\n').append(padding).append(".toString()").toString();
+        } while (from < value.length());
+        return chunks;
     }
 
     static void methodDeclaration(StringBuilder code, int indent, String modifiersAndReturnType, String name,

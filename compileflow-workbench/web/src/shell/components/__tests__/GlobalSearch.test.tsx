@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import { listBuiltInExamples } from '@/shared/api/builtInExamples'
@@ -28,6 +28,54 @@ function renderSearch(loadExamples: () => Promise<Example[]>, loadProcesses: () 
   )
 }
 
+function SearchLocation() {
+  const location = useLocation()
+  return (
+    <>
+      <output data-testid="search-location">{location.pathname}</output>
+      <output data-testid="search-return-path">{location.state?.examplesPath ?? ''}</output>
+    </>
+  )
+}
+
+describe('GlobalSearch example navigation', () => {
+  it.each(['click', 'Enter'] as const)(
+    'preserves the trimmed query for returning from a %s result',
+    async (action) => {
+      render(
+        <MemoryRouter>
+          <GlobalSearch
+            loadExamples={async () =>
+              listBuiltInExamples().filter((example) => example.id === 'learn.tbbpm.greeting')
+            }
+            loadProcesses={async () => []}
+          />
+          <SearchLocation />
+        </MemoryRouter>
+      )
+      fireEvent.click(screen.getByRole('button', { name: /打开全局搜索/ }))
+      const input = screen.getByRole('textbox', { name: '搜索示例和本地流程' })
+      fireEvent.change(input, { target: { value: '  问候  ' } })
+      const result = await screen.findByRole('button', { name: /TBBPM 问候流程/ })
+
+      if (action === 'click') fireEvent.click(result)
+      else fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' })
+
+      await waitFor(() =>
+        expect(screen.getByTestId('search-location')).toHaveTextContent(
+          '/learn/examples/learn.tbbpm.greeting'
+        )
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      const returnPath = screen.getByTestId('search-return-path').textContent
+      expect(returnPath).toBeTruthy()
+      const returnUrl = new URL(returnPath!, window.location.origin)
+      expect(returnUrl.pathname).toBe('/learn/examples')
+      expect(returnUrl.searchParams.get('search')).toBe('问候')
+    }
+  )
+})
+
 describe('GlobalSearch catalog lifecycle', () => {
   it.each(['PROCESS', 'DURABLE'] as const)(
     'shows only valid execution quick links for %s',
@@ -49,10 +97,10 @@ describe('GlobalSearch catalog lifecycle', () => {
       expect(await screen.findByRole('button', { name: /执行与运行/ })).toBeInTheDocument()
       if (target === 'PROCESS') {
         expect(screen.getByRole('button', { name: /搜索执行日志/ })).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: /查看实时运行指标/ })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: /查看运行指标/ })).toBeInTheDocument()
       } else {
         expect(screen.queryByRole('button', { name: /搜索执行日志/ })).not.toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: /查看实时运行指标/ })).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /查看运行指标/ })).not.toBeInTheDocument()
       }
     }
   )
@@ -93,8 +141,8 @@ describe('GlobalSearch catalog lifecycle', () => {
       target: { value: '问候' },
     })
 
-    expect(screen.getByRole('status')).toHaveTextContent('正在建立搜索索引')
-    expect(screen.queryByText('无匹配结果，可尝试快速导航')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('正在读取示例和流程')
+    expect(screen.queryByText('没有匹配结果。也可直接打开下方页面。')).not.toBeInTheDocument()
 
     await act(async () => {
       examples.resolve(listBuiltInExamples())
@@ -114,12 +162,12 @@ describe('GlobalSearch catalog lifecycle', () => {
     renderSearch(loadExamples, loadProcesses)
 
     fireEvent.click(screen.getByRole('button', { name: /打开全局搜索/ }))
-    expect(await screen.findByText('部分搜索来源暂时不可用，请稍后重试')).toBeInTheDocument()
+    expect(await screen.findByText('部分搜索结果未能加载，请重试。')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }))
     await waitFor(() => expect(loadExamples).toHaveBeenCalledTimes(2))
     await waitFor(() =>
-      expect(screen.queryByText('部分搜索来源暂时不可用，请稍后重试')).not.toBeInTheDocument()
+      expect(screen.queryByText('部分搜索结果未能加载，请重试。')).not.toBeInTheDocument()
     )
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })

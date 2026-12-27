@@ -18,11 +18,15 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
+import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import com.alibaba.compileflow.engine.test.support.mocks.ProcessCallAdmissionTestService;
 import java.util.Map;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.api.Test;
 
 class NestedProcessFailureIntegrationTest {
@@ -89,6 +93,52 @@ class NestedProcessFailureIntegrationTest {
             assertThat(result.isFailure()).isTrue();
             assertThat(result.getError().getCode()).isEqualTo("CF_EXEC_014");
             assertThat(ProcessCallAdmissionTestService.invocations()).isZero();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void rejectsNumericTimeBindingsBeforeParentEffects(ProcessRuntimeMode mode) {
+        ProcessDefinition parent = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.time.parent",
+                """
+                <bpm code="test.time.parent">
+                  <var name="stamp" dataType="java.lang.Long" inOutType="param"/>
+                  <start id="start"><transition to="mark"/></start>
+                  <autoTask id="mark">
+                    <action type="class" class="%s" method="mark"/>
+                    <transition to="call"/>
+                  </autoTask>
+                  <bpmCall id="call" code="test.time.child" version="v1">
+                    <input source="stamp" target="moment"/>
+                    <transition to="end"/>
+                  </bpmCall>
+                  <end id="end"/>
+                </bpm>
+                """
+                    .formatted(ProcessCallAdmissionTestService.class.getName()));
+        for (Class<?> type : java.util.List.of(java.time.Instant.class, java.time.LocalDate.class, Long.class)) {
+            ProcessDefinition child = ProcessDefinition.inline(ProcessModelType.TBBPM, "test.time.child",
+                    """
+                    <bpm code="test.time.child">
+                      <var name="moment" dataType="%s" inOutType="param"/>
+                      <start id="start"><transition to="end"/></start>
+                      <end id="end"/>
+                    </bpm>
+                    """
+                        .formatted(type.getName()));
+            ProcessCallAdmissionTestService.reset();
+            try (ProcessEngine engine =
+                    ProcessEngineFactory.create(ProcessEngineTestFactory.builder().runtimeMode(mode).build())) {
+                engine.runtime().load(ProcessRef.version("default", "test.time.child", "v1"), child);
+                var result = engine.execute(parent, Map.of("stamp", 12345L));
+                if (type == Long.class) {
+                    assertThat(result.isSuccess()).isTrue();
+                    assertThat(ProcessCallAdmissionTestService.invocations()).isOne();
+                } else {
+                    assertThat(ProcessCallAdmissionTestService.invocations()).isZero();
+                    assertThat(result.getError().getCode()).isEqualTo("CF_EXEC_014");
+                }
+            }
         }
     }
 

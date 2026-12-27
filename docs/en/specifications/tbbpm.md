@@ -104,6 +104,7 @@ Every executable or diagram node requires an `id`; the geometry attribute `g` is
 unique across the complete model, including nested loops. An `id` and each transition's `to` must be non-blank,
 at most 512 Unicode code points, and contain no surrounding whitespace, control characters, or Unicode format characters.
 Identifiers are matched exactly, without trimming or normalization. `name` and `description` are optional unless specified below.
+Executable nodes cannot use `$root`, which identifies the internal root scope. Diagnostics omit IDs outside the displayable subset and may still identify the problem and field.
 
 A transition is always nested in its source node:
 
@@ -211,7 +212,7 @@ Durable Wait deadlines and Timer wake times share the inclusive UTC scheduling r
 schedule calculated from the Store's locked database time must also stay within this range. Ordinary business `Instant`
 values retain their declared value domain; these limits apply when a value becomes a scheduling timestamp.
 
-An otherwise valid absolute literal outside this range is rejected during preparation with eligibility problem
+Durable preparation rejects otherwise valid Wait and Timer literals outside the absolute range or above the relative limit of `P36500D` with eligibility problem
 `DURABLE_TIME_INVALID`. An expression result with an invalid range, precision, or duration, or a relative schedule whose
 addition exceeds the range, requests normal Run failure with diagnostic code `INVALID_TIME_VALUE`. The Worker preserves
 already-consumed boundary results and follows the configured stop policy instead of repeatedly retrying the same invalid value.
@@ -303,8 +304,9 @@ do not declare `dataType`. Write output elements before transitions. Business ou
 `outcomeVariable` or `resolvedAtVariable`. Concurrent writes follow ordinary process-variable conflict rules.
 For a Wait with a deadline and business outputs but no `outcomeVariable`, the Workbench property panel explains that a timeout preserves previous values. The engine also logs `WAIT_TIMEOUT_PRESERVES_OUTPUT` during semantic preparation. The warning changes neither the preparation result, execution semantics, nor the definition fingerprint.
 Durable limits each Wait to 1,024 outputs and each output source to 256 Unicode code points, matching its completion API limits.
-The JSON-encoded completion payload also shares the default 256 KiB total byte budget. Preparation rejects a definition
-when the minimum possible encoding of its field names and object structure already exceeds that budget. Completion still
+Wait output sources cannot use the reserved storage keys `@class`, `@type`, or `$type`.
+The JSON-encoded completion payload shares the default 256 KiB total byte budget. Preparation rejects a definition
+if the lower bound for field names, object structure, and values of the declared target types exceeds that budget. Completion still
 checks the complete payload, including its business values, against the same budget.
 
 When neither projection is needed, omit the corresponding attribute. A supplied `outcomeVariable` or
@@ -444,6 +446,7 @@ Set `recoveryPlanVariable="variableName"` to read the plan from a visible variab
 `com.alibaba.compileflow.durable.api.effect.EffectRecoveryPlan`. Do not also declare static recovery attributes.
 The machine validates the selected plan before creating the Effect, and the Store saves an immutable snapshot with that occurrence.
 If the plan may select `RECONCILE`, the policy must still declare one static `reconcileAction`.
+Missing or invalid plans and missing required reconciliation actions request Run failure with `INVALID_EFFECT_RECOVERY_PLAN` and `MISSING_RECONCILE_ACTION`, respectively. No Effect has been created at that point.
 
 Durable Wait, Timer, and Effect boundaries are valid inside supported loops. `ProcessEngine` rejects Timer nodes and
 Effect Actions and supports only the trigger-entry Wait form described in section 3.3. See the
@@ -567,6 +570,12 @@ A call input names the called process's `target` and supplies exactly one of `so
 Its type comes from the called process's `param` declaration. A call output maps a called `return` variable, named by
 `source`, to a declared caller variable, named by `target`. Call mappings never declare `dataType`.
 
+For example, if the caller declares `items` as `List<String>` and the child declares `numbers` as `List<Integer>`,
+complete call-graph checks reject `items`, `(items)` and `items.subList(0, 1)` before the first business action in the caller.
+Request this check on ProcessEngine with `ProcessPreflightOptions.builder().includeProcessCalls(true).build()`.
+The engine inspects types without evaluating the expressions. The child parameter name determines the binding.
+Actual values, `null` and unresolved types remain subject to runtime checks.
+
 A Direct definition may call an exact classpath definition or an exact Version. `ProcessEngine` requires the version
 target to be loaded locally; Durable obtains its definition from the configured `DurableVersionDefinitionSource` during preparation.
 Exact-Version definitions and published artifacts may depend only on exact Versions in the caller's namespace.
@@ -631,8 +640,8 @@ Collection loop:
 and cannot shadow process variables or variables in an enclosing loop.
 
 The collection must reference a declared process variable or a visible enclosing loop variable of type `Iterable` or array, and `itemType` must be a Java class name. For an array, its component type (boxed for primitive arrays) must be assignable to the boxed item type.
-If the collection has exactly one direct type argument, it must be compatible with `itemType`.
-Other declarations remain valid, with each snapshotted element checked against `itemType` at runtime.
+The engine resolves `Iterable<E>` through the type hierarchy. A known element type must be assignable to `itemType`. Wildcards use their upper bound.
+When the type cannot be resolved, runtime checks still apply to each snapshotted element.
 Parallel mode requires a `java.util.List`-compatible declaration so input indexes remain stable across recovery.
 
 To collect a result from each iteration, add an `output` child:

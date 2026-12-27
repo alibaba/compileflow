@@ -166,13 +166,13 @@ export function validateDesignerProcess(
 
   const propertyIssues = mapNodeValidationErrors(nodeErrors)
   if (
-    flowDef.type === 'BPMN' &&
-    (!XML_NC_NAME.test(flowDef.code) || !isValidProcessCode(flowDef.code))
+    !isValidProcessCode(flowDef.code) ||
+    (flowDef.type === 'BPMN' && !XML_NC_NAME.test(flowDef.code))
   ) {
     propertyIssues.push({
       level: ValidationLevel.ERROR,
       type: 'property',
-      code: 'bpmn.invalidProcessCode',
+      code: flowDef.type === 'BPMN' ? 'bpmn.invalidProcessCode' : 'process.invalidCode',
       params: { code: flowDef.code },
       nodeIds: [],
     })

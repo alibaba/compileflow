@@ -836,6 +836,22 @@ export type paths = {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/processes/{code}/publication-preview": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        readonly post: operations["previewProcessPublication"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/processes/{code}/publish": {
         readonly parameters: {
             readonly query?: never;
@@ -908,6 +924,22 @@ export type paths = {
             readonly cookie?: never;
         };
         readonly get: operations["listPublishedProcesses"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/published-processes/{code}/versions/{version}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get: operations["getPublishedProcessVersion"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -1635,7 +1667,14 @@ export type components = {
             readonly expectedRevision: string;
             readonly reason: string;
         };
+        readonly PreflightDiagnosticResponse: {
+            readonly fieldPath?: string;
+            readonly nodeId?: string;
+            readonly problemCode: string;
+            readonly safeMessage: string;
+        };
         readonly PreflightItemResponse: {
+            readonly diagnostic?: components["schemas"]["PreflightDiagnosticResponse"];
             /** Format: int64 */
             readonly durationMs: number;
             readonly message?: string;
@@ -1724,6 +1763,15 @@ export type components = {
             readonly modelType: "TBBPM" | "BPMN";
             readonly xml: string;
         };
+        readonly ProcessPublicationPreviewResponse: {
+            readonly alreadyPublished: boolean;
+            readonly artifactDigest: string;
+            readonly callBindings: readonly components["schemas"]["PublishedProcessCallBindingResponse"][];
+            readonly processCode: string;
+            /** Format: uuid */
+            readonly revision: string;
+            readonly version: string;
+        };
         readonly ProcessRunRetryState: {
             /** @enum {string} */
             readonly code: "TURN_EXECUTION_FAULT" | "CONTINUATION_INVALID" | "OCCURRENCE_RESULT_INVALID" | "PUBLICATION_SEAL_UNSUPPORTED" | "PUBLICATION_CLOSED";
@@ -1784,10 +1832,29 @@ export type components = {
         readonly PromoteCanaryRequest: {
             readonly expectedRevision: string;
         };
+        readonly PublishedProcessCallBindingResponse: {
+            readonly callSiteId: string;
+            readonly namespace: string;
+            readonly processCode: string;
+            readonly version: string;
+        };
         readonly PublishedProcessListResponse: {
             readonly codes: readonly string[];
             readonly hasMore: boolean;
             readonly nextCursor: string | null;
+        };
+        readonly PublishedProcessVersionDetailResponse: {
+            readonly artifactDigest: string;
+            readonly callBindings: readonly components["schemas"]["PublishedProcessCallBindingResponse"][];
+            readonly changelog?: string;
+            readonly createdAt: string;
+            /** @enum {string} */
+            readonly modelType: "TBBPM" | "BPMN";
+            readonly processCode: string;
+            readonly publishedBy: string;
+            readonly sourceRevision?: string;
+            readonly version: string;
+            readonly xmlContent: string;
         };
         readonly PublishProcessRequest: {
             readonly changelog?: string;
@@ -3395,6 +3462,36 @@ export interface operations {
             readonly default: components["responses"]["ApiProblem"];
         };
     };
+    readonly previewProcessPublication: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header: {
+                readonly "Idempotency-Key": string;
+            };
+            readonly path: {
+                readonly code: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PublishProcessRequest"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProcessPublicationPreviewResponse"];
+                };
+            };
+            readonly 401: components["responses"]["ApiAuthenticationProblem"];
+            readonly default: components["responses"]["ApiProblem"];
+        };
+    };
     readonly publishProcess: {
         readonly parameters: {
             readonly query?: never;
@@ -3528,6 +3625,31 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["PublishedProcessListResponse"];
+                };
+            };
+            readonly 401: components["responses"]["ApiAuthenticationProblem"];
+            readonly default: components["responses"]["ApiProblem"];
+        };
+    };
+    readonly getPublishedProcessVersion: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly code: string;
+                readonly version: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PublishedProcessVersionDetailResponse"];
                 };
             };
             readonly 401: components["responses"]["ApiAuthenticationProblem"];

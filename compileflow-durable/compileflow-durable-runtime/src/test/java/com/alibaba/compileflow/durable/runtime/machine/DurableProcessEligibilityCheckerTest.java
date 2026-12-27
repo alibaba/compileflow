@@ -169,6 +169,21 @@ class DurableProcessEligibilityCheckerTest {
     }
 
     @Test
+    void persistedStateNamesAndWaitSourcesShareTheJsonFieldContract() {
+        for (var compiler : List.of(new DurableProcessCompiler(), DurableProcessCompiler.structural())) {
+            for (var semantics : List.of(variableNameSemantics("$type"), waitOutputSemantics(List.of("$type")))) {
+                assertThat(compiler.check(semantics).problems())
+                    .extracting(DurableProcessEligibility.Problem::code)
+                    .containsExactly("DURABLE_RESERVED_JSON_FIELD");
+                assertThatThrownBy(() -> compiler.lower(semantics))
+                    .isInstanceOf(DurableProcessEligibilityException.class)
+                    .hasMessageContaining("$type");
+            }
+            assertThat(compiler.check(waitOutputSemantics(List.of("$typeName", "$Type"))).isEligible()).isTrue();
+        }
+    }
+
+    @Test
     void waitOutputSourceBoundsMatchCompletionPayloadAndCountUnicodeCodePoints() {
         DurableProcessCompiler compiler = new DurableProcessCompiler();
         for (String source :
@@ -251,11 +266,50 @@ class DurableProcessEligibilityCheckerTest {
     }
 
     @Test
+    void waitOutputBudgetAccountsForTheShortestValueOfEachKnownType() {
+        Map<String, Object> shortest = Map.of("Boolean", true, "java.lang.String", "", "java.lang.Double", 0.0,
+                "java.lang.Character", 'a', "java.util.List&lt;Integer&gt;", List.of());
+        shortest.forEach((type, value) -> {
+            int valueBytes = value instanceof Boolean ? 4 : value instanceof String || value instanceof List<?> ? 2 : 3;
+            List<String> sources = new ArrayList<>();
+            Map<String, Object> payload = new LinkedHashMap<>();
+            for (int index = 0; index < 1024; index++) {
+                String name =
+                        "x".repeat((index == 0 ? 247 : 248) - valueBytes)
+                        + String.format(java.util.Locale.ROOT, "%04d", index);
+                sources.add(name);
+                payload.put(name, value);
+            }
+            var compiler = new DurableProcessCompiler();
+            var plan = compiler.lower(waitOutputSemantics(sources, type));
+            var serializer = new DurableValueSerializer(plan);
+            byte[] encoded = serializer.encodeWaitPayload("wait", payload);
+            assertThat(encoded).hasSize(DurablePayload.defaultMaxEncodedBytes());
+            assertThat(serializer.decodeWaitPayload("wait", encoded)).isEqualTo(payload);
+
+            sources.set(0, "x" + sources.get(0));
+            var tooLarge = waitOutputSemantics(sources, type);
+            for (var target : List.of(compiler, DurableProcessCompiler.structural())) {
+                assertThat(target.check(tooLarge).problems())
+                    .extracting(DurableProcessEligibility.Problem::code)
+                    .containsExactly("DURABLE_WAIT_OUTPUT_LIMIT_EXCEEDED");
+                assertThatThrownBy(() -> target.lower(tooLarge))
+                    .isInstanceOf(DurableProcessEligibilityException.class)
+                    .hasMessageContaining("262145 JSON bytes");
+            }
+        });
+    }
+
+    @Test
     void waitOutputNameBudgetAllowsTheExactCodecByteLimit() {
         List<String> sources = new ArrayList<>();
         for (int index = 0; index < 1024; index++) {
             sources.add("x".repeat(index == 0 ? 246 : 247) + String.format(java.util.Locale.ROOT, "%04d", index));
         }
+        ProcessSemanticPlan impossible = waitOutputSemantics(sources, "java.lang.Boolean");
+        assertThatThrownBy(() -> new DurableProcessCompiler().lower(impossible))
+            .isInstanceOf(DurableProcessEligibilityException.class)
+            .hasMessageContaining("265216 JSON bytes");
         ProcessSemanticPlan semantics = waitOutputSemantics(sources, "java.lang.Integer");
         DurableProcessCompiler compiler = new DurableProcessCompiler();
         assertThat(compiler.check(semantics).problems()).isEmpty();
@@ -288,6 +342,41 @@ class DurableProcessEligibilityCheckerTest {
             assertThatThrownBy(() -> target.lower(oversized))
                 .isInstanceOf(DurableProcessEligibilityException.class)
                 .hasMessageContaining("262145 JSON bytes");
+        }
+    }
+
+    @Test
+    void foreachItemsAndCopiedActionInputsRequireConcreteTypeArguments() {
+        String source =
+                """
+            <bpm code="durable.wildcards">
+              <var name="batches" dataType="java.util.List&lt;java.util.List&lt;String&gt;&gt;" inOutType="param"/>
+              <start id="start"><transition to="outer"/></start>
+              <foreach id="outer" collection="batches" item="batch" itemType="java.util.List&lt;? extends String&gt;">
+                <transition to="end"/>
+                <start id="outerStart"><transition to="copy"/></start>
+                <autoTask id="copy">
+                  <action type="class" execution="%s" class="java.util.Collections" method="unmodifiableList">
+                    <input target="values" source="batch" dataType="java.util.List&lt;?&gt;"/>
+                  </action>
+                  <transition to="outerEnd"/>
+                </autoTask>
+                <end id="outerEnd"/>
+              </foreach>
+              <end id="end"/>
+            </bpm>
+            """;
+        for (String execution : List.of("effect", "replayable")) {
+            var model = TbbpmXmlParser
+                .getInstance()
+                .parse(FlowSource.of("durable.wildcards", source.formatted(execution).getBytes(StandardCharsets.UTF_8)));
+            var semantics = new TbbpmSemanticFrontend().compile(model);
+            var problems = DurableProcessCompiler.structural().check(semantics).problems();
+            assertThat(problems)
+                .extracting(DurableProcessEligibility.Problem::code)
+                .containsExactly("DURABLE_WILDCARD_TYPE_UNSUPPORTED", "DURABLE_WILDCARD_TYPE_UNSUPPORTED");
+            assertThat(problems).extracting(DurableProcessEligibility.Problem::nodeId).containsExactlyInAnyOrder("outer",
+                    "copy");
         }
     }
 

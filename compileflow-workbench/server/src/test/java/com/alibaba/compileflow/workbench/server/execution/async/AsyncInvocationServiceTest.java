@@ -67,10 +67,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -88,6 +92,97 @@ import org.springframework.data.domain.Sort;
 class AsyncInvocationServiceTest {
     private static final int TEST_CONCURRENCY = 50;
     private static final Duration TEST_LEASE_DURATION = Duration.ofSeconds(30);
+
+    @Test
+    void recoveredLocalInvocationDoesNotBlockTheNextReadyInvocation() throws Exception {
+        var repository = repository();
+        var clock = new AtomicLong(1_000L);
+        var store = invocationStore(repository, clock::get);
+        var execution = mock(PublishedProcessExecutionService.class);
+        stubAliasResolution(execution);
+        var firstStarted = new CountDownLatch(1);
+        var releaseFirst = new CountDownLatch(1);
+        var secondStarted = new CountDownLatch(1);
+        var releaseSecond = new CountDownLatch(1);
+        when(execution.execute(any(PublishedProcessExecutionService.AliasPin.class), anyMap(),
+                any(ProcessExecutionOptions.class)))
+            .thenAnswer(call -> {
+                PublishedProcessExecutionService.AliasPin pin = call.getArgument(0);
+                String code = pin.alias().code();
+                if ("payment.first".equals(code)) {
+                    firstStarted.countDown();
+                    assertThat(releaseFirst.await(10, TimeUnit.SECONDS)).isTrue();
+                } else if ("payment.second".equals(code)) {
+                    secondStarted.countDown();
+                    assertThat(releaseSecond.await(10, TimeUnit.SECONDS)).isTrue();
+                }
+                return response(true, "trace-" + code, "v1");
+            });
+        var pool = Executors.newFixedThreadPool(2);
+        List<Future<?>> tasks = new ArrayList<>();
+        var worker = new AsyncInvocationWorker(repository, store, execution, readyProcessVersionRuntime(),
+                task -> tasks.add(pool.submit(task)), 2, Duration.ofMillis(10));
+        var service = new AsyncInvocationService(repository, store, worker, execution);
+        try {
+            service.submit("payment.first", request("inv-first", 2, 0L));
+            assertThat(firstStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            clock.set(1_005L);
+            service.submit("payment.second", request("inv-second", 1, 0L));
+            assertThat(secondStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            clock.set(1_011L);
+            worker.renewLocalRunningLeases();
+            worker.recoverExpiredRunningInvocations();
+            assertThat(worker.localRunningCount()).isOne();
+            assertThat(service.get("inv-first").orElseThrow().status()).isEqualTo(AsyncInvocationStatus.QUEUED);
+            clock.incrementAndGet();
+            service.submit("payment.third", request("inv-third", 1, 0L));
+            assertThat(tasks).hasSize(2);
+
+            releaseSecond.countDown();
+            tasks.get(1).get(5, TimeUnit.SECONDS);
+            assertThat(worker.dispatchQueuedInvocations()).isTrue();
+            assertThat(tasks).hasSize(3);
+            tasks.get(2).get(5, TimeUnit.SECONDS);
+            assertThat(service.get("inv-third").orElseThrow().status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
+            assertThat(worker.dispatchQueuedInvocations()).isFalse();
+            assertThat(worker.dispatchedCount()).isOne();
+
+            releaseFirst.countDown();
+            tasks.get(0).get(5, TimeUnit.SECONDS);
+            var first = service.get("inv-first").orElseThrow();
+            assertThat(first.status()).isEqualTo(AsyncInvocationStatus.QUEUED);
+            assertThat(first.currentAttemptCount()).isOne();
+            assertThat(first.errorCode()).isEqualTo("LEASE_EXPIRED");
+            assertThat(first.response()).isNull();
+            verify(execution).execute(pinFor("payment.first"), anyMap(), any(ProcessExecutionOptions.class));
+        } finally {
+            releaseFirst.countDown();
+            releaseSecond.countDown();
+            worker.destroy();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void largerCandidateWindowDoesNotRefillSlotsReleasedDuringTheSamePoll() {
+        var repository = repository();
+        when(repository.findReadyInvocationIds(anyString(), anyLong(), any(PageRequest.class)))
+            .thenReturn(List.of("inv-second", "inv-third"));
+        var store = mock(AsyncInvocationStore.class);
+        var first = new AtomicBoolean(true);
+        var worker = new AsyncInvocationWorker(repository, store, mock(PublishedProcessExecutionService.class),
+                readyProcessVersionRuntime(), task -> {
+                    if (!first.getAndSet(false)) {
+                        task.run();
+                    }
+                }, 2, TEST_LEASE_DURATION);
+
+        assertThat(worker.dispatch("inv-first")).isTrue();
+        assertThat(worker.dispatchQueuedInvocations()).isTrue();
+        verify(store).claim(eq("inv-second"), anyString(), anyLong());
+        verify(store, never()).claim(eq("inv-third"), anyString(), anyLong());
+    }
 
     @Test
     void dispatchIsBoundedByFreeCapacityAndReleasesSlotsAfterLostClaims() {
@@ -110,7 +205,7 @@ class AsyncInvocationServiceTest {
         verify(store, times(1)).currentTimeMillis();
         verify(repository)
             .findReadyInvocationIds(eq(AsyncInvocationService.STATUS_QUEUED), anyLong(),
-                    argThat(page -> page.getPageSize() == 1));
+                    argThat(page -> page.getPageSize() == worker.concurrency()));
 
         tasks.remove(0).run();
         assertThat(worker.dispatch("inv-third")).isTrue();
@@ -172,23 +267,46 @@ class AsyncInvocationServiceTest {
         assertThat(tasks).hasSize(1);
     }
 
+    private record InvocationFixture(AsyncInvocationService service, AsyncInvocationWorker worker) {}
+
     private static AsyncInvocationService service(AsyncInvocationRepository repository,
             PublishedProcessExecutionService executionService) {
-        return service(repository, executionService, readyProcessVersionRuntime());
+        return fixture(repository, executionService).service();
     }
 
     private static AsyncInvocationService service(AsyncInvocationRepository repository,
             PublishedProcessExecutionService executionService, ProcessVersionRuntime versionRuntime) {
-        stubAliasResolution(executionService);
-        return new AsyncInvocationService(repository, invocationStore(repository), executionService, versionRuntime,
-                Runnable::run, TEST_CONCURRENCY, TEST_LEASE_DURATION);
+        return fixture(repository, executionService, versionRuntime).service();
     }
 
     private static AsyncInvocationService serviceWithoutDispatch(AsyncInvocationRepository repository,
             PublishedProcessExecutionService executionService) {
+        return fixtureWithoutDispatch(repository, executionService).service();
+    }
+
+    private static InvocationFixture fixture(AsyncInvocationRepository repository,
+            PublishedProcessExecutionService executionService) {
+        return fixture(repository, executionService, readyProcessVersionRuntime());
+    }
+
+    private static InvocationFixture fixture(AsyncInvocationRepository repository,
+            PublishedProcessExecutionService executionService, ProcessVersionRuntime versionRuntime) {
+        return fixture(repository, executionService, versionRuntime, Runnable::run);
+    }
+
+    private static InvocationFixture fixtureWithoutDispatch(AsyncInvocationRepository repository,
+            PublishedProcessExecutionService executionService) {
+        return fixture(repository, executionService, readyProcessVersionRuntime(), runnable -> {});
+    }
+
+    private static InvocationFixture fixture(AsyncInvocationRepository repository,
+            PublishedProcessExecutionService executionService, ProcessVersionRuntime versionRuntime,
+            Executor executor) {
         stubAliasResolution(executionService);
-        return new AsyncInvocationService(repository, invocationStore(repository), executionService,
-                readyProcessVersionRuntime(), runnable -> {}, TEST_CONCURRENCY, TEST_LEASE_DURATION);
+        AsyncInvocationStore store = invocationStore(repository);
+        AsyncInvocationWorker worker = new AsyncInvocationWorker(repository, store, executionService, versionRuntime,
+                executor, TEST_CONCURRENCY, TEST_LEASE_DURATION);
+        return new InvocationFixture(new AsyncInvocationService(repository, store, worker, executionService), worker);
     }
 
     private static ProcessVersionRuntime readyProcessVersionRuntime() {
@@ -347,7 +465,7 @@ class AsyncInvocationServiceTest {
         when(properties.getAsyncInvocation()).thenReturn(asyncInvocation);
         when(asyncInvocation.getConcurrency()).thenReturn(0);
 
-        assertThatThrownBy(() -> new AsyncInvocationService(repository(), mock(AsyncInvocationStore.class),
+        assertThatThrownBy(() -> new AsyncInvocationWorker(repository(), mock(AsyncInvocationStore.class),
                 mock(PublishedProcessExecutionService.class), readyProcessVersionRuntime(), properties,
                 new LifecycleProperties()))
             .isInstanceOf(IllegalArgumentException.class)
@@ -474,13 +592,14 @@ class AsyncInvocationServiceTest {
         when(failure.getCause()).thenThrow(new AssertionError("Provider cause graph must not be traversed"));
         when(versionRuntime.acquireInstallation(any(ProcessRef.Version.class)))
             .thenReturn(CompletableFuture.failedFuture(failure));
-        AsyncInvocationService service = service(repository, executionService, versionRuntime);
+        InvocationFixture fixture = fixture(repository, executionService, versionRuntime);
+        AsyncInvocationService service = fixture.service();
 
         service.submit("payment.unavailable", request("inv-unavailable", 1, 0L));
 
         assertThat(service.get("inv-unavailable").orElseThrow().error())
             .isEqualTo("Async invocation runtime could not be loaded");
-        assertThat(service.worker().dispatchedCount()).isZero();
+        assertThat(fixture.worker().dispatchedCount()).isZero();
         verify(failure, never()).getCause();
     }
 
@@ -518,7 +637,8 @@ class AsyncInvocationServiceTest {
             loadingStarted.countDown();
             return loading;
         });
-        AsyncInvocationService service = service(repository, executionService, versionRuntime);
+        InvocationFixture fixture = fixture(repository, executionService, versionRuntime);
+        AsyncInvocationService service = fixture.service();
         AtomicBoolean interruptedOnReturn = new AtomicBoolean();
         Thread task = new Thread(() -> {
             service.submit("payment.loading", request("inv-interrupted-loading", 1, 0L));
@@ -534,15 +654,15 @@ class AsyncInvocationServiceTest {
             assertThat(task.isAlive()).isFalse();
             assertThat(loading.isCancelled()).isTrue();
             assertThat(interruptedOnReturn).isTrue();
-            assertThat(service.worker().dispatchedCount()).isZero();
-            assertThat(service.worker().localRunningCount()).isZero();
+            assertThat(fixture.worker().dispatchedCount()).isZero();
+            assertThat(fixture.worker().localRunningCount()).isZero();
             verify(executionService, never())
                 .execute(any(PublishedProcessExecutionService.AliasPin.class), anyMap(),
                         any(ProcessExecutionOptions.class));
         } finally {
             loading.complete(installation);
             task.join(5_000L);
-            service.worker().destroy();
+            fixture.worker().destroy();
         }
     }
 
@@ -560,7 +680,8 @@ class AsyncInvocationServiceTest {
             }
         };
         when(versionRuntime.acquireInstallation(any(ProcessRef.Version.class))).thenReturn(loading);
-        AsyncInvocationService service = service(repository, executionService, versionRuntime);
+        InvocationFixture fixture = fixture(repository, executionService, versionRuntime);
+        AsyncInvocationService service = fixture.service();
         Thread task = new Thread(() -> service.submit("payment.loading", request("inv-loading-race", 1, 0L)),
                 "async-loading-cancellation-race-test");
         task.setDaemon(true);
@@ -570,11 +691,11 @@ class AsyncInvocationServiceTest {
         assertThat(task.isAlive()).isFalse();
         assertThat(loading.isCancelled()).isFalse();
         verify(installation).close();
-        assertThat(service.worker().dispatchedCount()).isZero();
-        assertThat(service.worker().localRunningCount()).isZero();
+        assertThat(fixture.worker().dispatchedCount()).isZero();
+        assertThat(fixture.worker().localRunningCount()).isZero();
         verify(executionService, never())
             .execute(any(PublishedProcessExecutionService.AliasPin.class), anyMap(), any(ProcessExecutionOptions.class));
-        service.worker().destroy();
+        fixture.worker().destroy();
     }
 
     @Test
@@ -589,7 +710,8 @@ class AsyncInvocationServiceTest {
         failure.addSuppressed(new IllegalStateException(sensitiveSuppressed));
         when(executionService.execute(pinFor("payment.fail"), anyMap(), any(ProcessExecutionOptions.class))).thenThrow(
                 failure);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
 
         Logger logger = (Logger) LoggerFactory.getLogger(AsyncInvocationWorker.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -600,7 +722,7 @@ class AsyncInvocationServiceTest {
             AsyncInvocationResponse accepted = service.submit("payment.fail", request("inv-fail-1", 2, 0L));
             AsyncInvocationResponse retry = service.get("inv-fail-1").orElseThrow();
 
-            service.worker().dispatchQueuedInvocations();
+            fixture.worker().dispatchQueuedInvocations();
 
             AsyncInvocationResponse result = service.get("inv-fail-1").orElseThrow();
 
@@ -640,12 +762,13 @@ class AsyncInvocationServiceTest {
         PublishedProcessExecutionService executionService = mock(PublishedProcessExecutionService.class);
         when(executionService.execute(pinFor("payment.once"), anyMap(), any(ProcessExecutionOptions.class)))
             .thenThrow(new IllegalStateException("uncertain outcome"));
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
         AsyncInvocationSubmitRequest request = new AsyncInvocationSubmitRequest("inv-once-1", Collections.emptyMap(),
                 aliasRouting("production", null), null, null);
 
         AsyncInvocationResponse accepted = service.submit("payment.once", request);
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
         AsyncInvocationResponse result = service.get("inv-once-1").orElseThrow();
 
         assertThat(accepted.maxAttempts()).isEqualTo(1);
@@ -677,11 +800,12 @@ class AsyncInvocationServiceTest {
         PublishedProcessExecutionService executionService = mock(PublishedProcessExecutionService.class);
         when(executionService.execute(pinFor("payment.delayed"), anyMap(), any(ProcessExecutionOptions.class)))
             .thenThrow(new IllegalStateException("retry later"));
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
         long beforeSubmit = System.currentTimeMillis();
 
         service.submit("payment.delayed", request("inv-delayed-1", 2, 60000L));
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
 
         AsyncInvocationResponse retry = service.get("inv-delayed-1").orElseThrow();
         assertThat(retry.status()).isEqualTo(AsyncInvocationStatus.QUEUED);
@@ -842,9 +966,10 @@ class AsyncInvocationServiceTest {
         AsyncInvocationEntity queued = queued("inv-missing-pin", "payment.invalid");
         queued.setRoutingJson("{\"namespace\":\"default\",\"alias\":\"production\"}");
         repository.save(queued);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
 
         AsyncInvocationResponse result = service.get("inv-missing-pin").orElseThrow();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
@@ -863,9 +988,10 @@ class AsyncInvocationServiceTest {
             AsyncInvocationEntity queued = queued("inv-conflicting-route", "payment.invalid");
             queued.setRoutingJson(routing);
             repository.save(queued);
-            AsyncInvocationService service = service(repository, executionService);
+            InvocationFixture fixture = fixture(repository, executionService);
+            AsyncInvocationService service = fixture.service();
 
-            service.worker().dispatchQueuedInvocations();
+            fixture.worker().dispatchQueuedInvocations();
 
             AsyncInvocationResponse result = service.get("inv-conflicting-route").orElseThrow();
             assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
@@ -884,9 +1010,10 @@ class AsyncInvocationServiceTest {
                 "{\"namespace\":\"default\",\"alias\":\"production\","
                 + "\"effectiveVersion\":\"v1\",\"routeRevision\":1.5,\"target\":\"CANDIDATE\"}");
         repository.save(queued);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
 
         AsyncInvocationResponse result = service.get("inv-invalid-revision").orElseThrow();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
@@ -1030,9 +1157,10 @@ class AsyncInvocationServiceTest {
             AsyncInvocationEntity queued = queued("inv-invalid-params", "payment.bad-payload");
             queued.setParamsJson(json);
             repository.save(queued);
-            AsyncInvocationService service = service(repository, executionService);
+            InvocationFixture fixture = fixture(repository, executionService);
+            AsyncInvocationService service = fixture.service();
 
-            service.worker().dispatchQueuedInvocations();
+            fixture.worker().dispatchQueuedInvocations();
 
             AsyncInvocationResponse result = service.get("inv-invalid-params").orElseThrow();
             assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
@@ -1049,9 +1177,10 @@ class AsyncInvocationServiceTest {
         AsyncInvocationEntity queued = queued("inv-invalid-routing", "payment.bad-route");
         queued.setRoutingJson("[");
         repository.save(queued);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
 
         AsyncInvocationResponse result = service.get("inv-invalid-routing").orElseThrow();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
@@ -1069,13 +1198,14 @@ class AsyncInvocationServiceTest {
         when(executionService.execute(pinFor("payment.canary"), anyMap(), any(ProcessExecutionOptions.class)))
             .thenThrow(new IllegalStateException("connection interrupted"))
             .thenReturn(secondResponse);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
         when(executionService.resolveAliasPin("payment.canary", "default", "production",
                 new AliasRoutingOptions("inv-canary-1")))
             .thenReturn(aliasPin("payment.canary", "default", "production", "v2", 7L, ProcessAliasTarget.CANDIDATE));
 
         service.submit("payment.canary", request("inv-canary-1", 2, 0L));
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
         AsyncInvocationResponse result = service.get("inv-canary-1").orElseThrow();
         AsyncInvocationResponse replay = service.submit("payment.canary", request("inv-canary-1", 2, 0L));
 
@@ -1172,10 +1302,10 @@ class AsyncInvocationServiceTest {
         AsyncInvocationRepository repository = mock(AsyncInvocationRepository.class);
         when(repository.findReadyInvocationIds(anyString(), anyLong(), any(PageRequest.class))).thenReturn(List.of());
         when(repository.findExpiredRecoveryCandidates(anyString(), anyLong(), any(PageRequest.class))).thenReturn(List.of());
-        AsyncInvocationService service = service(repository, mock(PublishedProcessExecutionService.class));
+        InvocationFixture fixture = fixture(repository, mock(PublishedProcessExecutionService.class));
 
-        service.worker().dispatchQueuedInvocations();
-        service.worker().recoverExpiredRunningInvocations();
+        fixture.worker().dispatchQueuedInvocations();
+        fixture.worker().recoverExpiredRunningInvocations();
 
         ArgumentCaptor<PageRequest> dispatchPage = ArgumentCaptor.forClass(PageRequest.class);
         ArgumentCaptor<PageRequest> recoveryPage = ArgumentCaptor.forClass(PageRequest.class);
@@ -1390,9 +1520,10 @@ class AsyncInvocationServiceTest {
             .thenReturn(engineResponse);
         AsyncInvocationEntity queued = queued("inv-dispatch-1", "payment.dispatch");
         repository.save(queued);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
 
         AsyncInvocationResponse result = service.get("inv-dispatch-1").orElseThrow();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
@@ -1404,11 +1535,11 @@ class AsyncInvocationServiceTest {
         AsyncInvocationRepository repository = repository();
         repository.save(queued("inv-load-failure", "payment.load-failure"));
         when(repository.findById("inv-load-failure")).thenThrow(new IllegalStateException("repository unavailable"));
-        AsyncInvocationService service = service(repository, mock(PublishedProcessExecutionService.class));
+        InvocationFixture fixture = fixture(repository, mock(PublishedProcessExecutionService.class));
 
-        service.worker().dispatchQueuedInvocations();
+        fixture.worker().dispatchQueuedInvocations();
         clearInvocations(repository);
-        service.worker().renewLocalRunningLeases();
+        fixture.worker().renewLocalRunningLeases();
 
         verifyNoInteractions(repository);
     }
@@ -1421,12 +1552,13 @@ class AsyncInvocationServiceTest {
         when(executionService.execute(pinFor("payment.startup"), anyMap(), any(ProcessExecutionOptions.class)))
             .thenReturn(engineResponse);
         repository.save(queued("inv-startup-queued", "payment.startup"));
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().start();
+        fixture.worker().start();
 
         AsyncInvocationResponse result = service.get("inv-startup-queued").orElseThrow();
-        assertThat(service.worker().isRunning()).isTrue();
+        assertThat(fixture.worker().isRunning()).isTrue();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
         assertThat(result.traceId()).isEqualTo("trace-startup");
     }
@@ -1435,28 +1567,29 @@ class AsyncInvocationServiceTest {
     void lifecycleClosesAdmissionOnContextCloseAndDrainsBeforeStopping() {
         AsyncInvocationRepository repository = repository();
         PublishedProcessExecutionService executionService = mock(PublishedProcessExecutionService.class);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
         ApplicationContext context = mock(ApplicationContext.class);
-        service.worker().setApplicationContext(context);
+        fixture.worker().setApplicationContext(context);
 
-        service.worker().start();
-        service.worker().start();
+        fixture.worker().start();
+        fixture.worker().start();
 
-        assertThat(service.worker().isRunning()).isTrue();
-        assertThat(service.worker().isAcceptingWork()).isTrue();
-        assertThat(service.worker().getPhase())
-            .isEqualTo(AsyncInvocationService.LIFECYCLE_PHASE)
+        assertThat(fixture.worker().isRunning()).isTrue();
+        assertThat(fixture.worker().isAcceptingWork()).isTrue();
+        assertThat(fixture.worker().getPhase())
+            .isEqualTo(AsyncInvocationWorker.LIFECYCLE_PHASE)
             .isLessThan(SmartLifecycle.DEFAULT_PHASE - 1024);
-        service.worker().onApplicationEvent(new ContextClosedEvent(context));
-        assertThat(service.worker().isRunning()).isTrue();
-        assertThat(service.worker().isAcceptingWork()).isFalse();
+        fixture.worker().onApplicationEvent(new ContextClosedEvent(context));
+        assertThat(fixture.worker().isRunning()).isTrue();
+        assertThat(fixture.worker().isAcceptingWork()).isFalse();
         AsyncInvocationResponse queued = service.submit("payment.shutdown", request("inv-after-admission-close", 1, 0L));
         assertThat(queued.status()).isEqualTo(AsyncInvocationStatus.QUEUED);
         verify(executionService, never())
             .execute(any(PublishedProcessExecutionService.AliasPin.class), anyMap(), any(ProcessExecutionOptions.class));
-        service.worker().stop();
-        assertThat(service.worker().isRunning()).isFalse();
-        assertThat(service.worker().isAcceptingWork()).isFalse();
+        fixture.worker().stop();
+        assertThat(fixture.worker().isRunning()).isFalse();
+        assertThat(fixture.worker().isAcceptingWork()).isFalse();
     }
 
     @Test
@@ -1480,30 +1613,32 @@ class AsyncInvocationServiceTest {
                 assertThat(releaseExecution.await(5, TimeUnit.SECONDS)).isTrue();
                 return response(true, "trace-drain", "v1");
             });
-        AsyncInvocationService service = new AsyncInvocationService(repository, invocationStore(repository),
-                executionService, readyProcessVersionRuntime(), properties, lifecycleProperties);
+        AsyncInvocationStore store = invocationStore(repository);
+        AsyncInvocationWorker worker = new AsyncInvocationWorker(repository, store, executionService,
+                readyProcessVersionRuntime(), properties, lifecycleProperties);
+        AsyncInvocationService service = new AsyncInvocationService(repository, store, worker, executionService);
         repository.save(queued("inv-drain-stop", "payment.drain"));
         ApplicationContext context = mock(ApplicationContext.class);
-        service.worker().setApplicationContext(context);
+        worker.setApplicationContext(context);
 
-        service.worker().start();
+        worker.start();
         assertThat(executionStarted.await(5, TimeUnit.SECONDS)).isTrue();
-        service.worker().onApplicationEvent(new ContextClosedEvent(context));
-        Thread stopThread = new Thread(service.worker()::stop, "async-worker-stop-test");
+        worker.onApplicationEvent(new ContextClosedEvent(context));
+        Thread stopThread = new Thread(worker::stop, "async-worker-stop-test");
         stopThread.start();
         try {
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (service.worker().isAcceptingWork() && System.nanoTime() < deadline) {
+            while (worker.isAcceptingWork() && System.nanoTime() < deadline) {
                 TimeUnit.MILLISECONDS.sleep(10);
             }
-            assertThat(service.worker().isAcceptingWork()).isFalse();
+            assertThat(worker.isAcceptingWork()).isFalse();
             assertThat(stopThread.isAlive()).isTrue();
-            assertThat(service.worker().isRunning()).isTrue();
+            assertThat(worker.isRunning()).isTrue();
             Long beforeLeaseUntil = repository.findById("inv-drain-stop").orElseThrow().getLeaseUntil();
             assertThat(beforeLeaseUntil).isNotNull();
 
             TimeUnit.MILLISECONDS.sleep(25);
-            service.worker().renewLocalRunningLeases();
+            worker.renewLocalRunningLeases();
 
             assertThat(repository.findById("inv-drain-stop").orElseThrow().getLeaseUntil()).isGreaterThan(
                     beforeLeaseUntil);
@@ -1512,8 +1647,8 @@ class AsyncInvocationServiceTest {
             stopThread.join(5_000L);
         }
         assertThat(stopThread.isAlive()).isFalse();
-        assertThat(service.worker().isRunning()).isFalse();
-        assertThat(service.worker().isAcceptingWork()).isFalse();
+        assertThat(worker.isRunning()).isFalse();
+        assertThat(worker.isAcceptingWork()).isFalse();
         assertThat(service.get("inv-drain-stop").orElseThrow().status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
     }
 
@@ -1547,16 +1682,17 @@ class AsyncInvocationServiceTest {
                 }
                 return response(true, "trace-interrupted-stop", "v1");
             });
-        AsyncInvocationService service = new AsyncInvocationService(repository, invocationStore(repository),
-                executionService, readyProcessVersionRuntime(), properties, lifecycleProperties);
+        AsyncInvocationStore store = invocationStore(repository);
+        AsyncInvocationWorker worker = new AsyncInvocationWorker(repository, store, executionService,
+                readyProcessVersionRuntime(), properties, lifecycleProperties);
         repository.save(queued("inv-interrupted-stop", "payment.interrupted-stop"));
-        service.worker().start();
+        worker.start();
         assertThat(executionStarted.await(5L, TimeUnit.SECONDS)).isTrue();
 
         AtomicBoolean closeReturnedInterrupted = new AtomicBoolean();
         Thread stopThread = new Thread(() -> {
             Thread.currentThread().interrupt();
-            service.worker().stop();
+            worker.stop();
             closeReturnedInterrupted.set(Thread.currentThread().isInterrupted());
         }, "async-worker-interrupted-stop-test");
         stopThread.start();
@@ -1577,17 +1713,18 @@ class AsyncInvocationServiceTest {
         when(asyncInvocation.getConcurrency()).thenReturn(1);
         when(asyncInvocation.getLeaseDuration()).thenReturn(TEST_LEASE_DURATION);
         AsyncInvocationRepository repository = repository();
-        AsyncInvocationService service = new AsyncInvocationService(repository, invocationStore(repository),
+        AsyncInvocationStore store = invocationStore(repository);
+        AsyncInvocationWorker worker = new AsyncInvocationWorker(repository, store,
                 mock(PublishedProcessExecutionService.class), readyProcessVersionRuntime(), properties,
                 new LifecycleProperties());
 
-        service.worker().start();
-        service.worker().stop();
-        service.worker().start();
+        worker.start();
+        worker.stop();
+        worker.start();
 
-        assertThat(service.worker().isRunning()).isTrue();
-        service.worker().destroy();
-        assertThatThrownBy(service.worker()::start)
+        assertThat(worker.isRunning()).isTrue();
+        worker.destroy();
+        assertThatThrownBy(worker::start)
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("Async invocation worker is destroyed");
     }
@@ -1622,31 +1759,33 @@ class AsyncInvocationServiceTest {
                 }
                 return response(true, "trace-second", "v1");
             });
-        AsyncInvocationService service = new AsyncInvocationService(repository, invocationStore(repository),
-                executionService, readyProcessVersionRuntime(), properties, lifecycleProperties);
-        service.worker().start();
+        AsyncInvocationStore store = invocationStore(repository);
+        AsyncInvocationWorker worker = new AsyncInvocationWorker(repository, store, executionService,
+                readyProcessVersionRuntime(), properties, lifecycleProperties);
+        AsyncInvocationService service = new AsyncInvocationService(repository, store, worker, executionService);
+        worker.start();
         try {
             repository.save(queued("inv-first", "payment.first"));
             repository.save(queued("inv-second", "payment.second"));
-            service.worker().dispatch("inv-first");
+            worker.dispatch("inv-first");
             assertThat(firstStarted.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(service.worker().dispatch("inv-second")).isFalse();
-            assertThat(service.worker().dispatchedCount()).isEqualTo(1);
+            assertThat(worker.dispatch("inv-second")).isFalse();
+            assertThat(worker.dispatchedCount()).isEqualTo(1);
             assertThat(service.get("inv-second").orElseThrow().status()).isEqualTo(AsyncInvocationStatus.QUEUED);
 
-            service.worker().stop();
+            worker.stop();
 
-            service.worker().start();
+            worker.start();
             long completionDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (service.get("inv-second").orElseThrow().status() != AsyncInvocationStatus.SUCCEEDED
                     && System.nanoTime() < completionDeadline) {
-                service.worker().dispatchQueuedInvocations();
+                worker.dispatchQueuedInvocations();
                 TimeUnit.MILLISECONDS.sleep(10);
             }
             assertThat(service.get("inv-second").orElseThrow().status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
         } finally {
             releaseFirst.countDown();
-            service.worker().destroy();
+            worker.destroy();
         }
     }
 
@@ -1657,9 +1796,10 @@ class AsyncInvocationServiceTest {
         AsyncInvocationEntity running = running("inv-active-running", "payment.active", 1);
         running.setLeaseUntil(System.currentTimeMillis() + 60000L);
         repository.save(running);
-        AsyncInvocationService service = service(repository, executionService);
+        InvocationFixture fixture = fixture(repository, executionService);
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().start();
+        fixture.worker().start();
 
         AsyncInvocationResponse result = service.get("inv-active-running").orElseThrow();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.RUNNING);
@@ -1674,10 +1814,10 @@ class AsyncInvocationServiceTest {
         AsyncInvocationRepository repository = repository();
         AsyncInvocationEntity running = running("inv-expired-1", "payment.expired", 1);
         repository.save(running);
-        AsyncInvocationService service =
-                serviceWithoutDispatch(repository, mock(PublishedProcessExecutionService.class));
+        InvocationFixture fixture = fixtureWithoutDispatch(repository, mock(PublishedProcessExecutionService.class));
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().recoverExpiredRunningInvocations();
+        fixture.worker().recoverExpiredRunningInvocations();
 
         AsyncInvocationResponse result = service.get("inv-expired-1").orElseThrow();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.QUEUED);
@@ -1689,10 +1829,10 @@ class AsyncInvocationServiceTest {
         AsyncInvocationRepository repository = repository();
         AsyncInvocationEntity running = running("inv-expired-dead-1", "payment.expired", 3);
         repository.save(running);
-        AsyncInvocationService service =
-                serviceWithoutDispatch(repository, mock(PublishedProcessExecutionService.class));
+        InvocationFixture fixture = fixtureWithoutDispatch(repository, mock(PublishedProcessExecutionService.class));
+        AsyncInvocationService service = fixture.service();
 
-        service.worker().recoverExpiredRunningInvocations();
+        fixture.worker().recoverExpiredRunningInvocations();
 
         AsyncInvocationResponse result = service.get("inv-expired-dead-1").orElseThrow();
         assertThat(result.status()).isEqualTo(AsyncInvocationStatus.DEAD_LETTER);
@@ -1727,8 +1867,10 @@ class AsyncInvocationServiceTest {
                     new DefaultListableBeanFactory().getBeanProvider(ProcessVersionRuntime.class),
                     mock(ExecutionLogService.class));
             var repository = repository();
-            var service = new AsyncInvocationService(repository, invocationStore(repository), execution,
-                    readyProcessVersionRuntime(), Runnable::run, 1, TEST_LEASE_DURATION);
+            var store = invocationStore(repository);
+            var worker = new AsyncInvocationWorker(repository, store, execution, readyProcessVersionRuntime(),
+                    Runnable::run, 1, TEST_LEASE_DURATION);
+            var service = new AsyncInvocationService(repository, store, worker, execution);
             var routing = new ExecutionRoutingRequest("v1", null, null, Map.of());
             var first = new AsyncInvocationSubmitRequest("inv-scale", Map.of("amount", 1.0d), routing, 1, 0L);
             service.submit(ref.code(), first);

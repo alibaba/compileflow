@@ -75,10 +75,30 @@ class WorkflowAnalysisEvidenceTest(unittest.TestCase):
             for line in validate.replace("\\\n", " ").splitlines()
             if line.strip().startswith("python3 scripts/verify_jmh_results.py ")
         ]
-        self.assertEqual(9, len(commands))
+        run = workflow.split("- name: Run JMH benchmarks", 1)[1].split("\n      - name:", 1)[0]
+        launches = [
+            shlex.split(line.strip())
+            for line in run.replace("\\\n", " ").splitlines()
+            if line.strip().startswith("java -jar ")
+        ]
+        outputs = [args[args.index("-rff") + 1] for args in launches]
+        self.assertEqual(10, len(set(outputs)))
+        self.assertEqual(len(outputs), len(set(outputs)))
+        self.assertCountEqual(outputs, [command[2] for command in commands])
+        allocation = "compileflow-benchmarks/target/jmh-allocation-${runtime_mode}.json"
+        self.assertIn(allocation, outputs)
+        profile = launches[outputs.index(allocation)]
+        self.assertEqual("gc", profile[profile.index("-prof") + 1])
+        self.assertIn("compileflow-benchmarks/target/jmh-allocation-*.json",
+                      workflow.split("- name: Archive JMH results", 1)[1])
         modes = {"Throughput": "thrpt", "AverageTime": "avgt", "SampleTime": "sample",
                  "SingleShotTime": "ss"}
         for command in commands:
+            self.assertEqual(int(command[2] == allocation), command.count("--require-allocation"), command)
+            if command[2] == allocation:
+                for option, verifier in (("-f", "--expected-forks"), ("-i", "--expected-iterations"),
+                                         ("-t", "--expected-threads"), ("-p", "--expected-param")):
+                    self.assertEqual(profile[profile.index(option) + 1], command[command.index(verifier) + 1])
             self.assertEqual(1, command.count("--expected-mode"), command)
             self.assertEqual(1, command.count("--expected-threads"), command)
             expected_mode = command[command.index("--expected-mode") + 1]

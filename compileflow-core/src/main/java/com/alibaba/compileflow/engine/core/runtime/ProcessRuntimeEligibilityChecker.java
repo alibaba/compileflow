@@ -117,10 +117,13 @@ public final class ProcessRuntimeEligibilityChecker {
                     "Gateway '" + gateway.getGatewayId()
                     + "' contains a suspending node in a concurrent region. Durable token correlation is required");
         }
-        List<GatewayBranchPlan> branches = semanticPlan
-            .requireNode(gateway.getGatewayId())
+        ProcessSemanticPlan.NodePlan node = semanticPlan.requireNode(gateway.getGatewayId());
+        boolean inclusive = node.kind() == ProcessSemanticPlan.NodeKind.INCLUSIVE_GATEWAY;
+        List<GatewayBranchPlan> branches = node
             .outgoingTransitions()
             .stream()
+            // An inclusive default runs only when no conditional branch is selected.
+            .filter(transition -> !inclusive || transition.condition() != null)
             .map(transition -> gateway.requireBranch(GatewayBranchKey.of(gateway.getGatewayId(), transition.targetId())))
             .toList();
         for (int left = 0; left < branches.size(); left++) {

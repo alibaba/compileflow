@@ -1,0 +1,34 @@
+[
+  {
+    "name": "Gold · 1499",
+    "input": {"customerTier": "GOLD", "subtotalCents": 1499},
+    "expected": {"discountCents": 149, "payableCents": 1350}
+  },
+  {
+    "name": "Gold · 1500",
+    "input": {"customerTier": "GOLD", "subtotalCents": 1500},
+    "expected": {"discountCents": 150, "payableCents": 1350},
+    "expectedAfter": {"discountCents": 300, "payableCents": 1200}
+  },
+  {
+    "name": "Gold · 1501",
+    "input": {"customerTier": "GOLD", "subtotalCents": 1501},
+    "expected": {"discountCents": 150, "payableCents": 1351},
+    "expectedAfter": {"discountCents": 300, "payableCents": 1201}
+  },
+  {
+    "name": "Platinum · 1500",
+    "input": {"customerTier": "PLATINUM", "subtotalCents": 1500},
+    "expected": {"discountCents": 300, "payableCents": 1200}
+  },
+  {
+    "name": "Basic · 1500",
+    "input": {"customerTier": "BASIC", "subtotalCents": 1500},
+    "expected": {"discountCents": 0, "payableCents": 1500}
+  },
+  {
+    "name": "Gold · 0",
+    "input": {"customerTier": "GOLD", "subtotalCents": 0},
+    "expected": {"discountCents": 0, "payableCents": 0}
+  }
+]

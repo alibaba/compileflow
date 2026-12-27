@@ -63,7 +63,7 @@ class LocalPostgresEmissionBudgetTest {
     @BeforeEach
     void setUp() {
         dataSource = dataSource(null);
-        PostgresDurableStoreContractTest.migrate(dataSource);
+        PostgresDurableStoreContract.migrate(dataSource);
         store = new PostgresDurableStore(dataSource);
         UUID processId = UUID.randomUUID();
         byte[] definition = "<bpm code=\"emission-budget\"/>".getBytes(StandardCharsets.UTF_8);

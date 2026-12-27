@@ -19,6 +19,19 @@ import org.junit.jupiter.api.Test;
 
 class JavaExpressionInspectorTest {
     @Test
+    void recognizesOnlySingleReadsThroughJavaTrivia() {
+        assertThat(JavaExpressionInspector.singleVariable("  ( /* comment */ (订单) ) // note")).isEqualTo("订单");
+        assertThat(JavaExpressionInspector.singleVariable("\\u0028na\\u006de\\u0029")).isEqualTo("name");
+        assertThat(JavaExpressionInspector.singleVariable("(𐐀value)")).isEqualTo("𐐀value");
+        assertThat(JavaExpressionInspector.singleVariable(null)).isNull();
+        for (String expression :
+                Set.of("null", "false", "true", "()", "(a", "a)", "a/* */b", "a.b", "a()", "(String) \"\"", "\"value\"",
+                        "'x'", "a ? b : c", "(java.util.List) a", "(a) + (b)")) {
+            assertThat(JavaExpressionInspector.singleVariable(expression)).as(expression).isNull();
+        }
+    }
+
+    @Test
     void extractsOnlyProcessStateReadsFromJavaCode() {
         assertThat(JavaExpressionInspector.referencedIdentifiers("""
                 this.amount > order.amount

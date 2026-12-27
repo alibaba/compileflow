@@ -14,7 +14,8 @@
 package com.alibaba.compileflow.durable.runtime.kernel;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
-import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -27,7 +28,12 @@ public final class ForEachFrame implements ScopeFrame {
     private final String loopId;
     private final int position;
     private final List<Object> snapshot;
-    private final List<Object> completedResults;
+    private final List<Object> restoredResults;
+    private final Result latest;
+
+    // Each immutable frame shares the restored prefix and all earlier appends. Only the
+    // published or persisted List needs to materialize the complete ordered result.
+    private record Result(int index, Object value, Result previous) {}
 
     public ForEachFrame(String loopId, int position, List<?> snapshot) {
         this(loopId, position, snapshot, List.of());
@@ -36,23 +42,25 @@ public final class ForEachFrame implements ScopeFrame {
     public ForEachFrame(String loopId, int position, List<?> snapshot, List<?> completedResults) {
         this(position, requireText(loopId),
                 DurableValueSnapshots.immutableList(Objects.requireNonNull(snapshot, "snapshot")),
-                DurableValueSnapshots.immutableList(Objects.requireNonNull(completedResults, "completedResults")));
+                DurableValueSnapshots.immutableList(Objects.requireNonNull(completedResults, "completedResults")), null);
     }
 
-    private ForEachFrame(int position, String loopId, List<Object> snapshot, List<Object> completedResults) {
+    private ForEachFrame(int position, String loopId, List<Object> snapshot, List<Object> restoredResults,
+            Result latest) {
         if (position < 0) {
             throw new InvalidDurableStateException("foreach position must be non-negative");
         }
         if (position >= snapshot.size()) {
             throw new InvalidDurableStateException("foreach position must address the immutable snapshot");
         }
-        if (completedResults.size() > position + 1) {
+        if (restoredResults.size() > position + 1) {
             throw new InvalidDurableStateException("foreach results cannot exceed completed iterations");
         }
         this.loopId = loopId;
         this.position = position;
         this.snapshot = snapshot;
-        this.completedResults = completedResults;
+        this.restoredResults = restoredResults;
+        this.latest = latest;
     }
 
     private static String requireText(String value) {
@@ -82,20 +90,26 @@ public final class ForEachFrame implements ScopeFrame {
     }
 
     public ForEachFrame advance() {
-        return new ForEachFrame(position + 1, loopId, snapshot, completedResults);
+        return new ForEachFrame(position + 1, loopId, snapshot, restoredResults, latest);
     }
 
     public ForEachFrame recordResult(Object result) {
-        if (completedResults.size() != position) {
+        int count = latest == null ? restoredResults.size() : latest.index() + 1;
+        if (count != position) {
             throw new IllegalStateException("foreach result has already been recorded for the current position");
         }
-        List<Object> results = new ArrayList<>(completedResults);
-        results.add(result);
-        return new ForEachFrame(position, loopId, snapshot, DurableValueSnapshots.immutableList(results));
+        return new ForEachFrame(position, loopId, snapshot, restoredResults, new Result(position, result, latest));
     }
 
     public List<Object> completedResults() {
-        return completedResults;
+        if (latest == null) {
+            return restoredResults;
+        }
+        Object[] ordered = restoredResults.toArray(new Object[latest.index() + 1]);
+        for (Result result = latest; result != null; result = result.previous()) {
+            ordered[result.index()] = result.value();
+        }
+        return Collections.unmodifiableList(Arrays.asList(ordered));
     }
 
     /**
@@ -114,12 +128,12 @@ public final class ForEachFrame implements ScopeFrame {
             return false;
         }
         return position == other.position && loopId.equals(other.loopId) && snapshot.equals(other.snapshot)
-                && completedResults.equals(other.completedResults);
+                && completedResults().equals(other.completedResults());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(loopId, position, snapshot, completedResults);
+        return Objects.hash(loopId, position, snapshot, completedResults());
     }
 
     @Override

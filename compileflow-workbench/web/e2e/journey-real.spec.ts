@@ -24,6 +24,7 @@ const SERVER = process.env.COMPILEFLOW_E2E_SERVER_URL ?? 'http://127.0.0.1:8080'
 
 type ProcessDraft = components['schemas']['ProcessDefinitionResponse']
 type PublishedVersion = components['schemas']['ProcessVersionResponse']
+type PublishedArtifact = components['schemas']['PublishedProcessVersionDetailResponse']
 type DeploymentResult = components['schemas']['DeploymentResponse']
 type CreateDeploymentRequest = components['schemas']['CreateDeploymentRequest']
 type ExecutionResult = components['schemas']['ProcessExecutionResponse']
@@ -394,6 +395,165 @@ test.describe('Real-mode Operate UI tour', () => {
     await assertNoPageErrors(errors)
   })
 
+  test('published version review keeps frozen source after draft deletion', async ({
+    page,
+    request,
+  }) => {
+    const errors = trackErrors(page)
+    const code = `workbench.real.review.${crypto.randomUUID()}`
+    const originalXml = markerProcessXml(code, 'review-published-v1')
+    const draft = await postJson<ProcessDraft>(request, '/api/processes', {
+      code,
+      name: 'Immutable version review',
+      type: 'TBBPM',
+      xml: originalXml,
+      tags: ['real-vite'],
+    })
+    const published = await postJson<PublishedVersion>(
+      request,
+      `/api/processes/${code}/publish`,
+      { changelog: 'Immutable review fixture', expectedRevision: draft.revision },
+      { 'Idempotency-Key': crypto.randomUUID() }
+    )
+    const detailPath = `/api/published-processes/${code}/versions/${encodeURIComponent(published.version)}`
+    const original = await getJson<PublishedArtifact>(request, detailPath)
+    expect(original).toMatchObject({
+      processCode: code,
+      version: published.version,
+      modelType: 'TBBPM',
+      xmlContent: originalXml,
+      sourceRevision: draft.revision,
+    })
+    expect(original.artifactDigest).not.toBe('')
+
+    const baseline = await postJson<DeploymentResult>(
+      request,
+      '/api/deployments',
+      {
+        processCode: code,
+        version: published.version,
+        alias: 'production',
+        expectedRouteRevision: '0',
+        strategy: 'all_at_once',
+        notes: 'Review baseline',
+      } satisfies CreateDeploymentRequest,
+      { 'Idempotency-Key': crypto.randomUUID() }
+    )
+    const routePath = `/api/deployment-routes?${new URLSearchParams({ processCode: code, alias: 'production' })}`
+    const originalRoute = await getJson<components['schemas']['DeploymentRouteResponse']>(
+      request,
+      routePath
+    )
+    expect(originalRoute.revision).toBe(baseline.routeRevision)
+
+    const edited = await putJson<ProcessDraft>(request, `/api/processes/${code}`, {
+      name: 'Later unpublished draft',
+      xml: markerProcessXml(code, 'later-unpublished-draft'),
+      tags: ['real-vite'],
+      expectedRevision: draft.revision,
+    })
+    expect(edited.revision).not.toBe(draft.revision)
+    expect(await getJson<PublishedArtifact>(request, detailPath)).toEqual(original)
+    const deleted = await request.delete(`${SERVER}/api/processes/${code}`, {
+      params: { expectedRevision: edited.revision },
+    })
+    expect(deleted.status(), await deleted.text()).toBe(204)
+    expect((await request.get(`${SERVER}/api/processes/${code}`)).status()).toBe(404)
+    expect(await getJson<PublishedArtifact>(request, detailPath)).toEqual(original)
+
+    const browserMutations: string[] = []
+    page.on('request', (req) => {
+      if (
+        ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method()) &&
+        new URL(req.url()).pathname.startsWith('/api/')
+      ) {
+        browserMutations.push(`${req.method()} ${new URL(req.url()).pathname}`)
+      }
+    })
+    const versionsLoaded = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        new URL(response.url()).pathname === `/api/processes/${code}/versions`
+    )
+    await page.goto(`/operate/deploy-wizard?processCode=${encodeURIComponent(code)}`)
+    expect((await versionsLoaded).ok()).toBeTruthy()
+    const filteredVersionsLoaded = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname === `/api/processes/${code}/versions` &&
+        url.searchParams.get('versionPrefix') === published.version
+      )
+    })
+    await page.getByRole('combobox', { name: /版本|Version/i }).fill(published.version)
+    expect((await filteredVersionsLoaded).ok()).toBeTruthy()
+    await chooseOpenSelectOption(page, published.version)
+    await page.getByRole('button', { name: /下一步|Next/i }).click()
+    await page.getByRole('combobox', { name: /别名|Alias/i }).fill('production')
+    const reviewedRoute = page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return (
+        response.request().method() === 'GET' &&
+        url.pathname === '/api/deployment-routes' &&
+        url.searchParams.get('processCode') === code &&
+        url.searchParams.get('alias') === 'production'
+      )
+    })
+    await page.getByRole('button', { name: /下一步|Next/i }).click()
+    const routeResponse = await reviewedRoute
+    expect(routeResponse.ok(), await routeResponse.text()).toBeTruthy()
+    expect(await routeResponse.json()).toEqual(originalRoute)
+    await expect(page.getByText(/当前路由修订号|Current route revision/i)).toContainText(
+      baseline.routeRevision
+    )
+    await expect(
+      page
+        .getByText(/^当前稳定版本$|^Current stable version$/)
+        .locator('xpath=following-sibling::dd[1]')
+    ).toHaveText(published.version)
+
+    const reviewedVersion = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' && new URL(response.url()).pathname === detailPath
+    )
+    await page.getByRole('button', { name: /审阅版本|Review version/i }).click()
+    const detailResponse = await reviewedVersion
+    expect(detailResponse.ok(), await detailResponse.text()).toBeTruthy()
+    expect(await detailResponse.json()).toEqual(original)
+    const dialog = page.getByRole('dialog', { name: /已发布版本|Published version/i })
+    await expect(dialog).toBeVisible()
+    const source = dialog.getByLabel(/已发布 XML 源码|Published XML source/i)
+    await expect(source).toHaveText(originalXml)
+    expect(await source.textContent()).toBe(originalXml)
+    await expect(source).not.toContainText('later-unpublished-draft')
+    await expect(dialog.getByText(original.artifactDigest, { exact: true })).toBeVisible()
+    await expect(dialog.getByText(draft.revision, { exact: true })).toBeVisible()
+    await expect(dialog.locator('[data-flow-preview="ready"]')).toBeVisible()
+    await shot(page, 'published-version-review-after-draft-deletion')
+
+    // Review must remain read-only. Server tests separately assert that artifact reads never prepare a runtime.
+    expect(browserMutations).toEqual([])
+    expect(
+      await getJson<components['schemas']['DeploymentRouteResponse']>(request, routePath)
+    ).toEqual(originalRoute)
+    await test.info().attach('published-version-review-evidence', {
+      contentType: 'application/json',
+      body: JSON.stringify(
+        {
+          processCode: code,
+          version: published.version,
+          sourceRevision: draft.revision,
+          artifactDigest: original.artifactDigest,
+          routeRevision: baseline.routeRevision,
+          browserMutations,
+        },
+        null,
+        2
+      ),
+    })
+    await assertNoPageErrors(errors)
+  })
+
   test('deploy wizard canary → evaluate health → abort via Vite proxy', async ({
     page,
     request,
@@ -450,7 +610,9 @@ test.describe('Real-mode Operate UI tour', () => {
         version: v2.version,
       })
     )
-    await expect(page.getByText(/部署成功|Deployed/i)).toBeVisible({ timeout: TIMEOUT })
+    await expect(page.getByText(/^(部署已提交|Deployment submitted)$/i)).toBeVisible({
+      timeout: TIMEOUT,
+    })
     await shot(page, '122-real-canary-success')
 
     await page.getByRole('button', { name: /查看部署/i }).click()
@@ -466,14 +628,15 @@ test.describe('Real-mode Operate UI tour', () => {
         new URL(response.url()).pathname === `/api/deployments/${canary.id}/canary/evaluate`
     )
     await page.getByRole('button', { name: /健康评估|Evaluate Health/i }).click()
-    expect((await healthResponse).ok()).toBeTruthy()
-    await expect(
-      page
-        .getByText(
-          /灰度版本健康|灰度样本不足|灰度版本不健康|More canary samples|unhealthy|healthy/i
-        )
-        .first()
-    ).toBeVisible({ timeout: TIMEOUT })
+    const evaluated = await healthResponse
+    expect(evaluated.ok(), await evaluated.text()).toBeTruthy()
+    expect(await evaluated.json()).toMatchObject({
+      deployment: { id: canary.id },
+      decision: 'insufficient_data',
+    })
+    await expect(page.getByText(/^(灰度样本不足|Insufficient canary samples)$/i)).toBeVisible({
+      timeout: TIMEOUT,
+    })
     await shot(page, '124-real-canary-health')
 
     await page.getByRole('button', { name: /中止灰度|Abort/i }).click()
@@ -488,7 +651,9 @@ test.describe('Real-mode Operate UI tour', () => {
     const aborted = (await abortedBody.json()) as DeploymentResult
     expect(aborted.status).toBe('aborted')
     await expect(
-      page.locator('.ant-message-notice').filter({ hasText: /灰度已中止|Aborted|中止/i })
+      page
+        .locator('.ant-message-notice')
+        .filter({ hasText: /灰度中止已提交|Canary abort committed/i })
     ).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '125-real-canary-aborted')
     await assertNoPageErrors(errors)
@@ -546,8 +711,15 @@ test.describe('Real-mode Operate UI tour', () => {
         new URL(response.url()).pathname === `/api/deployments/${canary.id}/canary/evaluate`
     )
     await page.getByRole('button', { name: /健康评估|Evaluate Health/i }).click()
-    expect((await healthResponse).ok()).toBeTruthy()
-    await expect(page.getByText('灰度版本健康')).toBeVisible({ timeout: TIMEOUT })
+    const evaluated = await healthResponse
+    expect(evaluated.ok(), await evaluated.text()).toBeTruthy()
+    expect(await evaluated.json()).toMatchObject({
+      deployment: { id: canary.id },
+      decision: 'healthy',
+    })
+    await expect(page.getByText(/^(灰度评估通过|Canary health check passed)$/i)).toBeVisible({
+      timeout: TIMEOUT,
+    })
     await shot(page, '127-real-promote-healthy')
 
     await page.getByRole('button', { name: /全量发布|Promote/i }).click()
@@ -841,7 +1013,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.ant-message-notice')
-        .filter({ hasText: /灰度权重已更新|灰度比例已更新|updated/i })
+        .filter({ hasText: /灰度权重变更已提交|Canary weight change committed/i })
     ).toBeVisible({ timeout: TIMEOUT })
     await expect(
       page.getByText(`${updated.canaryWeightBps / 100}%`, { exact: false }).first()
@@ -1483,7 +1655,12 @@ test.describe('Real-mode Operate UI tour', () => {
     } else {
       await page.locator('.anticon-check-square').first().click()
     }
-    await expect(page.getByText(/流程验证|Validation|验证/i).first()).toBeVisible({
+    await expect(
+      page
+        .locator('.validation-result-panel')
+        .getByText(/流程验证|Validation/i)
+        .first()
+    ).toBeVisible({
       timeout: TIMEOUT,
     })
     await shot(page, '201-real-designer-validate')
@@ -1507,9 +1684,7 @@ test.describe('Real-mode Operate UI tour', () => {
       .click()
     expect((await saveResponse).ok()).toBeTruthy()
     await expect(
-      page
-        .locator('.ant-message-notice')
-        .filter({ hasText: /服务器草稿已保存|Server draft saved/i })
+      page.locator('.ant-message-notice').filter({ hasText: /已保存到流程管理|saved/i })
     ).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '203-real-designer-saved')
 
@@ -1661,9 +1836,7 @@ test.describe('Real-mode Operate UI tour', () => {
       .click()
     expect((await saveResponse).ok()).toBeTruthy()
     await expect(
-      page
-        .locator('.ant-message-notice')
-        .filter({ hasText: /服务器草稿已保存|Server draft saved/i })
+      page.locator('.ant-message-notice').filter({ hasText: /已保存到流程管理|saved/i })
     ).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '214-real-palette-saved')
 
@@ -1809,12 +1982,14 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: new RegExp(`^${appliedName}$`) })
+        .filter({ has: page.getByText(appliedName, { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,
     })
-    await expect(page.locator('.x6-node').filter({ hasText: /^Marker$/ })).toHaveCount(0)
+    await expect(
+      page.locator('.x6-node').filter({ has: page.getByText('Marker', { exact: true }) })
+    ).toHaveCount(0)
     await shot(page, '233-real-xml-visual')
 
     const saveResponse = page.waitForResponse(
@@ -1918,7 +2093,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: /^Marker$/ })
+        .filter({ has: page.getByText('Marker', { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,
@@ -1938,9 +2113,7 @@ test.describe('Real-mode Operate UI tour', () => {
       .click()
     expect((await saveResponse).ok()).toBeTruthy()
     await expect(
-      page
-        .locator('.ant-message-notice')
-        .filter({ hasText: /服务器草稿已保存|Server draft saved/i })
+      page.locator('.ant-message-notice').filter({ hasText: /已保存到流程管理|saved/i })
     ).toBeVisible({ timeout: TIMEOUT })
 
     const saved = await getJson<ProcessDraft>(request, `/api/processes/${code}`)
@@ -1997,22 +2170,15 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(page.locator('.flow-debugger-panel')).toBeVisible({ timeout: TIMEOUT })
     await shot(page, '260-real-debug-open')
 
-    // Browser simulation: start should advance past ready.
-    // Ant icon buttons expose names like "play-circle 开始".
-    await page
-      .locator('.flow-debugger-panel')
-      .getByRole('button', { name: /开始|Start/i })
-      .click()
-    await expect
-      .poll(
-        async () =>
-          page
-            .locator('.flow-debugger-panel .ant-tag')
-            .filter({ hasText: /完成|completed|错误|error|运行|running|暂停|paused/i })
-            .count(),
-        { timeout: TIMEOUT }
-      )
-      .toBeGreaterThan(0)
+    const panel = page.locator('.flow-debugger-panel')
+    await panel.getByRole('button', { name: /开始|Start/i }).click()
+    await expect(panel.getByText(/^(已完成|Completed)$/i)).toBeVisible({ timeout: TIMEOUT })
+    await expect(
+      panel
+        .locator('.variable-item')
+        .filter({ hasText: 'version_marker' })
+        .locator('.variable-value')
+    ).toHaveText('"debug-ok"')
     await shot(page, '261-real-debug-simulation')
 
     // Engine preview executes draft XML via /api/executions/preview (no publish required).
@@ -2089,10 +2255,7 @@ test.describe('Real-mode Operate UI tour', () => {
       code,
       name: 'Real Vite Breakpoint Draft',
       type: 'TBBPM',
-      // Exercise the supported local assignment path through pause, step and continue.
-      xml: markerProcessXml(code, 'bp')
-        .replace('<output target="version_marker" dataType="java.lang.String"/>', '')
-        .replace('<code><![CDATA["bp"]]></code>', '<code><![CDATA[version_marker = "bp"]]></code>'),
+      xml: markerProcessXml(code, 'bp'),
       tags: ['real-vite'],
     })
 
@@ -2189,17 +2352,10 @@ test.describe('Real-mode Operate UI tour', () => {
       code,
       name: 'Real Vite Conditional BP Draft',
       type: 'TBBPM',
-      // The local assignment preview deliberately rejects engine output mappings.
-      xml: markerProcessXml(code, 'bpcond')
-        .replace(
-          '<var name="version_marker"',
-          '<var name="hit" dataType="java.lang.Boolean" inOutType="param"/><var name="version_marker"'
-        )
-        .replace('<output target="version_marker" dataType="java.lang.String"/>', '')
-        .replace(
-          '<code><![CDATA["bpcond"]]></code>',
-          '<code><![CDATA[version_marker = "bpcond"]]></code>'
-        ),
+      xml: markerProcessXml(code, 'bpcond').replace(
+        '<var name="version_marker"',
+        '<var name="hit" dataType="java.lang.Boolean" inOutType="param"/><var name="version_marker"'
+      ),
       tags: ['real-vite'],
     })
 
@@ -2310,7 +2466,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: /^Marker$/ })
+        .filter({ has: page.getByText('Marker', { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,
@@ -2374,10 +2530,12 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: new RegExp(`^${importedName}$`) })
+        .filter({ has: page.getByText(importedName, { exact: true }) })
         .first()
     ).toBeVisible({ timeout: TIMEOUT })
-    await expect(page.locator('.x6-node').filter({ hasText: /^Marker$/ })).toHaveCount(0)
+    await expect(
+      page.locator('.x6-node').filter({ has: page.getByText('Marker', { exact: true }) })
+    ).toHaveCount(0)
     await expect(page.locator('.x6-node').filter({ hasText: '自动任务' })).toHaveCount(0)
     await shot(page, '284-real-import-xml')
 
@@ -2386,7 +2544,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: /^Marker$/ })
+        .filter({ has: page.getByText('Marker', { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,
@@ -2423,7 +2581,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: /^Marker$/ })
+        .filter({ has: page.getByText('Marker', { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,
@@ -2477,7 +2635,7 @@ test.describe('Real-mode Operate UI tour', () => {
 
     await page
       .locator('.x6-node')
-      .filter({ hasText: /^Marker$/ })
+      .filter({ has: page.getByText('Marker', { exact: true }) })
       .first()
       .click()
     await page.getByRole('button', { name: /复制（Ctrl\+C）|Copy \(Ctrl\+C\)/i }).click()
@@ -2546,7 +2704,7 @@ test.describe('Real-mode Operate UI tour', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: /^Marker$/ })
+        .filter({ has: page.getByText('Marker', { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,
@@ -2747,10 +2905,8 @@ test.describe('Real-mode Operate UI tour', () => {
       .toBe(1)
     await shot(page, '311-real-align-left')
 
-    await toolbar.getByRole('button', { name: '更多画布操作' }).click()
-    await page.getByRole('menuitem', { name: /放大（Ctrl|Zoom in/i }).click()
-    await toolbar.getByRole('button', { name: '更多画布操作' }).click()
-    await page.getByRole('menuitem', { name: /缩小（Ctrl|Zoom out/i }).click()
+    await page.getByRole('button', { name: /^(放大|Zoom in)$/i }).click()
+    await page.getByRole('button', { name: /^(缩小|Zoom out)$/i }).click()
     await toolbar.getByRole('button', { name: /适应画布|Fit to canvas/i }).click()
     await toolbar.getByRole('button', { name: '更多画布操作' }).click()
     await page.getByRole('menuitem', { name: /重置视图|Reset view/i }).click()
@@ -2825,7 +2981,12 @@ test.describe('Real-mode Operate UI tour', () => {
 
     // Seeded Marker BPMN should validate cleanly before we mutate the canvas.
     await page.getByRole('button', { name: /验证流程|Validate/i }).click()
-    await expect(page.getByText(/流程验证|Validation|验证/i).first()).toBeVisible({
+    await expect(
+      page
+        .locator('.validation-result-panel')
+        .getByText(/流程验证|Validation/i)
+        .first()
+    ).toBeVisible({
       timeout: TIMEOUT,
     })
     await expect(page.getByText(/0 个错误|0 errors|通过|passed|✓/i).first()).toBeVisible({

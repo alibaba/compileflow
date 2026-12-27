@@ -45,6 +45,12 @@ on:
       - '!compileflow-workbench/web/src/shared/config/__tests__/siteEntry.test.ts'
       - 'docs/specs/openapi/**'
       - 'examples/spring-boot-durable-postgresql/**'
+      - 'examples/spring-boot-deployment/**'
+      - 'cf'
+      - 'scripts/verify_durable_recovery.py'
+      - 'scripts/recovery_databases.py'
+      - 'scripts/verify_database_contract_evidence.py'
+      - 'scripts/tests/test_verify_durable_recovery.py'
       - 'examples/standalone/**'
       - 'release-baselines.json'
       - 'scripts/check_architecture_boundaries.py'
@@ -140,6 +146,12 @@ on:
       - '!compileflow-workbench/web/src/shared/config/__tests__/siteEntry.test.ts'
       - 'docs/specs/openapi/**'
       - 'examples/spring-boot-durable-postgresql/**'
+      - 'examples/spring-boot-deployment/**'
+      - 'cf'
+      - 'scripts/verify_durable_recovery.py'
+      - 'scripts/recovery_databases.py'
+      - 'scripts/verify_database_contract_evidence.py'
+      - 'scripts/tests/test_verify_durable_recovery.py'
       - 'examples/standalone/**'
       - 'release-baselines.json'
       - 'scripts/check_architecture_boundaries.py'
@@ -206,8 +218,8 @@ permissions:
 
 env:
   PYTHONDONTWRITEBYTECODE: '1'
-  # Back off on transient Central responses without replaying builds or adding requests.
-  MAVEN_ARGS: -Daether.transport.http.retryHandler.interval.central=10000
+  # The repository wrapper starts the JVM directly. Keep Resolver's Retry-After handling.
+  MAVEN_OPTS: -Daether.transport.http.retryHandler.interval.central=10000
 
 jobs:
   durable-jvm:
@@ -246,6 +258,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Install repository Markdown check dependencies
         if: matrix.java == '17'
@@ -448,6 +463,9 @@ jobs:
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
 
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
+
       - name: Run non-skippable PostgreSQL contracts
         env:
           COMPILEFLOW_DURABLE_POSTGRES_URL: jdbc:postgresql://127.0.0.1:5432/compileflow_durable
@@ -546,6 +564,9 @@ jobs:
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
 
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
+
       - name: Run non-skippable MySQL Store contract
         run: |
           ./mvnw clean test \
@@ -614,7 +635,7 @@ jobs:
   durable-example:
     name: Durable PostgreSQL example
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 60 || 20 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -639,6 +660,28 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
+
+      - name: Verify deployment and recovery after a worker crash on isolated PostgreSQL
+        run: |
+          python3 -B -m unittest scripts.tests.test_verify_durable_recovery
+          mkdir -p "$RUNNER_TEMP/recovery"
+          options=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            options+=(--databases)
+          fi
+          ./cf verify "${options[@]}" --json > "$RUNNER_TEMP/recovery/verified.json"
+          python3 -m json.tool "$RUNNER_TEMP/recovery/verified.json" > /dev/null
+
+      - name: Upload verified recovery case names
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolated-postgres-recovery
+          path: ${{ runner.temp }}/recovery/verified.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Run executable Durable example
         run: |
@@ -718,6 +761,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Build and verify Durable release artifacts
         run: |
@@ -812,6 +858,9 @@ jobs:
 
       - name: Clean restored Maven dependencies
         uses: ./.github/actions/maven-cache-clean
+
+      - name: Verify Maven distribution before building
+        run: sh .mvn/bootstrap-maven.sh
 
       - name: Verify independent BOM consumer dependency graphs
         run: python3 scripts/verify_bom_consumers.py --output "${RUNNER_TEMP}/bom-consumers"

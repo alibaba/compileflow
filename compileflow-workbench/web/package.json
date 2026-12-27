@@ -20,6 +20,7 @@
     "test:e2e": "playwright test",
     "test:e2e:smoke": "playwright test --config playwright.smoke.config.ts",
     "test:e2e:integration": "playwright test --config playwright.integration.config.ts",
+    "test:e2e:durable-preview": "playwright test --config playwright.durable-preview.config.ts",
     "test:e2e:real": "playwright test --config playwright.real.config.ts",
     "test:e2e:secured": "playwright test --config playwright.secured.config.ts",
     "test:e2e:aio": "playwright test --config playwright.aio.config.ts",

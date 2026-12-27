@@ -20,9 +20,21 @@ import java.util.Objects;
  *
  * @author yusu
  */
-public record ValidationFailure(String message) {
+public record ValidationFailure(String message, String nodeId, String fieldPath) {
     public ValidationFailure {
         Objects.requireNonNull(message, "message");
+    }
+
+    public ValidationFailure(String message) {
+        this(message, null, null);
+    }
+
+    /**
+     * Fills missing authoring location fields without changing an already precise location.
+     */
+    public ValidationFailure at(String nodeId, String fieldPath) {
+        return new ValidationFailure(message, this.nodeId == null ? nodeId : this.nodeId,
+                this.fieldPath == null ? fieldPath : this.fieldPath);
     }
 
     /**

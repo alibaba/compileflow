@@ -156,11 +156,26 @@ public final class DurableExecutionContext {
         if (action.execution() != ActionExecution.EFFECT) {
             throw new IllegalArgumentException("Action is not an Effect: " + elementId);
         }
-        Map<String, Object> input = actions.materializeInput(elementId, action, state, lexicalBindings);
-        EffectRecoveryPlan recoveryPlan = recoveryPlan(action.effectPolicy(), state, lexicalBindings);
-        if (recoveryPlan.mode() == EffectRecoveryPlan.Mode.RECONCILE && action.effectPolicy().reconcileAction() == null) {
-            throw new IllegalArgumentException("Dynamic RECONCILE recovery requires a reconcileAction: " + elementId);
+        // The plan can be assigned by earlier steps or supplied by the current loop item.
+        // Resolve it before evaluating any application input expressions for this occurrence.
+        EffectPolicyPlan policy = action.effectPolicy();
+        EffectRecoveryPlan recoveryPlan;
+        if (policy.dynamic()) {
+            String source = policy.recoveryPlanVariable();
+            Object value = lexicalBindings.containsKey(source) ? lexicalBindings.get(source) : state.get(source);
+            if (!(value instanceof EffectRecoveryPlan plan)) {
+                return Preparation.failed("INVALID_EFFECT_RECOVERY_PLAN",
+                        "Effect '" + elementId + "' requires a non-null EffectRecoveryPlan in recoveryPlanVariable");
+            }
+            if (plan.mode() == EffectRecoveryPlan.Mode.RECONCILE && policy.reconcileAction() == null) {
+                return Preparation.failed("MISSING_RECONCILE_ACTION",
+                        "Effect '" + elementId + "' selected RECONCILE without a reconcileAction");
+            }
+            recoveryPlan = plan;
+        } else {
+            recoveryPlan = staticRecoveryPlan(policy);
         }
+        Map<String, Object> input = actions.materializeInput(elementId, action, state, lexicalBindings);
         final Map<String, Object> detachedInput;
         try {
             detachedInput = serializer.detachActionInput(elementId, input);
@@ -170,17 +185,7 @@ public final class DurableExecutionContext {
         return Preparation.ready(new EffectRequest(elementId, recoveryPlan, detachedInput));
     }
 
-    private static EffectRecoveryPlan recoveryPlan(EffectPolicyPlan policy, Map<String, Object> state,
-            Map<String, Object> lexicalBindings) {
-        if (policy.dynamic()) {
-            String source = policy.recoveryPlanVariable();
-            Object value = lexicalBindings.containsKey(source) ? lexicalBindings.get(source) : state.get(source);
-            if (!(value instanceof EffectRecoveryPlan plan)) {
-                throw new IllegalArgumentException(
-                        "Effect recoveryPlanVariable '" + source + "' does not contain an EffectRecoveryPlan");
-            }
-            return plan;
-        }
+    private static EffectRecoveryPlan staticRecoveryPlan(EffectPolicyPlan policy) {
         return switch (policy.recovery()) {
             case MANUAL -> EffectRecoveryPlan.manual();
             case RETRY -> EffectRecoveryPlan.retry(policy.maxAttempts(), policy.recoveryDelay(),
@@ -280,10 +285,12 @@ public final class DurableExecutionContext {
             return new Preparation<>(Objects.requireNonNull(value, "value"), null);
         }
 
+        private static <T> Preparation<T> failed(String code, String message) {
+            return new Preparation<>(null, new FrontierStepResult.Failed(code, message));
+        }
+
         private static <T> Preparation<T> encodingLimit() {
-            return new Preparation<>(null,
-                    new FrontierStepResult.Failed(DurableEncodingLimitException.FAILURE_CODE,
-                            DurableEncodingLimitException.FAILURE_MESSAGE));
+            return failed(DurableEncodingLimitException.FAILURE_CODE, DurableEncodingLimitException.FAILURE_MESSAGE);
         }
     }
 
@@ -361,9 +368,8 @@ public final class DurableExecutionContext {
                 throw new IllegalArgumentException(
                         "Called Process result is missing declared output '" + binding.source() + "'");
             }
-            Class<?> targetType = serializer.resolveJavaClass(binding.targetType());
-            Object value = source.get(binding.source());
-            updates.put(binding.target(), value == null ? null : DataTypes.transfer(value, targetType));
+            updates.put(binding.target(),
+                    serializer.convertProcessCallValue(binding.target(), source.get(binding.source())));
         }
         return Collections.unmodifiableMap(updates);
     }

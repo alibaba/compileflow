@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.bpmn.validation;
 
 import com.alibaba.compileflow.engine.CompileFlowException;
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import com.alibaba.compileflow.engine.bpmn.model.Activity;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnElementContainer;
 import com.alibaba.compileflow.engine.bpmn.model.BpmnModel;
@@ -211,6 +212,7 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
     private void validateNodeContract(BpmnModel model, FlowNode node, Map<String, Variable> processVariables,
             List<ValidationFailure> messages) {
         Set<String> processVariableNames = processVariables.keySet();
+        int firstActionFailure = messages.size();
         if (node instanceof ServiceTask serviceTask && serviceTask.getAction() == null) {
             messages.add(ValidationFailure.of("BPMN serviceTask must declare one cf:action, id=" + node.getId()));
         }
@@ -229,6 +231,9 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
                     actionOwner.getAction() == null ? null : actionOwner.getAction().getInvocationPolicy(), messages);
             ExecutableModelValidation.validateEffectPolicy("BPMN", "action on node " + node.getId(),
                     actionOwner.getAction(), messages);
+        }
+        for (int index = firstActionFailure; index < messages.size(); index++) {
+            messages.set(index, messages.get(index).at(node.getId(), "action"));
         }
         if (node instanceof Gateway gateway) {
             validateGatewayDirection(gateway, messages);
@@ -311,13 +316,16 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
 
     private void validateScriptTask(ScriptTask scriptTask, Set<String> processVariableNames,
             List<ValidationFailure> messages) {
+        int firstFailure = messages.size();
         if (StringUtils.isBlank(scriptTask.getScriptFormat())) {
-            messages.add(ValidationFailure.of(
-                    "BPMN scriptTask must declare a non-blank scriptFormat, id=" + scriptTask.getId()));
+            messages.add(ValidationFailure
+                .of("BPMN scriptTask must declare a non-blank scriptFormat, id=" + scriptTask.getId())
+                .at(scriptTask.getId(), "scriptFormat"));
         }
         if (StringUtils.isBlank(scriptTask.getScript())) {
-            messages.add(ValidationFailure.of(
-                    "BPMN scriptTask must contain a non-blank script, id=" + scriptTask.getId()));
+            messages.add(ValidationFailure
+                .of("BPMN scriptTask must contain a non-blank script, id=" + scriptTask.getId())
+                .at(scriptTask.getId(), "script"));
         }
         Action action = scriptTask.toScriptAction();
         String location = "scriptTask " + scriptTask.getId();
@@ -325,6 +333,9 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
         ExecutableModelValidation.validateInvocationPolicy("BPMN", "invocationPolicy on " + location,
                 scriptTask.getInvocationPolicy(), messages);
         ExecutableModelValidation.validateEffectPolicy("BPMN", location, action, messages);
+        for (int index = firstFailure; index < messages.size(); index++) {
+            messages.set(index, messages.get(index).at(scriptTask.getId(), "script"));
+        }
     }
 
     private void validateCallActivity(CallActivity callActivity, Set<String> processVariableNames,
@@ -379,28 +390,38 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
 
     private void validateMessageReference(BpmnModel model, String elementName, String elementId, String messageRef,
             List<ValidationFailure> messages) {
+        String problem = messageReferenceProblem(model, messageRef);
+        if (problem != null) {
+            messages.add(ValidationFailure
+                .of("Executable BPMN " + elementName + " " + problem + ", id=" + elementId)
+                .at(elementId, "messageRef"));
+        }
+    }
+
+    private static String messageReferenceProblem(BpmnModel model, String messageRef) {
         if (StringUtils.isBlank(messageRef)) {
-            messages.add(ValidationFailure.of(
-                    "Executable BPMN " + elementName + " must declare messageRef, id=" + elementId));
-            return;
+            return "must declare messageRef";
         }
-        List<Message> messageDefinitions = model.getMessages();
-        if (messageDefinitions == null) {
-            messages.add(ValidationFailure.of(
-                    "BPMN " + elementName + " messageRef cannot be resolved because message definitions are null, id=" + elementId));
-            return;
+        if (model.getMessages() == null) {
+            return "messageRef cannot be resolved because message definitions are null";
         }
-        List<Message> matchingMessages = messageDefinitions
+        List<Message> matches = model
+            .getMessages()
             .stream()
             .filter(message -> message != null && messageRef.equals(message.getId()))
-            .collect(Collectors.toList());
-        if (matchingMessages.size() != 1) {
-            messages.add(ValidationFailure.of(
-                    "BPMN " + elementName + " messageRef must resolve to exactly one message, id=" + elementId
-                    + ", messageRef=" + messageRef));
-        } else if (StringUtils.isBlank(matchingMessages.get(0).getName())) {
-            messages.add(ValidationFailure.of(
-                    "BPMN " + elementName + " message must declare a non-blank name, id=" + elementId + ", messageRef=" + messageRef));
+            .toList();
+        if (matches.size() != 1) {
+            return "messageRef must resolve to exactly one message, messageRef=" + messageRef;
+        }
+        String name = matches.get(0).getName();
+        if (StringUtils.isBlank(name)) {
+            return "message must declare a non-blank name, messageRef=" + messageRef;
+        }
+        try {
+            ProcessIdentifiers.optionalEvent(name);
+            return null;
+        } catch (IllegalArgumentException invalid) {
+            return "message name for messageRef=" + messageRef + " is invalid: " + invalid.getMessage();
         }
     }
 
@@ -587,20 +608,24 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
             List<ValidationFailure> messages) {
         String collection = loop.getCollection();
         if (!processVariableNames.contains(collection) && !visibleLexicalVariableNames.contains(collection)) {
-            messages.add(ValidationFailure.of(
-                    "BPMN multi-instance cf:collection must reference a declared process variable or an enclosing multi-instance variable, id="
-                    + activity.getId() + ", collection=" + collection));
+            messages.add(ValidationFailure
+                .of(
+                        "BPMN multi-instance cf:collection must reference a declared process variable or an enclosing multi-instance variable, id="
+                        + activity.getId() + ", collection=" + collection)
+                .at(activity.getId(), "collection"));
         }
 
         Set<String> unavailableLocalNames = new LinkedHashSet<>(processVariableNames);
         unavailableLocalNames.addAll(visibleLexicalVariableNames);
-        rejectLexicalCollision(activity.getId(), "cf:item", loop.getItem(), unavailableLocalNames, messages);
-        rejectLexicalCollision(activity.getId(), "cf:index", loop.getIndex(), unavailableLocalNames, messages);
+        rejectLexicalCollision(activity.getId(), "item", loop.getItem(), unavailableLocalNames, messages);
+        rejectLexicalCollision(activity.getId(), "index", loop.getIndex(), unavailableLocalNames, messages);
 
         if (StringUtils.isNotBlank(loop.getTarget()) && !processVariableNames.contains(loop.getTarget())) {
-            messages.add(ValidationFailure.of(
-                    "BPMN multi-instance cf:target must reference a declared process variable, id=" + activity.getId()
-                    + ", target=" + loop.getTarget()));
+            messages.add(ValidationFailure
+                .of(
+                        "BPMN multi-instance cf:target must reference a declared process variable, id="
+                        + activity.getId() + ", target=" + loop.getTarget())
+                .at(activity.getId(), "output.target"));
         }
         if (StringUtils.isNotBlank(loop.getSource())) {
             var output = model
@@ -610,13 +635,17 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
                 .findFirst()
                 .orElse(null);
             if (output == null) {
-                messages.add(ValidationFailure.of(
-                        "BPMN multi-instance cf:source must reference a declared process variable, id="
-                        + activity.getId() + ", source=" + loop.getSource()));
+                messages.add(ValidationFailure
+                    .of(
+                            "BPMN multi-instance cf:source must reference a declared process variable, id="
+                            + activity.getId() + ", source=" + loop.getSource())
+                    .at(activity.getId(), "output.source"));
             } else if (!ProcessVariableContainer.VARIABLE_TYPE_INNER.equals(output.getInOutType())) {
-                messages.add(ValidationFailure.of(
-                        "BPMN multi-instance cf:source must reference an inner process variable, id=" + activity.getId()
-                        + ", source=" + loop.getSource()));
+                messages.add(ValidationFailure
+                    .of(
+                            "BPMN multi-instance cf:source must reference an inner process variable, id="
+                            + activity.getId() + ", source=" + loop.getSource())
+                    .at(activity.getId(), "output.source"));
             }
         }
     }
@@ -624,9 +653,12 @@ public final class BpmnModelValidator extends AbstractFlowModelValidator {
     private void rejectLexicalCollision(String activityId, String attribute, String variableName,
             Set<String> unavailableNames, List<ValidationFailure> messages) {
         if (StringUtils.isNotBlank(variableName) && unavailableNames.contains(variableName)) {
-            messages.add(ValidationFailure.of(
-                    "BPMN multi-instance " + attribute + " must not shadow a process or enclosing lexical variable, id="
-                    + activityId + ", variable=" + variableName));
+            messages.add(ValidationFailure
+                .of(
+                        "BPMN multi-instance cf:" + attribute
+                        + " must not shadow a process or enclosing lexical variable, id=" + activityId + ", variable="
+                        + variableName)
+                .at(activityId, attribute));
         }
     }
 

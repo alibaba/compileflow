@@ -125,13 +125,30 @@ The resulting set must be non-empty and contain at most 10,000 keys; there is no
 
 ## Publish An Immutable Version
 
+Review the proposed artifact before publication. If `order.rule` calls a pricing process at `priceOrder`,
+the review shows which exact version that site binds. The default control plane rejects classpath calls and
+child versions missing from the repository.
+
+```java
+var ref = ProcessRef.version("default", "order.rule", "2026-07-15-001");
+var source = ProcessDefinition.inline(ProcessModelType.TBBPM, "order.rule", flowXml);
+var command = new PublishProcessVersionCommand(ref, source, "alice", metadata);
+var review = deploymentService.previewPublication(command);
+var pricingVersion = review.callBindings().stream()
+        .filter(call -> "priceOrder".equals(call.callSiteId()))
+        .findFirst()
+        .orElseThrow()
+        .target();
+```
+
+The check does not save a version, project an artifact or change an Alias. Use `review.alreadyPublished()`
+to see if the repository already holds this version and definition. A review cannot reserve a version.
+To enforce the reviewed artifact at publication, supply `review.artifactDigest()` as the digest precondition.
+The artifact digest includes direct calls and their exact target versions. Engine preflight reports source bytes separately.
+
 ```java
 PublishedProcessVersion published = deploymentService.publish(
-        new PublishProcessVersionCommand(
-                ProcessRef.version("default", "order.rule", "2026-07-15-001"),
-                ProcessDefinition.inline(ProcessModelType.TBBPM, "order.rule", flowXml),
-                "alice",
-                metadata));
+        new PublishProcessVersionCommand(ref, source, review.artifactDigest(), "alice", metadata));
 ```
 
 Publishing checks the version identifier, content size, actor, and any supplied `expectedArtifactDigest`, then saves the exact source.

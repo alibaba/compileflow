@@ -14,6 +14,8 @@
 /**
  * Implementation of the Deploy control plane: immutable publication, rollout transitions, and projection convergence.
  *
- * <p>This is a first-party implementation package, not a supported application extension surface.</p>
+ * <p>Hosts may supply a {@link com.alibaba.compileflow.deploy.controlplane.ReleasePolicy} to check a
+ * {@link com.alibaba.compileflow.deploy.controlplane.ReleaseGraph}. The remaining types are first-party
+ * implementation details.</p>
  */
 package com.alibaba.compileflow.deploy.controlplane;

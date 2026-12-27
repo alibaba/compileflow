@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>CompileFlow · Workflow comparison</title>
+<style>
+  :root {
+    --ink: #172a37; --sub: #516474; --line: #d9e1e4; --wash: #f5f8f9;
+    --teal: #006654; --blue: #234eaa; --red: #a42e30; --amber: #87510a;
+    font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--wash);
+    font-variant-numeric: tabular-nums;
+  }
+  * { box-sizing: border-box }
+  body { max-width: 1100px; margin: auto; padding: 0 min(4%, 42px) 64px; overflow-wrap: anywhere }
+  header, .brand, .row, .checks, nav { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
+  header { min-height: 78px; padding: 16px 0; border-bottom: 1px solid var(--line) }
+  .brand { margin-right: auto; font-size: 18px; letter-spacing: -.5px }
+  .brand svg { color: var(--teal) }
+  #title { color: var(--sub); font-size: 14px; letter-spacing: normal }
+  button {
+    font: 600 13px/1.4 system-ui, sans-serif; color: var(--ink); background: white; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 7px; padding: 8px 14px;
+  }
+  button:hover { background: #e4edee }
+  button:focus-visible, summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px }
+  button[aria-pressed="true"], #print { background: var(--ink); border-color: var(--ink); color: white }
+  #print:hover { background: var(--teal) }
+  h1, h2, h3, p { margin: 0 }
+  h1 { font-size: clamp(26px, 4vw, 39px); line-height: 1.2; letter-spacing: -.04em; margin-bottom: 10px }
+  h2 { font-size: 20px; letter-spacing: -.02em; margin-right: auto }
+  h3 { font-size: 15px; font-weight: 650; white-space: pre-wrap }
+  p, .muted, .index { color: var(--sub) }
+  #summary { font-weight: 550; color: var(--ink) }
+  #summary a, #verdict a { color: var(--blue); text-underline-offset: 3px }
+  #verdict { margin: 14px 0 8px; border-left: 4px solid; padding-left: 12px }
+  #verdict strong { font-size: 18px }
+  #scope { margin-top: 24px }
+  .eyebrow { color: var(--teal); font-weight: 700; font-size: 12px; letter-spacing: .1em; margin: 32px 0 6px }
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); margin: 24px 0 10px; gap: 1px; background: var(--line) }
+  .metrics, article { border: 1px solid var(--line); border-radius: 12px; overflow: hidden }
+  .metric { padding: 16px 20px; background: white; font-size: 14px; color: var(--sub) }
+  .metric strong { display: block; font-size: 32px; line-height: 1.25; letter-spacing: -.03em }
+  .passed { color: var(--teal) }
+  .failed { color: var(--red) }
+  .changed { color: var(--blue) }
+  .incomplete { color: var(--amber) }
+  .hint { font-size: 13px }
+  .section { margin: 32px 0 12px }
+  #contract summary { cursor: pointer; padding: 12px 18px }
+  #contract summary:focus-visible { outline-offset: -3px }
+  .probe { margin-top: 10px; background: white; border: 1px solid var(--line); border-radius: 10px }
+  .probe summary code { font-weight: 650 }
+  .probe summary strong { display: inline-block; margin-left: 10px; font-size: 13px }
+  .probe summary span { margin-left: 10px }
+  .rule { border-top: 1px solid var(--line); padding: 14px 18px }
+  .rule h3 { font-weight: 500 }
+  .rule p, .rule table { margin-top: 8px }
+  .rule table { background: var(--wash) }
+  .rule tbody th, .rule td { padding-block: 8px }
+  .rule tbody tr:last-child td:last-child code { color: var(--red); font-weight: 650 }
+  #hashes { margin: 8px 0; color: var(--sub); font-size: 13px }
+  #hashes p { padding: 0 18px 6px }
+  .visits { margin: 0 20px 14px; font-size: 13px; color: var(--sub) }
+  .visits summary { cursor: pointer }
+  .visits p { margin-top: 5px }
+  #site { max-width: 100%; padding: 8px; font: inherit; color: var(--ink); border: 1px solid #bdcbd0; border-radius: 7px; background: white }
+  #siteFilter { margin-bottom: 12px }
+  #siteFilter[hidden] { display: none }
+  #coverage { margin-top: 6px; font-weight: 550 }
+  .coverage { display: block; margin-top: 6px; font-size: 13px }
+  nav { gap: 6px }
+  nav button { padding: 7px 11px }
+  article { background: white; margin-top: 10px }
+  article > .row { padding: 16px 20px }
+  .index, code { font: 13px/1.5 ui-monospace, "SFMono-Regular", Consolas, monospace }
+  .badge { border-radius: 5px; font-size: 12px; font-weight: 650; padding: 3px 8px; background: #edf2f3; color: var(--sub) }
+  .badge.changed { background: #eaf0ff; color: var(--blue) }
+  .badge.incomplete { background: #fff2dc; color: var(--amber) }
+  .badge.added { background: #def5ed; color: var(--teal) }
+  .badge.removed { background: #fce9e7; color: var(--red) }
+  .checks { margin-left: auto; color: var(--sub); font-size: 13px }
+  .checks b { margin-left: 4px }
+  .checks span + span { border-left: 1px solid var(--line); padding-left: 10px }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px }
+  th, td { text-align: left; vertical-align: top; padding: 10px 20px; border-top: 1px solid #e6ecee }
+  thead th { padding-block: 7px; font-size: 12px; color: var(--sub); font-weight: 550; background: #f9fbfc }
+  tbody th { font-weight: 500 }
+  code { white-space: pre-wrap; unicode-bidi: isolate }
+  td:last-child code { color: var(--blue) }
+  td .missing { font-style: italic; color: var(--sub) }
+  td .digest, td:last-child .digest { display: block; font-size: 12px; color: var(--sub); margin-top: 4px }
+  .fields { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 16px; align-items: baseline }
+  .fields code { background: var(--wash); padding: 2px 8px; border-radius: 4px }
+  #empty { padding: 24px; text-align: center; border: 1px dashed #bdcbd0; border-radius: 12px }
+  @media screen and (max-width: 680px) {
+    header { min-height: 62px; gap: 6px }
+    #title { width: 100%; font-size: 12px }
+    .brand { gap: 4px; flex: 1; min-width: 120px; font-size: 16px }
+    .brand svg { width: 24px }
+    .metrics { grid-template-columns: repeat(2, 1fr) }
+    .metric, article > .row { padding: 12px }
+    .rule, #contract summary { padding: 12px }
+    .probe summary span { display: block; margin: 4px 0 0 16px }
+    .fields { padding: 0 12px 12px }
+    .checks { width: 100%; margin-left: 0 }
+    button, nav button { padding: 9px }
+    th, td { padding: 8px }
+    #cases thead th:first-child { width: 40% }
+    code { font-size: 12px }
+  }
+  @media screen { .filtered { display: none } }
+  @media print {
+    :root { background: white; font-size: 10pt }
+    body { max-width: none; padding: 0 }
+    header { min-height: 0; padding: 0 0 8px }
+    nav, button, #empty, #siteFilter { display: none }
+    .section, .eyebrow, .metrics { margin-top: 14px; break-after: avoid }
+    .metrics { grid-template-columns: repeat(4, 1fr) }
+    .metric, article > .row, td, th { padding: 6px 10px }
+    .metric strong, h1 { font-size: 18pt }
+    article, tr, .rule { break-inside: avoid; overflow: visible }
+    #contract summary { break-after: avoid }
+    article > .row { break-after: avoid }
+    code, .checks { font-size: 9pt }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 30 30" fill="none" aria-hidden="true">
+      <path d="M6 15h4c5 0 5-9 10-9h4M10 15c5 0 5 9 10 9h4" stroke="currentColor" stroke-width="2.5"/>
+      <g fill="currentColor"><circle cx="5" cy="15" r="4"/><circle cx="24" cy="6" r="4"/><circle cx="24" cy="24" r="4"/></g>
+    </svg>
+    <strong>CompileFlow</strong><span id="title">Workflow comparison</span>
+  </div>
+  <button id="lang" lang="zh-CN">中文</button>
+  <button id="print">Print all</button>
+</header>
+<main>
+  <noscript>Enable JavaScript to read this offline report. 请启用 JavaScript 查看离线报告。</noscript>
+  <div class="eyebrow" id="model"></div>
+  <h1 id="code"></h1>
+  <div id="verdict" class="row"></div>
+  <p id="summary"></p>
+  <div class="metrics" id="metrics"></div>
+  <p class="hint" id="note"></p>
+  <p id="coverage"></p>
+  <section id="contract" aria-labelledby="contractTitle" hidden>
+    <div class="row section"><h2 id="contractTitle"></h2><strong id="contractStatus"></strong></div>
+    <p class="hint" id="contractNote"></p>
+    <div id="probes"></div>
+    <details id="hashes"><summary></summary><p></p><p></p></details>
+  </section>
+  <section>
+    <div class="row section"><h2 id="casesTitle"></h2><nav id="filters"></nav></div>
+    <div class="row" id="siteFilter">
+      <label for="site" id="siteLabel"></label>
+      <select id="site"></select>
+      <span class="hint muted" aria-live="polite" id="matched"></span>
+    </div>
+    <p id="empty" hidden></p>
+    <div id="cases"></div>
+  </section>
+  <section>
+    <div class="row section"><h2 id="sourcesTitle"></h2></div>
+    <p class="hint" id="sourcesNote"></p>
+    <div id="sources"></div>
+  </section>
+  <p class="hint" id="scope"></p>
+</main>
+<script>
+  'use strict'
+  const data = JSON.parse(new TextDecoder().decode(
+    Uint8Array.from(atob('__COMPARISON_BASE64__'), ch => ch.charCodeAt(0))))
+  const get = id => document.getElementById(id)
+  let zh = navigator.language.toLowerCase().startsWith('zh'), filter = 'all'
+  const t = (en, cn) => zh ? cn : en
+  const before = () => t('Before', '变更前')
+  const after = () => t('After', '变更后')
+  const failed = c => c.beforeStatus !== 'PASS' || c.afterStatus !== 'PASS'
+
+  function el(tag, text, cls) {
+    const node = document.createElement(tag)
+    if (cls) node.className = cls
+    if (text != null) node.textContent = text
+    return node
+  }
+
+  function badge(status) {
+    const labels = { CHANGED: t('Changed', '有变化'), UNCHANGED: t('Unchanged', '无变化'),
+      INCOMPLETE: t('Incomplete', '未完成对比'), ADDED: t('Added', '新增'), REMOVED: t('Removed', '移除') }
+    return el('span', labels[status], 'badge ' + status.toLowerCase())
+  }
+
+  function table(first, rows, leftLabel = before(), rightLabel = after()) {
+    const result = el('table')
+    const header = result.createTHead().insertRow()
+    for (const label of [first, leftLabel, rightLabel]) header.append(el('th', label))
+    const body = result.createTBody()
+    for (const [field, left, right] of rows) {
+      const row = body.insertRow()
+      const key = el('th')
+      key.scope = 'row'
+      key.append(el('code', field))
+      row.append(key, left, right)
+    }
+    return result
+  }
+
+  function value(values, field) {
+    const cell = el('td')
+    // Each present field is already JSON text. Parsing it would round large numbers.
+    if (values == null) cell.append(el('span', t('Unavailable', '无结果'), 'missing'))
+    else if (!Object.prototype.hasOwnProperty.call(values, field))
+      cell.append(el('span', t('Missing', '字段不存在'), 'missing'))
+    else cell.append(el('code', values[field]))
+    return cell
+  }
+
+  // A trace is a set of visited call sites. Do not infer execution order or causation.
+  const coverage = data.calls.map(() => ({ before: 0, after: 0 }))
+  const unknown = { before: 0, after: 0 }
+  for (const c of data.cases) {
+    for (const side of ['before', 'after']) {
+      const visits = c[side + 'Calls']
+      if (visits === null) unknown[side]++
+      else for (const id of visits) coverage[id][side]++
+    }
+  }
+
+  function siteLabel(call) {
+    return call.caller + ' / ' + call.nodeId
+  }
+
+  function caseVisits(c) {
+    const details = el('details', null, 'visits')
+    const count = visits => visits === null ? t('Unverified', '未验证') : visits.length
+    details.append(el('summary', t('Call sites visited', '实际经过的调用点') + ' · ' +
+      before() + ' ' + count(c.beforeCalls) + ' → ' + after() + ' ' + count(c.afterCalls)))
+    details.ontoggle = () => {
+      if (!details.open || details.childElementCount > 1) return
+      for (const [label, visits] of [[before(), c.beforeCalls], [after(), c.afterCalls]]) {
+        const line = el('p', label + ' · ')
+        line.append(el('code', visits === null ? t('Unverified', '未验证') : visits.length
+          ? visits.map(i => siteLabel(data.calls[i])).join(', ') : t('None', '未经过调用点')))
+        details.append(line)
+      }
+    }
+    return details
+  }
+
+  function caseRow(c) {
+    const article = el('article')
+    const head = el('div', null, 'row')
+    head.append(el('span', '#' + c.number, 'index'))
+    if (data.showValues && c.name != null) head.append(el('h3', c.name))
+    head.append(badge(c.status))
+    const checks = el('div', null, 'checks')
+    for (const [side, status] of [[before(), c.beforeStatus], [after(), c.afterStatus]]) {
+      const check = el('span', side)
+      check.append(el('b', status, status === 'PASS' ? 'passed' : 'failed'))
+      checks.append(check)
+    }
+    head.append(checks)
+    article.append(head)
+    if (data.calls.length) article.append(caseVisits(c))
+    if (c.fields.length) {
+      if (data.showValues) {
+        article.append(table(t('Changed field', '变化字段'), c.fields.map(field =>
+          [field, value(c.before, field), value(c.after, field)])))
+      } else {
+        const fields = el('div', null, 'fields')
+        fields.append(el('span', t('Changed fields', '变化字段'), 'hint muted'))
+        for (const field of c.fields) fields.append(el('code', field))
+        article.append(fields)
+      }
+    }
+    return article
+  }
+
+  function source(name, digest) {
+    const cell = el('td')
+    if (name == null) cell.append(el('span', t('No call', '无此调用'), 'missing'))
+    else {
+      cell.append(el('code', name))
+      if (digest) cell.append(el('code', digest, 'digest'))
+    }
+    return cell
+  }
+
+  function observed(call, index, side) {
+    const cell = source(call[side], call[side + 'Digest'])
+    if (call[side] !== null) {
+      const hits = coverage[index][side]
+      const gap = call.status !== 'UNCHANGED' && !hits
+      const missing = unknown[side]
+      const label = t('Observed in ' + hits + ' cases', '实际经过 ' + hits + ' 例') +
+        (missing ? t(' · ' + missing + ' unverified', ' · 未验证 ' + missing + ' 例') : '')
+      cell.append(el('strong', label, 'coverage ' + (gap ? 'incomplete' : 'muted')))
+    }
+    return cell
+  }
+
+  function sourceRow(call, index) {
+    const article = el('article')
+    const head = el('div', null, 'row')
+    head.append(el('h3', call ? call.caller : t('Root definition', '根流程定义')),
+      badge(call ? call.status : data.beforeDigest === data.afterDigest ? 'UNCHANGED' : 'CHANGED'))
+    const row = call
+      ? [call.nodeId, observed(call, index, 'before'), observed(call, index, 'after')]
+      : [data.model, source(data.code, data.beforeDigest), source(data.code, data.afterDigest)]
+    article.append(head, table(call ? t('Call node', '调用节点') : t('Format', '格式'), [row]))
+    return article
+  }
+
+  function applyFilter() {
+    let count = 0
+    const site = Number(get('site').value)
+    data.cases.forEach((c, i) => {
+      const observed = site < 0 || c.beforeCalls?.includes(site) || c.afterCalls?.includes(site)
+      const show = observed && (filter === 'all' || (filter === 'failed' ? failed(c) : c.status === filter))
+      get('cases').children[i].classList.toggle('filtered', !show)
+      if (show) count++
+    })
+    for (const button of get('filters').children)
+      button.setAttribute('aria-pressed', String(button.value === filter))
+    get('empty').hidden = count !== 0
+    get('matched').textContent = t(count + ' of ' + data.cases.length + ' cases',
+      '显示 ' + count + ' / ' + data.cases.length + ' 例')
+  }
+
+  const { contract } = data
+  const checkClass = status => ({ PASS: 'passed', FAIL: 'failed', INCOMPLETE: 'incomplete' })[status]
+  const checkLabel = status => ({
+    PASS: t('Passed', '通过'), FAIL: t('Failed', '未通过'), INCOMPLETE: t('Incomplete', '未完成')
+  })[status]
+
+  function renderVerdict() {
+    const reasons = []
+    if (data.cases.some(c => [c.beforeStatus, c.afterStatus].includes('OUTPUT_MISMATCH')))
+      reasons.push(t('Unexpected case output', '用例输出不符'))
+    if (data.incomplete) reasons.push(t('Incomplete cases', '有用例未完成对比'))
+    if (data.requireCallCoverage && data.coverageGaps) reasons.push(t('Required coverage missing', '缺少必需的调用覆盖'))
+    if (contract?.status === 'FAIL') {
+      const count = contract.probes.reduce((n, p) => n + p.rules.filter(r => r.violations).length, 0)
+      reasons.push(t(count === 1 ? '1 business rule failed' : count + ' business rules failed', count + ' 条业务规则未通过'))
+    }
+    if (contract?.status === 'INCOMPLETE') reasons.push(t('Business checks incomplete', '业务检查未完成'))
+    if (!contract) reasons.push(t('Business rules not checked', '未检查业务规则'))
+    const verdict = get('verdict')
+    verdict.className = 'row ' + checkClass(data.verdict)
+    const label = { FAIL: t('Comparison failed', '对比未通过'), INCOMPLETE: t('Comparison incomplete', '对比未完成'),
+      PASS: t('Configured checks passed', '已配置的检查全部通过') }[data.verdict]
+    verdict.replaceChildren(el('strong', label), el('span', reasons.join(' · '), 'hint muted'))
+    if (contract && contract.status !== 'PASS') {
+      const link = el('a', contract.status === 'FAIL' ? t('View counterexample', '查看反例') : t('Review checks', '查看检查项'), 'hint')
+      link.href = '#contractTitle'
+      link.onclick = () => { get('probes').firstElementChild.open = true }
+      verdict.append(link)
+    }
+  }
+
+  function requirement(rule, vary) {
+    const heading = el('h3')
+    const field = el('code', rule.field)
+    if (rule.kind === 'NON_DECREASING') {
+      if (zh) heading.append(el('code', vary), ' 增加时，变更后的 ', field, ' 不应降低')
+      else heading.append('After the change, ', field, ' must not decrease as ', el('code', vary), ' increases')
+    } else if (rule.kind === 'UNCHANGED') {
+      heading.append(field, t(' must match the original value', ' 应与变更前一致'))
+    } else {
+      const increase = rule.kind === 'MAX_INCREASE'
+      const direction = increase ? t('increase', '增加') : t('decrease', '减少')
+      if (data.showValues)
+        heading.append(field, t(' may ' + direction + ' by at most ', ' 最多可' + direction + ' '), el('code', rule.limit))
+      else heading.append(field, t(' · Maximum ' + direction + ' (limit hidden)', ' · ' + direction + '量上限已隐藏'))
+    }
+    return heading
+  }
+
+  function counterexample(container, rule, vary) {
+    const sample = rule.firstViolation
+    const adjacent = rule.kind === 'NON_DECREASING'
+    const label = n => t('Sample ' + n, '样本 ' + n)
+    const pair = (adjacent ? label(sample.sample - 1) + ' → ' : '') + label(sample.sample)
+    const note = el('p', t('First counterexample · ', '首个反例 · ') + pair, 'failed')
+    container.append(note)
+    if (sample.conflictingCases.length) {
+      const [first, second] = sample.conflictingCases
+      const conflict = adjacent
+        ? t('Cases #' + first + ' and #' + second + ' use the previous and current inputs, respectively. Their expected outputs together violate this rule.',
+          '用例 #' + first + ' 和 #' + second + ' 的输入分别与前后两个样本相同。两条用例的预期输出放在一起就违反了这条规则。')
+        : t('Case #' + first + ' uses the same input. Its expected output violates this rule.',
+          '用例 #' + first + ' 与该样本的输入相同，预期输出本身就违反了这条规则。')
+      container.append(el('p', conflict + t(' Confirm the business requirement first.', '请先确认业务要求。'), 'incomplete'))
+    }
+    if (!data.showValues) return
+    // Keep JSON text and integer input values intact, including digits beyond JS precision.
+    const cell = text => {
+      const td = el('td')
+      td.append(el('code', text))
+      return td
+    }
+    if (adjacent) {
+      // Both columns belong to the candidate. A before/after table would compare the wrong values.
+      container.append(table(t('After the change', '变更后'), [
+        [vary, cell(sample.previousAt), cell(sample.at)],
+        [rule.field, cell(sample.previous), cell(sample.after)]
+      ], label(sample.sample - 1), label(sample.sample)))
+    } else {
+      if (vary !== null) note.append(' · ', el('code', vary), ' = ', el('code', sample.at))
+      container.append(table(t('Output', '输出'), [[rule.field, cell(sample.before), cell(sample.after)]]))
+    }
+  }
+
+  function ruleRow(rule, vary) {
+    const container = el('div', null, 'rule')
+    const head = el('div', null, 'row')
+    head.append(requirement(rule, vary))
+    if (rule.violations) head.append(el('strong', t('Violations · ', '违反规则 · ') + rule.violations, 'failed hint'))
+    if (rule.incomplete) head.append(el('strong', t('Incomplete · ', '未完成 · ') + rule.incomplete, 'incomplete hint'))
+    if (!rule.violations && !rule.incomplete) head.append(el('strong', checkLabel('PASS'), 'passed hint'))
+    container.append(head)
+    if (rule.firstViolation) counterexample(container, rule, vary)
+    if (rule.firstIncomplete) {
+      const { sample, reason } = rule.firstIncomplete
+      const explanation = {
+        NO_OUTPUT: t('No usable output', '无可用输出'),
+        MISSING_FIELD: t('Output field missing', '缺少输出字段'),
+        NOT_NUMERIC: t('Output is not a number', '输出字段不是数值')
+      }[reason]
+      container.append(el('p', t('First incomplete check · Sample ', '首个未完成的检查 · 样本 ') +
+        sample + ' · ' + explanation, 'incomplete'))
+    }
+    return container
+  }
+
+  function renderContract() {
+    get('contract').hidden = false
+    get('contractTitle').textContent = t('Business rules', '业务规则')
+    const [title, rules, cases] = get('hashes').children
+    title.textContent = t('Input file digests (SHA-256)', '输入文件摘要（SHA-256）')
+    cases.replaceChildren(t('Cases · ', '用例文件 · '), el('code', data.casesSha256))
+    rules.hidden = !contract
+    if (!contract) {
+      get('contractStatus').textContent = t('Not checked', '未检查')
+      get('contractStatus').className = 'incomplete'
+      get('contractNote').textContent = t('No business contract was supplied. This comparison does not authorize publication.',
+        '未提供业务约束文件。本次对比不代表发布已获批准。')
+      return
+    }
+    rules.replaceChildren(t('Contract · ', '业务约束文件 · '), el('code', contract.sha256))
+    get('contractStatus').textContent = checkLabel(contract.status)
+    get('contractStatus').className = checkClass(contract.status)
+    get('contractNote').textContent = t(
+      'These samples run separately and do not count towards test cases or call coverage. Results apply only to these samples and do not authorize publication.',
+      '这些样本单独执行，不计入用例数和调用覆盖。检查结果仅适用于这批样本，不能作为发布授权。')
+    const probes = get('probes')
+    const old = [...probes.children]
+    const priority = rule => rule.violations ? 0 : rule.incomplete ? 1 : 2
+    const entries = contract.probes.map(probe => ({
+      ...probe, rules: [...probe.rules].sort((a, b) => priority(a) - priority(b))
+    })).sort((a, b) => priority(a.rules[0]) - priority(b.rules[0]))
+    probes.replaceChildren(...entries.map((probe, index) => {
+      const details = el('details', null, 'probe')
+      details.open = old[index]?.open ?? index === 0
+      const summary = el('summary')
+      const status = ['FAIL', 'INCOMPLETE', 'PASS'][priority(probe.rules[0])]
+      const counts = t(probe.samples + (probe.samples === 1 ? ' sample' : ' samples') + ' · ' +
+        probe.rules.length + (probe.rules.length === 1 ? ' rule' : ' rules'),
+        probe.samples + ' 个样本 · ' + probe.rules.length + ' 条规则')
+      summary.append(el('code', probe.id), el('strong', checkLabel(status), checkClass(status)),
+        el('span', counts, 'hint muted'))
+      details.append(summary, ...probe.rules.map(rule => ruleRow(rule, probe.vary)))
+      return details
+    }))
+  }
+
+  function renderSummary() {
+    const summary = get('summary')
+    const changes = data.calls.filter(c => c.status !== 'UNCHANGED')
+    const source = data.beforeDigest === data.afterDigest
+      ? t('Root definition unchanged. ', '主流程文件未变。')
+      : t('Root definition changed. ', '主流程文件有变化。')
+    summary.replaceChildren(source)
+    if (changes.length) {
+      const link = el('a')
+      link.href = '#sourcesTitle'
+      if (changes.length === 1 && changes[0].status === 'CHANGED') {
+        const id = changes[0].nodeId
+        link.textContent = t('The target at ' + id + ' changed.', id + ' 调用的目标定义有变化。')
+      } else {
+        link.textContent = t('Call sites with changes · ' + changes.length, changes.length + ' 处流程调用有变化。')
+      }
+      summary.append(link, ' ')
+    }
+    const verdict = data.failed
+      ? t('Cases to review · ' + data.failed, '有 ' + data.failed + ' 条用例未通过检查。')
+      : t('Both versions matched expectations for every case.', '两个版本的全部用例均符合预期。')
+    summary.append(el('span', verdict, data.failed ? 'failed' : 'muted'))
+  }
+
+  function render() {
+    document.documentElement.lang = t('en', 'zh-CN')
+    get('lang').textContent = t('中文', 'English')
+    get('lang').lang = t('zh-CN', 'en')
+    get('print').textContent = t('Print all', '打印全部')
+    get('title').textContent = t('Workflow comparison', '流程对比')
+    document.title = 'CompileFlow · ' + get('title').textContent + ' · ' + data.code
+    get('model').textContent = data.model + '   /   COMPILED + INTERPRETED'
+    get('code').textContent = data.code
+    renderVerdict()
+    renderSummary()
+    renderContract()
+    get('scope').textContent = t(
+      'After local preflight, both versions run with the same inputs in both modes. These cases cannot establish production traffic impact or application compatibility.',
+      '两个版本均在本地预检，并用相同输入在编译和解释模式下对比。用例结果无法说明生产流量会受到怎样的影响，也不能证明应用兼容。')
+    get('metrics').replaceChildren()
+    for (const [key, label] of [['changed', t('Outputs changed', '输出变化')], ['incomplete', t('Incomplete', '对比未完成')],
+      ['passed', t('Cases passed', '用例通过')], ['failed', t('Cases failed', '用例失败')]]) {
+      const metric = el('div', label, 'metric')
+      metric.append(el('strong', data[key], data[key] ? key : 'muted'))
+      get('metrics').append(metric)
+    }
+    get('note').textContent = t('Changes and checks are counted separately. ', '输出变化与检查结果分别统计。') +
+      (data.showValues ? t('Review case names and values before sharing.', '分享前请核对用例名称和输出值。')
+        : t('Case names and values are omitted.', '报告已省略用例名称和输出值。'))
+    get('casesTitle').textContent = t('Test cases', '测试用例') + ' · ' + data.cases.length
+    get('empty').textContent = t('No cases match this filter.', '没有符合筛选条件的用例。')
+    get('filters').setAttribute('aria-label', t('Filter cases', '筛选用例'))
+    get('filters').replaceChildren()
+    for (const [key, label] of [['all', t('All', '全部')], ['CHANGED', t('Changed', '变化')],
+      ['failed', t('Failed', '失败')], ['INCOMPLETE', t('Incomplete', '未完成')]]) {
+      const button = el('button', label)
+      button.value = key
+      button.onclick = () => { filter = key; applyFilter() }
+      get('filters').append(button)
+    }
+    const gate = get('coverage')
+    const gaps = data.coverageGaps
+    gate.textContent = gaps ? t(gaps + ' changed call sites lack observed coverage.',
+      '有 ' + gaps + ' 个发生变化的调用点缺少实测覆盖。') +
+      (data.requireCallCoverage ? t(' Required coverage check incomplete.', '必需的调用覆盖检查未完成。')
+        : t(' Coverage is optional.', '本次未强制要求调用覆盖。'))
+      : data.requireCallCoverage ? t('Call coverage check passed.', '调用覆盖检查通过。') : ''
+    gate.className = gaps ? 'incomplete' : 'passed'
+    const select = get('site')
+    const previous = select.value || '-1'
+    get('siteFilter').hidden = !data.calls.length
+    get('siteLabel').textContent = t('Observed in either version', '任一版本实际经过')
+    select.replaceChildren(new Option(t('All call sites', '不限调用点'), '-1'))
+    data.calls.forEach((call, index) => select.add(new Option(siteLabel(call), String(index))))
+    select.value = previous
+    select.onchange = applyFilter
+    get('cases').replaceChildren(...data.cases.map(caseRow))
+    applyFilter()
+    get('sourcesTitle').textContent = t('Definitions and calls', '流程定义与调用')
+    get('sourcesNote').textContent = t('SHA-256 covers definition bytes at preflight. Counts include only calls confirmed in both execution modes for each version. Unverified paths are unknown. A visit alone cannot explain an output change.',
+      'SHA-256 摘要反映预检时的定义文件内容。按版本统计两种执行模式都能确认的调用。未验证不等于未经过。仅凭调用发生无法判定输出变化的原因。')
+    get('sources').replaceChildren(sourceRow(null), ...data.calls.map(sourceRow))
+  }
+
+  get('lang').onclick = () => { zh = !zh; render() }
+  get('print').onclick = () => window.print()
+  let folded = []
+  window.onbeforeprint = () => {
+    folded = [...document.querySelectorAll('#contract details:not([open])')]
+    for (const details of folded) details.open = true
+  }
+  window.onafterprint = () => {
+    for (const details of folded) details.open = false
+    folded = []
+  }
+  render()
+</script>
+</body>
+</html>

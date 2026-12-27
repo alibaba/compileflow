@@ -21,6 +21,31 @@ import org.junit.jupiter.api.Test;
 
 class DeploymentExceptionTest {
     @Test
+    void onlyMatchingPublicationFailuresCarryCallSiteDetailsAcrossCommitChanges() {
+        var ref = ProcessRef.version("sales", "order", "v1");
+        var child = ProcessRef.version("sales", "pricing", "v2");
+        var failure = DeploymentException.fromRef(DeploymentErrorCode.DEPENDENCY_NOT_FOUND, "missing", ref);
+        var copy =
+                failure
+            .withCallSite("price", child)
+            .withCommitOutcome(DeploymentException.CommitOutcome.NOT_COMMITTED);
+        assertThat(failure.getCallSiteId()).isNull();
+        assertThat(failure.getDependency()).isNull();
+        assertThat(copy.getCallSiteId()).isEqualTo("price");
+        assertThat(copy.getDependency()).isEqualTo(child);
+        assertThat(copy.getStackTrace()).containsExactly(failure.getStackTrace());
+        assertThat(copy.toLogFields()).doesNotContainKeys("callSiteId", "dependency");
+        assertThatThrownBy(() -> failure.withCallSite("price", ProcessRef.version("other", "pricing", "v2")))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> failure.withCallSite("price", null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> failure.withCallSite(" ", child)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DeploymentException
+            .of(DeploymentErrorCode.STORAGE_ERROR, "failed")
+            .withCallSite("price", null))
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void builderNormalizesContextAndExposesImmutableStructuredFields() {
         IllegalStateException cause = new IllegalStateException("store unavailable");
         DeploymentException failure = DeploymentException

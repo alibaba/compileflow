@@ -1,86 +1,83 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  type LearningProgress,
-  readLearningProgress,
-  writeLearningProgress,
+  isLearningProgressStorageKey,
+  isValidLearningExampleId,
+  readCompletedExamples,
+  writeLearningCompletion,
 } from './learningProgressStorage'
 
-function createInitialProgress(): LearningProgress {
-  return {
-    completedExamples: [],
-    totalExamples: 0,
-    lastAccessTime: Date.now(),
-  }
+type ProgressState = {
+  completedExamples: string[]
+  storage: 'available' | 'unreadable' | 'temporary'
 }
 
-function readStoredProgress(): LearningProgress {
-  return readLearningProgress() ?? createInitialProgress()
+function readProgress(previous: string[] = []): ProgressState {
+  const stored = readCompletedExamples()
+  return { completedExamples: stored ?? previous, storage: stored ? 'available' : 'unreadable' }
 }
 
-export const useLearningProgress = () => {
-  const [progress, setProgress] = useState<LearningProgress>(readStoredProgress)
-  const lastCommittedProgress = useRef(progress)
+export const useLearningProgress = (exampleIds: readonly string[] | null) => {
+  const [state, setState] = useState(() => readProgress())
+  const { completedExamples, storage } = state
+  const currentState = useRef(state)
+  const commit = useCallback((next: ProgressState) => {
+    currentState.current = next
+    setState(next)
+  }, [])
 
   useEffect(() => {
-    // The initial snapshot already came from storage; only persist committed updates.
-    if (progress === lastCommittedProgress.current) return
-    writeLearningProgress(progress)
-    lastCommittedProgress.current = progress
-  }, [progress])
-
-  const markAsCompleted = useCallback((exampleId: string) => {
-    const lastAccessTime = Date.now()
-    setProgress((current) => {
-      const completedExamples = current.completedExamples.includes(exampleId)
-        ? current.completedExamples
-        : [...current.completedExamples, exampleId]
-
-      return {
-        ...current,
-        completedExamples,
-        lastAccessTime,
+    const syncProgress = () => {
+      if (currentState.current.storage !== 'temporary')
+        commit(readProgress(currentState.current.completedExamples))
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (!isLearningProgressStorageKey(event.key)) return
+      try {
+        if (event.storageArea && event.storageArea !== localStorage) return
+      } catch {
+        return
       }
-    })
-  }, [])
+      // Read the stored markers, never a delayed event's old value.
+      syncProgress()
+    }
+    window.addEventListener('storage', onStorage)
+    syncProgress()
+    return () => window.removeEventListener('storage', onStorage)
+  }, [commit])
 
-  const isCompleted = useCallback(
+  const markAsCompleted = useCallback(
     (exampleId: string) => {
-      return progress.completedExamples.includes(exampleId)
+      if (!isValidLearningExampleId(exampleId)) return
+      const before = currentState.current.storage === 'temporary' ? null : readCompletedExamples()
+      const current = before ?? currentState.current.completedExamples
+      const fallback = [...new Set([...current, exampleId])].sort()
+      // Commands run once outside React state updaters; separate keys cannot overwrite another example.
+      if (!before || !writeLearningCompletion(exampleId)) {
+        commit({ completedExamples: fallback, storage: 'temporary' })
+        return
+      }
+      // Reconcile any completion another tab committed during this write.
+      const after = readCompletedExamples()
+      commit({ completedExamples: after ?? fallback, storage: after ? 'available' : 'temporary' })
     },
-    [progress.completedExamples]
+    [commit]
   )
 
-  const getCompletionRate = useCallback(() => {
-    if (progress.totalExamples === 0) return 0
-    return Math.round((progress.completedExamples.length / progress.totalExamples) * 100)
-  }, [progress.completedExamples.length, progress.totalExamples])
-
-  const setTotalExamples = useCallback((total: number) => {
-    setProgress((current) => ({
-      ...current,
-      totalExamples: total,
-    }))
-  }, [])
-
-  const resetProgress = useCallback(() => {
-    const lastAccessTime = Date.now()
-    setProgress((current) => ({
-      completedExamples: [],
-      totalExamples: current.totalExamples,
-      lastAccessTime,
-    }))
-  }, [])
+  const isCompleted = useCallback(
+    (exampleId: string) => completedExamples.includes(exampleId),
+    [completedExamples]
+  )
+  const progress = useMemo(() => {
+    if (exampleIds === null || storage === 'unreadable') return null
+    const available = new Set(exampleIds)
+    const completed = completedExamples.filter((id) => available.has(id)).length
+    const total = available.size
+    return { completed, total, rate: total === 0 ? 0 : Math.round((completed / total) * 100) }
+  }, [completedExamples, exampleIds, storage])
 
   return useMemo(
-    () => ({
-      progress,
-      markAsCompleted,
-      isCompleted,
-      getCompletionRate,
-      setTotalExamples,
-      resetProgress,
-    }),
-    [getCompletionRate, isCompleted, markAsCompleted, progress, resetProgress, setTotalExamples]
+    () => ({ progress, markAsCompleted, isCompleted, storage }),
+    [isCompleted, markAsCompleted, progress, storage]
   )
 }

@@ -121,7 +121,7 @@ test('bundled Workbench monitors through the trusted edge and cancels global mai
   expect(documentResponse?.ok()).toBeTruthy()
   await expect(page.getByRole('heading', { level: 1, name: '监控' })).toBeVisible()
   await expect(page.getByText('部署任务投递中')).toBeVisible()
-  await expect(page.getByText('异步调用的持久化重试队列')).toBeVisible()
+  await expect(page.getByText('异步调用重试队列（持久化）')).toBeVisible()
 
   await expect.poll(() => deploymentHealthResponses).toBeGreaterThan(0)
   await expect.poll(() => asyncHealthResponses).toBeGreaterThan(0)
@@ -158,7 +158,7 @@ test('bundled Workbench monitors through the trusted edge and cancels global mai
   await expect(asyncDialog.getByRole('listitem')).toHaveCount(members.data.length)
   for (const member of members.data) {
     await expect(
-      asyncDialog.getByText(`${member.invocationId} · 重驱代次 ${member.redriveCount}`, {
+      asyncDialog.getByText(`${member.invocationId} · 重投代次 ${member.redriveCount}`, {
         exact: true,
       })
     ).toBeVisible()

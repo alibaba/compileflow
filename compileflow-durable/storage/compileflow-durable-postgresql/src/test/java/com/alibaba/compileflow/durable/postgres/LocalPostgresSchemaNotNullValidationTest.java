@@ -31,7 +31,7 @@ class LocalPostgresSchemaNotNullValidationTest {
         database = new DriverManagerDataSource(System.getenv("COMPILEFLOW_DURABLE_POSTGRES_URL"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_USER", "postgres"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_PASSWORD", "postgres"));
-        PostgresDurableStoreContractTest.migrate(database);
+        PostgresDurableStoreContract.migrate(database);
     }
 
     @Test

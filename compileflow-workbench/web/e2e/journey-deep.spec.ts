@@ -54,12 +54,15 @@ test.describe('Deep Learn coverage', () => {
     )
     await shot(page, '31-learn-docs')
 
-    // Feedback + favorite are part of the detail sidebar.
-    const helpful = page.getByRole('button', { name: /有帮助|Helpful/i })
-    if (await helpful.count()) {
-      await helpful.first().click()
-      await shot(page, '31b-learn-feedback')
-    }
+    const exampleActions = page.getByRole('region', { name: '收藏与分享', exact: true })
+    const bookmark = exampleActions.getByRole('button', { name: '收藏', exact: true })
+    await expect(bookmark).toHaveAttribute('aria-pressed', 'false')
+    await bookmark.click()
+    await expect(bookmark).toHaveAttribute('aria-pressed', 'true')
+    await expect(
+      exampleActions.getByRole('link', { name: '查看收藏', exact: true })
+    ).toHaveAttribute('href', '/learn/examples?bookmarked=1')
+    await shot(page, '31b-learn-bookmark')
 
     const download = page.getByRole('button', { name: /下载|Download/i })
     await expect(download.first()).toBeVisible()
@@ -274,7 +277,7 @@ test.describe('Deep Operate canary & rollback', () => {
     await shot(page, '47-canary-detail')
 
     await page.getByRole('button', { name: /健康评估|Evaluate Health/i }).click()
-    await expect(page.getByText(/灰度版本健康|healthy|样本/i).first()).toBeVisible({
+    await expect(page.getByText(/^(灰度评估通过|Canary health check passed)$/i)).toBeVisible({
       timeout: TIMEOUT,
     })
     await shot(page, '48-canary-health')
@@ -287,7 +290,7 @@ test.describe('Deep Operate canary & rollback', () => {
     await expect(
       page
         .locator('.ant-message-notice')
-        .filter({ hasText: /灰度比例已更新|灰度权重已更新|updated/i })
+        .filter({ hasText: /灰度权重变更已提交|Canary weight change committed/i })
     ).toBeVisible({
       timeout: TIMEOUT,
     })
@@ -348,7 +351,9 @@ test.describe('Deep Operate canary & rollback', () => {
       .locator('main')
       .getByRole('button', { name: /^(rocket\s*)?(立即部署|部署|Deploy now|Deploy)$/i })
       .click()
-    await expect(page.getByText(/部署成功/)).toBeVisible({ timeout: TIMEOUT })
+    await expect(page.getByText(/^(部署已提交|Deployment submitted)$/i)).toBeVisible({
+      timeout: TIMEOUT,
+    })
     await page.getByRole('button', { name: /查看部署/ }).click()
     await page.waitForURL(/\/operate\/deployments\//, { timeout: TIMEOUT })
     await expect(page.getByRole('heading', { name: /灰度发布|Canary release/i })).toBeVisible({
@@ -360,7 +365,9 @@ test.describe('Deep Operate canary & rollback', () => {
     await page.getByRole('button', { name: /中止灰度|Abort/i }).click()
     await confirmModalOk(page, /中止灰度|Abort/i)
     await expect(
-      page.locator('.ant-message-notice').filter({ hasText: /灰度已中止|Aborted|中止/i })
+      page
+        .locator('.ant-message-notice')
+        .filter({ hasText: /灰度中止已提交|Canary abort committed/i })
     ).toBeVisible({
       timeout: TIMEOUT,
     })
@@ -379,7 +386,9 @@ test.describe('Deep Operate canary & rollback', () => {
     await rollback.first().click()
     await confirmModalOk(page, /回滚|Rollback/i)
     await expect(
-      page.locator('.ant-message-notice').filter({ hasText: /已回滚|回滚成功|Rolled/i })
+      page
+        .locator('.ant-message-notice')
+        .filter({ hasText: /回滚路由已提交|Rollback route committed/i })
     ).toBeVisible({
       timeout: TIMEOUT,
     })

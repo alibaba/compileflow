@@ -17,10 +17,6 @@
   position: relative;
 }
 
-.pageHeaderAccent {
-  display: none;
-}
-
 .pageHeaderContent {
   flex: 1;
   min-width: 0;
@@ -85,28 +81,6 @@
 
 .accentPrimary {
   --page-accent: var(--primary-500);
-}
-
-/* Page section */
-.pageSection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-5);
-}
-
-.pageSectionTitle {
-  margin: 0;
-  font-family: var(--font-family-display);
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: -0.02em;
-  color: var(--text-primary);
-}
-
-.pageSectionDescription {
-  margin: calc(-1 * var(--spacing-2)) 0 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-tertiary);
 }
 
 /* Filter bar — minimal, inline */
@@ -336,91 +310,6 @@
   box-shadow: var(--shadow-xs);
 }
 
-/* Feature grid for landing pages — editorial, no candy icon blocks */
-.featureGrid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--spacing-5);
-}
-
-.featureCard {
-  position: relative;
-  padding: var(--spacing-7) var(--spacing-6);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl);
-  cursor: pointer;
-  transition:
-    border-color var(--duration-fast),
-    box-shadow var(--duration-fast),
-    transform var(--duration-fast);
-}
-
-.featureCard::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 18px;
-  bottom: 18px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--feature-accent, var(--primary-500));
-  opacity: 0.55;
-  transition: opacity var(--duration-fast);
-}
-
-.featureCard:hover {
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-sm);
-  transform: translateY(-1px);
-}
-
-.featureCard:hover::before {
-  opacity: 1;
-}
-
-.featureCard:focus-visible {
-  outline: 2px solid var(--primary-500);
-  outline-offset: 2px;
-}
-
-.featureCardIcon {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 16px;
-  color: var(--feature-accent, var(--primary-500));
-  background: color-mix(in srgb, var(--feature-accent, var(--primary-500)) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--feature-accent, var(--primary-500)) 16%, transparent);
-  margin-bottom: var(--spacing-4);
-}
-
-.featureCardTitle {
-  margin: 0 0 var(--spacing-2);
-  font-family: var(--font-family-display);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: -0.025em;
-  color: var(--text-primary);
-}
-
-.featureCardDesc {
-  margin: 0 0 var(--spacing-5);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  line-height: var(--line-height-relaxed);
-}
-
-.featureCardLink {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--feature-accent, var(--primary-500));
-  letter-spacing: -0.01em;
-}
-
 @media (max-width: 991px) {
   .metricGrid {
     /* The column prop is inline; narrow layouts must still reflow. */
@@ -429,10 +318,6 @@
 
   .metricCard:not(:last-child)::after {
     display: none;
-  }
-
-  .featureGrid {
-    grid-template-columns: 1fr;
   }
 
   .pageHeader {
@@ -448,17 +333,6 @@
 
   .pageHeaderTitle {
     font-size: var(--font-size-2xl);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .featureCard {
-    animation: none !important;
-    transition: none !important;
-  }
-
-  .featureCard:hover {
-    transform: none;
   }
 }
 

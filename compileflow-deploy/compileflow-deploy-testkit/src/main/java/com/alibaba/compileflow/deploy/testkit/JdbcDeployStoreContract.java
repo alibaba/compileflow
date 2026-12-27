@@ -42,6 +42,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -72,6 +74,24 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
      * @return data source for the disposable provider database
      */
     protected abstract DataSource createEmptyDataSource();
+
+    /**
+     * Queries the database's current UTC wall time as a timezone-free timestamp at millisecond
+     * precision. The reference converts to epoch time in Java, independently of the Store SQL.
+     *
+     * @return one query returning a single UTC timestamp
+     */
+    protected abstract String referenceClockSql();
+
+    @Override
+    protected final long referenceTimeMillis() throws SQLException {
+        try (var connection = dataSource.getConnection();
+                var statement = connection.createStatement();
+                var result = statement.executeQuery(referenceClockSql())) {
+            assertThat(result.next()).isTrue();
+            return result.getObject(1, LocalDateTime.class).toInstant(ZoneOffset.UTC).toEpochMilli();
+        }
+    }
 
     /**
      * Binds the provider to the supplied connection boundary.
@@ -319,6 +339,30 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
         int deleted = assertCommittedOperation(candidate -> candidate.deleteDeliveredOlderThan(0, 1));
         assertThat(deleted).isOne();
         assertThat(count("cf_routing_outbox")).isZero();
+    }
+
+    @Test
+    void outboxEnsureReinsertsWhenRetentionDeletesTheDuplicateAfterRollback() throws Exception {
+        long id = appendOutbox(store());
+        var claim = store().claimPending(1, "retention", 30_000).get(0);
+        assertThat(store().markDelivered(id, claim.getLeaseToken())).isOne();
+        try (Connection connection = dataSource.getConnection();
+                Statement statement = connection.createStatement()) {
+            assertThat(statement.executeUpdate("UPDATE cf_routing_outbox SET created_at = 1, updated_at = 1")).isOne();
+        }
+        AtomicBoolean cleaned = new AtomicBoolean();
+        DeployStore racing = createStore(wrappedSource(new CopyOnWriteArrayList<>(), false, null, null, () -> {
+            if (cleaned.compareAndSet(false, true)) {
+                assertThat(store().deleteDeliveredOlderThan(0, 1)).isOne();
+            }
+        }));
+        assertThat(ensureOutbox(racing)).isTrue();
+        assertThat(cleaned).isTrue();
+        assertThat(count("cf_routing_outbox")).isOne();
+        assertThat(store().claimPending(2, "repair", 30_000))
+            .singleElement()
+            .extracting(RoutingOutboxRecord::getId)
+            .isNotEqualTo(id);
     }
 
     @Test
@@ -819,6 +863,11 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
 
     private DataSource wrappedSource(List<String> events, boolean fault, CountDownLatch attempted,
             String failedInsertTable) {
+        return wrappedSource(events, fault, attempted, failedInsertTable, () -> {});
+    }
+
+    private DataSource wrappedSource(List<String> events, boolean fault, CountDownLatch attempted,
+            String failedInsertTable, Runnable afterRollback) {
         return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (
                                                                                                                                  proxy,
                                                                                                                                  method,
@@ -846,6 +895,9 @@ public abstract class JdbcDeployStoreContract extends DeployStoreContract {
                     if (fault) {
                         throw new SQLException("injected rollback transport failure");
                     }
+                    Object rolledBack = invoke(delegate, operation, parameters);
+                    afterRollback.run();
+                    return rolledBack;
                 }
                 if (name.equals("abort")) {
                     events.add("abort");

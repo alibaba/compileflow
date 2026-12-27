@@ -32,6 +32,11 @@ public interface ProcessTooling {
      * runtime, but does not install a runtime, acquire a Version binding, or invoke process actions.
      * This is not a security sandbox: use only trusted definitions and configured extensions.
      *
+     * <p>By default only the supplied definition is checked. Enable
+     * {@link ProcessPreflightOptions.Builder#includeProcessCalls(boolean) includeProcessCalls}
+     * to check the call graph as part of the runtime stage. A passing report describes the
+     * dependencies observed during this check and does not pin them for later execution.
+     *
      * @param definition explicit process definition
      * @param options    validation stages and timeouts
      * @return semantic validation and runtime preparation report

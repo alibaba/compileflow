@@ -1,0 +1,117 @@
+.content,
+.review,
+.stack,
+.pair,
+.metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.content {
+  gap: var(--spacing-4);
+}
+.content :global(.ant-alert-content),
+.content :global(.ant-space-item),
+.line > * {
+  min-width: 0;
+}
+.content :global(.ant-alert) :global(.ant-btn) {
+  white-space: normal;
+  height: auto;
+  max-width: 100%;
+  text-align: start;
+}
+.content :global(.ant-space) {
+  min-width: 0;
+  max-width: 100%;
+}
+.metadata {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: var(--spacing-2) var(--spacing-4);
+  margin: 0;
+}
+.metadata dt {
+  color: var(--text-secondary);
+}
+.metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.source {
+  max-height: 480px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--spacing-4);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  white-space: pre;
+}
+@media (max-width: 575px) {
+  .metadata {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Local comparison and publication dialogs share the same responsive review layout. */
+.review {
+  max-height: 76dvh;
+  overflow: auto;
+  padding: 4px;
+}
+
+.review :is(h3, p, dl, dd) {
+  margin: 0;
+}
+
+.review code {
+  display: block;
+  white-space: pre-wrap;
+  max-height: 24vh;
+  overflow: auto;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.line > button:only-of-type {
+  margin-inline-start: auto;
+}
+
+.panel,
+.metrics,
+.review article {
+  padding: 12px;
+}
+
+.panel,
+.metrics {
+  background: var(--bg-panel);
+  border-radius: var(--radius-lg);
+}
+
+.metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+}
+
+.metrics dd {
+  font-weight: 600;
+  font-size: 20px;
+}
+
+.note,
+.metrics dt {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.pair {
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  margin-top: 8px;
+}

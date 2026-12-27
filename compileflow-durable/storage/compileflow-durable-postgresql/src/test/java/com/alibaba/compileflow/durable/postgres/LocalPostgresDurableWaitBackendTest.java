@@ -32,7 +32,7 @@ class LocalPostgresDurableWaitBackendTest extends DurableWaitBackendContract {
         dataSource = new DriverManagerDataSource(System.getenv("COMPILEFLOW_DURABLE_POSTGRES_URL"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_USER", "postgres"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_PASSWORD", ""));
-        PostgresDurableStoreContractTest.migrate(dataSource);
+        PostgresDurableStoreContract.migrate(dataSource);
         return reopenStore();
     }
 

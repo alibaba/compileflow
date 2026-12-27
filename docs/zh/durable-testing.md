@@ -53,7 +53,7 @@ MySQL 8.4 使用独立的存储实现，其契约测试通过 Testcontainers 执
 
 使用已有的可丢弃 MySQL 数据库时，设置 `COMPILEFLOW_DURABLE_MYSQL_URL`、`COMPILEFLOW_DURABLE_MYSQL_USER` 和 `COMPILEFLOW_DURABLE_MYSQL_PASSWORD`。另用 `COMPILEFLOW_DURABLE_MYSQL_MIGRATION_USER` 和 `COMPILEFLOW_DURABLE_MYSQL_MIGRATION_PASSWORD` 提供迁移账号。
 
-这些测试套件会清空数据库并重新执行迁移；Store 契约测试特意使用非 UTC 会话。绝不能连接含有重要数据的数据库。迁移账号负责 DDL 和创建触发器，运行账号不需要 `SUPER`，也不需要更改全局信任设置。
+这些测试套件会清空数据库并重新执行迁移。Store 契约测试特意使用非 UTC 会话。绝不能连接含有重要数据的数据库。迁移账号负责创建触发器和测试回执表，并为时钟测试修改列默认值。运行账号只需要测试库的 `SELECT`、`INSERT`、`UPDATE` 和 `DELETE` 权限，无需 `SUPER` 或更改全局信任设置。
 
 ```bash
 ./mvnw test \

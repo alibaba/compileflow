@@ -1,4 +1,39 @@
 const enLearn = {
+  'examples.bookmarkedOnly': 'Bookmarked only',
+
+  'examples.noBookmarks': 'No bookmarked examples in this catalog',
+
+  'examples.noBookmarksHint': 'Bookmark an example from its details to find it here.',
+
+  'examples.browseAll': 'Browse all examples',
+
+  'examples.bookmarksUnavailable': 'Could not read bookmarks',
+
+  'examples.bookmarksUnavailableHint':
+    'Browser storage is unavailable. Retry reading bookmarks or turn off Bookmarked only to continue browsing.',
+
+  'examples.resultsUnavailable': 'Matching count unavailable',
+
+  'exampleActions.title': 'Bookmarks and sharing',
+
+  'exampleActions.bookmark': 'Bookmark',
+
+  'exampleActions.viewBookmarks': 'View bookmarks',
+
+  'exampleActions.share': 'Share',
+
+  'exampleActions.bookmarkAdded': 'Bookmarked',
+
+  'exampleActions.bookmarkRemoved': 'Bookmark removed',
+
+  'exampleActions.bookmarkSaveFailed': 'Could not save this bookmark. Please retry.',
+
+  'exampleActions.linkCopied': 'Link copied',
+
+  'exampleActions.copyFailed': 'Could not copy link',
+
+  'exampleActions.shareSuccess': 'Shared',
+
   'examples.title': 'Examples',
 
   'examples.subtitle':
@@ -14,7 +49,7 @@ const enLearn = {
 
   'examples.notFound': 'No matching examples',
 
-  'examples.startLearning': 'Open example →',
+  'examples.startLearning': 'Open example',
 
   'examples.viewDetail': 'View details',
 
@@ -66,13 +101,11 @@ const enLearn = {
   'detail.explanation': 'How it works',
   'detail.nextSteps': 'Next steps',
 
-  'detail.noCode': 'No code is available for this example',
+  'detail.noCode': 'No source is available for this example.',
 
   // Execution
 
   'detail.openInDesigner': 'Open in designer',
-
-  'detail.openInDesignerSuccess': 'Opened in {{type}} designer',
 
   'detail.quickActions': 'Quick actions',
 
@@ -90,11 +123,11 @@ const enLearn = {
 
   // Detail - noDocs
 
-  'detail.noDocs': 'No documentation is available for this example',
+  'detail.noDocs': 'No further details are available for this example.',
 
   // Logs extras
 
-  'detail.downloadSuccess': 'Downloaded "{{name}}"',
+  'detail.downloadSuccess': 'Downloading “{{name}}”',
 
   'learning.progress': 'Progress',
 
@@ -102,9 +135,12 @@ const enLearn = {
 
   'learning.totalProgress': 'Overall progress',
 
-  'learning.markComplete': 'Mark as complete',
+  'learning.progressUnreadable': 'Saved learning progress could not be read from this browser.',
 
-  'learning.congrats': 'Example complete. Continue when you are ready.',
+  'learning.progressTemporary':
+    'New progress is temporary. Reloading or leaving this page may discard it.',
+
+  'learning.markComplete': 'Mark as complete',
 
   // Table of contents
 
@@ -114,7 +150,7 @@ const enLearn = {
 
   'examples.highlyRecommended': 'Recommended',
 
-  'examples.viewAll': 'View all examples →',
+  'examples.viewAll': 'View all examples',
 
   // Related examples
 
@@ -136,9 +172,9 @@ const enLearn = {
 
   'exampleContent.learn.bpmn.branch-selection.name': 'BPMN Branch Selection',
   'exampleContent.learn.bpmn.branch-selection.description':
-    'Observe an exclusive gateway choose between two named paths without running Java actions.',
+    'Change the input amount to see how an exclusive gateway chooses a branch, without running a Java action.',
   'exampleContent.learn.bpmn.branch-selection.overview':
-    'This process has no script, service action, or external dependency. Both conditions lead to the same end event through different sequence flows, so it isolates branch selection and is also runnable by the Java engine.',
+    'Two conditional sequence flows lead to the same end event. There are no scripts, service actions, or external dependencies, so you can focus on routing. Run it in the engine or simulate it in your browser.',
   'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.0':
     'Declare a numeric process input',
   'exampleContent.learn.bpmn.branch-selection.whatYouWillLearn.1':
@@ -151,7 +187,7 @@ const enLearn = {
   'exampleContent.learn.bpmn.branch-selection.explanation':
     'The exclusive gateway selects High amount when amount is at least 100 and Standard amount otherwise. Open the designer, select Debug, enter {"amount":150} in the initial variables, and start browser simulation. The event log shows the selected sequence flow.',
   'exampleContent.learn.bpmn.branch-selection.nextSteps':
-    'Reset and simulate again with {"amount":50}. Add a breakpoint at the decision gateway, start the simulation, and then continue. The browser uses the explicit initial variables; the Java engine can use the declared default.',
+    'Reset and simulate again with {"amount":50}. Add a breakpoint at the decision gateway, start the simulation, and then continue. Use {} to see both the browser and Java engine apply the declared default of 150.',
   'exampleContent.learn.bpmn.branch-selection.documentation':
     'See the [BPMN format guide](https://github.com/alibaba/compileflow/blob/master/docs/en/specifications/process-formats.md) and [node support matrix](https://github.com/alibaba/compileflow/blob/master/docs/en/node-support.md).',
 
@@ -160,7 +196,7 @@ const enLearn = {
   'exampleContent.learn.tbbpm.greeting.description':
     'Follow the path from process input to return value through a script task and variable mappings.',
   'exampleContent.learn.tbbpm.greeting.overview':
-    'This minimal TBBPM process contains a start node, a script task, and an end node. The script has no application class dependencies. Workbench Server includes the QLExpress extension for preflight validation. Running the example on the server requires preview execution to be enabled.',
+    'One start node, one script task, and one end node. The script needs no application classes. Workbench Server includes the QLExpress extension for preflight checks; execution requires server preview to be enabled.',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.0':
     'Declare process input and return variables',
   'exampleContent.learn.tbbpm.greeting.whatYouWillLearn.1': 'Connect start, task, and end nodes',
@@ -172,7 +208,7 @@ const enLearn = {
   'exampleContent.learn.tbbpm.greeting.explanation':
     'If `name` is omitted, the process uses the default value `World`. The QLExpress script creates the greeting, and its output mapping writes the result to the process return variable `message`.',
   'exampleContent.learn.tbbpm.greeting.nextSteps':
-    'Run the process with a custom `name`, then change the default value and compare the returned messages.',
+    'Run the flow with a custom `name`. Then change the default value and run it again without `name`. Compare the returned greetings.',
   'exampleContent.learn.tbbpm.greeting.documentation':
     'See the [TBBPM specification](https://github.com/alibaba/compileflow/blob/master/docs/en/specifications/tbbpm.md) and the [node support matrix](https://github.com/alibaba/compileflow/blob/master/docs/en/node-support.md).',
 
@@ -181,7 +217,7 @@ const enLearn = {
   'exampleContent.learn.bpmn.routing.description':
     'Use an exclusive gateway to select a route based on an amount.',
   'exampleContent.learn.bpmn.routing.overview':
-    'This example uses CompileFlow-supported BPMN elements to make a synchronous routing decision. The `manual-review` branch returns a route name; it does not create or persist a human task.',
+    'This flow selects a processing route synchronously based on the amount. The `manual-review` branch returns a route name; it does not create or persist a human task.',
   'exampleContent.learn.bpmn.routing.whatYouWillLearn.0':
     'Declare CompileFlow variables in BPMN extension elements',
   'exampleContent.learn.bpmn.routing.whatYouWillLearn.1':
@@ -203,7 +239,7 @@ const enLearn = {
   'exampleContent.learn.tbbpm.parallel.description':
     'Run two independent calculations in parallel and return both results.',
   'exampleContent.learn.tbbpm.parallel.overview':
-    'Use parallel branches only for independent work and outputs. Here each branch writes to a separate return variable, and the join waits for both branches before the process ends.',
+    'The calculations are independent and write to separate return variables. The join waits for both branches before the flow ends.',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.0':
     'Create parallel branches and join them',
   'exampleContent.learn.tbbpm.parallel.whatYouWillLearn.1':
@@ -223,7 +259,7 @@ const enLearn = {
   'exampleContent.learn.bpmn.script-task.name': 'BPMN Script Task',
 
   'exampleContent.learn.bpmn.script-task.description':
-    'Model inline logic as a BPMN Script Task, configure inputs, and map its execution result.',
+    'Write a script in a BPMN script task, configure its inputs, and map the result to a process variable.',
   'exampleContent.learn.bpmn.script-task.overview':
     'The script source is stored directly in the BPMN Script Task. CompileFlow extensions map its output to a process variable, so the example runs without external components or application classes.',
   'exampleContent.learn.bpmn.script-task.whatYouWillLearn.0':

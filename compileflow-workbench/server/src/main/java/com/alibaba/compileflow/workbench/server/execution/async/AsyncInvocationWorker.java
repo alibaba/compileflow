@@ -293,12 +293,17 @@ class AsyncInvocationWorker
             return false;
         }
         long now = store.currentTimeMillis();
+        // Up to concurrency - capacity ready IDs may still occupy local slots after lease recovery.
+        // Read past them in one bounded query, but dispatch at most the initially free slots.
         List<String> invocationIds =
-                repository.findReadyInvocationIds(STATUS_QUEUED, now, PageRequest.of(0, capacity, DISPATCH_ORDER));
+                repository.findReadyInvocationIds(STATUS_QUEUED, now, PageRequest.of(0, concurrency, DISPATCH_ORDER));
         int accepted = 0;
         for (String invocationId : invocationIds) {
             if (dispatch(invocationId)) {
                 accepted++;
+                if (accepted == capacity) {
+                    break;
+                }
             }
         }
         return accepted > 0 && invocationIds.size() >= capacity;

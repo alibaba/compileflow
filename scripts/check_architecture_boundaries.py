@@ -2039,17 +2039,24 @@ def check_workbench_schema_admission() -> list[str]:
                     f"{relative(workflow)} must retain Workbench/Deploy "
                     f"PostgreSQL compatibility evidence marker: {marker}"
                 )
-    verifier = ROOT / "scripts" / "verify_workbench_postgres_evidence.py"
-    if not verifier.is_file():
-        errors.append(f"{relative(verifier)} must verify PostgreSQL test evidence")
-    else:
-        verifier_text = read_text(verifier)
-        for marker in (
-            "concurrentImmutableVersionWritesPreserveOneExactIdentity",
-            "expiredOutboxClaimIsReclaimedAndFencesThePreviousWorker",
+    for script, markers in (
+        ("verify_workbench_postgres_evidence.py", (
+            'DEPLOY_CONTRACTS["deploy.postgres.PostgreSqlDeployRepositoryContractTest"]',
             "parse_junit_report",
             'counts[name] for name in ("failures", "errors", "skipped")',
-        ):
+        )),
+        ("verify_database_contract_evidence.py", (
+            '"deploy.postgres.PostgreSqlDeployRepositoryContractTest": DEPLOY_REPOSITORY_CASES',
+            "concurrentImmutableVersionWritesPreserveOneExactIdentity",
+            "expiredOutboxClaimIsReclaimedAndFencesThePreviousWorker",
+        )),
+    ):
+        verifier = ROOT / "scripts" / script
+        if not verifier.is_file():
+            errors.append(f"{relative(verifier)} must verify PostgreSQL test evidence")
+            continue
+        verifier_text = read_text(verifier)
+        for marker in markers:
             if marker not in verifier_text:
                 errors.append(
                     f"{relative(verifier)} must retain PostgreSQL evidence marker: {marker}"

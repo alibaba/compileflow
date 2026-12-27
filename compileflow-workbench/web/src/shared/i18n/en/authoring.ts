@@ -3,6 +3,25 @@ declare const __COMPILEFLOW_STANDALONE__: boolean
 const enAuthoring = {
   ...(typeof __COMPILEFLOW_STANDALONE__ !== 'boolean' || __COMPILEFLOW_STANDALONE__
     ? {
+        'standalone.designerJava.review': 'Review saved report',
+        'standalone.designerJava.reviewHint':
+          'Choose the original .cases.json file, then a trusted XML report from ./cf test --junit --bind-inputs. The browser checks the files without running the flow. To save edits, download the current XML above, then the cases. Closing clears all cases.',
+        'standalone.designerJava.chooseCases': 'Choose original cases',
+        'standalone.designerJava.clearCases': 'Clear cases',
+        'standalone.designerJava.inspect': 'Inspect case',
+        'standalone.designerJava.savedInput': 'Case input (JSON)',
+        'standalone.designerJava.checkEngine':
+          'Check your JDK, project dependencies and engine initialization logs.',
+        'standalone.designerJava.checkExecution':
+          'Check node parameters and runtime logs. Verify any external writes before retrying.',
+        'standalone.designerJava.checkPreflight':
+          'Use the check command to verify this XML and its dependencies. Resolve the diagnostics before testing again.',
+        'standalone.designerJava.checkTrigger':
+          'Check whether this input reaches a wait node. The test cannot resume a waiting flow.',
+        'standalone.designerJava.checkOutput':
+          'Check that return values can be serialized to JSON. Look for circular references and unsupported types.',
+        'standalone.designerJava.checkMismatch':
+          'The report omits actual output. Check branches, defaults and returned fields for this input, then verify the expectation against your business rules.',
         'standalone.designerJava.cases': '3. Regression cases',
         'standalone.designerJava.privateCases':
           'Closing this dialog or switching flows clears all cases. Append a .cases.json file to reuse cases. Review expectations against this flow. Downloads contain plain text. Avoid sensitive data.',
@@ -33,13 +52,13 @@ const enAuthoring = {
         'standalone.designerJava.differentXml':
           'The report does not match this flow XML. Check the flow version and file paths in the command.',
         'standalone.designerJava.differentCases':
-          'The report does not match these cases. Check the file, case order and expected outputs.',
+          'The report does not match these cases. Use the exact file from the test. Even changes to order, spaces or line endings affect the digest.',
         'standalone.designerJava.digestUnavailable':
           'The browser cannot check file digests here. Open the designer over HTTPS or on localhost.',
         'standalone.designerJava.summary': 'Passed {{successful}} / {{total}}',
         'standalone.designerJava.failedOnly': 'Hide passed cases',
         'standalone.designerJava.reviewFailure':
-          'Check the flow and inputs first. Edit expected outputs only when the business rules change. After an edit, download the cases again and rerun the test.',
+          'Inspect a case to reveal its plain-text values. Editing a case clears these results.',
         'standalone.designerJava.compiled': 'Compiled · {{result}}',
         'standalone.designerJava.interpreted': 'Interpreted · {{result}}',
         'standalone.designerJava.passed': 'Passed',
@@ -310,8 +329,11 @@ const enAuthoring = {
 
   'designer.xmlEditor.editorRegion': 'XML code editor',
 
+  'designer.debug.sim.serviceTraceOnly':
+    'Service nodes {{nodes}} were skipped. The following paths and values assume those calls succeeded.',
+
   'designer.debug.simulationBanner':
-    'The browser simulates supported nodes and Java conditions. Service tasks only record the path taken. Real execution requires an enabled server.',
+    'The browser previews paths, Java conditions and simple expressions. Scripts read mapped inputs and write only mapped outputs. Service tasks trace the path only. Verify results with the engine.',
 
   'designer.debug.modeSimulation': 'Simulation',
 
@@ -551,8 +573,9 @@ const enAuthoring = {
   'studio.inputMapping': 'In',
   'studio.outputMapping': 'Out',
   'studio.unspecifiedSource': 'Not specified',
+  'studio.actionResult': 'Action result',
   'studio.recovery': 'Recovery mode',
-  'studio.maxAttempts': 'Maximum attempts',
+  'studio.maxAttempts': 'Maximum calls (including the first)',
   'studio.maxReconcileAttempts': 'Maximum reconciliation attempts',
   'studio.recoveryDelay': 'Recovery delay',
   'studio.attemptTimeout': 'Attempt timeout',
@@ -739,6 +762,8 @@ const enAuthoring = {
 
   'designer.debug.sim.runComplete': 'Simulation completed',
 
+  'designer.debug.sim.invalidProcess':
+    'Cannot start the simulation. {{reason}} See the validation panel for details.',
   'designer.debug.sim.runFailed': 'Simulation failed: {{message}}',
 
   'designer.debug.sim.resetDone': 'Reset',
@@ -797,6 +822,8 @@ const enAuthoring = {
   'designer.debug.state.running': 'Running',
 
   'designer.debug.state.paused': 'Paused',
+
+  'designer.debug.state.traced': 'Path traced',
 
   'designer.debug.state.completed': 'Completed',
 
@@ -1073,11 +1100,14 @@ const enAuthoring = {
 
   'designer.props.common.invocationPolicyEnabled': 'Enable invocation policy',
 
-  'designer.props.common.maxAttempts': 'Maximum attempts',
+  'designer.props.common.maxAttempts': 'Maximum calls',
 
-  'designer.props.common.maxAttemptsHelp': 'Total attempts including the first, from 1 to 100',
+  'designer.props.common.maxAttemptsHelp':
+    'Includes the first call. Set to 1 for no retries. Range 1–100.',
 
   'designer.props.common.effectMaxAttempts': 'Maximum dispatch attempts (including first)',
+  'designer.props.common.maxReconcileAttemptsHelp':
+    'Counts only checks of the original operation. These checks do not use dispatch attempts.',
 
   'designer.props.common.initialBackoff': 'Initial backoff',
 
@@ -1171,7 +1201,15 @@ const enAuthoring = {
 
   'designer.props.col.direction': 'Direction',
 
-  'designer.props.col.mappingReference': 'Source / target',
+  'designer.props.col.mappingReference': 'Expression in this process',
+  'designer.props.col.mappingTarget': 'Write to variable in this process',
+  'designer.props.col.callInputTarget': 'Child process input name',
+  'designer.props.col.callOutputSource': 'Child process return name',
+  'designer.props.common.actionOutputHelp':
+    'Use the type returned by the action. Its result is written to the selected process variable.',
+  'designer.props.common.removeActionOutputSource': 'Remove unsupported source from action output',
+  'designer.props.common.mappingInput': 'Input',
+  'designer.props.common.mappingOutput': 'Output',
 
   'designer.props.col.defaultValue': 'Default value',
 
@@ -1300,7 +1338,7 @@ const enAuthoring = {
   'designer.props.node.loop.forEachDesc':
     'Traverse a collection sequentially or in parallel with Durable. When outputs are configured, collect results in input order.',
 
-  'designer.props.node.loop.execution': 'Execution',
+  'designer.props.node.loop.execution': 'Iteration mode',
 
   'designer.props.node.loop.executionHelp':
     'Sequential accepts Iterable or array input; parallel requires Durable execution and List input',
@@ -1453,6 +1491,24 @@ const enAuthoring = {
   'designer.validation.property.end.shouldNotHaveOutgoing':
     'End node should not have outgoing edges',
 
+  'designer.validation.property.process.invalidCode':
+    'Process code “{{code}}” must start with an ASCII letter or digit. Use at most 128 ASCII letters, digits, dots, underscores or hyphens.',
+
+  'designer.validation.property.node.invalidIdentity':
+    'Node ID “{{id}}” must contain 1 to 512 Unicode code points without surrounding whitespace, control or format characters.',
+
+  'designer.validation.property.node.reservedRootId':
+    'An executable node cannot use the reserved root identifier $root.',
+
+  'designer.validation.property.condition.blank':
+    'A declared condition cannot be blank. Enter an expression or explicitly remove the condition.',
+
+  'designer.validation.property.loop.unconditionalControlHasOutgoing':
+    'An unconditional break or continue cannot have an outgoing connection.',
+
+  'designer.validation.property.gateway.repeatedBranchTarget':
+    '{{count}} branches from “{{gateway}}” lead to “{{target}}”. If selected together, each runs that branch separately.',
+
   'designer.validation.property.gateway.invalidShape':
     'Use a split (1 incoming, 2+ outgoing) or a join (2+ incoming, 1 outgoing). Exclusive splits also allow multiple incoming connections.',
 
@@ -1549,6 +1605,9 @@ const enAuthoring = {
     'Choose one valid value source to resolve the conflicting or unsupported binding.',
   'designer.validation.property.mapping.inapplicableMetadata':
     'metadata is only valid for Effect inputs and cannot be combined with source or value',
+  'designer.validation.property.mapping.unsupportedFields':
+    'Cannot export this mapping. Unsupported fields include {{fields}}.',
+  'designer.props.common.removeUnsupportedMappingFields': 'Remove unsupported fields',
   'designer.validation.property.mapping.inapplicableValue':
     'value can be used only for an input mapping without source ({{reason}})',
 
@@ -2013,6 +2072,21 @@ const enAuthoring = {
   'designer.debug.sim.errorServiceSemanticsUnsupported':
     'Node {{nodeId}} uses mappings, an invocation policy, or Effect semantics. Test it on a server that supports these features.',
 
+  'designer.debug.sim.errorScriptUnsupported':
+    'The script language or execution policy at {{nodeId}} requires a compatible engine.',
+  'designer.debug.sim.errorScriptInput':
+    'Cannot preview the script inputs at {{nodeId}}. Check each binding name, type and source expression or literal.',
+  'designer.debug.sim.errorScriptOutput':
+    'No output written at {{nodeId}}. Check the single output, return type and target variable. Verify complex conversions with the engine.',
+  'designer.debug.sim.errorScriptExpression':
+    'At {{nodeId}}, preview a simple Java return statement or a single QLExpress expression. Map inputs to local names and the output to a process variable.',
+  'designer.debug.sim.errorVariableInput':
+    'Variable {{variable}} is not a declared process input. Supply only variables marked as param.',
+  'designer.debug.sim.errorVariableType':
+    'The browser cannot interpret the input for {{variable}} within its declared type or range. Check the input or verify it with the engine.',
+  'designer.debug.sim.errorVariableDefault':
+    'Cannot preview the default value of {{variable}}. Check its type and value or verify with the engine.',
+
   'designer.debug.sim.errorStepNotPaused': 'Step is only available while paused',
 
   'designer.debug.sim.errorContinueNotPaused': 'Continue is only available while paused',
@@ -2085,6 +2159,7 @@ const enAuthoring = {
   'designer.props.ph.javaType': 'java.lang.String',
 
   'designer.props.ph.mappingReference': 'Select a process variable',
+  'designer.props.ph.inputExpression': 'For example, amount or amount * 2',
 
   'designer.props.ph.defaultValue': 'Enter a literal value',
 
@@ -2305,6 +2380,16 @@ const enAuthoring = {
 
   'designer.edge.namePlaceholder': 'Enter connection name',
 
+  'designer.edge.incompleteCondition': 'Enter a condition to complete this branch.',
+
+  'designer.edge.makeDefault': 'Set as default branch',
+
+  'designer.edge.defaultBranch': 'Default branch',
+
+  'designer.edge.useCondition': 'Use condition',
+
+  'designer.edge.removeCondition': 'Remove condition',
+
   'designer.edge.condition': 'Condition expression',
 
   'designer.edge.advancedEdit': 'Advanced editor',
@@ -2362,7 +2447,7 @@ const enAuthoring = {
 
   'designer.variableManager.col.dataType': 'Data type',
 
-  'designer.variableManager.col.direction': 'Direction',
+  'designer.variableManager.col.direction': 'Role',
 
   'designer.variableManager.col.defaultValue': 'Default value',
 
@@ -2372,7 +2457,7 @@ const enAuthoring = {
 
   'designer.variableManager.dir.param': 'Input',
 
-  'designer.variableManager.dir.return': 'Return',
+  'designer.variableManager.dir.return': 'Return value',
 
   'designer.variableManager.dir.inner': 'Internal',
 
@@ -2402,7 +2487,13 @@ const enAuthoring = {
 
   'designer.variableManager.field.dataTypePlaceholder': 'e.g. int or java.lang.String',
 
-  'designer.variableManager.field.direction': 'Direction',
+  'designer.variableManager.field.direction': 'Variable role',
+  'designer.variableManager.roleHelp.param':
+    'The caller can supply this value at startup. The process can change it. It is excluded from the result.',
+  'designer.variableManager.roleHelp.inner':
+    'Shared within the process. The caller cannot supply it at startup or read it in the result.',
+  'designer.variableManager.roleHelp.return':
+    'The caller cannot supply this value at startup. The process returns its final value.',
 
   'designer.variableManager.field.description': 'Description',
 
@@ -2516,6 +2607,16 @@ const enAuthoring = {
   'designer.flowInit.createFailed': 'Could not create flow',
 
   'designer.flowInit.operateLoaded': 'Flow loaded: {{name}}',
+  'designer.publicationDiagnostic.title': 'Publication diagnostic · {{problemCode}}',
+  'designer.publicationDiagnostic.location':
+    'This draft matches the one that failed publication. Inspect node {{nodeId}}.',
+  'designer.publicationDiagnostic.locate': 'Locate node',
+  'designer.publicationDiagnostic.stale':
+    'The draft revision changed. Validate the current flow; the old diagnostic no longer applies.',
+  'designer.publicationDiagnostic.changed':
+    'The draft has unsaved changes or is saving. The earlier diagnostic cannot locate it reliably.',
+  'designer.publicationDiagnostic.missing':
+    'The reported node is missing from this flow, so it cannot be located.',
 
   'designer.flowInit.operateLoadFailed': 'Flow could not be loaded: {{message}}',
 

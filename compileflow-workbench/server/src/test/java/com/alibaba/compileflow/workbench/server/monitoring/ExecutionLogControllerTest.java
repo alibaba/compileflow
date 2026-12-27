@@ -23,6 +23,7 @@ import static org.mockito.Mockito.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -32,6 +33,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -89,6 +91,59 @@ class ExecutionLogControllerTest {
                         "2026-07-26T00:00:00Z", null, null, null, null, null, null, null, null, 1, 20),
                 HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "startTime must be before or equal to endTime");
         verify(logService, never()).search(any(ExecutionLogService.LogQuery.class), anyInt(), anyInt());
+    }
+
+    @Test
+    void negativeTimeBoundsRoundTowardTheStoredMillisecondsInsideTheInterval() {
+        ExecutionLogService service = mock(ExecutionLogService.class);
+        ExecutionLogController controller = new ExecutionLogController(service);
+        String start = "1969-12-31T23:59:59.998000001Z";
+        String end = "1969-12-31T23:59:59.999999999Z";
+        var expected =
+                new ExecutionLogService.LogQuery(null, null, null, -1L, -1L, null, null, null, null, null, null, null,
+                        null);
+        when(service.search(expected, 1, 20)).thenReturn(Page.empty());
+        when(service.purgeOlderThan(0L)).thenReturn(new ExecutionLogService.PurgeResult(0, false));
+
+        controller.listExecutionLogs(null, null, null, start, end, null, null, null, null, null, null, null, null, 1, 20);
+        controller.exportExecutionLogs(exportBetween(start, end));
+        controller.purgeExecutionLogs(new PurgeExecutionLogsRequest(end));
+
+        verify(service).search(expected, 1, 20);
+        verify(service).export(expected);
+        verify(service).purgeOlderThan(0L);
+    }
+
+    @Test
+    void submillisecondIntervalsWithNoStoredInstantReturnEmptyResultsAfterAllValidation() {
+        ExecutionLogService service = mock(ExecutionLogService.class);
+        ExecutionLogController controller = new ExecutionLogController(service);
+        String start = "2026-12-12T00:00:00.000500Z";
+        String end = "2026-12-12T00:00:00.000501Z";
+        for (String upper : List.of(start, end)) {
+            var page = controller.listExecutionLogs(null, null, null, start, upper, null, null, null, null, null, null,
+                    null, null, 3, 7);
+            assertThat(page.getBody()).isEqualTo(new ExecutionLogListResponse(List.of(), 0, 3, 7));
+            var csv = controller.exportExecutionLogs(exportBetween(start, upper));
+            assertThat(new String(csv.getBody(), StandardCharsets.UTF_8).lines().toList())
+                .singleElement()
+                .asString()
+                .startsWith("id,processCode,");
+        }
+        assertProblem(() -> controller.listExecutionLogs(null, null, null, end, start, null, null, null, null, null,
+                        null, null, null, 1, 20), HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                "startTime must be before or equal to endTime");
+        assertProblem(() -> controller.exportExecutionLogs(exportBetween(end, start)), HttpStatus.BAD_REQUEST,
+                "INVALID_REQUEST", "startTime must be before or equal to endTime");
+        assertProblem(() -> controller.listExecutionLogs(null, null, null, start, end, null, null, null, null, null,
+                        null, null, "0", 1, 20), HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
+                "routeRevision must be a canonical decimal integer between 1 and 9223372036854775807");
+        verifyNoInteractions(service);
+    }
+
+    private static ExecutionLogExportRequest exportBetween(String start, String end) {
+        return new ExecutionLogExportRequest(null, null, null, start, end, null, null, null, null, null, null, null,
+                null);
     }
 
     @Test
@@ -192,7 +247,9 @@ class ExecutionLogControllerTest {
     void rejectsTimestampsOutsideTheEpochMillisecondRangeBeforeQueryingOrPurging() {
         ExecutionLogService logService = mock(ExecutionLogService.class);
         ExecutionLogController controller = new ExecutionLogController(logService);
-        for (String timestamp : List.of(Instant.MAX.toString(), Instant.MIN.toString())) {
+        for (String timestamp :
+                List.of(Instant.MAX.toString(), Instant.MIN.toString(),
+                        Instant.ofEpochMilli(Long.MAX_VALUE).plusNanos(1).toString())) {
             assertProblem(() -> controller.listExecutionLogs(null, null, null, timestamp, null, null, null, null, null,
                             null, null, null, null, 1, 20), HttpStatus.BAD_REQUEST, "INVALID_REQUEST",
                     "startTime must be an ISO-8601 timestamp");

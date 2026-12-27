@@ -11,7 +11,8 @@ class VerifySourceArchiveTest(unittest.TestCase):
 
     VERSION = "2.0.0"
 
-    def build_archive(self, extra_file: str | None = None) -> Path:
+    def build_archive(self, extra_file: str | None = None, *, missing: str | None = None,
+                      empty: str | None = None, launcher_mode: int = 0o755) -> Path:
         temporary = tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False)
         temporary.close()
         archive_path = Path(temporary.name)
@@ -20,10 +21,12 @@ class VerifySourceArchiveTest(unittest.TestCase):
         with tarfile.open(archive_path, mode="w:gz") as archive:
             files = sorted(verifier.REQUIRED_FILES | ({extra_file} if extra_file else set()))
             for relative in files:
-                content = f"fixture:{relative}\n".encode()
+                if relative == missing:
+                    continue
+                content = b"" if relative == empty else f"fixture:{relative}\n".encode()
                 member = tarfile.TarInfo(f"{root}/{relative}")
                 member.size = len(content)
-                member.mode = 0o755 if relative == "mvnw" else 0o644
+                member.mode = {"cf": launcher_mode, "mvnw": 0o755}.get(relative, 0o644)
                 archive.addfile(member, io.BytesIO(content))
         self.addCleanup(archive_path.unlink, missing_ok=True)
         return archive_path
@@ -32,6 +35,17 @@ class VerifySourceArchiveTest(unittest.TestCase):
         archive = self.build_archive()
 
         self.assertEqual(verifier.validate_archive(archive, self.VERSION), len(verifier.REQUIRED_FILES))
+
+    def test_requires_nonempty_launcher_at_archive_root(self) -> None:
+        with self.assertRaisesRegex(ValueError, "missing required files: cf$"):
+            verifier.validate_archive(self.build_archive("bin/cf", missing="cf"), self.VERSION)
+        with self.assertRaisesRegex(ValueError, "empty required files: cf$"):
+            verifier.validate_archive(self.build_archive(empty="cf"), self.VERSION)
+
+    def test_requires_owner_execute_permission_for_launcher(self) -> None:
+        for mode in (0o644, 0o655):
+            with self.subTest(mode=oct(mode)), self.assertRaisesRegex(ValueError, "not executable: cf$"):
+                verifier.validate_archive(self.build_archive(launcher_mode=mode), self.VERSION)
 
     def test_rejects_regular_files_that_are_parents_of_other_members(self) -> None:
         for name in ("pom.xml/child", "compileflow-workbench"):

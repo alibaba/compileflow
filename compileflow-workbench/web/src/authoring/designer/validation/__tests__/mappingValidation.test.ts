@@ -157,6 +157,25 @@ function generateDefinition(flow: ReturnType<typeof definition>): string {
 }
 
 describe.each(['TBBPM', 'BPMN'] as const)('%s mapping direction drafts', (model) => {
+  it.each([{ source: 'invalid' }, { metadata: 'effectId' }, { unknown: 'extra' }])(
+    'rejects unsupported action output fields before export: %j',
+    (patch) => {
+      const flow = definitionWithClipboardMappings(model, false, [
+        { direction: 'output', target: 'request', dataType: 'java.lang.String', ...patch },
+      ])
+      const before = structuredClone(flow)
+      expect(() => generateDefinition(flow)).toThrow('unsupported properties')
+      const result = validateDesignerProcess(flow)
+      expect(result.valid).toBe(false)
+      expect(result.issues).toContainEqual(
+        expect.objectContaining({
+          code: 'mapping.unsupportedFields',
+          nodeIds: ['task'],
+        })
+      )
+      expect(flow).toEqual(before)
+    }
+  )
   describe.each([false, true])('process call: %s', (processCall) => {
     const typed = processCall ? {} : { dataType: 'java.lang.String' }
     const invalidDirection = { direction: 'sideways', target: 'value', source: 'request', ...typed }

@@ -30,6 +30,8 @@ import com.alibaba.compileflow.engine.core.semantic.plan.AwaitPlan;
 import com.alibaba.compileflow.engine.core.semantic.plan.ProcessSemanticPlan;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,14 +70,36 @@ public final class ProcessSemanticCompiler<T extends FlowModel<?>> {
     public ProcessSemanticCompilation compile(ProcessDefinitionSnapshot definition) {
         T model = readModel(definition);
         requireValid(modelValidator.validate(model));
-        ProcessSemanticPlan semanticPlan = semanticFrontend.apply(model);
+        ProcessSemanticPlan semanticPlan;
+        try {
+            semanticPlan = semanticFrontend.apply(model);
+        } catch (ProcessSemanticPlan.InvalidBinding invalid) {
+            throw new CompileFlowException(ErrorCode.CF_VALIDATION_002, invalid.getMessage(), invalid)
+                .withContext("nodeId", invalid.nodeId())
+                .withContext("fieldPath", invalid.fieldPath());
+        }
         StructuredControlFlowPlan structuredPlan = analyzer.analyze(semanticPlan);
         requireValid(modelValidator.validateSemantics(semanticPlan, structuredPlan));
-        reportAuthoringRisks(semanticPlan);
+        reportAuthoringRisks(semanticPlan, structuredPlan);
         return new ProcessSemanticCompilation(semanticPlan, structuredPlan, collectNodeNames(model));
     }
 
-    private static void reportAuthoringRisks(ProcessSemanticPlan plan) {
+    private static void reportAuthoringRisks(ProcessSemanticPlan plan, StructuredControlFlowPlan structure) {
+        for (var gateway : structure.getGatewayPlans().values()) {
+            if (!gateway.isConcurrent() || !gateway.isSplit()) {
+                continue;
+            }
+            Set<String> targets = new HashSet<>();
+            for (var transition : plan.requireNode(gateway.getGatewayId()).outgoingTransitions()) {
+                String target = transition.targetId();
+                if (!transition.defaultFlow() && !target.equals(gateway.getConvergenceNodeId()) && !targets.add(target)) {
+                    BestEffortLogging.run(() -> LOGGER.warn("CONCURRENT_BRANCH_REENTRY: process={}, node={}, target={}; "
+                            + "each matching outgoing flow activates this branch separately.", plan.getProcessCode(),
+                            gateway.getGatewayId(), target));
+                    break;
+                }
+            }
+        }
         for (var node : plan.getNodes().values()) {
             if (node.operation() instanceof AwaitPlan wait && wait.hasDeadline() && !wait.outputs().isEmpty()
                     && wait.outcomeVariable() == null) {
@@ -93,11 +117,19 @@ public final class ProcessSemanticCompiler<T extends FlowModel<?>> {
 
     private static void requireValid(List<ValidationFailure> failures) {
         if (!failures.isEmpty()) {
+            ValidationFailure location =
+                    failures
+                .stream()
+                .filter(failure -> failure.nodeId() != null)
+                .findFirst()
+                .orElse(failures.get(0));
             throw new CompileFlowException(ErrorCode.CF_VALIDATION_002,
                     "Validation failed: " + failures
                         .stream()
                         .map(ValidationFailure::message)
-                        .collect(Collectors.joining("; ")));
+                        .collect(Collectors.joining("; ")))
+                .withContext("nodeId", location.nodeId())
+                .withContext("fieldPath", location.fieldPath());
         }
     }
 

@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.examples.order.api.OrderItem;
 import com.alibaba.compileflow.examples.order.api.OrderRequest;
 import com.alibaba.compileflow.examples.order.api.OrderResponse;
@@ -33,7 +34,10 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -56,6 +60,23 @@ class OrderFulfillmentApplicationTest {
     @BeforeEach
     void createHttpClient() {
         mockMvc = MockMvcBuilders.webAppContextSetup(applicationContext).build();
+    }
+
+    @Test
+    void failsStartupWhenThePricingProcessIsMissing() throws Exception {
+        try (var loader = new FilteredClassLoader(new ClassPathResource("flows/order-pricing.bpm"))) {
+            new ApplicationContextRunner()
+                .withUserConfiguration(OrderFulfillmentApplication.class)
+                .withBean(ProcessEngineConfig.class, () -> ProcessEngineConfig.builder().classLoader(loader).build())
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                        .rootCause()
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining("order fulfillment preflight failed")
+                        .hasMessageContaining("example.order.pricing");
+                });
+        }
     }
 
     @Test

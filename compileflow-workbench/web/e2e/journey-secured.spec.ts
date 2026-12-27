@@ -128,7 +128,7 @@ test.describe('Secured Vite → edge → API_KEY server', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: /^Marker$/ })
+        .filter({ has: page.getByText('Marker', { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,

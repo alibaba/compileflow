@@ -38,6 +38,20 @@ not a patch: supply the current draft revision, name, tags, and XML. XML may be 
 preflight requires nonblank source. Publication requires the observed draft revision, and its optional changelog
 is limited to 2,048 Unicode code points after stripping surrounding whitespace.
 
+In connected Workbench, open the draft row's More menu to check publication.
+`POST /api/processes/{code}/publication-preview` takes the same `Idempotency-Key`, `expectedRevision`
+and optional `changelog` as `POST /api/processes/{code}/publish`. The check reviews the current saved revision
+and returns the proposed version, artifact digest, direct call bindings and `alreadyPublished`. It cannot create a
+version, repair artifact delivery or route traffic. Publishing a new version checks again. Retrying a committed
+publication can still repair delivery after the draft changes or disappears.
+
+A stale draft returns 409 `PROCESS_REVISION_CONFLICT`. A failed host preflight returns 422 `PROCESS_PREFLIGHT_FAILED`.
+With the default control plane, a non-versioned call or a missing child version returns 422
+`PUBLICATION_EXACT_VERSION_REQUIRED` or `PUBLICATION_DEPENDENCY_NOT_FOUND`, respectively. Confirm the
+`processCode` and `revision` before using the optional `nodeId` to locate a call in the root draft.
+Custom deployment services without preview support return 501 `PUBLICATION_PREVIEW_UNAVAILABLE`.
+A successful review cannot establish runtime readiness or application compatibility.
+
 For ordinary execution and preview, an omitted or null `invocationId` is allowed. A supplied ID must be
 1–128 ASCII characters, begin with a letter or digit, and contain only letters, digits, periods, underscores,
 colons, at signs, or hyphens. It is validated without trimming; an empty string is not an omitted ID.

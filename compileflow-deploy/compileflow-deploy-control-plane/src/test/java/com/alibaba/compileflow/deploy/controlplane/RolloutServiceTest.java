@@ -17,6 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -42,16 +44,30 @@ import com.alibaba.compileflow.deploy.api.rollout.RolloutOperationKind;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutPhase;
 import com.alibaba.compileflow.deploy.controlplane.projection.ArtifactProjectionCoordinator;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionRecord;
+import com.alibaba.compileflow.deploy.spi.store.DeployStore;
 import com.alibaba.compileflow.deploy.spi.store.ProcessVersionStore;
 import com.alibaba.compileflow.deploy.spi.store.RolloutCreateRequest;
 import com.alibaba.compileflow.deploy.spi.store.RolloutStore;
 import java.util.Optional;
+import java.util.Map;
+import java.time.Duration;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import com.alibaba.compileflow.deploy.api.artifact.ProcessArtifactDigest;
+import com.alibaba.compileflow.deploy.api.artifact.ProcessCallBinding;
+import com.alibaba.compileflow.deploy.controlplane.projection.ProcessArtifactProjector;
+import com.alibaba.compileflow.deploy.protocol.ProcessArtifactKeys;
+import com.alibaba.compileflow.deploy.protocol.ProcessArtifactCodec;
+import com.alibaba.compileflow.deploy.testkit.InMemoryDeploymentProjectionStore;
+import com.alibaba.compileflow.engine.ProcessDefinition;
+import com.alibaba.compileflow.engine.ProcessModelType;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.stream.Stream;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 
@@ -535,6 +551,186 @@ class RolloutServiceTest {
                 committed);
         verifyNoInteractions(versions, artifacts);
         verify(repository, never()).create(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retriesTheCompleteArtifactGraphBeforeCreateOrRollback(boolean rollback) {
+        RolloutStore repository = mock(RolloutStore.class);
+        ProcessVersionStore versions = mock(ProcessVersionStore.class);
+        var leaf = publishedVersion("leaf", null);
+        var child = publishedVersion("child", leaf);
+        var root = publishedVersion("root", child);
+        var alias = ProcessRef.alias("default", "root", "production");
+        when(versions.find("default", "root", "v1")).thenReturn(Optional.of(root));
+        when(versions.find("default", "child", "v1")).thenReturn(Optional.of(child));
+        when(versions.find("default", "leaf", "v1")).thenReturn(Optional.of(leaf));
+        var projection = spy(new InMemoryDeploymentProjectionStore());
+        var timeout = Duration.ofSeconds(1);
+        String key = ProcessArtifactKeys.versioned("graph.", "default", "leaf", "v1");
+        doThrow(new IllegalStateException("transport offline")).doCallRealMethod().when(projection).read(key, timeout);
+        var coordinator =
+                ArtifactProjectionCoordinator.projectionStore(
+                        new ProcessArtifactProjector(projection, "graph.", timeout));
+        var service = new RolloutService(repository, versions, coordinator, new DeploymentOperationMetrics());
+        var command =
+                CreateRolloutCommand
+            .allAtOnce(alias, root.getRef(), 7L)
+            .idempotencyKey("new")
+            .actor("alice")
+            .build();
+        var source = mock(ProcessRollout.class);
+        when(source.getAlias()).thenReturn(alias);
+        when(source.getId()).thenReturn("source");
+        when(source.getPhase()).thenReturn(RolloutPhase.COMPLETED);
+        when(source.getBaselineVersion()).thenReturn(root.getRef());
+        when(repository.find("source")).thenReturn(Optional.of(source));
+        var expected = receipt(
+                rollback
+                ? RolloutCreateRequest.rollback("new", alias, root.getRef(), 7L, "alice", "Rollback of source")
+                : RolloutCreateRequest.deploy(command));
+        when(repository.create(any())).thenReturn(expected);
+        java.util.function.Supplier<ProcessRollout> submit =
+                () -> rollback
+                ? service.rollback(new RollbackRolloutCommand("source", 7L, "new", "alice"))
+                : service.create(command);
+
+        assertThatThrownBy(submit::get).isInstanceOfSatisfying(DeploymentException.class, failure -> {
+            assertThat(failure.getCommitOutcome()).isEqualTo(DeploymentException.CommitOutcome.NOT_COMMITTED);
+            assertThat(failure.getErrorCode()).isEqualTo(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED);
+            assertThat(failure.getCode()).isEqualTo("leaf");
+            assertThat(failure.getVersion()).isEqualTo("v1");
+            assertThat(failure).hasMessageContaining("call1");
+        });
+        verify(repository, never()).create(any());
+        assertThat(projection.read(ProcessArtifactKeys.versioned("graph.", "default", "root", "v1"), timeout))
+            .isEqualTo(ProcessArtifactCodec.artifactJson(root.toArtifact()));
+        assertThat(submit.get()).isSameAs(expected);
+        assertThat(projection.read(key, timeout)).isEqualTo(ProcessArtifactCodec.artifactJson(leaf.toArtifact()));
+        when(repository.findReplay(any())).thenReturn(Optional.of(expected));
+        assertThat(submit.get()).isSameAs(expected);
+        verify(repository).create(any());
+        verify(versions, times(2)).find("default", "child", "v1");
+        verify(versions, times(2)).find("default", "leaf", "v1");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void admitsExactRolloutAndRollbackTargetsBeforeProjectionAndPreservesCommittedReceipts(boolean rollback) {
+        var store = mock(DeployStore.class);
+        var projection = mock(ArtifactProjectionCoordinator.class);
+        when(projection.isProjectionRequired()).thenReturn(true);
+        var leaf = publishedVersion("leaf", null);
+        var child = publishedVersion("child", leaf);
+        var root = publishedVersion("root", child);
+        when(store.find("default", "root", "v1")).thenReturn(Optional.of(root));
+        when(store.find("default", "child", "v1")).thenReturn(Optional.of(child));
+        when(store.find("default", "leaf", "v1")).thenReturn(Optional.of(leaf));
+        var alias = ProcessRef.alias("default", "root", "production");
+        var command =
+                CreateRolloutCommand
+            .allAtOnce(alias, root.getRef(), 7L)
+            .idempotencyKey("new")
+            .actor("alice")
+            .build();
+        var source = mock(ProcessRollout.class);
+        when(source.getAlias()).thenReturn(alias);
+        when(source.getId()).thenReturn("source");
+        when(source.getPhase()).thenReturn(RolloutPhase.COMPLETED);
+        when(source.getBaselineVersion()).thenReturn(root.getRef());
+        when(store.find("source")).thenReturn(Optional.of(source));
+        var expected = receipt(
+                rollback
+                ? RolloutCreateRequest.rollback("new", alias, root.getRef(), 7L, "alice", "Rollback of source")
+                : RolloutCreateRequest.deploy(command));
+        when(store.create(any())).thenReturn(expected);
+        var policy = mock(ReleasePolicy.class);
+        when(policy.allows(any())).thenReturn(false, true, false);
+        var service = new RolloutService(store, projection, new DeploymentOperationMetrics(), policy);
+        java.util.function.Supplier<ProcessRollout> submit =
+                () -> rollback
+                ? service.rollback(new RollbackRolloutCommand("source", 7L, "new", "alice"))
+                : service.create(command);
+        assertThatThrownBy(submit::get).isInstanceOfSatisfying(DeploymentException.class, failure -> {
+            assertThat(failure.getCommitOutcome()).isEqualTo(DeploymentException.CommitOutcome.NOT_COMMITTED);
+            assertThat(failure.getErrorCode()).isEqualTo(DeploymentErrorCode.INVALID_ARGUMENT);
+        });
+        verifyNoInteractions(projection);
+        verify(store, never()).create(any());
+
+        clearInvocations(store, policy);
+        assertThat(submit.get()).isSameAs(expected);
+        var ordered = inOrder(policy, projection, store);
+        var graph = ArgumentCaptor.forClass(ReleaseGraph.class);
+        ordered.verify(policy).allows(graph.capture());
+        assertThat(graph.getValue().root()).isEqualTo(root.getRef());
+        assertThat(graph.getValue().artifacts()).containsExactly(leaf.toArtifact(), child.toArtifact(),
+                root.toArtifact());
+        ordered.verify(projection).ensureProjected(leaf);
+        ordered.verify(projection).ensureProjected(child);
+        ordered.verify(projection).ensureProjected(root);
+        ordered.verify(store).create(any());
+        verify(store).find("default", "root", "v1");
+        verify(store).find("default", "child", "v1");
+        verify(store).find("default", "leaf", "v1");
+
+        when(store.findReplay(any())).thenReturn(Optional.of(expected));
+        clearInvocations(store, policy, projection);
+        assertThat(submit.get()).isSameAs(expected);
+        verifyNoInteractions(policy, projection);
+        verify(store, never()).create(any());
+        verify(store, never()).find(any(), any(), any());
+    }
+
+    @Test
+    void sourceAdmissionRejectsMissingTransitiveVersionsAndCyclesBeforeCallingHost() {
+        var store = mock(DeployStore.class);
+        var policy = mock(ReleasePolicy.class);
+        var root = publishedVersion("root", publishedVersion("child", null));
+        var child = publishedVersion("child", publishedVersion("leaf", null));
+        when(store.find("default", "root", "v1")).thenReturn(Optional.of(root));
+        when(store.find("default", "child", "v1"))
+            .thenReturn(Optional.of(child))
+            .thenReturn(Optional.of(publishedVersion("child", root)));
+        var service =
+                new RolloutService(store, ArtifactProjectionCoordinator.source(), new DeploymentOperationMetrics(),
+                        policy);
+        var command = CreateRolloutCommand
+            .allAtOnce(ProcessRef.alias("default", "root", "production"), root.getRef(), 0L)
+            .idempotencyKey("new")
+            .actor("alice")
+            .build();
+
+        for (var expected : List.of(DeploymentErrorCode.DEPENDENCY_NOT_FOUND, DeploymentErrorCode.INVALID_ARGUMENT)) {
+            assertThatThrownBy(() -> service.create(command)).isInstanceOfSatisfying(DeploymentException.class, failure -> {
+                assertThat(failure.getCommitOutcome()).isEqualTo(DeploymentException.CommitOutcome.NOT_COMMITTED);
+                assertThat(failure.getErrorCode()).isEqualTo(expected);
+            });
+        }
+        verifyNoInteractions(policy);
+        verify(store, never()).create(any());
+    }
+
+    private static ProcessVersionRecord publishedVersion(String code, ProcessVersionRecord child) {
+        var definition = ProcessDefinition.inline(ProcessModelType.TBBPM, code, "<bpm code=\"" + code + "\"/>");
+        var bindings = child == null
+                ? List.<ProcessCallBinding>of()
+                : List.of(new ProcessCallBinding("call1", child.getRef()),
+                        new ProcessCallBinding("call2", child.getRef()));
+        var targets = child == null
+                ? Map.<String, ProcessRef.Version>of()
+                : Map.of("call1", child.getRef(), "call2", child.getRef());
+        return ProcessVersionRecord
+            .builder()
+            .namespace("default")
+            .code(code)
+            .version("v1")
+            .processDefinition(definition)
+            .callBindings(bindings)
+            .artifactDigest(ProcessArtifactDigest.compute(definition, targets))
+            .actor("alice")
+            .createdAt(1L)
+            .build();
     }
 
     @Test

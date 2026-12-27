@@ -71,6 +71,29 @@ class FrontierExecutionOperationsTest {
     }
 
     @Test
+    void sequentialResultsShareHistoryWithoutMutatingEarlierFramesOrRestoredSlots() {
+        int size = 10_000;
+        List<Integer> items = java.util.stream.IntStream.range(0, size).boxed().toList();
+        List<Object> prefix = new ArrayList<>(List.of("first"));
+        ForEachFrame restored = new ForEachFrame("loop", 1, items, prefix);
+        prefix.clear();
+        ForEachFrame second = restored.recordResult(null);
+        ForEachFrame frame = second;
+        for (int index = 2; index < size; index++) {
+            frame = frame.advance().recordResult(index);
+        }
+        assertThat(restored.completedResults()).containsExactly("first");
+        assertThat(second.completedResults()).containsExactly("first", null);
+        assertThat(restored.recordResult("other").completedResults()).containsExactly("first", "other");
+        assertThatThrownBy(() -> second.recordResult("duplicate")).isInstanceOf(IllegalStateException.class);
+        List<Object> results = frame.completedResults();
+        assertThat(results).hasSize(size).startsWith("first", null, 2).endsWith(size - 1);
+        assertThatThrownBy(() -> results.set(0, null)).isInstanceOf(UnsupportedOperationException.class);
+        ForEachFrame reloaded = new ForEachFrame("loop", size - 1, items, results);
+        assertThat(frame).isEqualTo(reloaded).hasSameHashCodeAs(reloaded);
+    }
+
+    @Test
     void untypedWaitAttributesStillOwnADeepContainerSnapshot() {
         ArrayList<String> items = new ArrayList<>(List.of("original"));
         byte[] bytes = {1, 2};

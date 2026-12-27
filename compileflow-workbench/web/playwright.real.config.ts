@@ -3,7 +3,11 @@ import { fileURLToPath } from 'node:url'
 
 import { defineConfig, devices } from '@playwright/test'
 
-import { workbenchChineseLocale, workbenchServerJar } from './playwright.shared.config'
+import {
+  workbenchChineseLocale,
+  workbenchJourneyDatabase,
+  workbenchServerJar,
+} from './playwright.shared.config'
 
 const WEB_ROOT = path.dirname(fileURLToPath(import.meta.url))
 const WORKBENCH_ROOT = path.resolve(WEB_ROOT, '..')
@@ -12,11 +16,7 @@ const JAVA_COMMAND = JAVA_HOME
   ? `JAVA_HOME="${JAVA_HOME}" PATH="${JAVA_HOME}/bin:$PATH" java`
   : 'java'
 const JAR = workbenchServerJar('server')
-const DATABASE_URL =
-  process.env.COMPILEFLOW_E2E_DATABASE_URL ?? 'jdbc:postgresql://localhost:5432/compileflow'
-const DATABASE_USERNAME = process.env.COMPILEFLOW_E2E_DATABASE_USERNAME ?? 'compileflow'
-const DATABASE_PASSWORD =
-  process.env.COMPILEFLOW_E2E_DATABASE_PASSWORD ?? 'compileflow_test_password'
+const DATABASE = workbenchJourneyDatabase()
 const SERVER_URL = process.env.COMPILEFLOW_E2E_SERVER_URL ?? 'http://127.0.0.1:8080'
 const BROWSER_URL = process.env.COMPILEFLOW_E2E_BROWSER_URL ?? 'http://127.0.0.1:5174'
 
@@ -52,9 +52,7 @@ export default defineConfig({
       cwd: WEB_ROOT,
       env: {
         ...process.env,
-        SPRING_DATASOURCE_URL: DATABASE_URL,
-        SPRING_DATASOURCE_USERNAME: DATABASE_USERNAME,
-        SPRING_DATASOURCE_PASSWORD: DATABASE_PASSWORD,
+        ...DATABASE,
       },
     },
     {

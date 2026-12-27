@@ -1,4 +1,9 @@
-import type { DurableDefinition, DurableResult, DurableRun } from '@/shared/api/durable'
+import type {
+  DurableDefinition,
+  DurableResult,
+  DurableRun,
+  DurableWork,
+} from '@/shared/api/durable'
 import type { ExecutionCapabilities } from '@/shared/api/execution'
 
 import type {
@@ -29,9 +34,17 @@ import type {
 
 type Schemas = components['schemas']
 type Operations = paths
+// Unsupported OpenAPI verbs are emitted as optional never, so keyof alone is insufficient.
+type Supports<Path extends keyof Operations, Method extends keyof Operations[Path]> = [
+  NonNullable<Operations[Path][Method]>,
+] extends [never]
+  ? false
+  : true
 type DeploymentRuntimeAliasState = DeploymentRuntimeAvailableDiagnostics['aliases'][number]
 type PreviewOperation = Operations['/api/executions/preview']['post']
 type PreviewResponseSchema = PreviewOperation['responses'][200]['content']['application/json']
+type PublicationPreviewOperation = Operations['/api/processes/{code}/publication-preview']['post']
+type PublishOperation = Operations['/api/processes/{code}/publish']['post']
 
 type Present<T> = T extends readonly (infer Item)[]
   ? Present<Item>[]
@@ -71,6 +84,7 @@ export type ServerContractParity = [
   Assert<SameWireValue<ExecutionCapabilities, Schemas['Capabilities']>>,
   Assert<SameWireValue<DurableDefinition, Schemas['DurableRunDefinitionResponse']>>,
   Assert<SameWireValue<DurableResult, Schemas['DurableRunResultResponse']>>,
+  Assert<SameWireValue<DurableWork, Schemas['DurableActiveWorkResponse']>>,
   Assert<SameKeys<DurableRun, Schemas['DurableRunResponse']>>,
   Assert<SameWireValue<DurableRun['status'], Schemas['DurableRunResponse']['status']>>,
   Assert<SameWireValue<DurableRun['activeWork'], Omit<Schemas['ActiveWorkSummary'], 'empty'>>>,
@@ -81,21 +95,45 @@ export type ServerContractParity = [
       Schemas['DurableRunResponse']
     >
   >,
-  Assert<'get' extends keyof Operations['/api/execution-capabilities'] ? true : false>,
-  Assert<'get' extends keyof Operations['/api/published-processes'] ? true : false>,
+  Assert<Supports<'/api/execution-capabilities', 'get'>>,
+  Assert<Supports<'/api/published-processes', 'get'>>,
+  Assert<Supports<'/api/processes/{code}/publication-preview', 'post'>>,
+  Assert<Supports<'/api/processes/{code}/publish', 'post'>>,
+  Assert<
+    SameWireValue<PublicationPreviewOperation['requestBody'], PublishOperation['requestBody']>
+  >,
+  Assert<
+    SameWireValue<
+      PublicationPreviewOperation['parameters']['header'],
+      PublishOperation['parameters']['header']
+    >
+  >,
+  Assert<
+    SameWireValue<PublicationPreviewOperation['parameters']['header']['Idempotency-Key'], string>
+  >,
+  Assert<
+    SameWireValue<
+      PublicationPreviewOperation['requestBody']['content']['application/json'],
+      Schemas['PublishProcessRequest']
+    >
+  >,
+  Assert<
+    SameWireValue<
+      PublicationPreviewOperation['responses'][200]['content']['application/json'],
+      Schemas['ProcessPublicationPreviewResponse']
+    >
+  >,
   Assert<SameWireValue<Schemas['ProcessDefinitionResponse']['revision'], string>>,
   Assert<SameWireValue<Schemas['UpdateProcessRequest']['expectedRevision'], string>>,
-  Assert<'post' extends keyof Operations['/api/executions/preview'] ? true : false>,
-  Assert<'post' extends keyof Operations['/api/processes/{code}/execute'] ? true : false>,
-  Assert<'post' extends keyof Operations['/api/processes/{code}/async-invocations'] ? true : false>,
-  Assert<'get' extends keyof Operations['/api/async-invocations'] ? true : false>,
-  Assert<
-    'get' extends keyof Operations['/api/async-invocations/{invocationId}/attempts'] ? true : false
-  >,
-  Assert<'get' extends keyof Operations['/api/monitoring/async-invocations'] ? true : false>,
-  Assert<'get' extends keyof Operations['/api/execution-logs'] ? true : false>,
-  Assert<'post' extends keyof Operations['/api/execution-logs/purge'] ? true : false>,
-  Assert<'get' extends keyof Operations['/api/monitoring/deploy-runtime'] ? true : false>,
+  Assert<Supports<'/api/executions/preview', 'post'>>,
+  Assert<Supports<'/api/processes/{code}/execute', 'post'>>,
+  Assert<Supports<'/api/processes/{code}/async-invocations', 'post'>>,
+  Assert<Supports<'/api/async-invocations', 'get'>>,
+  Assert<Supports<'/api/async-invocations/{invocationId}/attempts', 'get'>>,
+  Assert<Supports<'/api/monitoring/async-invocations', 'get'>>,
+  Assert<Supports<'/api/execution-logs', 'get'>>,
+  Assert<Supports<'/api/execution-logs/purge', 'post'>>,
+  Assert<Supports<'/api/monitoring/deploy-runtime', 'get'>>,
   Assert<WireCompatible<ExecutionResponse, PreviewResponseSchema>>,
   Assert<SameKeys<Deployment, Schemas['DeploymentResponse']>>,
   Assert<Compatible<Deployment, Schemas['DeploymentResponse']>>,

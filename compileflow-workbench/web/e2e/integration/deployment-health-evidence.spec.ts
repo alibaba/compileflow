@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 import type { CanaryHealthEvaluationResponse, Deployment } from '../../src/shared/contracts'
 
-const evaluatedReason = 'Canary metrics are within the configured thresholds.'
+const evaluatedReason = 'Canary metrics meet the configured thresholds.'
 
 async function installHealthFixture(page: Page) {
   let current: Deployment = {

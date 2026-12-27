@@ -3,7 +3,10 @@ import { App } from 'antd'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { readLearningProgress, writeLearningProgress } from '@/learn/hooks/learningProgressStorage'
+import {
+  learningCompletionStorageKey,
+  readCompletedExamples,
+} from '@/learn/hooks/learningProgressStorage'
 import { useLearningProgress } from '@/learn/hooks/useLearningProgress'
 import { findBuiltInExample } from '@/shared/api/builtInExamples'
 import type { Example } from '@/shared/contracts'
@@ -42,12 +45,14 @@ vi.mock('@/shared/components/syntaxHighlighter', () => ({
 }))
 vi.mock('@/shared/components/CodeBlock', () => ({ default: () => null }))
 vi.mock('@/shared/components/ExampleNavigation', () => ({ default: () => null }))
-vi.mock('@/shared/components/FeedbackActions', () => ({ default: () => null }))
+vi.mock('@/learn/components/ExampleActions', () => ({ default: () => null }))
 vi.mock('@/learn/components/RelatedExamples', () => ({ default: () => null }))
 vi.mock('@/shared/components/skeletons/ExampleDetailSkeleton', () => ({
   default: () => <div>Loading</div>,
 }))
 vi.mock('@/shared/navigation/designerNavigation', () => ({ openDesignerFromExample: vi.fn() }))
+
+const staleTotalKey = 'compileflow:learning-progress:total'
 
 const example: Example = {
   id: 'audit-one',
@@ -125,20 +130,70 @@ function mountPage() {
 }
 
 describe('ExampleDetail learning progress ownership', () => {
+  it('distinguishes unreadable progress from zero and labels a temporary completion', async () => {
+    localStorage.setItem(learningCompletionStorageKey(example.id), '1')
+    const original = localStorage.getItem.bind(localStorage)
+    vi.spyOn(localStorage, 'getItem').mockImplementation((key) => {
+      if (key === learningCompletionStorageKey(example.id))
+        throw new DOMException('Storage denied', 'SecurityError')
+      return original(key)
+    })
+    mountPage()
+    const button = await screen.findByRole('button', { name: 'learning.markComplete' })
+    await act(async () => resolveCatalog([example]))
+    expect(screen.getByText('learning.progressUnreadable')).toBeInTheDocument()
+    expect(screen.queryByText('0 / 1')).not.toBeInTheDocument()
+    fireEvent.click(button)
+    expect(screen.getByText('learning.progressTemporary')).toBeInTheDocument()
+    expect(screen.getByText('learning.completed')).toBeInTheDocument()
+  })
+
+  it('counts only completed IDs in the current catalog and preserves removed markers', async () => {
+    localStorage.setItem(learningCompletionStorageKey('removed-one'), '1')
+    localStorage.setItem(learningCompletionStorageKey('removed-two'), '1')
+    localStorage.setItem(staleTotalKey, '2')
+    mountPage()
+    await screen.findByRole('heading', { name: 'Audit Example' })
+
+    await act(async () => {
+      resolveCatalog([example])
+    })
+
+    expect(screen.getByText('0 / 1')).toBeInTheDocument()
+    expect(screen.queryByText('2 / 1')).not.toBeInTheDocument()
+    expect(localStorage.getItem(learningCompletionStorageKey('removed-one'))).toBe('1')
+    expect(localStorage.getItem(learningCompletionStorageKey('removed-two'))).toBe('1')
+  })
+
+  it('does not show a completed total while the catalog is pending or unavailable', async () => {
+    localStorage.setItem(learningCompletionStorageKey('removed-one'), '1')
+    localStorage.setItem(staleTotalKey, '1')
+    mountPage()
+    await screen.findByRole('heading', { name: 'Audit Example' })
+
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    await act(async () => {
+      rejectCatalog(new Error('catalog unavailable'))
+    })
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+  })
+
   it('preserves a completed example when a delayed catalog arrives and the page is reloaded', async () => {
-    writeLearningProgress({ completedExamples: [], totalExamples: 2, lastAccessTime: 1 })
+    localStorage.setItem(staleTotalKey, '2')
     const page = mountPage()
     fireEvent.click(await screen.findByRole('button', { name: 'learning.markComplete' }))
-    expect(readLearningProgress()?.completedExamples).toEqual([example.id])
+    expect(readCompletedExamples()).toEqual([example.id])
 
     await act(async () => {
       resolveCatalog([example, { ...example, id: 'audit-two' }])
     })
     expect(await screen.findByText('learning.completed')).toBeInTheDocument()
-    expect(readLearningProgress()?.completedExamples).toEqual([example.id])
+    expect(readCompletedExamples()).toEqual([example.id])
 
     page.unmount()
-    const reloaded = renderHook(() => useLearningProgress())
+    const reloaded = renderHook(() => useLearningProgress([example.id, 'audit-two']))
     expect(reloaded.result.current.isCompleted(example.id)).toBe(true)
   })
 
@@ -148,20 +203,18 @@ describe('ExampleDetail learning progress ownership', () => {
     await act(async () => {
       resolveCatalog([example, { ...example, id: 'audit-two' }])
     })
-    expect(readLearningProgress()?.totalExamples).toBe(2)
     expect(screen.getByText('0 / 2')).toBeInTheDocument()
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'learning.markComplete' }))
     })
 
-    expect(readLearningProgress()?.totalExamples).toBe(2)
-    expect(readLearningProgress()?.completedExamples).toEqual([example.id])
+    expect(readCompletedExamples()).toEqual([example.id])
     expect(screen.getByText('1 / 2')).toBeInTheDocument()
   })
 
-  it('keeps the last valid progress total when only the related-example catalog fails', async () => {
-    writeLearningProgress({ completedExamples: [], totalExamples: 4, lastAccessTime: 1 })
+  it('keeps completion usable without inventing a total when the catalog fails', async () => {
+    localStorage.setItem(staleTotalKey, '4')
     mountPage()
     await screen.findByRole('heading', { name: 'Audit Example' })
 
@@ -169,8 +222,11 @@ describe('ExampleDetail learning progress ownership', () => {
       rejectCatalog(new Error('catalog unavailable'))
     })
 
-    expect(readLearningProgress()?.totalExamples).toBe(4)
-    expect(screen.getByText('0 / 4')).toBeInTheDocument()
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'learning.markComplete' }))
+    expect(readCompletedExamples()).toEqual([example.id])
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   })
 })
 
@@ -181,6 +237,7 @@ describe('ExampleDetail table of contents target identity', () => {
     mountPage()
     const overview = await screen.findByRole('heading', { name: 'detail.whatYouWillLearn' })
     await waitFor(() => expect(overview.id).not.toBe(''))
+    expect(screen.queryByRole('tab', { name: 'standalone.javaTab' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('tab', { name: 'detail.tab.execute' }))
     const active = await screen.findByRole('heading', { name: 'exec.params' })
     const toc = screen.getByRole('navigation', { name: 'toc.title' })

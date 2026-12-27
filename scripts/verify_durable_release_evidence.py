@@ -21,6 +21,7 @@ try:
         main as verify_test_evidence_main,
         parse_metadata,
         parse_report,
+        unpassed_required_testcases,
     )
 except ModuleNotFoundError:  # Direct script execution from scripts/.
     from evidence_io import read_bounded_bytes
@@ -31,6 +32,7 @@ except ModuleNotFoundError:  # Direct script execution from scripts/.
         main as verify_test_evidence_main,
         parse_metadata,
         parse_report,
+        unpassed_required_testcases,
     )
 
 
@@ -424,8 +426,14 @@ KERNEL_REQUIRED_TEST_CASES |= frozenset({
     'com.alibaba.compileflow.durable.spring.boot.autoconfigure.mysql.DurableMySqlPhysicalSchemaTest#runtimeWithoutDdlPrivilegesRejectsMissingAttemptEvidenceGuard',
     'com.alibaba.compileflow.durable.spring.boot.autoconfigure.postgres.DurablePostgresPhysicalSchemaTest#missingTableFailsEvenWithIntactFlywayHistory(String)[8]',
 })
-# Provider-independent critical methods are pinned once. Each real database gate
-# must prove these exact identities; count floors alone cannot detect a lost case.
+
+
+def _invocations(signature: str, count: int) -> tuple[str, ...]:
+    """Pin every one-based Surefire invocation, including the exact reported parameter types."""
+    return tuple(f"{signature}[{index}]" for index in range(1, count + 1))
+
+
+# Pin shared Store cases once for both database jobs and both kernel containers.
 SHARED_STORE_REQUIRED_METHODS = frozenset(
     {
         "storedProcessIsImmutableAndIdempotent",
@@ -489,9 +497,7 @@ SHARED_STORE_REQUIRED_METHODS |= frozenset({
 SHARED_STORE_REQUIRED_METHODS |= frozenset({
     'attemptBindingAndCanonicalResultSurviveConsumptionAndRetainProtocolConflict',
     'begunExpiredAttemptRetainsResultWithoutRegainingItsLease',
-    'committedTerminationWinsOverFaultParking(RunRetryCode)[1]',
-    'committedTerminationWinsOverFaultParking(RunRetryCode)[2]',
-    'committedTerminationWinsOverFaultParking(RunRetryCode)[3]',
+    *_invocations('committedTerminationWinsOverFaultParking(RunRetryCode)', 4),
     'lateFirstResultSurvivesCanonicalConsumptionAndRunCompletion',
     'lateResultCanPreventAnUnbegunReplacementFromInvoking',
     'lateResultCannotForgetAReplacementDispatchAfterItsLeaseExpiresIntoQuery',
@@ -500,12 +506,8 @@ SHARED_STORE_REQUIRED_METHODS |= frozenset({
     'readinessReleaseCannotLaterAcquireInvocationOrResultAuthority',
     'repeatedReadinessReleaseDoesNotAccumulateAttemptHistory',
     'strongNotExecutedProofStillAllowsCurrentRetryToConvergeAndRetainsContradictoryLateResult',
-    'parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode)[1]',
-    'parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode)[2]',
-    'parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode)[3]',
-    'parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode)[1]',
-    'parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode)[2]',
-    'parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode)[3]',
+    *_invocations('parkedFaultDrainsIssuedEffectsWithoutLosingTheirResults(RunRetryCode)', 4),
+    *_invocations('parkedFaultSurvivesReopenAndRequiresCurrentExplicitResume(RunRetryCode)', 4),
 })
 # Both databases must verify stop, drain, and publication semantics.
 SHARED_STORE_REQUIRED_METHODS |= frozenset({
@@ -536,79 +538,129 @@ SHARED_STORE_REQUIRED_METHODS |= frozenset({
     'runCreationUsesOneDatabaseSnapshot',
     'runCreationRejectsMissingOriginalFactInsteadOfReportingAbsence',
 })
+# Run admission, scheduling, retention and occurrence consumption.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    *_invocations('absoluteTimerEligibilityNeverPrecedesRequestedInstant(String)', 3),
+    'callerAllocatedRunIdentityRejectsDuplicateOccurrenceCreation',
+    'capabilityLossCannotFinishPauseWhileAnotherEffectOwnsAuthority',
+    'claimReturnsByteBoundedMixedPrefixAndKeepsUnreturnedResultsRunnable',
+    'consumedRetentionChoosesTheOldestOccurrenceAcrossWaitAndEffectLanes',
+    'consumingOneResolvedFrontierKeepsRunRunnableWhileAnotherResultRemains',
+    'effectFailureJournalOmitsAbsentDiagnosticsAndRejectsStaleAttemptMetadata',
+    'effectRecoveryPlanIsFrozenWithItsOccurrence',
+    'effectUncertaintyEpisodeSurvivesReconcileClaims',
+    'eventCompletionAndDeadlineRaceHaveOneCommittedWinner',
+    'eventCompletionBeforeDeadlineWinsAndDeadlineCannotResolveItAgain',
+    'eventDeadlineTimesOutTheSameWaitOccurrenceAndRevokesItsTokenDelivery',
+    'expiredTurnCannotFinishPauseWhileAnotherEffectOwnsAuthority',
+    'futureAbsoluteTimerIsNotResolvedEarly',
+    'manualRecoveryDoesNotSpendReconciliationAttempts',
+    'pastAbsoluteTimerIsImmediatelyDueAndRetainsItsRequestedInstant',
+    'pauseRequestedDuringRunningBecomesPausedWhenRunnableTurnCommits',
+    'reconciliationAttemptsNeverExceedTheFrozenLimit',
+    'retryRecoveryDoesNotSpendReconciliationAttempts',
+    'runnableTurnPersistsContinuationAndFencesTheCompletedLease',
+    'turnCommitCannotFinishPauseWhileAnotherEffectOwnsAuthority',
+    'turnFaultCannotFinishPauseWhileAnotherEffectOwnsAuthority',
+    'turnRejectsAnOccurrenceOutsideTheRunRecoverySetAndRollsBack',
+    'turnRetryEvidenceSurvivesClaimAndClearsAtDurableBoundary',
+    'zeroRelativeWaitTimesOutAtIssueWithoutPublishingAuthorityAndSurvivesReopen',
+})
+# Attempt authority, review, cancellation and terminal evidence.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    'cancellationBeforeUnbegunReviewSettlesWithoutReviewNotification',
+    'confirmedNotExecutedRedispatchCanBeSafelyCancelled',
+    'deterministicFailureRevokesWaitAndPendingEffectWithoutDispatch',
+    'expiredRecoveryRefundsOnlyAnUnbegunAttemptAndPreservesPriorUncertainty',
+    'expiredUnbegunDispatchRefundsItsAttemptWithoutInventingUncertainty',
+    'failedIntentSurvivesOtherUnknownAndRunningEffectsAndLaterCancel',
+    'failureResolutionDrainsMultipleUnknownEffectsWithoutLosingTheFirstIntent',
+    'failureResolutionKeepsAuditReasonOutOfPublicRunDiagnostics',
+    'firstDispatchHasNoUncertaintyDeadlineBeforeItsFirstInvocation',
+    'knownNonExecutionGateAcceptsExplicitRetryAndFencesConflictingDecisions',
+    'pausedRunExposesRecoveryAuthorityUntilItSettles',
+    *_invocations('recoveryDeadlineDoesNotRevokeAnAlreadyBegunPermit(EffectOperation)', 2),
+    *_invocations('recoveryDeadlineRejectsPermitAfterPreparation(EffectOperation)', 2),
+    'retryUncertaintySurvivesCancellationAfterRedispatch',
+    'retryUncertaintySurvivesCancellationBeforeRedispatch',
+    'retryUncertaintySurvivesFailureAfterRedispatch',
+    'retryUncertaintySurvivesFailureBeforeRedispatch',
+    'retryUncertaintySurvivesReadinessReleaseAndCancellation',
+    'reviewAfterInvocationRemainsUnknownDuringCancellation',
+    'reviewBeforeFirstInvocationIsKnownSafeAndCancelable',
+    'reviewRefundsUnbegunReconciliationAndPreservesOriginalUnknownOutcome',
+    'strictStopSettlesWhenItsExpiredDispatchNeverReceivedInvocationPermission',
+    'unbegunRetryReviewPreservesEarlierUnknownOutcome',
+})
+# Bounded stop and late evidence after sealing.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    'authenticatedLateResultSettlesSealedEffectAndUnblocksRetentionWithoutReopeningRun',
+    'boundedSealDoesNotInventUncertaintyForAnUnbegunFirstDispatch',
+    'boundedSealPreservesEarlierUncertaintyWhenTheCurrentRetryHasNotBegun',
+    'boundedStopSealsUnresolvedEffectsAfterDeadlineDespitePause',
+    'sealedEffectLateEvidencePreservesOperatorResolution',
+    'sealedEffectLateResultCannotWinOverABegunReplacement',
+})
+# JDBC clock, journal and maintenance behavior.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({
+    *_invocations('absoluteSchedulingUsesTheServerIsoCalendarAcrossThePortableDomain(String)', 4),
+    'boundedSealRetainsUnknownEvidenceAcrossDiagnosticClockRegression',
+    'boundedStopSchemaProtectsAdmissionFirstCauseAndHistoricalSeal',
+    *_invocations('concurrentMaintenanceSettlesEachOriginalOccurrenceOnlyOnce(String)', 2),
+    'effectFailureJournalBoundsActualUtf8EnvelopeBytes',
+    'effectFailureJournalRetainsOriginalDispatchAndReconcileDiagnostics',
+    *_invocations('effectUnknownAndRecoverySurviveDiagnosticClockRegression(boolean)', 2),
+    'emissionPageRetainsOneCommittedPrefixWhenRetentionRunsDuringTheRead',
+    *_invocations('maintenanceSelectsRemainingWorkAfterConcurrentPurge(String)', 3),
+    *_invocations('maintenanceSkipsTheEntireBusyPrefixAndRevisitsReleasedRuns(String, int)', 8),
+    'outboxDeliverySurvivesDiagnosticClockRegression',
+    'runTransitionsSurviveDiagnosticClockRegression',
+    'terminalPurgeResumesAcrossDiagnosticClockRegression',
+    *_invocations('waitResolutionAndConsumptionSurviveDiagnosticClockRegression(boolean)', 2),
+})
+# Both providers check the same invariant against their own schema and error codes.
+SHARED_STORE_REQUIRED_METHODS |= frozenset({"schemaRejectsPartialOrContradictoryTerminationIntent"})
 # Parameterized backend combinations are explicit release obligations, not count proxies.
 SHARED_RUNTIME_REQUIRED_CASES = {
     'CreationRetryTest': (
-        'concurrentIdenticalStartsReturnOneCommittedRun(ProcessRuntimeMode)[1]',
-        'concurrentIdenticalStartsReturnOneCommittedRun(ProcessRuntimeMode)[2]',
-        'concurrentDifferentInputsPreserveOneWinnerAndRejectTheOther(ProcessRuntimeMode)[1]',
-        'concurrentDifferentInputsPreserveOneWinnerAndRejectTheOther(ProcessRuntimeMode)[2]',
-        'lostCreationCommitAcknowledgementReadsBackWithoutCreatingAgain(ProcessRuntimeMode)[1]',
-        'lostCreationCommitAcknowledgementReadsBackWithoutCreatingAgain(ProcessRuntimeMode)[2]',
-        'retryAfterEngineRecreationDoesNotReloadRemovedVersionSource(ProcessRuntimeMode)[1]',
-        'retryAfterEngineRecreationDoesNotReloadRemovedVersionSource(ProcessRuntimeMode)[2]',
+        *_invocations('concurrentDifferentInputsPreserveOneWinnerAndRejectTheOther(ProcessRuntimeMode)', 2),
+        *_invocations('concurrentIdenticalStartsReturnOneCommittedRun(ProcessRuntimeMode)', 2),
+        *_invocations('lostCreationCommitAcknowledgementReadsBackWithoutCreatingAgain(ProcessRuntimeMode)', 2),
+        *_invocations('retryAfterEngineRecreationDoesNotReloadRemovedVersionSource(ProcessRuntimeMode)', 2),
     ),
     'EffectFaultTest': (
-        'reservedRecoveryCapacityAdvancesAllPoliciesWhileDispatchIsSaturated(ProcessRuntimeMode)[1]',
-        'reservedRecoveryCapacityAdvancesAllPoliciesWhileDispatchIsSaturated(ProcessRuntimeMode)[2]',
-        'durableTerminalReceiptSurvivesAcknowledgementLossAndRunRetention(ProcessRuntimeMode)[1]',
-        'durableTerminalReceiptSurvivesAcknowledgementLossAndRunRetention(ProcessRuntimeMode)[2]',
-        'cancellationDuringReconcilePreservesExternalObligationUntilItSettles(ProcessRuntimeMode)[1]',
-        'cancellationDuringReconcilePreservesExternalObligationUntilItSettles(ProcessRuntimeMode)[2]',
-        'committedResultSurvivesRealCommitAckLossAndOldOwnerWrites(ProcessRuntimeMode)[1]',
-        'committedResultSurvivesRealCommitAckLossAndOldOwnerWrites(ProcessRuntimeMode)[2]',
-        'drainWaitsForTheActualInvocationAndDoesNotAcquireNewWork(ProcessRuntimeMode)[1]',
-        'drainWaitsForTheActualInvocationAndDoesNotAcquireNewWork(ProcessRuntimeMode)[2]',
-        'expiredClaimCannotOverwriteTheReclaimedOwnerResult(ProcessRuntimeMode)[1]',
-        'expiredClaimCannotOverwriteTheReclaimedOwnerResult(ProcessRuntimeMode)[2]',
-        'failedSiblingTurnWaitsForAnInFlightReconcile(ProcessRuntimeMode)[1]',
-        'failedSiblingTurnWaitsForAnInFlightReconcile(ProcessRuntimeMode)[2]',
-        'persistedMappingReviewGatePreventsAutomaticRedispatch(ProcessRuntimeMode)[1]',
-        'persistedMappingReviewGatePreventsAutomaticRedispatch(ProcessRuntimeMode)[2]',
-        'reviewCommitAckLossIsResolvedFromThePersistedGate(ProcessRuntimeMode)[1]',
-        'reviewCommitAckLossIsResolvedFromThePersistedGate(ProcessRuntimeMode)[2]',
-        'sigkillAfterExternalCommitRecoversByQueryWithoutRedispatch(ProcessRuntimeMode)[1]',
-        'sigkillAfterExternalCommitRecoversByQueryWithoutRedispatch(ProcessRuntimeMode)[2]',
-        'uncommittedReviewDoesNotInventARecoveryGate(ProcessRuntimeMode)[1]',
-        'uncommittedReviewDoesNotInventARecoveryGate(ProcessRuntimeMode)[2]',
+        *_invocations('cancellationDuringReconcilePreservesExternalObligationUntilItSettles(ProcessRuntimeMode)', 2),
+        *_invocations('cancellationOfConcurrentChildrenPreservesSiblingReconcile(ProcessRuntimeMode)', 2),
+        *_invocations('coldReconcileReviewsAnUnconvertibleRequestWithoutSpendingItsAttempt(ProcessRuntimeMode)', 2),
+        *_invocations('committedInvocationAdmissionAckLossCannotInvokeOrInventNonExecution(ProcessRuntimeMode)', 2),
+        *_invocations('committedResultSurvivesRealCommitAckLossAndOldOwnerWrites(ProcessRuntimeMode)', 2),
+        *_invocations('drainWaitsForTheActualInvocationAndDoesNotAcquireNewWork(ProcessRuntimeMode)', 2),
+        *_invocations('durableTerminalReceiptSurvivesAcknowledgementLossAndRunRetention(ProcessRuntimeMode)', 2),
+        *_invocations('expiredClaimCannotOverwriteTheReclaimedOwnerResult(ProcessRuntimeMode)', 2),
+        *_invocations('failedConcurrentChildPreservesSiblingReconcileAfterLostTurnAcknowledgement(ProcessRuntimeMode)', 2),
+        *_invocations('failedSiblingTurnWaitsForAnInFlightReconcile(ProcessRuntimeMode)', 2),
+        *_invocations('operatorResolutionSurvivesMissingExecutionTypesAndCommitAckLoss(ProcessRuntimeMode)', 2),
+        *_invocations('persistedMappingReviewGatePreventsAutomaticRedispatch(ProcessRuntimeMode)', 2),
+        *_invocations('reservedRecoveryCapacityAdvancesAllPoliciesWhileDispatchIsSaturated(ProcessRuntimeMode)', 2),
+        *_invocations('reviewCommitAckLossIsResolvedFromThePersistedGate(ProcessRuntimeMode)', 2),
+        *_invocations('sigkillAfterExternalCommitRecoversByQueryWithoutRedispatch(ProcessRuntimeMode)', 2),
+        *_invocations('uncommittedInvocationAdmissionCanRetryWithoutInventingExternalUncertainty(ProcessRuntimeMode)', 2),
+        *_invocations('uncommittedReviewDoesNotInventARecoveryGate(ProcessRuntimeMode)', 2),
     ),
     'WaitBackendTest': (
-        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[1]',
-        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[2]',
-        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[3]',
-        'runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)[4]',
-        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[1]',
-        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[2]',
-        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[3]',
-        'committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)[4]',
-        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[1]',
-        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[2]',
-        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[3]',
-        'returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)[4]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[1]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[2]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[3]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[4]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[5]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[6]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[7]',
-        'absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)[8]',
-        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[1]',
-        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[2]',
-        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[3]',
-        'concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)[4]',
-        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[1]',
-        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[2]',
-        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[3]',
-        'pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)[4]',
-        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[1]',
-        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[2]',
-        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[3]',
-        'relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)[4]',
-        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[1]',
-        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[2]',
-        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[3]',
-        'repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)[4]',
+        *_invocations('absoluteDeadlineAndCompletionSurviveNewRuntime(ProcessRuntimeMode, ProcessModelType, boolean)', 8),
+        *_invocations('closedPayloadMapsOnlyDeclaredFieldsAcrossBackendSwitch(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('committedWaitOutcomeReachesActionAfterBackendSwitch(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('concurrentChildCallsKeepIndependentWaitsAcrossRecovery(ProcessRuntimeMode, ProcessModelType)', 4),
+        'driveRecoversExpiredTurnWithoutPublishingItsUncommittedWaitToken',
+        *_invocations('pastAbsoluteDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('relativeAndUnboundedWaitExposeTheirDeadlinePolicy(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('relativeExpressionDeadlineIsFrozenAcrossBackendSwitch(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('repeatedCallsToSameChildRecoverAcrossInvocationBoundaries(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('returnOutcomeVariableIsProjectedWithoutCopyAction(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('runBoundCompletionRejectsForeignTokenAndReplaysAfterRestart(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('waitOutcomeSurvivesRestartBeforeAndAfterEffectIssue(ProcessRuntimeMode, ProcessModelType)', 4),
+        *_invocations('zeroRelativeDeadlineResumesWithoutSweeperOrDeliveredToken(ProcessRuntimeMode, ProcessModelType, boolean)', 8),
     ),
 }
 
@@ -620,19 +672,30 @@ def runtime_required_cases(package: str, prefix: str) -> frozenset[str]:
     )
 
 
+# The kernel permits environment-gated Local* skips, but its Testcontainers
+# provider must pass the same Store cases as the dedicated PostgreSQL suite.
+KERNEL_REQUIRED_TEST_CASES |= frozenset(
+    f"com.alibaba.compileflow.durable.postgres.PostgresDurableStoreContractTest#{method}"
+    for method in SHARED_STORE_REQUIRED_METHODS
+)
 POSTGRES_REQUIRED_TEST_CASES = frozenset(
     f"com.alibaba.compileflow.durable.postgres.LocalPostgresDurableStoreContractTest#{method}"
     for method in SHARED_STORE_REQUIRED_METHODS
-) | frozenset(
-    {
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableOutboxAckLossTest#sigkillAfterDurableAcceptanceReplaysTheSameCommittedEvent",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#effectResponseLossBecomesUnknownThenReconcilesToOneContinuation",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#messageCatchSurvivesRuntimeLossAndResumesExactlyOnce",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#timerCatchSurvivesRuntimeLossAndResolvesOnceWhenDue",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#callActivityChildAndParentContinuationRecoverAsOneChain",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#parallelBranchesResumeFromPartialProgressAndConvergeExactly",
-        "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#parallelMultiInstanceRecoversPartialIterationsWithStableOrderedMerge",
-    }
+) | frozenset({
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableOutboxAckLossTest#sigkillAfterDurableAcceptanceReplaysTheSameCommittedEvent",
+})
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableBpmnCrashMatrixTest#" + method
+    for method in (
+        "callActivityChildAndParentContinuationRecoverAsOneChain",
+        "effectResponseLossBecomesUnknownThenReconcilesToOneContinuation",
+        "messageCatchSurvivesRuntimeLossAndResumesExactlyOnce",
+        "mixedFrontendChildWaitRecoversWithoutAdmissionSourcesInBothRealizations",
+        "parallelBranchesResumeFromPartialProgressAndConvergeExactly",
+        "parallelMultiInstanceRecoversPartialIterationsWithStableOrderedMerge",
+        "retryPolicyResumesAfterRestartWithoutCallingAReconcileAction",
+        "timerCatchSurvivesRuntimeLossAndResolvesOnceWhenDue",
+    )
 )
 MYSQL_REQUIRED_TEST_CASES = frozenset(
     f"com.alibaba.compileflow.durable.mysql.MySqlDurableStoreContractTest#{method}"
@@ -640,15 +703,26 @@ MYSQL_REQUIRED_TEST_CASES = frozenset(
         "authorityTimesMatchTheDatabaseUtcClockDespiteNonUtcSessions",
         "schemaRejectsResolvedOccurrenceWithoutResolutionKind",
         "schemaRejectsTimerResolutionBeforeDueTime",
-        "schemaRejectsPartialOrContradictoryTerminationIntent",
         "rejectsUnsupportedPublicationSealUnderCurrentLeaseWithoutCommitting",
+        *_invocations("repeatedOutboxDecisionReturnsTheLockedStateAfterAnOlderRepeatableReadSnapshot(long)", 2),
     }
 )
 POSTGRES_REQUIRED_TEST_CASES |= runtime_required_cases("postgres", "LocalPostgres")
 POSTGRES_REQUIRED_TEST_CASES |= frozenset(
+    "com.alibaba.compileflow.durable.postgres.LocalPostgresCommitDurabilityTest#" + method
+    for method in (
+        "admissionRollbackDoesNotLeakTheTransactionSettingIntoThePool",
+        *_invocations("admissionTransactionsUseTheSameDurabilityFloorAndRestoreTheSession(String)", 5),
+        "ordinaryRollbackDoesNotLeakTheTransactionSettingIntoThePool",
+        *_invocations("ordinaryTransactionsUpgradeOnlyOffAndPreserveTheDeploymentPolicy(String)", 5),
+        "plainConnectionReadsKeepTheirInheritedConfiguration",
+    )
+)
+POSTGRES_REQUIRED_TEST_CASES |= frozenset(
     "com.alibaba.compileflow.durable.postgres.LocalPostgresDurableAdmissionTest#" + method
     for method in (
         "bindsActualNativeStoreAndRejectsForeignPreparedBeforeJdbc",
+        "forwardingCapabilityPreservesPreparedOwnershipPerEngineView",
         "preparationCreatesNoRunAndStagingLeavesCommitAndRollbackToOwner",
         "rejectsAutocommitAndReadOnlyWithoutChangingCallerConnection",
         "closeDrainsEnteredStageRejectsNewCallsButDoesNotWaitForCallerCommit",
@@ -693,14 +767,11 @@ POSTGRES_REQUIRED_TEST_CASES |= frozenset(
 POSTGRES_REQUIRED_TEST_CASES |= frozenset(
     "com.alibaba.compileflow.durable.postgres.LocalPostgresAdmissionTransactionTest#" + method
     for method in (
-        "receiptAndExactRunBecomeVisibleOnlyAfterOneCommit(ProcessRuntimeMode)[1]",
-        "receiptAndExactRunBecomeVisibleOnlyAfterOneCommit(ProcessRuntimeMode)[2]",
-        "bodyFailureRollsBackReceiptAndExactRunTogether(ProcessRuntimeMode)[1]",
-        "bodyFailureRollsBackReceiptAndExactRunTogether(ProcessRuntimeMode)[2]",
-        "lostCommitAcknowledgmentStaysUnknownAndOriginalIdentityResolvesCommitted(ProcessRuntimeMode)[1]",
-        "lostCommitAcknowledgmentStaysUnknownAndOriginalIdentityResolvesCommitted(ProcessRuntimeMode)[2]",
-        "closeFailureAfterActualClosePreservesCommitAndDoesNotReuseHandle(ProcessRuntimeMode)[1]",
-        "closeFailureAfterActualClosePreservesCommitAndDoesNotReuseHandle(ProcessRuntimeMode)[2]",
+        *_invocations("bodyFailureRollsBackReceiptAndExactRunTogether(ProcessRuntimeMode)", 2),
+        *_invocations("closeFailureAfterActualClosePreservesCommitAndDoesNotReuseHandle(ProcessRuntimeMode)", 2),
+        *_invocations("lostCommitAcknowledgmentStaysUnknownAndOriginalIdentityResolvesCommitted(ProcessRuntimeMode)", 2),
+        *_invocations("receiptAndExactRunBecomeVisibleOnlyAfterOneCommit(ProcessRuntimeMode)", 2),
+        *_invocations("swallowedDuplicateAfterStagingCannotReturnACommittedRun(ProcessRuntimeMode)", 2),
     )
 )
 POSTGRES_REQUIRED_TEST_CASES |= frozenset(
@@ -719,6 +790,7 @@ MYSQL_REQUIRED_TEST_CASES |= frozenset(
     "com.alibaba.compileflow.durable.mysql.MySqlDurableEmissionBudgetTest#" + method
     for method in (
         "retrievesOnlyTheByteBoundedOrderedPrefixBeforeReadingPayloads",
+        "borrowedReadPreservesWritableTransactionSavepoint",
         "acceptsExactByteBoundaryAndLeavesTheNextFactForItsOwnPage",
         "emptyAndExhaustedPagesRetainOriginalBoundaryAndMissingRunsStayMissing",
         "borrowedReadPreservesTransactionConnectionAndRunWriteAuthority",
@@ -791,6 +863,9 @@ POSTGRES_REQUIRED_TEST_CASES |= frozenset(
     )
 )
 MYSQL_REQUIRED_TEST_CASES |= runtime_required_cases("mysql", "MySql")
+# The Java 17 kernel runs both container providers. An environment-gated
+# Local* report cannot stand in for a missing or skipped container suite.
+KERNEL_REQUIRED_TEST_CASES |= MYSQL_REQUIRED_TEST_CASES
 EXAMPLE_REQUIRED_TEST_CASES = frozenset(
     {
         "com.alibaba.compileflow.examples.durable.DurableSampleApplicationTest#persistsTimerEffectWaitCompletionAndRunCompletion",
@@ -808,8 +883,8 @@ REQUIRED_TEST_CASES = {
 }
 SUITE_POLICIES = {
     "durable-kernel": (None, 250, 165, False),
-    "postgres-contract": (16, 50, 50, True),
-    "mysql-contract": (5, 45, 45, True),
+    "postgres-contract": (16, 401, 401, True),
+    "mysql-contract": (5, 296, 296, True),
     "durable-postgres-example": (1, 5, 5, True),
 }
 SUITE_METADATA_FIELDS = {
@@ -1358,11 +1433,7 @@ def validate_test_manifest(
         raise ReleaseEvidenceError(
             f"{path}: {suite} critical testcase policy mismatch"
         )
-    not_passed = sorted(
-        identity
-        for identity in required_testcases
-        if testcase_statuses.get(identity) != "PASSED"
-    )
+    not_passed = unpassed_required_testcases(suite, required_testcases, testcase_statuses)
     if not_passed:
         raise ReleaseEvidenceError(
             f"{path}: critical testcases are missing or not passed: "

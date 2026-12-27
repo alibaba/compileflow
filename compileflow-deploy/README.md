@@ -137,5 +137,10 @@ The local Store contract suites use separate settings: `COMPILEFLOW_DEPLOY_POSTG
 `COMPILEFLOW_DEPLOY_MYSQL_PASSWORD` for MySQL. These suites clean and migrate the configured database.
 Use only disposable databases for these settings, never an application or production database.
 
+The MySQL Store and Workbench clock tests exercise the repeated hour at the end of daylight saving time.
+Run `SELECT CONVERT_TZ('2026-11-01 05:30:00', '+00:00', 'America/New_York');` on the test instance.
+The expected value is `2026-11-01 01:30:00`. If the result is `NULL`, load the named time zone data
+on the disposable instance before running the tests. A fixed UTC offset cannot reproduce this overlap.
+
 An unconfigured database causes its contract tests to be skipped. Check the test reports for both repository and
 Store contract suites; a successful Maven exit alone does not verify that provider.

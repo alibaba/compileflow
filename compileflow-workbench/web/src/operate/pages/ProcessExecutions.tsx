@@ -355,7 +355,7 @@ function ProcessExecutionWorkspace({
       accent="operate"
       actions={
         <Link to={invocationLedgerPath(current?.document?.invocationId)}>
-          {t('executions.ledger')}
+          {t(isStandaloneMode() ? 'executions.demoLedger' : 'executions.ledger')}
         </Link>
       }
     >

@@ -31,9 +31,14 @@ class MySqlDurableStoreContractTest extends MySqlDurableStoreContract {
         .asCompatibleSubstituteFor("mysql"));
 
     @Override
+    protected DataSource migrationDataSource() {
+        return new DriverManagerDataSource(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword());
+    }
+
+    @Override
     protected DataSource createEmptyDataSource() {
         // The ordinary test user cannot create triggers with binary logging enabled.
-        migrate(new DriverManagerDataSource(MYSQL.getJdbcUrl(), "root", MYSQL.getPassword()));
+        migrate(migrationDataSource());
         return new DriverManagerDataSource(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
     }
 

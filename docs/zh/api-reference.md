@@ -265,6 +265,8 @@ String generateJavaCode(ProcessDefinition definition);
 | --- | --- | --- |
 | `ProcessPreflightOptions` | `static ProcessPreflightOptions fast();` | 选择 `LINT` |
 | `ProcessPreflightOptions` | `static ProcessPreflightOptions strict();` | 选择 `LINT` 和 `RUNTIME_CHECK` |
+| `ProcessPreflightOptions.Builder` | `ProcessPreflightOptions.Builder includeProcessCalls(boolean enabled);` | 在 `RUNTIME_CHECK` 中逐层检查子流程调用 |
+| `ProcessPreflightOptions` | `boolean includesProcessCalls();` | 读取调用图检查设置，默认为 `false` |
 | `ProcessPreflightReport` | `ProcessPreflightReport.OverallStatus getOverallStatus();` | 读取整体结果 `PASS` 或 `FAIL` |
 
 `LINT` 检查流程结构和各执行方式共用的语义规则；`RUNTIME_CHECK` 检查所选 `ProcessEngine` 后端能否准备该流程。
@@ -274,9 +276,11 @@ String generateJavaCode(ProcessDefinition definition);
 预检可以复用缓存中与定义完全匹配的运行时。没有缓存时，检查过程中创建的运行时不会放入缓存，也不会建立 Version 绑定、持有版本或执行业务动作。
 检查 Durable 流程及其完整的静态依赖图，应使用 `DurableProcessEngine.tooling()`；通过 `ProcessEngine` 预检并不表示满足 Durable 的要求。
 
-`fast()` 和 `strict()` 的默认超时时间均为一分钟。构建器可以改用其他正数、整毫秒的 `Duration`；
-通过 `isLintEnabled()`、`isRuntimeCheckEnabled()` 和 `getTimeout()` 可读取这些设置。
-普通引擎的预检只检查传入的根流程定义，不递归检查调用的子流程。每个流程定义返回一份 `ProcessPreflightReport`。`getItems()` 列出各阶段诊断，每项的 `getStatus()` 为 `PASS`、`FAIL` 或 `TIMEOUT`。
+`fast()` 和 `strict()` 只检查传入的定义。启用 `includeProcessCalls(true)` 后，`LINT` 仍只检查根流程，`RUNTIME_CHECK` 会逐层检查所有声明的调用。
+如果同时设置 `runtimeCheckEnabled(false)`，`build()` 会抛出 `IllegalArgumentException`。示例见[在启动时检查完整调用图](advanced-features.md#在启动时检查完整调用图)。
+
+整次预检默认超时为一分钟。构建器可以改用其他正数、整毫秒的 `Duration`。通过 `isLintEnabled()`、`isRuntimeCheckEnabled()` 和 `getTimeout()` 可读取阶段和超时设置。
+每次预检返回一份 `ProcessPreflightReport`。`getItems()` 列出各阶段诊断，每项的 `getStatus()` 为 `PASS`、`FAIL` 或 `TIMEOUT`。
 任一阶段失败或超时，整体结果即为 `FAIL`。
 
 需要提前准备执行时，使用 `warmUp` 或 `load`；预检成功不会完成这两项操作。`COMPILED` 和 `INTERPRETED` 模式都可以生成源码用于查看。
@@ -333,6 +337,11 @@ Map<String, Object> toVariables(Object input);
 
 使用 `compileflow-deploy-api` 管理流程版本和发布路由。`ProcessDeploymentService` 可以发布不可变版本，
 并通过带修订号校验的命令调整流量。发布版本本身不安装运行时，也不切换流量；回滚会新建一条发布记录，保留原有历史。`retireAlias` 创建没有目标版本的已完成 `RETIRE` 发布，回滚可恢复其基线。存在进行中的灰度时，须先全量切换或中止灰度。`getAlias` 返回已下线状态，保留正修订号且稳定版本为空；查询为空表示该 Alias 从未创建。重新上线时使用该修订号创建一次全量发布。
+
+`previewPublication(PublishProcessVersionCommand)` 只读检查发布请求，返回 `ProcessPublicationPreview`。
+通过 `ref()`、`artifactDigest()`、`callBindings()` 和 `alreadyPublished()` 核对版本、制品、直接调用和已有发布记录。
+调用绑定错误可从 `DeploymentException.getCallSiteId()` 和 `getDependency()` 读取可用的定位信息，两者均可能为空。
+未实现检查的自定义服务会抛出 `UnsupportedOperationException`。请单独调用 `publish` 来执行发布。
 
 通过 `CreateRolloutCommand.allAtOnce(alias, target, expectedAliasRevision)` 或
 `canary(alias, target, initialWeightBps, expectedAliasRevision)` 创建 Builder，设置 `.idempotencyKey(...)`、`.actor(...)`，

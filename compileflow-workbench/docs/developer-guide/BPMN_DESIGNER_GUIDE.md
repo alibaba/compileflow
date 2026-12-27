@@ -83,7 +83,7 @@ simulation uses the allowlisted interpreter in
 [`safeExpressionEvaluator.ts`](../../web/src/authoring/designer/simulation/safeExpressionEvaluator.ts); it must not use
 `eval`, `new Function`, DOM access, or arbitrary JavaScript execution.
 
-The simulator evaluates only a small Java condition subset using declared variable types. It rejects unsupported or ambiguous operations rather than applying JavaScript coercion. Script preview is a separate single-assignment calculator, and service tasks produce mock results instead of invoking business methods. Simulation cannot establish that a definition is executable. Use strict preflight and, for trusted definitions, preview on a Server configured for the intended engine.
+The simulator evaluates only a small Java condition subset using declared variable types. It rejects unsupported or ambiguous operations rather than applying JavaScript coercion. Script preview accepts a limited set of Java return expressions and QLExpress scalar expressions. It reads mapped inputs by name and writes only through a declared output mapping. Assignments and unsupported script features stop the simulation. Initial values are restricted to declared `param` variables. An unmapped service visit can finish with `traced`, which lists skipped calls and assumes success for path selection. An input or output mapping stops simulation at the service. Simulation cannot establish that a definition is executable. Use strict preflight and, for trusted definitions, preview on a Server configured for the intended engine.
 
 ## Validation
 

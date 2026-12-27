@@ -19,6 +19,12 @@ Install the required modules and start the example from the repository root:
 ./mvnw -f examples/spring-boot-order-fulfillment/pom.xml spring-boot:run
 ```
 
+At startup, [`OrderFulfillmentWorkflow`](src/main/java/com/alibaba/compileflow/examples/order/workflow/OrderFulfillmentWorkflow.java)
+enables `includeProcessCalls(true)` for preflight. The engine follows the `priceOrder` call in
+[`order-fulfillment.bpm`](src/main/resources/flows/order-fulfillment.bpm) and checks
+[`order-pricing.bpm`](src/main/resources/flows/order-pricing.bpm) without running business actions.
+If the pricing file is missing, startup fails before the service accepts its first order.
+
 In another terminal, send an order that succeeds after one transient payment failure:
 
 ```bash
@@ -97,7 +103,7 @@ flowchart TB
 | -------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Spring Boot auto-configuration   | Configures a `ProcessEngine` and resolves component actions from Spring beans                                                     |
 | Host component actions           | Resolves `orderOperations` by name and declared type from the engine's `ApplicationContext`            |
-| Strict preflight                 | Checks the main definition at startup; execution prepares the pricing dependency before business actions |
+| Strict preflight                 | Checks the order flow and its pricing dependency at startup                                           |
 | Structured business data         | Passes `OrderRequest` and `OrderItem` as typed process variables                                      |
 | Process call                     | Invokes a separately defined pricing process through `bpmCall`                                        |
 | Java-language script             | Calculates the member discount, payable amount, and business status                                   |
@@ -132,4 +138,9 @@ can be reconciled; use Durable Effect recovery for uncertain outcomes.
   -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
-The tests cover successful fulfillment, transient payment recovery, exhausted payment retries, review-required and rejected orders, the HTTP JSON contract, and rejection of malformed invocation headers with HTTP 400 before business execution. They also verify missing-tier validation and concurrent payment attempts: the simulated adapter retains one authorization for the same order and amount, rejects a changed amount, and does not count reuse as a new payment attempt.
+The startup test hides the pricing file from a second application context and checks that preflight identifies
+`example.order.pricing` as the missing dependency. The other tests cover successful fulfillment, transient payment
+recovery, exhausted payment retries, review-required and rejected orders, the HTTP JSON contract, and rejection of
+malformed invocation headers with HTTP 400 before business execution. They also verify missing-tier validation and
+concurrent payment attempts. The simulated adapter retains one authorization for the same order and amount, rejects
+a changed amount, and does not count reuse as a new payment attempt.

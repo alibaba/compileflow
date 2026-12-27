@@ -1,4 +1,4 @@
-import { ROUTES } from '@/shared/navigation/routes'
+import { matchesRoute, ROUTES } from '@/shared/navigation/routes'
 
 export interface BreadcrumbItem {
   /** Translation key resolved when the breadcrumb is rendered. */
@@ -52,7 +52,7 @@ const STATIC_TRAILS: Record<string, BreadcrumbTrail> = {
 }
 
 export function getBreadcrumbsForPath(pathname: string): BreadcrumbTrail {
-  if (pathname.startsWith(`${ROUTES.LEARN_EXAMPLES}/`) && pathname.split('/').length === 4) {
+  if (matchesRoute(pathname, ROUTES.LEARN_EXAMPLE_DETAIL)) {
     return [
       { labelKey: 'nav.learn', path: ROUTES.LEARN },
       { labelKey: 'nav.learn.examples', path: ROUTES.LEARN_EXAMPLES },
@@ -60,7 +60,7 @@ export function getBreadcrumbsForPath(pathname: string): BreadcrumbTrail {
     ]
   }
 
-  if (pathname.startsWith(`${ROUTES.OPERATE_DEPLOYMENTS}/`)) {
+  if (matchesRoute(pathname, ROUTES.OPERATE_DEPLOYMENT_DETAIL)) {
     return [
       { labelKey: 'nav.ops', path: ROUTES.OPERATE },
       { labelKey: 'nav.ops.deployment', path: ROUTES.OPERATE_DEPLOYMENTS },
@@ -68,5 +68,6 @@ export function getBreadcrumbsForPath(pathname: string): BreadcrumbTrail {
     ]
   }
 
-  return STATIC_TRAILS[pathname] ?? []
+  const route = Object.keys(STATIC_TRAILS).find((pattern) => matchesRoute(pathname, pattern))
+  return route ? STATIC_TRAILS[route] : []
 }

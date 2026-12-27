@@ -14,6 +14,7 @@ import {
   retireDeploymentAlias,
   updateCanaryWeightBps,
 } from '@/operate/api/deployments'
+import { isStandaloneMode } from '@/shared/config/buildConfig'
 import type {
   CanaryHealthEvaluationResponse,
   Deployment,
@@ -348,7 +349,7 @@ export function useDeploymentDetailData(id: string | undefined, t: TFunction) {
       'update-canary',
       () => updateCanaryWeightBps(id, canaryValue, deployment.revision),
       {
-        success: 'deployment.canaryUpdated',
+        success: isStandaloneMode() ? 'deployment.demoCanaryUpdated' : 'deployment.canaryUpdated',
         failure: 'deployment.canaryUpdateError',
         log: 'Failed to update canary weight',
       }

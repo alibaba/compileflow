@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
@@ -55,13 +56,20 @@ function buildContentSecurityPolicy(connectSrc: string, isProd: boolean): string
   ].join('; ')
 }
 
+// Compress related page styles together on first use. The designer only needs
+// the compact semantic list, so it should not fetch the full page layout.
+function pageStyles(pathname: string): string | undefined {
+  if (pathname.includes('/src/operate/')) return 'operations-styles'
+  if (pathname.includes('/src/learn/')) return 'learn-styles'
+  if (pathname.includes('/src/shared/components/page/') && !pathname.includes('/Semantic')) {
+    return 'page-layout-styles'
+  }
+  return undefined
+}
+
 function manualChunks(id: string): string | undefined {
   const normalized = id.split(path.sep).join('/')
-  // The operations pages share table and panel styles. Compress them together and
-  // load the sheet once, on the first visit to an operations route.
-  if (normalized.includes('/src/operate/') && normalized.endsWith('.module.css')) {
-    return 'operations-styles'
-  }
+  if (normalized.endsWith('.module.css')) return pageStyles(normalized)
   if (!normalized.includes('/node_modules/')) return undefined
 
   if (
@@ -133,6 +141,18 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: buildConfig.basePath,
+    css: {
+      modules: {
+        // Keep readable local names and one stable suffix per file across machines and line edits.
+        generateScopedName: isDeploymentBuild
+          ? (name, filename) => {
+              const file = path.relative(__dirname, filename).split(path.sep).join('/')
+              const scope = createHash('sha256').update(file).digest('base64url').slice(0, 8)
+              return `_${name}_${scope}`
+            }
+          : undefined,
+      },
+    },
     envPrefix: 'VITE_COMPILEFLOW_',
     plugins: [
       react(),
@@ -192,6 +212,14 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: 'dist',
       manifest: true,
+      modulePreload: {
+        // Let import() request its own chunk. In WebKit a failed preload of that
+        // same URL can prevent a retry. Keep parallel preloads of its dependencies.
+        resolveDependencies: (url, dependencies, { hostType }) =>
+          hostType === 'js'
+            ? dependencies.filter((dependency) => dependency !== url)
+            : dependencies,
+      },
       sourcemap: !isDeploymentBuild,
       rollupOptions: {
         output: {

@@ -27,6 +27,65 @@ function codes(nodes: BpmnNode[], connections: BpmnConnection[]): string[] {
 }
 
 describe('BpmnValidator executable control-flow contract', () => {
+  test.each(['', 'left_flow ', ' left_flow'])(
+    'requires an exact default flow ID rather than %j',
+    (value) => {
+      const nodes = [
+        node('s', 'bpmn:StartEvent'),
+        node('g', 'bpmn:ExclusiveGateway', { default: value }),
+        node('e', 'bpmn:EndEvent'),
+      ]
+      expect(
+        codes(nodes, [
+          { id: 'start', sourceId: 's', targetId: 'g' },
+          { id: 'left_flow', sourceId: 'g', targetId: 'e' },
+          { id: 'right_flow', sourceId: 'g', targetId: 'e', condition: 'enabled' },
+        ])
+      ).toContain('bpmn.gateway.invalidDefault')
+    }
+  )
+
+  test.each(['', '   ', '\n'])(
+    'rejects a blank condition %j even on a declared default flow',
+    (condition) => {
+      const nodes = [
+        node('s', 'bpmn:StartEvent'),
+        node('g', 'bpmn:InclusiveGateway', { default: 'left_flow' }),
+        node('e', 'bpmn:EndEvent'),
+      ]
+      const errors = new BpmnValidator(nodes, [
+        { id: 'start', sourceId: 's', targetId: 'g' },
+        { id: 'left_flow', sourceId: 'g', targetId: 'e', condition },
+        { id: 'right_flow', sourceId: 'g', targetId: 'e', condition: 'enabled' },
+      ]).validateNodeRules()
+      expect(errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            code: 'condition.blank',
+            elementType: 'connection',
+            elementId: 'left_flow',
+          }),
+          expect.objectContaining({
+            code: 'bpmn.gateway.defaultHasCondition',
+            elementType: 'node',
+            elementId: 'g',
+          }),
+        ])
+      )
+    }
+  )
+
+  test('checks the execution identity in addition to NCName for BPMN nodes', () => {
+    const root = node('s', 'bpmn:StartEvent')
+    const end = node('e', 'bpmn:EndEvent')
+    expect(codes([root, end], [{ id: 'x'.repeat(513), sourceId: 's', targetId: 'e' }])).toEqual([])
+    for (const id of ['x'.repeat(513), 'x\u200C']) {
+      expect(
+        codes([root, node(id, 'bpmn:EndEvent')], [{ id: 'edge', sourceId: 's', targetId: id }])
+      ).toContain('node.invalidIdentity')
+    }
+  })
+
   test('rejects properties that do not belong to the node type', () => {
     const gateway = node('route', 'bpmn:ParallelGateway', {
       invocationPolicy: { timeout: 'PT1S' },

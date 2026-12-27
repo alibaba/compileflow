@@ -19,6 +19,10 @@ implementation before it can execute; support in one engine does not imply suppo
 - `parallel` - Parallel gateway
 - `inclusive` - Inclusive gateway
 
+On an inclusive split, the transition without a `condition` is the default. It runs only when no condition matches,
+so it may write the same process variable as a conditional branch. Both engines reject writes to the same variable
+from two conditional branches of an inclusive split or from two branches of a parallel split.
+
 ### Process Control
 
 - `while` - Bounded conditional loop
@@ -107,6 +111,9 @@ and [Durable Process guide](durable-process.md).
 - `parallelGateway` - Parallel gateway
 - `inclusiveGateway` - Inclusive gateway
 
+Set the inclusive gateway's `default` attribute to the ID of the unconditional outgoing sequence flow.
+That branch may share an output variable with a conditional branch. Conditional branches must write distinct variables.
+
 BPMN parallel splits and joins must satisfy the [gateway topology rules](specifications/process-formats.md#33-gateways).
 In particular, merge exclusive alternatives within a parallel branch before entering the parallel join.
 
@@ -122,17 +129,19 @@ In particular, merge exclusive alternatives within a parallel branch before ente
 > when converting between visual editing and XML. The browser simulator cannot execute embedded subprocesses.
 > Preview on a Server configured for the appropriate engine to check their execution behavior.
 
+The Workbench designer supports all 16 TBBPM diagram node types and ten BPMN node types. The BPMN message and timer `intermediateCatchEvent` variants listed above are engine capabilities outside the designer profile; importing or applying them in the designer fails explicitly. Standard-loop and multi-instance properties are editable on the five supported BPMN activity types. See the complete [designer node profile](../../compileflow-workbench/docs/PRODUCT_SURFACES.md#designer-node-profile).
+
 ### Workbench execution support
 
-| Surface | Supported scope | Boundary |
-| --- | --- | --- |
-| Designer editing and XML export | Supported TBBPM/BPMN models, including Durable constructs | Editing does not grant execution support |
-| Designer validation | Local model and topology checks | Server strict preflight determines whether publication can proceed |
-| Server preflight and publication | Definitions executable by the explicitly configured `PROCESS` or `DURABLE` target | Native Durable preparation checks the full dependency graph without creating Runs |
-| PROCESS preview and synchronous execution | `ProcessEngine` invocations | Preview additionally requires the trusted-draft policy to be enabled |
-| Server asynchronous invocation | Persist and retry a complete `ProcessEngine` call | No Durable Run, Wait, or continuation is created |
-| DURABLE execution and operations | Create, inspect, and control Runs; resolve uncertain Effects | Result reads and operator commands are disabled separately by default |
-| DURABLE draft preview | Real Runs on a physically isolated PREVIEW host | Production rejects inline preview; expiry requests cooperative cancellation |
+| Surface                                   | Supported scope                                                                               | Boundary                                                                                  |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Designer editing and XML export           | The designer's 16 TBBPM and ten BPMN node types, including their supported Durable properties | BPMN intermediate catch events are not editable; editing does not grant execution support |
+| Designer validation                       | Local model and topology checks                                                               | Server strict preflight determines whether publication can proceed                        |
+| Server preflight and publication          | Definitions executable by the explicitly configured `PROCESS` or `DURABLE` target             | Native Durable preparation checks the full dependency graph without creating Runs         |
+| PROCESS preview and synchronous execution | `ProcessEngine` invocations                                                                   | Preview additionally requires the trusted-draft policy to be enabled                      |
+| Server asynchronous invocation            | Persist and retry a complete `ProcessEngine` call                                             | No Durable Run, Wait, or continuation is created                                          |
+| DURABLE execution and operations          | Create, inspect, and control Runs; resolve uncertain Effects                                  | Result reads and operator commands are disabled separately by default                     |
+| DURABLE draft preview                     | Real Runs on a physically isolated PREVIEW host                                               | Production rejects inline preview; expiry requests cooperative cancellation               |
 
 A local validation pass is not a promise that publication will succeed. Publication failures retain the Server's
 preflight diagnostics. Configure the host using [Durable Workbench](../../compileflow-workbench/server/docs/DURABLE_WORKBENCH.md); application integration remains available through the [Durable guide](durable-process.md).

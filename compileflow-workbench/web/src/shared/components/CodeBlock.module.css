@@ -1,0 +1,25 @@
+.block {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.identity {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: var(--spacing-2);
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: var(--spacing-1);
+  margin-inline-start: auto;
+}
+
+.block :global(pre):focus-visible {
+  outline: 2px solid var(--primary-500);
+  outline-offset: -3px;
+}

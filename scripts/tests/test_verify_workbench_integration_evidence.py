@@ -3,7 +3,11 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from scripts.verify_workbench_integration_evidence import REQUIRED_CASES, verify_report
+from scripts.verify_workbench_integration_evidence import (
+    DURABLE_REQUIRED_CASES,
+    REQUIRED_CASES,
+    verify_report,
+)
 
 
 def report_xml(
@@ -49,15 +53,31 @@ class VerifyWorkbenchIntegrationEvidenceTest(unittest.TestCase):
             path.write_bytes(content)
             return verify_report(path)
 
+    def test_durable_evidence_requires_its_own_native_browser_case(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.xml"
+            path.write_bytes(report_xml(sorted(DURABLE_REQUIRED_CASES)))
+            self.assertEqual([], verify_report(path, DURABLE_REQUIRED_CASES))
+            self.assertTrue(verify_report(path, REQUIRED_CASES))
+            path.write_bytes(report_xml(sorted(REQUIRED_CASES)))
+            self.assertTrue(verify_report(path, DURABLE_REQUIRED_CASES))
+            path.write_bytes(report_xml(sorted(DURABLE_REQUIRED_CASES), skipped=set(DURABLE_REQUIRED_CASES)))
+            self.assertTrue(verify_report(path, DURABLE_REQUIRED_CASES))
+
     def test_accepts_complete_clean_evidence(self) -> None:
         self.assertEqual([], self.verify(report_xml(sorted(REQUIRED_CASES))))
 
-    def test_rejects_missing_required_case(self) -> None:
-        cases = sorted(REQUIRED_CASES)[:-1]
-
-        errors = self.verify(report_xml(cases))
-
-        self.assertTrue(any("missing required testcase" in error for error in errors))
+    def test_rejects_each_missing_required_case(self) -> None:
+        for required_cases in (REQUIRED_CASES, DURABLE_REQUIRED_CASES):
+            for missing in sorted(required_cases):
+                with self.subTest(missing=missing):
+                    with tempfile.TemporaryDirectory() as directory:
+                        path = Path(directory) / "report.xml"
+                        path.write_bytes(report_xml(sorted(required_cases - {missing})))
+                        errors = verify_report(path, required_cases)
+                    self.assertIn(
+                        f"missing required testcase: {missing[0]} :: {missing[1]}", errors
+                    )
 
     def test_rejects_skipped_required_case(self) -> None:
         cases = sorted(REQUIRED_CASES)

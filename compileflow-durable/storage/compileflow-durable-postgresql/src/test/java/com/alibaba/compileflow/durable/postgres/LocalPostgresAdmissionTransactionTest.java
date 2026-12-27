@@ -64,7 +64,7 @@ class LocalPostgresAdmissionTransactionTest {
         database = new DriverManagerDataSource(System.getenv("COMPILEFLOW_DURABLE_POSTGRES_URL"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_USER", "postgres"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_PASSWORD", "postgres"));
-        PostgresDurableStoreContractTest.migrate(database);
+        PostgresDurableStoreContract.migrate(database);
         try (var connection = database.getConnection();
                 var statement = connection.createStatement()) {
             statement.execute(
@@ -116,6 +116,37 @@ class LocalPostgresAdmissionTransactionTest {
             assertVisible(requestId, prepared.runId());
             assertThat(callbackCalls).hasValue(1);
             assertProbe(probe, 1, 0, 0, 1);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void swallowedDuplicateAfterStagingCannotReturnACommittedRun(ProcessRuntimeMode mode) throws Exception {
+        try (var engine = engine(mode)) {
+            var admission = PostgresDurableAdmission.bind(engine);
+            var prepared = admission.prepare(ProcessRunId.random(), DEFINITION, Map.of());
+            String requestId = "duplicate-receipt";
+            ConnectionProbe probe = arm(Fault.NONE);
+            var result = admission.inTransaction(connection -> {
+                insertReceipt(connection, requestId, prepared.runId());
+                admission.stage(connection, prepared, true);
+                try {
+                    insertReceipt(connection, requestId, prepared.runId());
+                    throw new AssertionError("Duplicate receipt was accepted");
+                } catch (SQLException duplicate) {
+                    assertThat(duplicate.getSQLState()).isEqualTo("23505");
+                    return prepared.runId();
+                }
+            });
+
+            assertThat(result).isInstanceOf(PostgresAdmissionResult.RolledBack.class);
+            if (result instanceof PostgresAdmissionResult.RolledBack<ProcessRunId> rolledBack) {
+                assertThat(rolledBack.failure().phase()).isEqualTo(PostgresAdmissionPhase.BODY);
+                assertThat(rolledBack.failure().sqlState()).isEqualTo("25P02");
+            }
+            assertInvisible(requestId, prepared.runId());
+            assertProbe(probe, 0, 1, 0, 1);
+            assertThat(probe.successfulRollbacks).isOne();
         }
     }
 

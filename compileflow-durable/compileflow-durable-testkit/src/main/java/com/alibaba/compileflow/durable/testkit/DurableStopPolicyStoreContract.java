@@ -41,6 +41,15 @@ import org.junit.jupiter.api.Test;
  * @author yusu
  */
 abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContract {
+    // Pre-deadline checks span several independent database transactions.
+    private static final Duration DRAIN_WINDOW = Duration.ofSeconds(5);
+
+    private static void awaitDrainDeadline(ProcessRunTermination intent) throws InterruptedException {
+        assertThat(intent.drainDeadline()).isEqualTo(intent.requestedAt().plus(DRAIN_WINDOW));
+        // Use the Store's interval so the test does not depend on clock alignment with the database.
+        Thread.sleep(Duration.between(intent.requestedAt(), intent.drainDeadline()).toMillis() + 100);
+    }
+
     /**
      * Creates the registered root fixture with an admission-time bounded drain policy.
      *
@@ -111,7 +120,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
     @Test
     void boundedStopFencesRunningTurnButStillDrainsIssuedEffectsToOriginalDeadline() throws Exception {
         for (boolean failure : List.of(false, true)) {
-            ProcessRun run = startBoundedRun(Duration.ofSeconds(1));
+            ProcessRun run = startBoundedRun(DRAIN_WINDOW);
             issueTwoEffects(run.runId());
             DurableStore.EffectClaim known = claimEffect();
             DurableStore.EffectClaim uncertain = claimEffect();
@@ -129,7 +138,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
             assertThat(store().findRun(run.runId()).orElseThrow().status().isTerminal()).isFalse();
             assertThat(store().claimRun(new DurableStore.RunClaimRequest("before-original-deadline", LEASE))).isEmpty();
             assertThat(store().renewEffectLeases(Set.of(uncertain.lease()), LEASE)).containsExactly(uncertain.lease());
-            Thread.sleep(1200);
+            awaitDrainDeadline(firstStop);
             DurableStore reopened = reopenStore();
             DurableStore.RunClaim seal =
                     reopened
@@ -139,6 +148,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
             ProcessRun sealed = reopened.findRun(run.runId()).orElseThrow();
             assertThat(sealed.status()).isEqualTo(failure ? ProcessRunStatus.FAILED : ProcessRunStatus.CANCELLED);
             assertThat(sealed.termination().drainDeadline()).isEqualTo(firstStop.drainDeadline());
+            assertThat(sealed.completedAt()).isAfterOrEqualTo(firstStop.drainDeadline());
             assertThat(sealed.termination().unresolvedAtSeal()).containsExactly(uncertain.lease().effectId());
             var sealedResult = reopened.findRunResult(run.runId()).orElseThrow();
             var sealedPublication = reopened.listEmissions(run.runId(), 0, 256);
@@ -502,12 +512,11 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
             assertThat(store().scheduleEffectRedispatch(recovery.lease(), Duration.ZERO)).isTrue();
             DurableStore.EffectClaim replacement = store()
                 .claimEffect(
-                        new DurableStore.EffectClaimRequest("replacement", DurableStore.EffectOperation.DISPATCH,
-                                expiredIntoRecovery ? Duration.ofMillis(300) : LEASE))
+                        new DurableStore.EffectClaimRequest("replacement", DurableStore.EffectOperation.DISPATCH, LEASE))
                 .orElseThrow();
             assertThat(store().beginEffectInvocation(replacement.lease())).isTrue();
             if (expiredIntoRecovery) {
-                Thread.sleep(450);
+                expireEffectLease(replacement);
                 assertThat(store().reclaimExpiredEffects(10)).isOne();
                 assertThat(store()
                     .claimEffect(
@@ -623,7 +632,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
 
     @Test
     void boundedStopFreezesDeadlineAndSealsPendingWithoutReopeningOnLateEvidence() throws Exception {
-        ProcessRun run = startBoundedRun(Duration.ofMillis(1000));
+        ProcessRun run = startBoundedRun(DRAIN_WINDOW);
         issueTwoEffects(run.runId());
         DurableStore.EffectClaim first = claimEffect();
         DurableStore.EffectClaim second = claimEffect();
@@ -633,14 +642,12 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         var intent = stopping.termination();
         assertThat(intent.policy().authorizationRef()).isEqualTo("test-authorized-stop");
         assertThat(intent.intentId()).isEqualTo(UUID.fromString(run.runId().value()));
-        assertThat(intent.drainDeadline()).isEqualTo(intent.requestedAt().plusMillis(1000));
-        assertThat(store().requestCancel(new DurableStore.CancelCommand(run.runId())).termination()).isEqualTo(intent);
         DurableStore.RunClaim initialDrain = claimRun();
         assertThat(initialDrain.boundedTermination()).isTrue();
         assertThat(store().commitRunTermination(initialDrain.lease())).isTrue();
         assertThat(store().findRun(run.runId()).orElseThrow().status().isTerminal()).isFalse();
-        assertThat(store().claimRun(new DurableStore.RunClaimRequest("before-deadline", LEASE))).isEmpty();
-        Thread.sleep(1200);
+        assertThat(store().requestCancel(new DurableStore.CancelCommand(run.runId())).termination()).isEqualTo(intent);
+        awaitDrainDeadline(intent);
         DurableStore reopened = reopenStore();
         assertThat(reopened.findRun(run.runId()).orElseThrow().termination()).isEqualTo(intent);
         DurableStore.RunClaim due =
@@ -649,6 +656,7 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         assertThat(reopened.commitRunTermination(due.lease())).isTrue();
         ProcessRun sealed = reopened.findRun(run.runId()).orElseThrow();
         assertThat(sealed.status()).isEqualTo(ProcessRunStatus.CANCELLED);
+        assertThat(sealed.completedAt()).isAfterOrEqualTo(intent.drainDeadline());
         assertThat(sealed.activeWork().unknownEffects()).isEqualTo(2);
         assertThat(sealed.termination().unresolvedAtSeal())
             .containsExactlyInAnyOrder(first.lease().effectId(), second.lease().effectId());
@@ -672,6 +680,29 @@ abstract class DurableStopPolicyStoreContract extends DurableEmissionStoreContra
         assertThat(reopened.claimEffect(
                 new DurableStore.EffectClaimRequest("still-forbidden", DurableStore.EffectOperation.DISPATCH, LEASE)))
             .isEmpty();
+        // A slow database may already be past the short deadline by the time a separate
+        // claim arrives. Exercise early claims independently, without racing the seal above.
+        assertPendingEffectsParkUntilDeadline();
+    }
+
+    private void assertPendingEffectsParkUntilDeadline() {
+        Duration window = Duration.ofHours(1);
+        ProcessRun run = startBoundedRun(window);
+        issueTwoEffects(run.runId());
+        DurableStore.EffectClaim first = claimEffect();
+        DurableStore.EffectClaim second = claimEffect();
+        assertThat(store().beginEffectInvocation(first.lease())).isTrue();
+        assertThat(store().beginEffectInvocation(second.lease())).isTrue();
+        var cancel = new DurableStore.CancelCommand(run.runId());
+        var intent = store().requestCancel(cancel).termination();
+        assertThat(intent.drainDeadline()).isEqualTo(intent.requestedAt().plus(window));
+        assertThat(store().requestCancel(cancel).termination()).isEqualTo(intent);
+        DurableStore.RunClaim drain = claimRun();
+        assertThat(drain.boundedTermination()).isTrue();
+        assertThat(store().commitRunTermination(drain.lease())).isTrue();
+        assertThat(store().findRun(run.runId()).orElseThrow().status().isTerminal()).isFalse();
+        assertThat(store().claimRun(new DurableStore.RunClaimRequest("before-deadline", LEASE))).isEmpty();
+        assertThat(reopenStore().claimRun(new DurableStore.RunClaimRequest("recovered-early", LEASE))).isEmpty();
     }
 
     @Test

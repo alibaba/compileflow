@@ -3,8 +3,7 @@ FROM eclipse-temurin:17-jdk-noble@sha256:e1023fefc4dc08fe5d48911edd23a43534c131c
 WORKDIR /src
 COPY .mvn .mvn
 COPY mvnw ./
-COPY compileflow-workbench/docker/bootstrap-maven.sh ./
-RUN chmod +x ./mvnw && sh bootstrap-maven.sh
+RUN chmod +x ./mvnw && sh .mvn/bootstrap-maven.sh
 COPY pom.xml ./
 COPY compileflow-bom/pom.xml compileflow-bom/pom.xml
 COPY LICENSE NOTICE ./

@@ -31,6 +31,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Date;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -267,6 +268,34 @@ class GeneratedTypeIntegrationTest {
                 <end id="end" g="420,0,32,32"/>
             </bpm>
             """);
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void bindsDeclaredEntriesOnceWithoutReadingThroughTheCallersMap(ProcessRuntimeMode mode) {
+        ProcessEngineConfig config = ProcessEngineTestFactory.builder().runtimeMode(mode).build();
+        Map<String, Object> input = new LinkedHashMap<>(4, 0.75f, true) {
+            @Override
+            public Object get(Object key) {
+                return containsKey(key) ? super.get(key) : "fallback";
+            }
+        };
+        try (ProcessEngine engine = ProcessEngineFactory.create(config)) {
+            assertThat(engine.execute(PARAMETER_DEFAULTS, input).orElseThrow()).containsEntry("result", "null:7");
+            input.put("limit", 0x1.0p30f);
+            input.put("optional", "provided");
+            assertThat(engine.execute(PARAMETER_DEFAULTS, input).orElseThrow()).containsEntry("result",
+                    "provided:1073741824");
+            assertThat(input.keySet()).containsExactly("limit", "optional");
+            input.put("limit", 0x1.0p31f);
+            assertThat(engine.execute(PARAMETER_DEFAULTS, input).isFailure()).isTrue();
+
+            Map<String, Object> ambiguous = new IdentityHashMap<>();
+            ambiguous.put("limit", null);
+            ambiguous.put(String.join("", "li", "mit"), 1);
+            assertThat(ambiguous).hasSize(2);
+            assertThat(engine.execute(PARAMETER_DEFAULTS, ambiguous).isFailure()).isTrue();
+        }
+    }
 
     @Test
     void usesDirectLookupForParametersWithoutDefaults() {

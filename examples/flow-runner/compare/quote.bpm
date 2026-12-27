@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpm code="example.quote" name="Quote with free orders">
+    <var name="subtotalCents" dataType="java.lang.Integer" inOutType="param"/>
+    <var name="customerTier" dataType="java.lang.String" inOutType="param"/>
+    <var name="discountCents" dataType="java.lang.Integer" inOutType="return" defaultValue="0"/>
+    <var name="payableCents" dataType="java.lang.Integer" inOutType="return" defaultValue="0"/>
+
+    <start id="start" name="Start" g="20,80,32,32">
+        <transition to="checkAmount"/>
+    </start>
+    <exclusive id="checkAmount" name="Free order?" g="90,70,84,48">
+        <transition to="join" condition="subtotalCents == 0"/>
+        <transition to="priceOrder"/>
+    </exclusive>
+    <bpmCall id="priceOrder" name="Calculate discount" g="206,150,140,48"
+             code="example.order.pricing" classpath="flows/order-pricing.bpm">
+        <input source="subtotalCents" target="subtotalCents"/>
+        <input source="customerTier" target="customerTier"/>
+        <output source="discountCents" target="discountCents"/>
+        <output source="payableCents" target="payableCents"/>
+        <transition to="join"/>
+    </bpmCall>
+    <exclusive id="join" name="Join" g="390,70,64,48">
+        <transition to="end"/>
+    </exclusive>
+    <end id="end" name="End" g="500,80,32,32"/>
+</bpm>

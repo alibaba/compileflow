@@ -23,8 +23,8 @@ Validate it and fix any reported errors, then save. On a `PROCESS` Server with p
 | Gateways    | Exclusive, parallel, inclusive          |
 | Composition | Call activity, embedded subprocess      |
 
-The designer supports the elements listed above. Unsupported BPMN XML is reported during import or validation.
-`userTask` is outside the supported subset. CompileFlow does not provide task assignment, forms, or approval management.
+The designer supports these ten node types. The engine also supports message and timer `intermediateCatchEvent` nodes, but the designer cannot edit or round-trip either variant. Importing or applying XML containing them reports an error and keeps the current draft. See the complete [designer node profile](../PRODUCT_SURFACES.md#designer-node-profile).
+`userTask` is outside both the designer and engine profiles. CompileFlow does not provide task assignment, forms, or approval management.
 
 An embedded subprocess is a smaller flow inside the main flow, with its own start and end events. Its internal connections must stay inside the subprocess. Workbench preserves this nesting in both the canvas and XML. Event subprocesses are unsupported; a receive task inside a subprocess needs Durable execution.
 
@@ -40,6 +40,7 @@ and diagram layout when you switch between XML and visual editing.
 - Connect compatible ports to create sequence flows.
 - Select a node or edge to edit its properties.
 - Configure conditions on outgoing gateway flows and identify the default path where needed.
+- For a gateway imported with an explicit direction, update or clear its direction declaration after changing its connections. The declaration must match the connected graph. Only exclusive gateways support a mixed direction.
 - Place a subprocess's nodes inside its container and keep their internal connections within that boundary.
 - Use the visual, XML, or split view for the same underlying process.
 - Fix validation errors and review warnings before saving or exporting.
@@ -48,7 +49,9 @@ XML edits stay in a separate buffer until you apply them or save. If parsing fai
 
 ## Save, Snapshots, And Export
 
-Save writes a local draft to this browser's IndexedDB storage. Workbench also keeps local snapshots. Restoring a snapshot loads it into the editor; save again to keep the restored content.
+Save writes a local draft to this browser's IndexedDB storage. Workbench also keeps local snapshots. Restoring a snapshot replaces the current canvas and any unapplied XML. Copy unapplied XML and export the current draft first. If autosave is enabled, the next autosave can write the restored version to this browser before you save manually.
+
+Importing a backup preserves existing local history. Each draft can hold 100 snapshots. Only the newest eligible snapshots that fit in the remaining slots are added. If the import reports skipped snapshots, keep the original backup.
 
 For a draft opened from Operate, Save updates the Server draft and checks that nobody has replaced the revision you opened. It does not create local snapshots or publish a Version.
 
@@ -62,6 +65,10 @@ local draft must be retained or moved to another device.
 ## Preview And Published Execution
 
 Preview lets you try the current draft before publishing it. In real mode, Learn and the designer send it to Workbench Server. Mock mode receives simulated responses from the local development gateway and does not execute the Java flow.
+
+For browser simulation, supply only declared `param` fields. For example, if `count` defaults to `7`, use `{}` to keep it or `{"count": null}` to clear it. Remove any `inner` or `return` fields from the initial input.
+
+**Path traced** lists service tasks that the browser skipped. The rest of that path assumes those calls succeeded. Use Server preview to check their actual results. A service with input or output mappings stops simulation before the next branch.
 
 Browser simulation stops at an embedded subprocess. To test its execution, use preview on a Server configured for the appropriate engine. Durable preview creates a persistent Run and needs a separate PREVIEW environment; see the [Durable Workbench guide](../../server/docs/DURABLE_WORKBENCH.md).
 
@@ -81,9 +88,7 @@ To execute a published definition, use Operate and select its Version or Alias. 
 | `Ctrl/Cmd + F`                           | Search                      |
 | `Ctrl/Cmd + /`                           | Shortcut help               |
 
-Open the shortcut dialog to check the bindings for your platform. Designer shortcuts do not apply when focus is in an input, the XML editor, or a dialog.
-
-The code view remains editable while the enhanced editor downloads. If you begin editing in the plain text editor, it stays active even after the enhanced editor is ready. Switch explicitly to preserve the current text and selection; the editor-local undo history starts over. If the enhanced editor cannot load, you can continue editing and applying the draft in plain text.
+Open the shortcut dialog to check the bindings for your platform. Most designer shortcuts are inactive while typing. Save (`Ctrl/Cmd + S`) also works in text fields and the XML editor. Dialogs and menus handle their own shortcuts.
 
 ## Troubleshooting
 
@@ -103,3 +108,5 @@ reloading. Open the latest Server draft, compare it with your saved edits, then 
 and save again. Retrying the old revision does not resolve the conflict.
 
 See the [Workbench documentation index](../README.md) for deployment and developer references.
+
+The code view remains editable while the enhanced editor downloads. If you begin editing in the plain text editor, it stays active even after the enhanced editor is ready. Switch explicitly to preserve the current text and selection; the editor-local undo history starts over. If the enhanced editor cannot load, you can continue editing and applying the draft in plain text.

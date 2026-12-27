@@ -23,6 +23,27 @@ import org.junit.jupiter.api.Test;
 
 class DurableProcessExceptionTest {
     @Test
+    void acceptsFullNodeIdsWithoutExpandingUnrelatedContext() {
+        String node = "🚚".repeat(512);
+        assertThat(DurableProcessException
+            .builder(DurableErrorCode.UNSUPPORTED_PROCESS, "Invalid node")
+            .context("nodeId", node)
+            .build()
+            .getContext())
+            .containsEntry("nodeId", node);
+        assertThatThrownBy(() -> DurableProcessException
+            .builder(DurableErrorCode.UNSUPPORTED_PROCESS, "Invalid node")
+            .context("nodeId", node + "a")
+            .build())
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> DurableProcessException
+            .builder(DurableErrorCode.UNSUPPORTED_PROCESS, "Invalid node")
+            .context("other", "a".repeat(257))
+            .build())
+            .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void preservesBoundedContextAcrossSerialization() throws Exception {
         DurableProcessException original = DurableProcessException
             .builder(DurableErrorCode.PROCESS_IDENTITY_MISMATCH, "Stored Process identity conflicts")

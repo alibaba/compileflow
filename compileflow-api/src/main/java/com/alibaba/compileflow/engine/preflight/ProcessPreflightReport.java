@@ -17,6 +17,7 @@ import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Immutable report produced by preflight validation.
@@ -44,6 +45,8 @@ public final class ProcessPreflightReport {
      * Serialized as immutable per-stage result list.
      */
     private final List<Item> items;
+    // Local tooling data stays outside the serialized report and its JavaBean properties.
+    private final transient ProcessPreflightGraph callGraph;
 
     private ProcessPreflightReport(Builder builder) {
         this.code = ProcessIdentifiers.requireCode(builder.code);
@@ -60,6 +63,13 @@ public final class ProcessPreflightReport {
             .anyMatch(item -> item.status == ItemStatus.FAIL || item.status == ItemStatus.TIMEOUT)
                 ? OverallStatus.FAIL
                 : OverallStatus.PASS;
+        if (builder.callGraph != null && !code.equals(builder.callGraph.root().code())) {
+            throw new IllegalArgumentException("callGraph root must match the report code");
+        }
+        this.callGraph = builder.callGraph != null && overallStatus == OverallStatus.PASS
+                && items.stream().anyMatch(item -> item.type == ItemType.RUNTIME_CHECK)
+                ? builder.callGraph
+                : null;
     }
 
     /**
@@ -105,6 +115,17 @@ public final class ProcessPreflightReport {
      */
     public List<Item> getItems() {
         return items;
+    }
+
+    /**
+     * Returns the complete static call graph when the runtime check included Process calls
+     * and every stage passed. A checked root without calls has a graph with an empty call list.
+     *
+     * @return the local snapshot, empty if omitted, unsuccessful or timed out
+     * @see ProcessPreflightOptions.Builder#includeProcessCalls(boolean)
+     */
+    public Optional<ProcessPreflightGraph> callGraph() {
+        return Optional.ofNullable(callGraph);
     }
 
     /**
@@ -173,8 +194,10 @@ public final class ProcessPreflightReport {
          * Serialized as human-readable stage message.
          */
         private final String message;
+        private final ProcessPreflightDiagnostic diagnostic;
 
-        private Item(ItemType type, ItemStatus status, long durationMs, String message) {
+        private Item(ItemType type, ItemStatus status, long durationMs, String message,
+                ProcessPreflightDiagnostic diagnostic) {
             this.type = Objects.requireNonNull(type, "type");
             this.status = Objects.requireNonNull(status, "status");
             if (durationMs < 0L) {
@@ -182,6 +205,7 @@ public final class ProcessPreflightReport {
             }
             this.durationMs = durationMs;
             this.message = message;
+            this.diagnostic = diagnostic;
         }
 
         /**
@@ -219,6 +243,15 @@ public final class ProcessPreflightReport {
         public String getMessage() {
             return message;
         }
+
+        /**
+         * Returns source-free failure classification and authoring location, when available.
+         *
+         * @return structured diagnostic, or {@code null}
+         */
+        public ProcessPreflightDiagnostic getDiagnostic() {
+            return diagnostic;
+        }
     }
 
     /**
@@ -228,6 +261,7 @@ public final class ProcessPreflightReport {
         private final List<Item> items = new ArrayList<>();
         private String code;
         private long totalDurationMs;
+        private ProcessPreflightGraph callGraph;
 
         private Builder() {
         }
@@ -255,6 +289,18 @@ public final class ProcessPreflightReport {
         }
 
         /**
+         * Supplies the complete graph checked during runtime preparation. The report exposes
+         * it only when a runtime check is present and every stage passed.
+         *
+         * @param graph checked graph for this report's process code
+         * @return this builder
+         */
+        public Builder callGraph(ProcessPreflightGraph graph) {
+            this.callGraph = Objects.requireNonNull(graph, "graph");
+            return this;
+        }
+
+        /**
          * Adds a preflight stage item.
          *
          * @param type       item type
@@ -264,7 +310,22 @@ public final class ProcessPreflightReport {
          * @return this builder
          */
         public Builder addItem(ItemType type, ItemStatus status, long durationMs, String message) {
-            this.items.add(new Item(type, status, durationMs, message));
+            return addItem(type, status, durationMs, message, null);
+        }
+
+        /**
+         * Adds a stage result with a source-free diagnostic.
+         *
+         * @param type stage type
+         * @param status stage status
+         * @param durationMs elapsed milliseconds
+         * @param message local human-readable message
+         * @param diagnostic optional structured classification and location
+         * @return this builder
+         */
+        public Builder addItem(ItemType type, ItemStatus status, long durationMs, String message,
+                ProcessPreflightDiagnostic diagnostic) {
+            this.items.add(new Item(type, status, durationMs, message, diagnostic));
             return this;
         }
 

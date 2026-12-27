@@ -271,6 +271,7 @@ Workbench Server 使用 `PROCESS` 执行目标时，会记录已发布流程返�
 | `compileflow.deploy.enabled`                | `false`    | 部署仓储、路由、控制面、运行时和指标的总开关。                                                                      |
 | `compileflow.deploy.topology`               | `EMBEDDED` | `AUTHORITY` 提交部署状态，供调用方直接读取或由 Core 节点轮询，不需要投影投递；`EMBEDDED` 在本地启用 Alias，并通过 Outbox 恢复未完成的投递；`DISTRIBUTED` 使用投影存储。                                  |
 | `compileflow.deploy.control-plane-enabled`  | `true`     | 当前进程承载发布命令；在 `EMBEDDED`/`DISTRIBUTED` 中还负责 Outbox 分发，在 `DISTRIBUTED` 中负责投影对账。                          |
+| `compileflow.deploy.require-release-policy` | `false`    | 控制面在预览或发布新版本、创建部署或回滚前，调用宿主的 `ReleasePolicy` 检查候选制品及其精确调用图。提供一个策略时始终执行。存在多个策略，或设为 `true` 却没有策略，启动失败。 |
 | `compileflow.deploy.runtime-worker-enabled` | `false`    | 在 `AUTHORITY` 或 `DISTRIBUTED` 中启用路由轮询或投影订阅、安装需求规划、制品解析与安装；Embedded 的本地安装和路由更新由 `topology` 选择，不由该开关启用。 |
 | `compileflow.deploy.database.provider`      | 未设置     | 仅当两个官方数据库自动配置模块同时存在时必填；取值 `POSTGRESQL` 或 `MYSQL`，选择不可用的数据库实现会启动失败。         |
 | `compileflow.deploy.database.migrate`       | `false`    | 为 `true` 时执行所选 Deploy 数据库迁移；否则校验 Flyway 迁移记录并拒绝待执行的迁移。                                                         |

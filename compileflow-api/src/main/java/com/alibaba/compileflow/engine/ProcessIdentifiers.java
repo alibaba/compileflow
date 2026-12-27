@@ -14,7 +14,6 @@
 package com.alibaba.compileflow.engine;
 
 import com.alibaba.compileflow.common.text.UnicodeText;
-import java.util.regex.Pattern;
 
 /**
  * Supported canonical validation rules for public process and invocation identities.
@@ -29,6 +28,7 @@ public final class ProcessIdentifiers {
     static final int MAX_CODE_LENGTH = 128;
     static final int MAX_VERSION_LENGTH = 64;
     static final int MAX_ALIAS_LENGTH = 64;
+    private static final int SHA_256_HEX_LENGTH = 64;
     /**
      * Maximum length of an invocation identifier accepted by the public API.
      */
@@ -45,9 +45,6 @@ public final class ProcessIdentifiers {
      * Maximum number of characters accepted for a trace identifier.
      */
     public static final int MAX_TRACE_ID_LENGTH = 128;
-    private static final Pattern IDENTIFIER_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
-    private static final Pattern INVOCATION_ID_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:@-]*");
-    private static final Pattern SHA_256_PATTERN = Pattern.compile("[0-9a-f]{64}");
 
     private ProcessIdentifiers() {
     }
@@ -89,7 +86,7 @@ public final class ProcessIdentifiers {
      */
     public static String requireInvocationId(String value) {
         String candidate = requireExactIdentity(value, "invocationId", MAX_INVOCATION_ID_LENGTH);
-        if (!INVOCATION_ID_PATTERN.matcher(candidate).matches()) {
+        if (!isIdentifier(candidate, true)) {
             throw new IllegalArgumentException(
                     "invocationId must start with an ASCII letter or digit and contain only "
                     + "ASCII letters, digits, '.', '_', ':', '@', or '-'");
@@ -156,16 +153,52 @@ public final class ProcessIdentifiers {
      * @return the validated digest unchanged
      */
     public static String requireSha256(String value, String name) {
-        String digest = requireExactIdentity(value, name, 64);
-        if (!SHA_256_PATTERN.matcher(digest).matches()) {
+        String digest = requireExactIdentity(value, name, SHA_256_HEX_LENGTH);
+        if (!isLowercaseSha256(digest)) {
             throw new IllegalArgumentException(name + " must be a lowercase SHA-256 digest");
         }
         return digest;
     }
 
+    private static boolean isLowercaseSha256(String digest) {
+        if (digest.length() != SHA_256_HEX_LENGTH) {
+            return false;
+        }
+        for (int index = 0; index < digest.length(); index++) {
+            char character = digest.charAt(index);
+            if (!isAsciiDigit(character) && (character < 'a' || character > 'f')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isIdentifier(String candidate, boolean invocation) {
+        for (int index = 0; index < candidate.length(); index++) {
+            char character = candidate.charAt(index);
+            if (isAsciiDigit(character) || (character >= 'A' && character <= 'Z')
+                    || (character >= 'a' && character <= 'z')) {
+                continue;
+            }
+            if (index == 0 || !isIdentifierSeparator(character, invocation)) {
+                return false;
+            }
+        }
+        return !candidate.isEmpty();
+    }
+
+    private static boolean isIdentifierSeparator(char character, boolean invocation) {
+        return character == '.' || character == '_' || character == '-'
+                || (invocation && (character == ':' || character == '@'));
+    }
+
+    private static boolean isAsciiDigit(char character) {
+        return character >= '0' && character <= '9';
+    }
+
     private static String require(String value, String name, int maxLength) {
         String candidate = requireExactIdentity(value, name, maxLength);
-        if (!IDENTIFIER_PATTERN.matcher(candidate).matches()) {
+        if (!isIdentifier(candidate, false)) {
             String message = name + " must start with an ASCII letter or digit and contain only "
                     + "ASCII letters, digits, '.', '_', or '-'";
             throw new IllegalArgumentException(message);
@@ -186,15 +219,26 @@ public final class ProcessIdentifiers {
         if (maxLength <= 0) {
             throw new IllegalArgumentException("maxLength must be positive");
         }
-        String candidate = UnicodeText.requireNonBlank(value, name);
-        if (!candidate.equals(UnicodeText.strip(candidate))) {
+        String candidate = UnicodeText.requireUnicode(value, name);
+        String stripped = UnicodeText.strip(candidate);
+        if (stripped.isEmpty()) {
+            throw new IllegalArgumentException(name + " must not be blank");
+        }
+        if (!candidate.equals(stripped)) {
             throw new IllegalArgumentException(name + " must not contain surrounding whitespace");
         }
-        if (candidate.codePoints().anyMatch(ProcessIdentifiers::isProhibitedIdentityCharacter)) {
-            throw new IllegalArgumentException(
-                    name + " must not contain control characters or Unicode format characters");
+        // Finish the scan before checking length to preserve the priority of character errors.
+        int length = 0;
+        for (int index = 0; index < candidate.length(); ) {
+            int codePoint = candidate.codePointAt(index);
+            if (isProhibitedIdentityCharacter(codePoint)) {
+                throw new IllegalArgumentException(
+                        name + " must not contain control characters or Unicode format characters");
+            }
+            index += Character.charCount(codePoint);
+            length++;
         }
-        if (candidate.codePointCount(0, candidate.length()) > maxLength) {
+        if (length > maxLength) {
             throw new IllegalArgumentException(name + " must not exceed " + maxLength + " characters");
         }
         return candidate;

@@ -78,6 +78,7 @@ class PostgresDurableResultReadTest {
                 assertThat(jdbc.autoCommitChanges).hasValue(1);
                 assertThat(jdbc.statementsClosed).hasValue(1);
                 assertThat(jdbc.rowsClosed).hasValue(1);
+                assertThat(jdbc.preCommitChecks).hasValue(0);
                 assertThat(jdbc.commits).hasValue(0);
                 assertThat(jdbc.closes).hasValue(0);
                 return result;
@@ -86,6 +87,7 @@ class PostgresDurableResultReadTest {
             assertThat(outcome).isInstanceOf(PostgresAdmissionResult.Committed.class);
             assertThat(jdbc.borrowed).hasValue(1);
             assertThat(jdbc.queries).hasValue(1);
+            assertThat(jdbc.preCommitChecks).hasValue(1);
             assertThat(jdbc.commits).hasValue(1);
             assertThat(jdbc.rollbacks).hasValue(0);
             assertThat(jdbc.closes).hasValue(1);
@@ -315,6 +317,7 @@ class PostgresDurableResultReadTest {
         private final AtomicBoolean inUse = new AtomicBoolean();
         private final AtomicInteger borrowAttempts = new AtomicInteger();
         private final AtomicInteger borrowed = new AtomicInteger();
+        private final AtomicInteger preCommitChecks = new AtomicInteger();
         private final AtomicInteger commits = new AtomicInteger();
         private final AtomicInteger rollbacks = new AtomicInteger();
         private final AtomicInteger closes = new AtomicInteger();
@@ -380,6 +383,11 @@ class PostgresDurableResultReadTest {
             return proxy(Statement.class, (instance, method, arguments) -> switch (method.getName()) {
                 case "execute" -> {
                     String sql = (String) arguments[0];
+                    if ("SELECT 1".equals(sql)) {
+                        assertThat(commits).hasValue(0);
+                        preCommitChecks.incrementAndGet();
+                        yield true;
+                    }
                     assertThat(
                             sql.startsWith("SET LOCAL ") || sql.startsWith(
                                     "SELECT pg_catalog.set_config('synchronous_commit'"))

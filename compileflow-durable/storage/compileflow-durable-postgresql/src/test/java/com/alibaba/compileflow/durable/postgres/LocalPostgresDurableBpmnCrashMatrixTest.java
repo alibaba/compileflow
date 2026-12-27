@@ -96,7 +96,7 @@ public class LocalPostgresDurableBpmnCrashMatrixTest {
         dataSource = new DriverManagerDataSource(System.getenv("COMPILEFLOW_DURABLE_POSTGRES_URL"),
                 environmentOrDefault("COMPILEFLOW_DURABLE_POSTGRES_USER", "postgres"),
                 environmentOrDefault("COMPILEFLOW_DURABLE_POSTGRES_PASSWORD", "postgres"));
-        PostgresDurableStoreContractTest.migrate(dataSource);
+        PostgresDurableStoreContract.migrate(dataSource);
         store = new PostgresDurableStore(dataSource);
         LEFT_CALLS.set(0);
         RIGHT_CALLS.set(0);

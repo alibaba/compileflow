@@ -18,6 +18,9 @@
 - `parallel` - 并行网关
 - `inclusive` - 包容网关
 
+包容网关中，未设置 `condition` 的连线是默认分支。默认分支仅在没有条件命中时执行，因此它可以与条件分支写入同一个流程变量。
+如果同一包容网关的两个条件分支或同一并行网关的两个分支写入同一个流程变量，两个引擎都会在准备阶段拒绝该流程。
+
 ### 流程控制
 
 - `while` - 设有次数上限的条件循环
@@ -97,6 +100,8 @@ Durable TBBPM 支持 `start`、`end`、`autoTask`、`scriptTask`、`exclusive`�
 - `parallelGateway` - 并行网关
 - `inclusiveGateway` - 包容网关
 
+包容网关通过 `default` 属性指定无条件出线的 ID。默认分支可以与条件分支写入同一个流程变量，两个条件分支之间则不能写入同一个变量。
+
 BPMN 并行分支与汇合必须满足[网关结构规则](specifications/process-formats.md#33-网关)。
 特别是，并行分支内部的互斥路径应先汇合，再进入并行汇合节点。
 
@@ -112,17 +117,19 @@ BPMN 并行分支与汇合必须满足[网关结构规则](specifications/proces
 > **Workbench：** BPMN 设计器在可视化编辑与 XML 转换时会完整保留 `subProcess` 层级、内部节点和连线。
 > 浏览器模拟器不能执行内嵌子流程，请在使用相应引擎的 Server 上预览，检查实际运行行为。
 
+Workbench 设计器支持全部 16 类 TBBPM 图形节点和 10 类 BPMN 节点。上文的消息、定时器 `intermediateCatchEvent` 属于引擎能力，当前设计器不支持编辑，导入或应用包含它们的 XML 时会明确报错。五类受支持的 BPMN 活动均可编辑标准循环和多实例属性。完整清单见[设计器节点范围](../../compileflow-workbench/docs/PRODUCT_SURFACES.md#designer-node-profile)。
+
 ### Workbench 执行支持范围
 
-| 入口 | 支持范围 | 边界 |
-| --- | --- | --- |
-| 设计器编辑与 XML 导出 | 支持的 TBBPM/BPMN 模型，包括 Durable 结构 | 能编辑不代表当前服务器能执行 |
-| 设计器验证 | 本地模型与拓扑检查 | 发布以服务器严格预检为准 |
-| 服务器预检与发布 | 显式配置的 `PROCESS` 或 `DURABLE` 目标可以执行的定义 | Durable 检查完整依赖图，不创建 Run |
-| PROCESS 预览与同步执行 | `ProcessEngine` 调用 | 预览还需启用受信任草稿执行策略 |
-| 服务器异步调用 | 持久化并重试完整 `ProcessEngine` 调用 | 不创建 Durable Run 或 Wait，也不保存用于恢复的执行状态 |
-| DURABLE 执行与运维 | 创建、查询、控制 Run，以及处理结果不确定的 Effect | 结果读取和运维命令分别控制，默认都关闭 |
-| DURABLE 草稿预览 | 使用独立的 PREVIEW Server、Store 和 Worker 创建真实 Run | 生产环境拒绝内联预览；预览过期后请求取消，外部操作可能仍在执行 |
+| 入口                   | 支持范围                                                     | 边界                                                           |
+| ---------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- |
+| 设计器编辑与 XML 导出  | 设计器的 16 类 TBBPM、10 类 BPMN 节点及其支持的 Durable 属性 | 不支持编辑 BPMN 中间捕获事件；能编辑不代表当前服务器能执行     |
+| 设计器验证             | 本地模型与拓扑检查                                           | 发布以服务器严格预检为准                                       |
+| 服务器预检与发布       | 显式配置的 `PROCESS` 或 `DURABLE` 目标可以执行的定义         | Durable 检查完整依赖图，不创建 Run                             |
+| PROCESS 预览与同步执行 | `ProcessEngine` 调用                                         | 预览还需启用受信任草稿执行策略                                 |
+| 服务器异步调用         | 持久化并重试完整 `ProcessEngine` 调用                        | 不创建 Durable Run 或 Wait，也不保存用于恢复的执行状态         |
+| DURABLE 执行与运维     | 创建、查询、控制 Run，以及处理结果不确定的 Effect            | 结果读取和运维命令分别控制，默认都关闭                         |
+| DURABLE 草稿预览       | 使用独立的 PREVIEW Server、Store 和 Worker 创建真实 Run      | 生产环境拒绝内联预览；预览过期后请求取消，外部操作可能仍在执行 |
 
 本地检查通过不保证发布成功。发布失败时界面保留服务器预检诊断。服务器配置见
 [Durable Workbench](../../compileflow-workbench/server/docs/DURABLE_WORKBENCH.md)，应用集成仍可使用 [Durable 指南](durable-process.md)。

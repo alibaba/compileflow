@@ -24,6 +24,7 @@ import com.alibaba.compileflow.workbench.server.config.CompileFlowWorkbenchServe
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +32,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import org.mockito.invocation.InvocationOnMock;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
@@ -43,6 +45,10 @@ final class AsyncInvocationTestStore {
     }
 
     static AsyncInvocationStore invocationStore(AsyncInvocationRepository repository) {
+        return invocationStore(repository, System::currentTimeMillis);
+    }
+
+    static AsyncInvocationStore invocationStore(AsyncInvocationRepository repository, LongSupplier clock) {
         AsyncInvocationAttemptRepository attempts = mock(AsyncInvocationAttemptRepository.class);
         when(attempts.saveAndFlush(any(AsyncInvocationAttemptEntity.class)))
             .thenAnswer(invocation -> invocation.getArgument(0));
@@ -80,7 +86,7 @@ final class AsyncInvocationTestStore {
 
             @Override
             public long currentTimeMillis() {
-                return System.currentTimeMillis();
+                return clock.getAsLong();
             }
 
             @Override
@@ -258,6 +264,10 @@ final class AsyncInvocationTestStore {
                 .values()
                 .stream()
                 .filter(entity -> status.equals(entity.getStatus()) && entity.getAvailableAt() <= availableAt)
+                .sorted(Comparator
+                    .comparingLong(AsyncInvocationEntity::getAvailableAt)
+                    .thenComparingLong(AsyncInvocationEntity::getCreatedAt)
+                    .thenComparing(AsyncInvocationEntity::getInvocationId))
                 .limit(pageRequest.getPageSize())
                 .map(AsyncInvocationEntity::getInvocationId)
                 .toList();

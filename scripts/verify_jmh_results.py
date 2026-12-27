@@ -31,6 +31,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--expected-forks", type=int, required=True)
     parser.add_argument("--expected-iterations", type=int, required=True)
     parser.add_argument("--expected-threads", type=int)
+    parser.add_argument("--require-allocation", action="store_true",
+                        help="Require one normalized allocation measurement (B/op) per fork and iteration")
     parser.add_argument("--expected-mode", choices=sorted(MEASUREMENT_MODES), required=True)
     parser.add_argument(
         "--expected-param",
@@ -284,6 +286,7 @@ def verify_results(
     expected_threads: int | None = None,
     expected_params: dict[str, str] | None = None,
     expected_mode: str | None = None,
+    *, require_allocation: bool = False,
 ) -> list[str]:
     if expected_forks <= 0:
         return ["expected_forks must be greater than zero"]
@@ -389,6 +392,23 @@ def verify_results(
         if not isinstance(secondary_metrics, dict):
             errors.append(f"{location} {benchmark}: secondaryMetrics is missing")
         else:
+            if require_allocation:
+                allocation = secondary_metrics.get("gc.alloc.rate.norm")
+                if not isinstance(allocation, dict) or allocation.get("scoreUnit") != "B/op":
+                    errors.append(f"{location} {benchmark}: gc.alloc.rate.norm in B/op is required")
+                else:
+                    samples = allocation.get("rawData")
+                    score = allocation.get("score")
+                    if (not isinstance(samples, list) or len(samples) != expected_forks
+                            or any(not isinstance(fork, list) or len(fork) != expected_iterations
+                                   or any(not is_finite_number(value) or value < 0 for value in fork)
+                                   for fork in samples)):
+                        errors.append(f"{location} {benchmark}: incomplete or negative allocation samples")
+                    elif not is_finite_number(score) or not math.isclose(
+                        score, sum(sum(fork) for fork in samples) / (expected_forks * expected_iterations),
+                        rel_tol=1e-8, abs_tol=1e-9,
+                    ):
+                        errors.append(f"{location} {benchmark}: allocation score does not match its samples")
             for name, metric in secondary_metrics.items():
                 metric_path = f"secondaryMetrics.{name}"
                 if not isinstance(metric, dict):
@@ -479,6 +499,7 @@ def main() -> int:
         args.expected_threads,
         expected_params,
         args.expected_mode,
+        require_allocation=args.require_allocation,
     )
     if errors:
         print("JMH result verification failed:", file=sys.stderr)

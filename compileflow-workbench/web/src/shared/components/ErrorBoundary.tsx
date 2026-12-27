@@ -6,6 +6,8 @@ import { handleComponentError } from '@/shared/api/errorHandler'
 import { APP_BUILD_CONFIG } from '@/shared/config/buildConfig'
 import i18n from '@/shared/i18n'
 
+import { RouteLoadError } from './lazyRoute'
+
 interface Props {
   children: ReactNode
 }
@@ -37,6 +39,7 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   handleReset = () => {
+    if (this.state.error instanceof RouteLoadError) this.state.error.reset()
     this.setState({
       hasError: false,
       error: null,
@@ -53,7 +56,7 @@ class ErrorBoundary extends Component<Props, State> {
     const { children } = this.props
 
     if (hasError) {
-      // 默认错误UI
+      const routeFailed = error instanceof RouteLoadError
       return (
         <div
           style={{
@@ -68,7 +71,9 @@ class ErrorBoundary extends Component<Props, State> {
           <Result
             status="error"
             title={i18n.t('errorBoundary.title')}
-            subTitle={i18n.t('errorBoundary.description')}
+            subTitle={i18n.t(
+              routeFailed ? 'errorBoundary.routeLoadDescription' : 'errorBoundary.description'
+            )}
             extra={[
               <Button
                 type="primary"
@@ -78,6 +83,11 @@ class ErrorBoundary extends Component<Props, State> {
               >
                 {i18n.t('errorBoundary.retry')}
               </Button>,
+              routeFailed && (
+                <Button key="reload" onClick={() => window.location.reload()}>
+                  {i18n.t('errorBoundary.reloadPage')}
+                </Button>
+              ),
               <Button icon={<HomeOutlined />} onClick={this.handleGoHome} key="home">
                 {i18n.t('errorBoundary.home')}
               </Button>,

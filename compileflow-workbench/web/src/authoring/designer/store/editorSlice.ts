@@ -871,8 +871,20 @@ const editorSlice = createSlice({
     },
 
     setBpmnDefaultConnection: {
-      reducer(state, action: ChangeAction<{ nodeId: string; connectionId: string | undefined }>) {
+      reducer(
+        state,
+        action: ChangeAction<{
+          nodeId: string
+          connectionId: string | undefined
+          expectedScope?: string | null
+        }>
+      ) {
         if (state.currentProcess?.type !== 'BPMN') return
+        if (
+          action.payload.expectedScope !== undefined &&
+          action.payload.expectedScope !== state.connectionScope
+        )
+          return
         const { nodeId, connectionId } = action.payload
         const node = state.currentProcess.nodes.find((candidate) => candidate.id === nodeId)
         if (

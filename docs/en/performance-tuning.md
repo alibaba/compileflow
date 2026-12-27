@@ -18,6 +18,17 @@ that are waiting for a database or remote service.
 - When a replay or job already knows its version, pass it explicitly to skip version selection.
 - Keep targeting policies free of remote I/O and large allocations. Use DEBUG for detailed per-request logs.
 
+### Measure allocation per warm call
+
+Reuse an immutable `ProcessRef.Version` when the namespace, process code and version stay the same. The engine still
+checks that the version is installed on each call. For traffic that must follow route updates, reuse the
+`ProcessRef.Alias` and let the engine select the target for each request. Saving yesterday's selected version in
+application code pins traffic to that version.
+
+Run the [warm execution benchmarks](../../compileflow-benchmarks/README.md#allocation-per-warm-execution)
+with `-prof gc` and compare `gc.alloc.rate.norm` in bytes per call within each model and runtime mode.
+Use production-like concurrency and downstream services to measure end-to-end latency separately.
+
 ## Threads, queues, and request capacity
 
 Share one long-lived, prewarmed engine across request threads.

@@ -3,11 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 
 import { createSimulationEngine, ExecutionState } from '../ProcessSimulationEngine'
-import {
-  evaluateSafeExpression,
-  evaluateSafeJavaCondition,
-  SafeExpressionError,
-} from '../safeExpressionEvaluator'
+import { evaluateSafeJavaCondition, SafeExpressionError } from '../safeExpressionEvaluator'
 
 const declared = (type: string) => [{ name: 'value', type }]
 
@@ -141,14 +137,13 @@ describe('Declared Java operations in browser conditions', () => {
     }
   )
 
-  it('keeps Java String operations and script-preview Map access', () => {
+  it('keeps Java String operations', () => {
     expect(evaluateSafeJavaCondition('value.isEmpty()', { value: '' }, declared('String'))).toBe(
       true
     )
     expect(
       evaluateSafeJavaCondition('value.length() == 4', { value: 'text' }, declared('String'))
     ).toBe(true)
-    expect(evaluateSafeExpression('value.get("1")', { value: { '1': 'text' } })).toBe('text')
   })
 
   it.each([
@@ -170,7 +165,12 @@ describe('Declared Java operations in browser conditions', () => {
     expect(parsed.success, parsed.error?.message).toBe(true)
     const result = await createSimulationEngine(parsed.data!).start({ value })
     expect(result.state).toBe(ExecutionState.ERROR)
-    expect(result.error).toMatch(/^SIM_ERROR_EXPRESSION_EVALUATION_FAILED:/)
-    expect(result.context.path).toEqual(['start', 'choice'])
+    if (type === 'java.util.BitSet') {
+      expect(result.error).toBe('SIM_ERROR_VARIABLE_TYPE:value')
+      expect(result.context.path).toEqual([])
+    } else {
+      expect(result.error).toMatch(/^SIM_ERROR_EXPRESSION_EVALUATION_FAILED:/)
+      expect(result.context.path).toEqual(['start', 'choice'])
+    }
   })
 })

@@ -35,6 +35,44 @@ class DataTypeConversionTest {
             .isInstanceOf(DataTypeException.ConversionException.class);
     }
 
+    @Test
+    void separatesUnreadableSourcesFromInvalidValuesWithoutLeakingCallbackText() {
+        var unavailable = new CharSequence() {
+            @Override
+            public int length() {
+                return 1;
+            }
+
+            @Override
+            public char charAt(int index) {
+                throw new IllegalStateException("private text");
+            }
+
+            @Override
+            public CharSequence subSequence(int start, int end) {
+                return this;
+            }
+
+            @Override
+            public String toString() {
+                throw new NumberFormatException("private text");
+            }
+        };
+        for (Class<?> target :
+                List.of(Integer.class, Double.class, char.class, String.class, Timestamp.class, java.sql.Date.class,
+                        Time.class, Date.class, LocalDate.class)) {
+            assertThatThrownBy(() -> DataTypes.transfer(unavailable, target))
+                .as(target.getName())
+                .isInstanceOf(DataTypeException.SourceReadException.class)
+                .hasNoCause()
+                .hasMessageNotContaining("private text");
+        }
+        assertThatThrownBy(() -> DataTypes.transfer(java.nio.CharBuffer.wrap("bad"), Integer.class))
+            .isExactlyInstanceOf(DataTypeException.ConversionException.class);
+        assertThatThrownBy(() -> DataTypes.transfer(new Time(0L), Instant.class))
+            .isExactlyInstanceOf(DataTypeException.ConversionException.class);
+    }
+
     private static String defaultExpression(Class<?> type, String value) {
         return DataTypes.generateDefaultValueCode(type, value).expression();
     }
@@ -66,6 +104,40 @@ class DataTypeConversionTest {
         assertConversionFails(Double.NaN, Long.class);
         assertConversionFails("1,000", Integer.class);
         assertConversionFails("1 000", Integer.class);
+    }
+
+    @Test
+    void checksTheRepresentedBinaryIntegerBeforeNarrowing() {
+        assertThat(DataTypes.transfer(0x1.0p30f, int.class)).isEqualTo(1_073_741_824);
+        assertThat(DataTypes.transfer(-0x1.0p31f, Integer.class)).isEqualTo(Integer.MIN_VALUE);
+        assertThat(DataTypes.transfer(Math.nextDown(0x1.0p31f), int.class)).isEqualTo(2_147_483_520);
+        assertConversionFails(0x1.0p31f, Integer.class);
+        assertConversionFails(Math.nextDown(-0x1.0p31f), int.class);
+        assertThat(DataTypes.transfer(0x1.0p60, Long.class)).isEqualTo(1L << 60);
+        assertThat(DataTypes.transfer(-0x1.0p63, long.class)).isEqualTo(Long.MIN_VALUE);
+        assertConversionFails(0x1.0p63, long.class);
+        assertThat(DataTypes.transfer(0x1.0p100, BigInteger.class)).isEqualTo(BigInteger.ONE.shiftLeft(100));
+        assertConversionFails(1.25f, BigInteger.class);
+        assertConversionFails(Double.POSITIVE_INFINITY, BigInteger.class);
+        assertThat(DataTypes.transfer(0.1f, BigDecimal.class)).isEqualByComparingTo("0.1");
+    }
+
+    @Test
+    void temporalConversionsRequireTemporalObjectsOrText() {
+        for (Class<?> target :
+                List.of(Date.class, java.sql.Date.class, Time.class, Timestamp.class, LocalDate.class, LocalTime.class,
+                        LocalDateTime.class, Instant.class)) {
+            assertThat(DataTypes.canTransfer(long.class, target)).as(target.getName()).isFalse();
+            assertThat(DataTypes.canTransfer(String.class, target)).isTrue();
+            assertConversionFails(12345L, target);
+        }
+        for (Class<?> source : List.of(java.sql.Date.class, Time.class)) {
+            assertThat(DataTypes.canTransfer(source, Instant.class)).isFalse();
+            assertThat(DataTypes.canTransfer(source, Timestamp.class)).isFalse();
+        }
+        assertThat(DataTypes.canTransfer(Timestamp.class, Instant.class)).isTrue();
+        assertThat(DataTypes.canTransfer(Date.class, Timestamp.class)).isTrue();
+        assertThat(DataTypes.canTransfer(Object.class, LocalDate.class)).isTrue();
     }
 
     @Test

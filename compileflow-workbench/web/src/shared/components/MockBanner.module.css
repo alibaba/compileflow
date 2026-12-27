@@ -1,6 +1,6 @@
 .banner {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--spacing-2);
   padding: var(--spacing-2) var(--spacing-4);
   margin-bottom: var(--spacing-4);
@@ -15,16 +15,44 @@
   color: var(--primary-500);
   font-size: 14px;
   flex-shrink: 0;
+  margin-top: 3px;
 }
 
 .text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.connection {
+  min-width: 0;
+  max-width: 100%;
+}
+.connection[open] {
+  flex-basis: 100%;
+}
+.connection summary {
+  color: var(--color-primary);
+  cursor: pointer;
+  font-weight: 500;
+}
+.connection summary:focus-visible,
+.dismiss:focus-visible {
+  outline: 2px solid var(--primary-400);
+  outline-offset: 2px;
+}
+.connection p {
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .text code {
   font-size: 0.95em;
   padding: 0 4px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-sm);
   background: var(--bg-panel);
 }
@@ -37,6 +65,8 @@
   font-size: 16px;
   line-height: 1;
   padding: 0 var(--spacing-1);
+  min-width: 28px;
+  min-height: 24px;
 }
 
 .dismiss:hover {

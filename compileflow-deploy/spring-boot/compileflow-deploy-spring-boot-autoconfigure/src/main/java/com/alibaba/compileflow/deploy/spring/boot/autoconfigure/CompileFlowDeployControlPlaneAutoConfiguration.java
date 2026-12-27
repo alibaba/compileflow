@@ -26,6 +26,7 @@ import com.alibaba.compileflow.deploy.api.ProcessDeploymentService;
 import com.alibaba.compileflow.deploy.controlplane.observability.DeploymentOperationMetrics;
 import com.alibaba.compileflow.deploy.spi.projection.DeploymentProjectionStore;
 import com.alibaba.compileflow.deploy.controlplane.DefaultProcessDeploymentService;
+import com.alibaba.compileflow.deploy.controlplane.ReleasePolicy;
 import com.alibaba.compileflow.deploy.controlplane.RolloutService;
 import com.alibaba.compileflow.deploy.controlplane.RoutingStatePropagator;
 import com.alibaba.compileflow.deploy.controlplane.VersionPublicationService;
@@ -56,6 +57,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.SmartLifecycle;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 
 /**
  * Auto-configures the deployment control plane: publication, rollout, and reconciliation.
@@ -92,11 +94,34 @@ public class CompileFlowDeployControlPlaneAutoConfiguration {
         }
     }
 
+    // Resolve once so publication and rollout enforce the same policy, even with lazy initialization.
+    record ReleasePolicyBinding(Optional<ReleasePolicy> policy) {}
+
+    @Bean
+    @Lazy(false)
+    ReleasePolicyBinding compileFlowReleasePolicyBinding(ObjectProvider<ReleasePolicy> policies,
+            CompileFlowDeploymentProperties properties) {
+        // A primary bean must not silently exclude another host policy.
+        List<ReleasePolicy> candidates = policies.stream().limit(2).toList();
+        if (candidates.size() > 1) {
+            throw new IllegalStateException(
+                    "Multiple ReleasePolicy beans found. Combine them in one host ReleasePolicy.");
+        }
+        if (candidates.isEmpty() && properties.isRequireReleasePolicy()) {
+            throw new IllegalStateException(
+                    "compileflow.deploy.require-release-policy=true requires a ReleasePolicy bean");
+        }
+        return new ReleasePolicyBinding(candidates.stream().findFirst());
+    }
+
     @Bean
     @ConditionalOnMissingBean(RolloutService.class)
-    public RolloutService rolloutService(DeployStore store, ArtifactProjectionCoordinator artifactProjectionCoordinator,
-            DeploymentOperationMetrics operationMetrics) {
-        return new RolloutService(store, store, artifactProjectionCoordinator, operationMetrics);
+    RolloutService rolloutService(DeployStore store, ArtifactProjectionCoordinator artifactProjectionCoordinator,
+            DeploymentOperationMetrics operationMetrics, ReleasePolicyBinding binding) {
+        return binding
+            .policy()
+            .map(policy -> new RolloutService(store, artifactProjectionCoordinator, operationMetrics, policy))
+            .orElseGet(() -> new RolloutService(store, store, artifactProjectionCoordinator, operationMetrics));
     }
 
     @Bean
@@ -135,8 +160,7 @@ public class CompileFlowDeployControlPlaneAutoConfiguration {
                 .stream()
                 .map(call -> {
                     if (!(call.target() instanceof ProcessCallTarget.Version version)) {
-                        throw new IllegalArgumentException(
-                                "Published Process call '" + call.callSiteId() + "' must declare an exact called-Process version");
+                        throw new ProcessPublicationValidator.NonVersionedCallException(call.callSiteId());
                     }
                     return new ProcessCallBinding(call.callSiteId(),
                             ProcessRef.version(ref.namespace(), call.code(), version.version()));
@@ -148,10 +172,14 @@ public class CompileFlowDeployControlPlaneAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(VersionPublicationService.class)
-    public VersionPublicationService versionPublicationService(DeployStore store,
-            ProcessPublicationValidator publicationValidator, CompileFlowDeploymentProperties properties) {
-        return new VersionPublicationService(store, publicationValidator,
-                properties.getArtifact().getMaxDefinitionBytes());
+    VersionPublicationService versionPublicationService(DeployStore store,
+            ProcessPublicationValidator publicationValidator, CompileFlowDeploymentProperties properties,
+            ReleasePolicyBinding binding) {
+        int maxBytes = properties.getArtifact().getMaxDefinitionBytes();
+        return binding
+            .policy()
+            .map(policy -> new VersionPublicationService(store, publicationValidator, maxBytes, policy))
+            .orElseGet(() -> new VersionPublicationService(store, publicationValidator, maxBytes));
     }
 
     @Bean

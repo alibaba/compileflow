@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.durable.api.error;
 
 import com.alibaba.compileflow.durable.api.validation.DurableIdentifiers;
+import com.alibaba.compileflow.engine.ProcessIdentifiers;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -22,7 +23,8 @@ import java.util.Objects;
 /**
  * Structured Durable Process failure with bounded diagnostic context.
  * Context contains at most 16 entries, with keys of at most 64 and values of at most 256
- * Unicode code points. The exception snapshots the context and exposes an unmodifiable map.
+ * Unicode code points. The nodeId value uses the public Process node limit so an exact
+ * location never needs to be truncated. The exception snapshots the context and exposes an unmodifiable map.
  * The diagnostic string omits context values but includes the message and context keys.
  * Neither the message, cause nor context is automatically sanitized; callers must supply safe diagnostics.
  *
@@ -68,7 +70,8 @@ public final class DurableProcessException extends RuntimeException {
         }
         LinkedHashMap<String, String> copy = new LinkedHashMap<>();
         source.forEach((key, value) -> copy.put(DurableIdentifiers.requireIdentity(key, "context key", 64),
-                DurableIdentifiers.requireHumanText(value, "context value", 256)));
+                DurableIdentifiers.requireHumanText(value, "context value",
+                        "nodeId".equals(key) ? ProcessIdentifiers.MAX_NODE_ID_LENGTH : 256)));
         return copy;
     }
 

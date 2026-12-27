@@ -56,12 +56,7 @@ const flow: UnifiedProcessDefinition = {
   code: 'old',
   name: 'Old',
   type: 'TBBPM',
-  nodes: [],
-  connections: [],
-}
 
-const breakpointFlow: UnifiedProcessDefinition = {
-  ...flow,
   nodes: [
     { id: 'start', type: 'start', position: { x: 0, y: 0 }, properties: {} },
     { id: 'end', type: 'end', position: { x: 100, y: 0 }, properties: {} },
@@ -97,9 +92,39 @@ describe('simulation debugger caller request ownership', () => {
     expect(rowKeys()).toEqual(Array.from({ length: 10 }, (_, index) => String(index + 11)))
   })
 
+  it('distinguishes a service path from a successful invocation', async () => {
+    const serviceFlow: UnifiedProcessDefinition = {
+      ...flow,
+      nodes: [
+        flow.nodes[0],
+        {
+          id: 'remove',
+          type: 'autoTask',
+          position: { x: 40, y: 0 },
+          properties: {
+            action: { actionType: 'class', className: 'java.util.ArrayDeque', method: 'remove' },
+          },
+        },
+        flow.nodes[1],
+      ],
+      connections: [
+        { id: 'in', sourceId: 'start', targetId: 'remove' },
+        { id: 'out', sourceId: 'remove', targetId: 'end' },
+      ],
+    }
+    const engine = createSimulationEngine(serviceFlow)
+    render(<ProcessDebuggerPanel flowDefinition={serviceFlow} simulationEngine={engine} />)
+    await act(async () =>
+      fireEvent.click(screen.getByText('designer.debug.sim.start').closest('button')!)
+    )
+    expect(screen.getByText('designer.debug.state.traced')).toBeInTheDocument()
+    expect(screen.getByText('designer.debug.sim.serviceTraceOnly')).toBeInTheDocument()
+    expect(messages.success).not.toHaveBeenCalled()
+  })
+
   it('projects external breakpoint changes without adding them to execution history', () => {
-    const engine = createSimulationEngine(breakpointFlow)
-    render(<ProcessDebuggerPanel flowDefinition={breakpointFlow} simulationEngine={engine} />)
+    const engine = createSimulationEngine(flow)
+    render(<ProcessDebuggerPanel flowDefinition={flow} simulationEngine={engine} />)
     expect(screen.queryByRole('cell', { name: 'start' })).not.toBeInTheDocument()
     let breakpointId = ''
 
@@ -128,9 +153,9 @@ describe('simulation debugger caller request ownership', () => {
   })
 
   it('shows engine-owned breakpoint hit counts after each run', async () => {
-    const engine = createSimulationEngine(breakpointFlow)
+    const engine = createSimulationEngine(flow)
     engine.addBreakpoint('start')
-    render(<ProcessDebuggerPanel flowDefinition={breakpointFlow} simulationEngine={engine} />)
+    render(<ProcessDebuggerPanel flowDefinition={flow} simulationEngine={engine} />)
     const breakpointRow = () => within(screen.getByRole('cell', { name: 'start' }).closest('tr')!)
     expect(breakpointRow().getByRole('cell', { name: '0' })).toBeInTheDocument()
 
@@ -155,9 +180,16 @@ describe('simulation debugger caller request ownership', () => {
   it.each(['step', 'continue'] as const)(
     'preserves an own __proto__ variable after %s',
     async (operation) => {
-      const engine = createSimulationEngine(breakpointFlow)
+      const declared: UnifiedProcessDefinition = {
+        ...flow,
+        variables: [
+          { name: '__proto__', type: 'java.util.Map', inOutType: 'param' },
+          { name: 'regular', type: 'Integer', inOutType: 'param' },
+        ],
+      }
+      const engine = createSimulationEngine(declared)
       engine.addBreakpoint('start')
-      render(<ProcessDebuggerPanel flowDefinition={breakpointFlow} simulationEngine={engine} />)
+      render(<ProcessDebuggerPanel flowDefinition={declared} simulationEngine={engine} />)
       fireEvent.change(screen.getByRole('textbox'), {
         target: { value: '{"__proto__":{"retained":true},"regular":1}' },
       })
@@ -180,9 +212,13 @@ describe('simulation debugger caller request ownership', () => {
   it.each(['paused', 'completed'] as const)(
     'restores the engine-owned %s run when returning from engine debugging',
     async (expectedState) => {
-      const engine = createSimulationEngine(breakpointFlow)
+      const declared: UnifiedProcessDefinition = {
+        ...flow,
+        variables: [{ name: 'retained', type: 'Integer', inOutType: 'param' }],
+      }
+      const engine = createSimulationEngine(declared)
       if (expectedState === 'paused') engine.addBreakpoint('start')
-      render(<ProcessDebuggerPanel flowDefinition={breakpointFlow} simulationEngine={engine} />)
+      render(<ProcessDebuggerPanel flowDefinition={declared} simulationEngine={engine} />)
       fireEvent.change(screen.getByRole('textbox'), {
         target: { value: '{"retained":7}' },
       })
@@ -256,9 +292,16 @@ describe('simulation debugger caller request ownership', () => {
   it.each(['', '{', 'null', '[]', '["alpha","beta"]', '7', '"value"', 'false'])(
     'rejects non-object or malformed input %j without discarding an existing run',
     async (source) => {
-      const engine = createSimulationEngine(breakpointFlow)
+      const withInputs: UnifiedProcessDefinition = {
+        ...flow,
+        variables: [
+          { name: 'retained', type: 'Integer', inOutType: 'param' },
+          { name: 'corrected', type: 'java.util.Map', inOutType: 'param' },
+        ],
+      }
+      const engine = createSimulationEngine(withInputs)
       const start = vi.spyOn(engine, 'start')
-      render(<ProcessDebuggerPanel flowDefinition={breakpointFlow} simulationEngine={engine} />)
+      render(<ProcessDebuggerPanel flowDefinition={withInputs} simulationEngine={engine} />)
       const input = screen.getByRole('textbox', { name: 'designer.debug.sim.initialVars' })
       const startButton = screen.getByText('designer.debug.sim.start').closest('button')!
       fireEvent.change(input, { target: { value: '{"retained":7}' } })
@@ -283,10 +326,26 @@ describe('simulation debugger caller request ownership', () => {
       await act(async () => fireEvent.click(startButton))
       expect(start).toHaveBeenCalledTimes(2)
       expect(engine.getContext().variables.get('corrected')).toEqual({ amount: 2 })
-      expect(screen.queryByText('retained')).not.toBeInTheDocument()
+      expect(engine.getContext().variables.get('retained')).toBeNull()
       expect(screen.getByText('corrected')).toBeInTheDocument()
     }
   )
+
+  it('checks the live model for blocking issues before starting a simulation', async () => {
+    const engine = fakeEngine()
+    render(
+      <ProcessDebuggerPanel
+        flowDefinition={{ ...flow, code: 'invalid code' }}
+        simulationEngine={engine as unknown as ProcessSimulationEngine}
+      />
+    )
+    await act(async () =>
+      fireEvent.click(screen.getByText('designer.debug.sim.start').closest('button')!)
+    )
+    expect(messages.error).toHaveBeenCalledWith('designer.debug.sim.invalidProcess')
+    expect(engine.start).not.toHaveBeenCalled()
+    expect(messages.success).not.toHaveBeenCalled()
+  })
 
   it('still displays and notifies a current successful start', async () => {
     const engine = fakeEngine()

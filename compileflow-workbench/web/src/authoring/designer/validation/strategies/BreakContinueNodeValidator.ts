@@ -10,10 +10,15 @@ import {
 /** Rejects mutating expressions on break and continue nodes. */
 export class BreakContinueNodeValidator extends BaseNodeValidator {
   validate(node: TbbpmNode, ctx: ValidationContext): ValidationIssue[] {
-    void ctx
     const condition = node.properties.condition
     if (condition !== undefined && typeof condition !== 'string') {
       return [this.issue(node.id, 'condition.invalidType', 'error', 'property')]
+    }
+    if (condition === undefined && this.outgoing(node.id, ctx).length) {
+      return [this.issue(node.id, 'loop.unconditionalControlHasOutgoing')]
+    }
+    if (condition !== undefined && !condition.trim()) {
+      return [this.issue(node.id, 'condition.blank', 'error', 'property')]
     }
     const mutation = findDirectJavaMutation(condition)
     return mutation

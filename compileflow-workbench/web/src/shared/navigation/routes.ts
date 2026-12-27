@@ -52,6 +52,7 @@ function appendQuery(path: string, params: Record<string, string | undefined>): 
 
 export function createLearnExamplesPath(
   params: {
+    bookmarked?: '1'
     category?: string
     level?: string
     modelType?: string

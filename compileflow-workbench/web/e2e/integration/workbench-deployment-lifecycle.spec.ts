@@ -288,7 +288,7 @@ test('publishes, canaries, promotes, rolls back, and executes the effective vers
   )
   await page.getByRole('button', { name: '健康评估' }).click()
   expect((await healthResponse).ok()).toBeTruthy()
-  await expect(page.getByText('灰度版本健康')).toBeVisible()
+  await expect(page.getByText('灰度评估通过')).toBeVisible()
 
   await page.getByRole('button', { name: /全量发布|Promote/i }).click()
   const promoteDialog = page.getByRole('dialog', {

@@ -169,7 +169,7 @@ test.describe('Workbench semantic and edge-state journeys', () => {
 
   test('missing resources keep a localized, persistent recovery state', async ({ page }) => {
     await page.goto('/learn/examples/not-found-example')
-    await expect(page.getByRole('alert')).toContainText(/示例不存在|Example not found/i, {
+    await expect(page.getByRole('alert')).toContainText(/找不到此示例|Example not found/i, {
       timeout: TIMEOUT,
     })
     await expect(page.getByText('Example not found: not-found-example')).toHaveCount(0)
@@ -238,7 +238,12 @@ test.describe('Workbench semantic and edge-state journeys', () => {
 
     await expect(page.getByRole('radio')).toHaveCount(0)
     await expect(page.locator('main aside')).toHaveCount(1)
-    await expect(page.getByRole('region', { name: /这个示例有帮助吗/ })).toBeVisible()
+    const exampleActions = page.getByRole('region', { name: '收藏与分享', exact: true })
+    await expect(exampleActions).toBeVisible()
+    await expect(exampleActions.getByRole('button', { name: '收藏', exact: true })).toBeVisible()
+    await expect(
+      exampleActions.getByRole('link', { name: '查看收藏', exact: true })
+    ).toHaveAttribute('href', '/learn/examples?bookmarked=1')
 
     await page.getByRole('tab', { name: '执行' }).click()
     await expect(page.getByRole('navigation', { name: '本页目录' })).toContainText(
@@ -597,7 +602,9 @@ test.describe('Workbench semantic and edge-state journeys', () => {
 
     await page.evaluate(() => window.history.back())
     await expect(unsavedDialog).toBeVisible({ timeout: TIMEOUT })
-    await unsavedDialog.getByRole('button', { name: /直接离开|Leave without saving/i }).click()
+    await unsavedDialog
+      .getByRole('button', { name: /不保存，直接离开|Leave without saving/i })
+      .click()
     await expect(page).toHaveURL('/build', { timeout: TIMEOUT })
   })
 })

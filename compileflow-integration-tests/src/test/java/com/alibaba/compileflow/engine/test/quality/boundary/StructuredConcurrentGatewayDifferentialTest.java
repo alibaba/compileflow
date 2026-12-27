@@ -15,12 +15,15 @@ package com.alibaba.compileflow.engine.test.quality.boundary;
 
 import com.alibaba.compileflow.engine.ProcessModelType;
 import static org.assertj.core.api.Assertions.assertThat;
+import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -35,6 +38,48 @@ class StructuredConcurrentGatewayDifferentialTest {
     private static final long SEED = 20_260_809L;
     private static final int GRAPH_COUNT = 8;
     private static final int ROUTES_PER_GRAPH = 16;
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void bpmnInclusiveDefaultMayShareAnOutputWithAConditionalBranch(ProcessRuntimeMode mode) throws IOException {
+        ProcessDefinition definition = bpmnInclusiveWritingResultOne("result3");
+        try (ProcessEngine engine =
+                ProcessEngineFactory.create(ProcessEngineTestFactory.builder().runtimeMode(mode).build())) {
+            var fallback =
+                    engine.execute(definition, Map.of("condition1", false, "condition2", false, "branch3", "other"));
+            assertThat(fallback.isSuccess()).isTrue();
+            assertThat(fallback.getOutput()).containsEntry("result1", "processed_other");
+            var both = engine.execute(definition,
+                    Map.of("condition1", true, "condition2", true, "branch1", "left", "branch2", "right"));
+            assertThat(both.isSuccess()).isTrue();
+            assertThat(both.getOutput()).containsEntry("result1", "processed_left").containsEntry("result2",
+                    "processed_right");
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessRuntimeMode.class)
+    void bpmnInclusiveConditionsStillRejectOverlappingWrites(ProcessRuntimeMode mode) throws IOException {
+        ProcessDefinition definition = bpmnInclusiveWritingResultOne("result2");
+        try (ProcessEngine engine =
+                ProcessEngineFactory.create(ProcessEngineTestFactory.builder().runtimeMode(mode).build())) {
+            var result = engine.execute(definition,
+                    Map.of("condition1", true, "condition2", true, "branch1", "left", "branch2", "right"));
+            assertThat(result.isSuccess()).isFalse();
+            assertThat(result.getError().getCode()).isEqualTo(ErrorCode.CF_VALIDATION_005.getCode());
+        }
+    }
+
+    private static ProcessDefinition bpmnInclusiveWritingResultOne(String originalTarget) throws IOException {
+        try (var source = StructuredConcurrentGatewayDifferentialTest.class
+            .getResourceAsStream("/bpmn20/gateway/inclusive_gateway.bpmn")) {
+            assertThat(source).isNotNull();
+            String xml = new String(source.readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(xml).contains("default=\"flow4\"");
+            return ProcessDefinition.inline(ProcessModelType.BPMN, "bpmn20.gateway.inclusive_gateway",
+                    xml.replace("target=\"" + originalTarget + "\"", "target=\"result1\""));
+        }
+    }
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(ProcessRuntimeMode.class)

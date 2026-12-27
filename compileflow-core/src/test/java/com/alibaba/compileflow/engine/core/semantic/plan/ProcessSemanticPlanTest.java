@@ -446,7 +446,7 @@ class ProcessSemanticPlanTest {
     @CsvSource({",,,,e8b972488103442018778148b5cdea667e4dc0671557dacd55d644c82c1c1443",
             "PT60S,,,,f6bfc2a8e82397671853dc1ac35b019aac05cd271bc0870402f13d3e185e6e37",
             ",'  delay  ',,,fc63e097f0c86bbe083ebc5c3803f9c48e22331aa8a204be8b6b18db245cb517",
-            ",,2030-01-02T03:04:05.000Z,,686fa2cf2d0d4f1a8952c4b88bd7400569dbe03d43e823ddcfc6daa4899eb6f8",
+            ",,2030-01-02T03:04:05.000Z,,e7e724ebaf12aa48cc9f691d36e00098ae492adf2e7c91cc78d445a0bdf3ac06",
             ",,,'  expires  ',464a0bc8642c09aed5772bba3a1279b7f4b6e09a27bf466183187364f18a7f5d"})
     void waitDeadlineFormsHaveDefinedSemanticFingerprints(String timeout, String timeoutExpression, String deadlineAt,
             String deadlineAtExpression, String expectedDigest) {
@@ -488,8 +488,20 @@ class ProcessSemanticPlanTest {
     }
 
     @Test
+    void normalizesScheduleLiteralsAndTheSoleSuccessorButPreservesExpressionText() {
+        assertThat(defaultFlowPlan(false).getDigest()).isEqualTo(defaultFlowPlan(true).getDigest());
+        assertThat(WaitDeadline.from(null, null, "2030-02-01T08:00:00+08:00", null))
+            .isEqualTo(WaitDeadline.from(null, null, "2030-02-01T00:00:00.000Z", null));
+        assertThat(operationPlan(new TimerPlan(TimerPlan.Kind.DURATION_LITERAL, "PT60S")).getDigest())
+            .isEqualTo(operationPlan(new TimerPlan(TimerPlan.Kind.DURATION_LITERAL, "PT1M")).getDigest())
+            .isNotEqualTo(operationPlan(new TimerPlan(TimerPlan.Kind.DURATION_EXPRESSION, "PT1M")).getDigest());
+        assertThat(new TimerPlan(TimerPlan.Kind.WAKE_AT_LITERAL, "2030-02-01T08:00:00.000000001+08:00"))
+            .isEqualTo(new TimerPlan(TimerPlan.Kind.WAKE_AT_LITERAL, "2030-02-01T00:00:00.000000001Z"))
+            .isNotEqualTo(new TimerPlan(TimerPlan.Kind.WAKE_AT_LITERAL, "2030-02-01T00:00:00Z"));
+    }
+
+    @Test
     void digestIncludesEveryBehaviorChangingSemanticField() {
-        assertThat(defaultFlowPlan(false).getDigest()).isNotEqualTo(defaultFlowPlan(true).getDigest());
         assertThat(controlPlan("count > 1").getDigest()).isNotEqualTo(controlPlan("count > 2").getDigest());
         assertThat(operationPlan(new AwaitPlan("approved", new WaitDeadline.After(Duration.ofMinutes(1)))).getDigest())
             .isNotEqualTo(operationPlan(new AwaitPlan("approved", new WaitDeadline.After(Duration.ofMinutes(2))))

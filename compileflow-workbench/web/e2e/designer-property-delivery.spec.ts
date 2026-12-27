@@ -323,6 +323,35 @@ test.describe('property delivery: authored values survive real browser persisten
   test.use({ actionTimeout: 15_000 })
 
   for (const model of ['tbbpm', 'bpmn'] as const) {
+    test(`${model} script edits preserve mixed XML line endings`, async ({ page }) => {
+      const original = 'int x = 0;\r\n// before\r// after\nx++;'
+      const script = actionTask(model, true).replace(
+        'value = 1;',
+        original.replace(/\r/g, '&#13;').replace(/\n/g, '&#10;')
+      )
+      const pane = await openFixture(page, model, fixture(model, script))
+      await expectTaskScriptSource(page, await exportDesignerXml(page), original, 'task')
+      const line = pane.locator('.monaco-editor .view-lines .view-line').nth(1)
+      await line.click()
+      await page.keyboard.press('End')
+      const modifier = await page.evaluate(() =>
+        navigator.userAgent.includes('Macintosh') ? 'Meta' : 'Control'
+      )
+      await page.keyboard.press('Delete')
+      await expect(line).toContainText('before// after')
+      await page.keyboard.press(`${modifier}+Z`)
+      await expect(line).not.toContainText('after')
+      await page.keyboard.press(`${modifier}+Shift+Z`)
+      await expect(line).toContainText('before// after')
+      await page.keyboard.press(`${modifier}+Z`)
+      await expect(line).not.toContainText('after')
+      await page.keyboard.press('End')
+      await page.keyboard.insertText('!')
+      const expected = original.replace('before', 'before!')
+      const saved = await roundTrip(page, model)
+      await expectTaskScriptSource(page, saved.xml, expected, 'task')
+    })
+
     for (const script of [false, true]) {
       test(`${model} ${script ? 'script' : 'service'} invocation policy and mapping fields`, async ({
         page,
@@ -358,7 +387,7 @@ test.describe('property delivery: authored values survive real browser persisten
         const nameLabel = script ? '局部变量名' : '方法形参名'
         let mapping = await addMapping(pane)
         await mapping.getByRole('textbox', { name: nameLabel, exact: true }).fill('firstArg')
-        await mapping.getByRole('textbox', { name: '来源/目标', exact: true }).fill('payload')
+        await mapping.getByRole('textbox', { name: '本流程表达式', exact: true }).fill('payload')
         mapping = await addMapping(pane)
         await mapping.getByRole('textbox', { name: nameLabel, exact: true }).fill('secondArg')
         await selectOption(mapping, '参数值来源', '固定值')
@@ -389,11 +418,11 @@ test.describe('property delivery: authored values survive real browser persisten
             .click()
         }
         mapping = await addMapping(pane)
-        await selectOption(mapping, '方向', 'output')
-        await selectOption(mapping, '来源/目标', 'resultValue')
-        await expect(
-          mapping.getByRole('textbox', { name: '局部变量名', exact: true })
-        ).toBeDisabled()
+        await selectOption(mapping, '方向', '写回 (output)')
+        await selectOption(mapping, '写入本流程变量', 'resultValue')
+        await expect(mapping.getByRole('textbox', { name: '局部变量名', exact: true })).toHaveCount(
+          0
+        )
         await expect(
           mapping.getByRole('combobox', { name: '参数值来源', exact: true })
         ).toHaveCount(0)
@@ -651,7 +680,7 @@ test.describe('property delivery: authored values survive real browser persisten
       )
       await selectOption(pane, '循环模式', '多实例')
       await pane.getByRole('combobox', { name: '集合变量名', exact: true }).fill('items')
-      await selectOption(pane, '执行方式', '并行执行')
+      await selectOption(pane, '迭代方式', '并行执行')
       await pane.getByRole('textbox', { name: '元素变量名', exact: true }).fill('entry')
       await pane.getByRole('combobox', { name: '元素类型', exact: true }).fill('java.lang.String')
       await pane.getByRole('textbox', { name: '索引变量名', exact: true }).fill('position')
@@ -673,11 +702,11 @@ test.describe('property delivery: authored values survive real browser persisten
       await expect(pane.getByRole('textbox', { name: '元素变量名', exact: true })).toHaveValue(
         'entry'
       )
-      await expectSelected(pane, '执行方式', '并行执行')
+      await expectSelected(pane, '迭代方式', '并行执行')
       await clearSelect(pane, '输出目标')
       await clearSelect(pane, '输出来源')
       await pane.getByRole('textbox', { name: '索引变量名', exact: true }).fill('')
-      await selectOption(pane, '执行方式', '顺序执行')
+      await selectOption(pane, '迭代方式', '顺序执行')
       const cleared = descendants(
         await xmlElement(page, await exportDesignerXml(page)),
         'multiInstanceLoopCharacteristics'
@@ -698,7 +727,13 @@ test.describe('property delivery: authored values survive real browser persisten
       await expect(
         pane.getByRole('switch', { name: '首次迭代前判断', exact: true })
       ).not.toBeChecked()
-      await pane.getByRole('textbox', { name: '循环条件表达式', exact: true }).fill('')
+      const condition = pane.getByRole('textbox', { name: '循环条件表达式', exact: true })
+      await condition.fill('')
+      await expect(condition).toHaveAttribute('aria-invalid', 'true')
+      const draft = await xmlElement(page, await exportDesignerXml(page))
+      expect(descendants(draft, 'loopCondition')[0].text).toBe('')
+      await pane.getByRole('button', { name: '移除条件', exact: true }).click()
+      await expect(condition).toHaveAttribute('aria-invalid', 'false')
       await pane.getByRole('spinbutton', { name: '最大迭代次数', exact: true }).fill('')
       const empty = descendants(
         await xmlElement(page, await exportDesignerXml(page)),
@@ -733,7 +768,7 @@ test.describe('property delivery: authored values survive real browser persisten
           .fill('remaining > 0')
         await pane.getByRole('spinbutton', { name: '最大迭代次数', exact: true }).fill('8')
       } else {
-        await selectOption(pane, '执行方式', '并行执行')
+        await selectOption(pane, '迭代方式', '并行执行')
         await pane.getByRole('textbox', { name: '集合变量名', exact: true }).fill('items')
         await pane.getByRole('textbox', { name: '元素变量名', exact: true }).fill('entry')
         await pane.getByRole('combobox', { name: '元素类型', exact: true }).fill('java.lang.String')
@@ -762,7 +797,7 @@ test.describe('property delivery: authored values survive real browser persisten
         })
         await pane.getByRole('textbox', { name: '输出目标', exact: true }).fill('')
         await pane.getByRole('textbox', { name: '输出来源', exact: true }).fill('')
-        await selectOption(pane, '执行方式', '顺序执行')
+        await selectOption(pane, '迭代方式', '顺序执行')
       }
       await pane.getByRole('textbox', { name: '索引变量名', exact: true }).fill('')
       saved = await roundTrip(page, 'tbbpm')
@@ -899,16 +934,16 @@ test.describe('property delivery: authored values survive real browser persisten
         .getByRole('textbox', { name: 'Classpath 路径', exact: true })
         .fill(`flows/child.${model === 'tbbpm' ? 'bpm' : 'bpmn'}`)
       let input = await addMapping(pane)
-      await input.getByRole('textbox', { name: '局部变量名', exact: true }).fill('childInput')
-      await input.getByRole('textbox', { name: '来源/目标', exact: true }).fill('payload')
+      await input.getByRole('textbox', { name: '子流程入参名', exact: true }).fill('childInput')
+      await input.getByRole('textbox', { name: '本流程表达式', exact: true }).fill('payload')
       input = await addMapping(pane)
-      await input.getByRole('textbox', { name: '局部变量名', exact: true }).fill('literalInput')
+      await input.getByRole('textbox', { name: '子流程入参名', exact: true }).fill('literalInput')
       await selectOption(input, '参数值来源', '固定值')
       await input.getByRole('textbox', { name: '字面量', exact: true }).fill('a & <b> "quoted"')
       input = await addMapping(pane)
-      await selectOption(input, '方向', 'output')
-      await input.getByRole('textbox', { name: '局部变量名', exact: true }).fill('childResult')
-      await selectOption(input, '来源/目标', 'resultValue')
+      await selectOption(input, '方向', '写回 (output)')
+      await input.getByRole('textbox', { name: '子流程返回值名', exact: true }).fill('childResult')
+      await selectOption(input, '写入本流程变量', 'resultValue')
       await expect(input.getByRole('textbox', { name: 'Java 类型', exact: true })).toHaveCount(0)
       let saved = await roundTrip(page, model)
       pane = saved.pane

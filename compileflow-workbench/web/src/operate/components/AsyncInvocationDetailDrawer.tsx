@@ -25,17 +25,29 @@ interface AsyncInvocationDetailDrawerProps {
 
 function InvocationAttemptList({
   attempts,
+  loading,
+  loadError,
   loadingMore,
   hasMore,
   onLoadMore,
 }: {
   attempts: AsyncInvocationAttempt[]
+  loading: boolean
+  loadError: boolean
   loadingMore: boolean
   hasMore: boolean
   onLoadMore: () => void
 }) {
   const { t } = useTranslation()
   if (attempts.length === 0) {
+    if (loading) {
+      return (
+        <div className={styles.detailLoading} role="status" aria-busy="true">
+          {t('common.loading')}
+        </div>
+      )
+    }
+    if (loadError) return null
     return <Empty description={t('monitoring.noInvocationAttempts')} />
   }
 
@@ -258,6 +270,8 @@ function InvocationDetail({ detail }: { detail: AsyncInvocationDetailState }) {
       </div>
       <InvocationAttemptList
         attempts={detail.attemptPage.data}
+        loading={detail.detailLoading}
+        loadError={detail.detailError !== null}
         loadingMore={detail.loadingMore}
         hasMore={detail.attemptPage.hasMore}
         onLoadMore={() => void detail.loadMoreAttempts()}

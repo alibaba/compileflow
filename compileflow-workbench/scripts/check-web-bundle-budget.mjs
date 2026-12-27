@@ -66,7 +66,9 @@ function formatKib(bytes) {
 function assertWithinBudget(label, actual, budget, failures) {
   console.log(`${label}: ${formatKib(actual)} / ${formatKib(budget)}`)
   if (actual > budget) {
-    failures.push(`${label} exceeds its budget by ${formatKib(actual - budget)}`)
+    failures.push(
+      `${label} exceeds its budget by ${formatKib(actual - budget)} (${actual - budget} bytes)`
+    )
   }
 }
 

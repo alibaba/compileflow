@@ -108,11 +108,12 @@ const cases: ClipboardCase[] = [
     properties,
   })),
   ...['break', 'continue'].flatMap((nodeType) =>
-    [undefined, '', 'ready'].map((condition) => ({
-      name: `${nodeType} valid condition: ${String(condition)}`,
+    [undefined, '', '   ', 'ready'].map((condition) => ({
+      name: `${nodeType} optional condition: ${String(condition)}`,
       modelType: 'TBBPM' as const,
       nodeType,
       properties: condition === undefined ? {} : { condition },
+      code: condition !== undefined && !condition.trim() ? 'condition.blank' : undefined,
     }))
   ),
 ]

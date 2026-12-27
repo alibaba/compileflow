@@ -302,6 +302,15 @@ class VerifyDurableTestEvidenceTest(unittest.TestCase):
                     reject_skips=True,
                 )
 
+    def test_kernel_rejects_unlisted_skips_in_required_classes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            reports = [report(Path(directory), "Provider", tests=2, skipped=1)]
+            with self.assertRaisesRegex(EvidenceError, "Provider#case0"):
+                build_evidence(
+                    suite="durable-kernel", reports=reports, expected_reports=1,
+                    minimum_tests=1, reject_skips=False, required_testcases=["Provider#case1"],
+                )
+
     def test_records_allowed_skips(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             reports = [
@@ -314,6 +323,7 @@ class VerifyDurableTestEvidenceTest(unittest.TestCase):
                 expected_reports=1,
                 minimum_tests=1,
                 reject_skips=False,
+                required_testcases=["Optional#case1"],
             )
 
         self.assertEqual(1, evidence["summary"]["skipped"])

@@ -54,11 +54,11 @@ vi.mock('@/shared/components/CodeBlock', () => ({
   default: ({ code }: { code: string }) => <pre>{code}</pre>,
 }))
 vi.mock('@/shared/components/ExampleNavigation', () => ({ default: () => null }))
-vi.mock('@/shared/components/FeedbackActions', () => ({ default: () => null }))
+vi.mock('@/learn/components/ExampleActions', () => ({ default: () => null }))
 vi.mock('@/shared/components/TableOfContents', () => ({ default: () => null }))
 vi.mock('@/learn/components/RelatedExamples', () => ({ default: () => null }))
 vi.mock('@/learn/hooks/useLearningProgress', () => ({
-  useLearningProgress: () => ({ setTotalExamples: vi.fn() }),
+  useLearningProgress: () => ({}),
 }))
 vi.mock('@/learn/components/LearningProgressCard', () => ({ LearningProgressCard: () => null }))
 

@@ -21,7 +21,6 @@ import static org.mockito.Mockito.when;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
-import com.alibaba.compileflow.engine.preflight.ProcessPreflightReport;
 import com.alibaba.compileflow.workbench.server.security.ServerIdentity;
 import com.sun.net.httpserver.HttpServer;
 import java.io.InputStream;
@@ -73,13 +72,13 @@ class ProcessDraftDuplicationTest {
         ProcessDraftService.ProcessRecord copy = duplicate(type, xml);
         try (ProcessEngine engine = ProcessEngineFactory.create()) {
             ProcessDefinitionPreflightService preflight = new ProcessDefinitionPreflightService(engine);
-            assertThat(preflight.preflight(SOURCE_CODE, type, xml).getOverallStatus())
+            assertThat(preflight.preflight(SOURCE_CODE, type, xml).overallStatus())
                 .as("The source fixture must already be publishable")
-                .isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
-            ProcessPreflightReport report = preflight.preflight(copy.code(), copy.type(), copy.xml());
-            assertThat(report.getOverallStatus())
-                .as("Duplicated definition must retain publication admission: %s", report.getItems())
-                .isEqualTo(ProcessPreflightReport.OverallStatus.PASS);
+                .isEqualTo(PreflightReportResponse.OverallStatus.PASS);
+            PreflightReportResponse report = preflight.preflight(copy.code(), copy.type(), copy.xml());
+            assertThat(report.overallStatus())
+                .as("Duplicated definition must retain publication admission: %s", report.items())
+                .isEqualTo(PreflightReportResponse.OverallStatus.PASS);
         }
         ProcessImportParser.ImportedProcess imported = new ProcessImportParser().parse(copy.xml());
         assertThat(imported.code()).isEqualTo(COPY_CODE);

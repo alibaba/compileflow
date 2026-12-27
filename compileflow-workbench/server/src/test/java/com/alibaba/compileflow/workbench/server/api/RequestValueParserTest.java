@@ -16,10 +16,6 @@ package com.alibaba.compileflow.workbench.server.api;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import java.math.BigDecimal;
-import java.math.BigInteger;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class RequestValueParserTest {
@@ -54,63 +50,6 @@ class RequestValueParserTest {
         assertThatThrownBy(() -> RequestValueParser.requiredInvocationId("  "))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("invocationId must not be blank");
-    }
-
-    @Test
-    void optionalIntegerAcceptsIntegralJsonNumbers() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("limit", 50);
-
-        assertThat(RequestValueParser.optionalInteger(body, "limit")).isEqualTo(50);
-    }
-
-    @Test
-    void optionalIntegerRejectsFloatingPointNumbers() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("limit", 50.5d);
-
-        assertThatThrownBy(() -> RequestValueParser.optionalInteger(body, "limit"))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("limit must be an integer");
-    }
-
-    @Test
-    void optionalIntegerRejectsDecimalNumbersWithFractionalScale() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("limit", new BigDecimal("50.5"));
-
-        assertThatThrownBy(() -> RequestValueParser.optionalInteger(body, "limit"))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("limit must be an integer");
-    }
-
-    @Test
-    void optionalIntegerRejectsValuesOutsideIntRange() {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("limit", BigInteger.valueOf(Integer.MAX_VALUE).add(BigInteger.ONE));
-
-        assertThatThrownBy(() -> RequestValueParser.optionalInteger(body, "limit"))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("limit must fit in a 32-bit integer");
-    }
-
-    @Test
-    void rejectsExtremeDecimalScaleWithoutExpandingAnInteger() {
-        BigDecimal outOfRange = new BigDecimal(BigInteger.ONE, Integer.MIN_VALUE);
-        assertThatThrownBy(() -> RequestValueParser.optionalInteger(Map.of("limit", outOfRange), "limit"))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("limit must fit in a 32-bit integer");
-        BigDecimal fraction = new BigDecimal(BigInteger.ONE, Integer.MAX_VALUE);
-        assertThatThrownBy(() -> RequestValueParser.optionalInteger(Map.of("limit", fraction), "limit"))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("limit must be an integer");
-        assertThat(RequestValueParser.optionalInteger(Map.of("limit", new BigDecimal(BigInteger.ZERO, Integer.MIN_VALUE)),
-                "limit"))
-            .isZero();
-        assertThat(RequestValueParser.optionalInteger(Map.of("limit", new BigDecimal("2147483647.000")), "limit"))
-            .isEqualTo(Integer.MAX_VALUE);
-        assertThat(RequestValueParser.optionalInteger(Map.of("limit", new BigDecimal("-2147483648.000")), "limit"))
-            .isEqualTo(Integer.MIN_VALUE);
     }
 
     @Test

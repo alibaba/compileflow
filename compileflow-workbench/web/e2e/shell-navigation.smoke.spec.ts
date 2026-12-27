@@ -1,5 +1,24 @@
 import { expect, test } from '@playwright/test'
 
+test('a Learn action focused on mount is visible from its first frame', async ({ page }) => {
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const action = document.querySelector<HTMLButtonElement>('main [data-hub-surface] button')
+      if (!action) return
+      observer.disconnect()
+      action.focus()
+      const visible = action.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+      action.dataset.visibleAtFocus = String(document.activeElement === action && visible)
+    })
+    observer.observe(document, { childList: true, subtree: true })
+  })
+  await page.goto('/learn')
+  await expect(page.locator('main [data-hub-surface] button').first()).toHaveAttribute(
+    'data-visible-at-focus',
+    'true'
+  )
+})
+
 for (const language of ['zh', 'en'] as const) {
   test(`header controls remain reachable at responsive boundaries in ${language}`, async ({
     page,
@@ -10,6 +29,9 @@ for (const language of ['zh', 'en'] as const) {
     )
     await page.goto('/learn')
     const header = page.getByRole('banner')
+    // The runtime label and typeface both affect the width available to the menu.
+    await expect(header.locator('[data-runtime]:not([data-runtime="unknown"])')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
 
     for (const width of [
       320, 390, 767, 768, 800, 860, 861, 900, 960, 1023, 1024, 1025, 1100, 1199, 1200, 1440,
@@ -49,6 +71,21 @@ for (const language of ['zh', 'en'] as const) {
     }
 
     await page.setViewportSize({ width: 768, height: 900 })
+    // Wait for the resized menu to finish moving links into or out of the overflow
+    // before traversing its focus order.
+    await header.getByRole('navigation').evaluate(async (menu) => {
+      let previous = ''
+      let stableFrames = 0
+      while (stableFrames < 3) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        const layout = Array.from(menu.children, (item) => {
+          const rect = item.getBoundingClientRect()
+          return [rect.x, rect.width, item.getAttribute('aria-hidden')].join(':')
+        }).join(',')
+        stableFrames = layout === previous ? stableFrames + 1 : 0
+        previous = layout
+      }
+    })
     await header.locator('a[href="/"][aria-label]').focus()
     for (let step = 0; step < 16; step += 1) {
       await page.keyboard.press('Tab')

@@ -13,7 +13,7 @@ on:
   push:
     branches: [master]
     paths:
-      - '.github/actions/maven-cache-*/**'
+      - ".github/actions/maven-cache-*/**"
       - "compileflow-workbench/**"
       - "compileflow-deploy/**"
       - "compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**"
@@ -52,7 +52,7 @@ on:
   pull_request:
     branches: [master]
     paths:
-      - '.github/actions/maven-cache-*/**'
+      - ".github/actions/maven-cache-*/**"
       - "compileflow-workbench/**"
       - "compileflow-deploy/**"
       - "compileflow-spring-boot/compileflow-spring-boot-autoconfigure/**"
@@ -189,7 +189,7 @@ jobs:
   e2e-smoke:
     name: Playwright E2E Smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     defaults:
       run:
@@ -301,6 +301,7 @@ jobs:
       - name: Run bundled Workbench integration tests
         env:
           CI: true
+          COMPILEFLOW_E2E_ALLOW_MAINTENANCE: "true"
           SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/compileflow_test
           SPRING_DATASOURCE_USERNAME: compileflow
           SPRING_DATASOURCE_PASSWORD: compileflow_test_password
@@ -310,6 +311,27 @@ jobs:
           PYTHONPATH=.. python3 -m unittest scripts.tests.test_verify_workbench_integration_evidence
           python3 ../scripts/verify_workbench_integration_evidence.py \
             web/test-results/workbench-integration-junit.xml
+
+      - name: Create isolated Durable integration database
+        env:
+          POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER_ID" \
+            psql -U compileflow -d postgres -v ON_ERROR_STOP=1 \
+            -c 'CREATE DATABASE compileflow_durable_ui_test OWNER compileflow;'
+
+      - name: Run bundled Durable Workbench integration tests
+        env:
+          CI: true
+          COMPILEFLOW_E2E_EXECUTION_TARGET: DURABLE
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/compileflow_durable_ui_test
+          SPRING_DATASOURCE_USERNAME: compileflow
+          SPRING_DATASOURCE_PASSWORD: compileflow_test_password
+          COMPILEFLOW_E2E_SERVER_API_KEY: compileflow-workbench-e2e-api-key-0001
+        run: |
+          pnpm test:e2e:integration
+          python3 ../scripts/verify_workbench_integration_evidence.py \
+            --target DURABLE web/test-results/workbench-durable-integration-junit.xml
 
       - name: Create isolated process lifecycle database
         env:
@@ -325,7 +347,9 @@ jobs:
           SPRING_DATASOURCE_USERNAME: compileflow
           SPRING_DATASOURCE_PASSWORD: compileflow_test_password
           COMPILEFLOW_E2E_SERVER_API_KEY: compileflow-workbench-e2e-api-key-0001
-        run: pnpm test:e2e:process-lifecycle
+        run: |
+          node --test scripts/verify-async-invocation-process-lifecycle.test.mjs
+          pnpm test:e2e:process-lifecycle
 
       - name: Verify container delivery
         run: python3 scripts/verify-container-delivery.py
@@ -337,6 +361,7 @@ jobs:
           name: workbench-bundled-integration
           path: |
             compileflow-workbench/web/test-results/workbench-integration-junit.xml
+            compileflow-workbench/web/test-results/workbench-durable-integration-junit.xml
             compileflow-workbench/web/test-results/async-invocation-process-lifecycle.json
             compileflow-workbench/test-results/container-delivery
           if-no-files-found: warn

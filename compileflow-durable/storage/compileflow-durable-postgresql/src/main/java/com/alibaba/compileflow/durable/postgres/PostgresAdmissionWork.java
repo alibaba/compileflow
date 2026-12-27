@@ -28,7 +28,9 @@ import java.sql.SQLException;
  * The callback may set only the transaction-local protocol markers explicitly
  * required by the matching first-party integration. Those markers must not
  * override owner-managed configuration, weaken durability guarantees, or persist
- * beyond the current transaction.
+ * beyond the current transaction. Propagate SQL failures that abort the transaction.
+ * A normal return with an aborted transaction fails the provider's pre-commit check
+ * and discards the candidate result.
  * These are trusted first-party caller obligations; the borrowed JDBC connection is not
  * an SQL sandbox. Do not perform external I/O or close the engine.</p>
  *

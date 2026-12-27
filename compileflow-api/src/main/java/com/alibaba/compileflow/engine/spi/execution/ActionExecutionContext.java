@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Immutable identity of a synchronous {@link ProcessEngine}
@@ -56,7 +57,7 @@ public final class ActionExecutionContext {
     private final String nodeId;
     private final long invocationOrdinal;
     private final int attemptNumber;
-    private final String invocationKey;
+    private final AtomicReference<String> invocationKey;
 
     /**
      * Creates an action attempt context.
@@ -82,11 +83,40 @@ public final class ActionExecutionContext {
             throw new IllegalArgumentException("invocationOrdinal must be positive");
         }
         this.invocationOrdinal = invocationOrdinal;
+        this.attemptNumber = requireAttemptNumber(attemptNumber);
+        this.invocationKey = new AtomicReference<>();
+    }
+
+    private ActionExecutionContext(ActionExecutionContext invocation, int attemptNumber) {
+        this.processInvocationId = invocation.processInvocationId;
+        this.namespace = invocation.namespace;
+        this.processCode = invocation.processCode;
+        this.modelType = invocation.modelType;
+        this.sourceDigest = invocation.sourceDigest;
+        this.nodeId = invocation.nodeId;
+        this.invocationOrdinal = invocation.invocationOrdinal;
+        this.attemptNumber = requireAttemptNumber(attemptNumber);
+        this.invocationKey = invocation.invocationKey;
+    }
+
+    private static int requireAttemptNumber(int attemptNumber) {
         if (attemptNumber <= 0) {
             throw new IllegalArgumentException("attemptNumber must be positive");
         }
-        this.attemptNumber = attemptNumber;
-        this.invocationKey = createInvocationKey();
+        return attemptNumber;
+    }
+
+    /**
+     * Returns an attempt of this same logical invocation, preserving its artifact,
+     * node occurrence and lazily computed invocation key. Does not bind the context
+     * to a thread or schedule a retry.
+     *
+     * @param attemptNumber one-based attempt number
+     * @return the context for that attempt
+     * @throws IllegalArgumentException if the attempt number is not positive
+     */
+    public ActionExecutionContext withAttemptNumber(int attemptNumber) {
+        return this.attemptNumber == attemptNumber ? this : new ActionExecutionContext(this, attemptNumber);
     }
 
     /**
@@ -210,7 +240,15 @@ public final class ActionExecutionContext {
      * @return artifact-scoped logical invocation key
      */
     public String getInvocationKey() {
-        return invocationKey;
+        String key = invocationKey.get();
+        if (key != null) {
+            return key;
+        }
+        // Only actions or failure observers that read the key pay for framing and hashing.
+        // An explicitly shared context can have concurrent readers, including a timeout waiter.
+        String computed = createInvocationKey();
+        String previous = invocationKey.compareAndExchange(null, computed);
+        return previous == null ? computed : previous;
     }
 
     /**
@@ -223,7 +261,9 @@ public final class ActionExecutionContext {
     }
 
     private String createInvocationKey() {
-        StringBuilder material = new StringBuilder();
+        // Reserve space for the v1 domain, model, digest, ordinal and eight length prefixes.
+        StringBuilder material = new StringBuilder(
+                160 + namespace.length() + processCode.length() + processInvocationId.length() + nodeId.length());
         appendIdentityPart(material, "compileflow-action-invocation-v1");
         appendIdentityPart(material, modelType.name());
         appendIdentityPart(material, namespace);

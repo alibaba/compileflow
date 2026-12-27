@@ -17,6 +17,7 @@ import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.engine.config.JavaDiagnosticsConfig;
 import com.alibaba.compileflow.engine.core.java.compiler.JdkJavaCompiler;
 import com.alibaba.compileflow.engine.core.runtime.expression.CompiledExpressionEvaluator;
+import com.alibaba.compileflow.engine.core.runtime.ProcessCallInputTypes;
 import com.alibaba.compileflow.engine.core.runtime.expression.RuntimeExpression;
 import com.alibaba.compileflow.engine.core.runtime.expression.RuntimeExpressionCompiler;
 import com.alibaba.compileflow.engine.core.semantic.plan.ActionPlan;
@@ -41,10 +42,13 @@ public final class DurableValueMappings {
     private final Map<ActionInputKey, RuntimeExpression> actionInputs;
     private final Map<ProcessCallInputKey, RuntimeExpression> processCallInputs;
     private final CompiledExpressionEvaluator evaluator;
+    private final ProcessCallInputTypes callInputTypes;
 
     private DurableValueMappings(Map<ActionPlan.Output, RuntimeExpression> outputs,
             Map<ActionInputKey, RuntimeExpression> actionInputs,
-            Map<ProcessCallInputKey, RuntimeExpression> processCallInputs, CompiledExpressionEvaluator evaluator) {
+            Map<ProcessCallInputKey, RuntimeExpression> processCallInputs, CompiledExpressionEvaluator evaluator,
+            ProcessCallInputTypes callInputTypes) {
+        this.callInputTypes = callInputTypes;
         this.outputs = Map.copyOf(outputs);
         this.actionInputs = Map.copyOf(actionInputs);
         this.processCallInputs = Map.copyOf(processCallInputs);
@@ -102,7 +106,12 @@ public final class DurableValueMappings {
         all.addAll(processCallInputs.values());
         all.addAll(outputs.values());
         CompiledExpressionEvaluator evaluator = compiler.compile(semantics.getProcessCode(), all, loader);
-        return new DurableValueMappings(outputs, actionInputs, processCallInputs, evaluator);
+        return new DurableValueMappings(outputs, actionInputs, processCallInputs, evaluator,
+                ProcessCallInputTypes.resolve(semantics, loader));
+    }
+
+    public Map<String, String> callInputTypes(String nodeId) {
+        return callInputTypes.at(nodeId);
     }
 
     /**

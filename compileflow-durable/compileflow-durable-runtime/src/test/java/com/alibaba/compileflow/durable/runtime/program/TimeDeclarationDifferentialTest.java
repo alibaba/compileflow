@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.durable.runtime.program;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.alibaba.compileflow.durable.api.validation.DurableScheduleTime;
 import com.alibaba.compileflow.durable.runtime.action.DurableActionInvoker;
 import com.alibaba.compileflow.durable.runtime.codec.DurableValueSerializer;
@@ -28,6 +29,7 @@ import com.alibaba.compileflow.durable.runtime.kernel.OccurrenceResult;
 import com.alibaba.compileflow.durable.runtime.kernel.TurnBudget;
 import com.alibaba.compileflow.durable.runtime.machine.DurableMachinePlan;
 import com.alibaba.compileflow.durable.runtime.machine.DurableProcessCompiler;
+import com.alibaba.compileflow.durable.runtime.machine.DurableProcessEligibilityException;
 import com.alibaba.compileflow.durable.spi.wait.DurableWaitDescriptionProvider;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.bpmn.parser.BpmnXmlParser;
@@ -130,6 +132,66 @@ class TimeDeclarationDifferentialTest {
                 .extracting(problem -> problem.code())
                 .contains("DURABLE_TIME_INVALID");
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProcessModelType.class)
+    void waitAndTimerLiteralsShareTheRelativeScheduleLimitBeforeLowering(ProcessModelType type) throws Exception {
+        DurableProcessCompiler compiler = new DurableProcessCompiler();
+        for (boolean timer : List.of(false, true)) {
+            for (String delay : List.of("PT0S", "P36500D")) {
+                ProcessSemanticPlan plan = semantics(type, relativeLiteral(type, timer, delay));
+                assertThat(compiler.check(plan).isEligible()).isTrue();
+                var outcome =
+                        programs(compiler.lower(plan))
+                    .advance(ContinuationSnapshot.start(Map.of()), List.of())
+                    .outcome();
+                Duration actual = timer
+                        ? ((FrontierStepResult.TimerWaiting) outcome).timerRequest().duration()
+                        : ((FrontierStepResult.Waiting) outcome).waitRequest().deadlineAfter();
+                assertThat(actual).isEqualTo(Duration.parse(delay));
+            }
+            for (String delay : List.of("P36500DT0.001S", "P36501D")) {
+                ProcessSemanticPlan plan = semantics(type, relativeLiteral(type, timer, delay));
+                assertThat(compiler.check(plan).problems())
+                    .singleElement()
+                    .satisfies(problem -> {
+                        assertThat(problem.code()).isEqualTo("DURABLE_TIME_INVALID");
+                        assertThat(problem.nodeId()).isEqualTo("boundary");
+                        assertThat(problem.message()).contains(timer ? "Timer duration" : "Wait timeout");
+                    });
+                assertThatThrownBy(() -> compiler.lower(plan))
+                    .isInstanceOf(DurableProcessEligibilityException.class)
+                    .hasMessageContaining("DURABLE_TIME_INVALID[boundary]");
+            }
+        }
+    }
+
+    private static String relativeLiteral(ProcessModelType type, boolean timer, String delay) {
+        if (type == ProcessModelType.TBBPM) {
+            return timer
+                    ? tbbpmTimer("duration='%s'".formatted(delay))
+                    : """
+                        <bpm code="time.declaration">
+                          <start id="start"><transition to="boundary"/></start>
+                          <waitTask id="boundary" timeout="%s"><transition to="end"/></waitTask>
+                          <end id="end"/>
+                        </bpm>
+                        """
+                .formatted(delay);
+        }
+        return bpmn("",
+                timer
+                ? """
+                <intermediateCatchEvent id="boundary">
+                  <timerEventDefinition><timeDuration>%s</timeDuration></timerEventDefinition>
+                </intermediateCatchEvent>
+                """
+                    .formatted(delay)
+                : """
+                <receiveTask id="boundary" messageRef="approvedMessage" cf:timeout="%s"/>
+                """
+                    .formatted(delay));
     }
 
     @ParameterizedTest

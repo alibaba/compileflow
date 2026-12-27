@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.engine.core.java.expression;
 
+import com.alibaba.compileflow.engine.core.java.JavaNames;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -29,6 +30,33 @@ import java.util.Set;
  */
 public final class JavaExpressionInspector {
     private JavaExpressionInspector() {
+    }
+
+    /**
+     * Identifies a single variable read without changing the expression used for compilation.
+     * Only comments, whitespace and balanced outer parentheses are transparent. A cast,
+     * literal, member selection or larger expression still needs Java attribution.
+     */
+    public static String singleVariable(String expression) {
+        if (expression == null || JavaNames.isIdentifier(expression)) {
+            return expression;
+        }
+        String translated = translateUnicodeEscapes(expression);
+        if (translated == null) {
+            return null;
+        }
+        String code = removeIdentifierIgnorables(maskNonCode(translated, true));
+        int start = nextNonWhitespace(code, 0);
+        int end = previousNonWhitespace(code, code.length() - 1);
+        while (start < end && code.charAt(start) == '(' && code.charAt(end) == ')') {
+            start = nextNonWhitespace(code, start + 1);
+            end = previousNonWhitespace(code, end - 1);
+        }
+        if (start > end) {
+            return null;
+        }
+        String name = code.substring(start, end + 1);
+        return JavaNames.isIdentifier(name) ? name : null;
     }
 
     /**
@@ -163,6 +191,10 @@ public final class JavaExpressionInspector {
     }
 
     private static String maskNonCode(String expression) {
+        return maskNonCode(expression, false);
+    }
+
+    private static String maskNonCode(String expression, boolean markLiterals) {
         StringBuilder code = new StringBuilder(expression);
         int index = 0;
         while (index < expression.length()) {
@@ -173,6 +205,10 @@ public final class JavaExpressionInspector {
             }
             for (int masked = index; masked < skipped; masked++) {
                 code.setCharAt(masked, ' ');
+            }
+            if (markLiterals && expression.charAt(index) != '/') {
+                // An empty literal must not disappear, e.g. (String) "" is a cast, not a read of String.
+                code.setCharAt(index, '#');
             }
             index = skipped;
         }

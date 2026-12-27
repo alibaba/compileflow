@@ -6,12 +6,12 @@ Choose a guide for the task you want to complete.
 
 ### Use and deploy Workbench
 
-| Task                                    | Guide                                                                                  |
-| --------------------------------------- | -------------------------------------------------------------------------------------- |
-| Understand Learn, Build, and Operate    | [Product overview](../README.md) and [where each area saves data](PRODUCT_SURFACES.md) |
-| Draw, save, and preview a BPMN flow     | [BPMN designer user guide](user-guide/BPMN_DESIGNER_USER_GUIDE.md)                     |
-| Run the local stack or deploy Workbench | [Deployment guide](../DEPLOYMENT.md)                                                   |
-| Configure the Java backend and database | [Server guide](../server/README.md)                                                    |
+| Task                                            | Guide                                                                                  |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Understand the product areas and data ownership | [Product overview](../README.md) and [where each area saves data](PRODUCT_SURFACES.md) |
+| Draw, save, and preview a BPMN flow             | [BPMN designer user guide](user-guide/BPMN_DESIGNER_USER_GUIDE.md)                     |
+| Run the local stack or deploy Workbench         | [Deployment guide](../DEPLOYMENT.md)                                                   |
+| Configure the Java backend and database         | [Server guide](../server/README.md)                                                    |
 
 ### Contribute to Workbench
 

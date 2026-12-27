@@ -115,7 +115,7 @@ test.each(['${ready}', '#{ready}'])(
   }
 )
 
-test('an updated invalid condition draft remains editable', async () => {
+test('keeps the corrected expression exactly as entered after an invalid draft', async () => {
   await i18nReady
   await i18n.changeLanguage('en')
   const onOk = vi.fn()
@@ -138,5 +138,5 @@ test('an updated invalid condition draft remains editable', async () => {
   expect(onOk).not.toHaveBeenCalled()
   fireEvent.change(input, { target: { value: '  ready  ' } })
   fireEvent.click(screen.getByRole('button', { name: i18n.t('common.confirm') }))
-  expect(onOk).toHaveBeenCalledExactlyOnceWith('ready')
+  expect(onOk).toHaveBeenCalledExactlyOnceWith('  ready  ')
 })

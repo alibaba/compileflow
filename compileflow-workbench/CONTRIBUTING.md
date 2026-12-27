@@ -33,26 +33,10 @@ For the bundled evaluation stack (without frontend HMR), run `pnpm up:all-in-one
 `http://127.0.0.1:4173`. The script uses the database password from the environment or `.env`; if neither provides one, it generates a local password in `.env` using OpenSSL. Use a dedicated
 Compose volume and follow the storage rules in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
-To validate Operate real mode, first provision the local PostgreSQL database using the
-[Server quick start](server/README.md), then start `compileflow-workbench-server` from the repository root:
-
-```bash
-./mvnw package -pl :compileflow-workbench-server -am -DskipTests
-export SPRING_DATASOURCE_PASSWORD='your-local-postgres-password'
-java -jar compileflow-workbench/server/target/compileflow-workbench-server-2.0.0-SNAPSHOT.jar \
-  --spring.profiles.active=dev --server.address=127.0.0.1
-```
-
-The `dev` profile disables authentication. Keep this Server bound to loopback.
-
-Stop any frontend process still running in mock mode. In another terminal, start Web in real mode from `compileflow-workbench/`:
-
-```bash
-pnpm install --frozen-lockfile
-VITE_COMPILEFLOW_OPERATE_MODE=real pnpm --filter @compileflow/workbench-web dev
-```
-
-Open `http://127.0.0.1:5173`; its API requests now go to the Server at `127.0.0.1:8080`.
+For connected development with a real database and a separate Server, use
+`server/target/compileflow-workbench-server-2.0.0-SNAPSHOT.jar` as described in
+[Run the frontend and Server separately](README.md#run-the-frontend-and-server-separately). Stop any frontend process
+still running in mock mode before starting Web in real mode.
 
 ## Required Checks
 
@@ -93,6 +77,29 @@ The assembly-only command omits the separate frontend and Java quality checks. F
 Build the bundled JAR with `pnpm verify:delivery --assembly-only` before running `pnpm test:e2e:integration` or
 `pnpm test:e2e:process-lifecycle`. Both commands require `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`,
 `SPRING_DATASOURCE_PASSWORD`, and `COMPILEFLOW_E2E_SERVER_API_KEY` in the test environment.
+For the PROCESS maintenance confirmation checks, explicitly set `COMPILEFLOW_E2E_ALLOW_MAINTENANCE=true` only with a
+dedicated, isolated test database; CI sets this flag for its own database.
+
+Browser integration defaults to `PROCESS`. To verify the same bundled JAR as a native Durable host, use a separate empty
+database and run:
+
+```bash
+COMPILEFLOW_E2E_EXECUTION_TARGET=DURABLE pnpm test:e2e:integration
+```
+
+The Durable Wait completion check runs the native SDK with dependencies extracted from that same bundled JAR. No separate
+SDK classpath is required. To select a different built artifact for both the managed Server and this check, set
+`COMPILEFLOW_E2E_SERVER_JAR` to its path.
+
+The managed test host enables result reads and operator commands for the Durable suite only. The CI delivery job checks
+separate JUnit reports for both targets; a skipped required test is not delivery evidence.
+
+Managed integration normally starts Server on port 8080 and the trusted edge on 4173. If those ports are already in use,
+select distinct available loopback ports instead of stopping another local application:
+
+```bash
+COMPILEFLOW_E2E_SERVER_PORT=18083 COMPILEFLOW_E2E_BROWSER_PORT=14173 pnpm test:e2e:integration
+```
 
 Give each process lifecycle verification a newly created, empty database owned by the test database role, separate from
 browser integration and previous lifecycle runs. Set `SPRING_DATASOURCE_URL` to that database before invoking the command.
@@ -101,9 +108,65 @@ attempt without replay, and `SIGKILL` must recover the expired lease as the next
 
 A ready Server may still be processing old routing Outbox records. If you reuse the browser integration database, that work can fill the available runtime installation slots during initial deployment. The command can then return `503 CONVERGENCE_FAILED` even though the route change was saved. The lifecycle script does not retry it. See [deployment response recovery](web/src/operate/API_SPEC.md#deployment-response-recovery) for how to inspect the result and recover.
 
+### Journey Suites
+
+The `test:e2e:real`, `test:e2e:secured`, and `test:e2e:aio` Web scripts verify distinct topologies:
+Vite with a separate Server, Vite through a trusted API-key edge, and the bundled JAR. Each starts its own Server
+with the `dev` profile, applies database migrations, and creates or updates test records.
+
+Provision a separate empty PostgreSQL database for the selected run and set all three test variables explicitly:
+
+| Variable                            | Value                                  |
+| ----------------------------------- | -------------------------------------- |
+| `COMPILEFLOW_E2E_DATABASE_URL`      | JDBC URL of the isolated test database |
+| `COMPILEFLOW_E2E_DATABASE_USERNAME` | Database role for that database        |
+| `COMPILEFLOW_E2E_DATABASE_PASSWORD` | Password for that test role            |
+
+Missing or blank values fail while loading the Playwright configuration, before any Server starts. These suites do
+not use a default database, a default password, or inherited `SPRING_DATASOURCE_*` settings as a substitute.
+The explicit test values are passed to the Server's corresponding `SPRING_DATASOURCE_*` variables.
+
+Build the appropriate Server or all-in-one JAR, then invoke the selected suite from this directory, for example:
+
+```bash
+pnpm --filter @compileflow/workbench-web test:e2e:real
+```
+
+The existing `COMPILEFLOW_E2E_SERVER_JAR` and `COMPILEFLOW_E2E_JAVA_HOME` inputs can select the artifact and JDK.
+Appending `--list` collects test identities without starting the configured Servers or running the tests.
+
+### Isolated Durable Preview Browser Checks
+
+The `test:e2e:durable-preview` Web script runs the three Learn, Build, and preview-expiry scenarios in
+`web/e2e/preview/`. Prepare an already running, isolated `DURABLE`/`PREVIEW` Server and browser gateway using
+the [Durable preview deployment guide](server/docs/DURABLE_WORKBENCH.md#preview-isolation-and-expiry).
+The host needs its own Store, workers, credentials, and integrations; a different namespace on a production Store
+does not provide isolation.
+
+Enable admission, preview, result reads, and operator commands, with `AUTHORITY_VISIBLE` route completion.
+For this suite's expiry case, configure `compileflow.workbench.preview.max-run-age=20s` and
+`compileflow.workbench.preview.sweep-interval=1s`. The ordinary one-hour preview limit will not meet that case's
+bounded wait.
+
+Set both URLs explicitly to this prepared environment:
+
+```bash
+COMPILEFLOW_E2E_SERVER_URL='http://127.0.0.1:18084' \
+COMPILEFLOW_E2E_BROWSER_URL='http://127.0.0.1:14174' \
+pnpm --filter @compileflow/workbench-web test:e2e:durable-preview
+```
+
+Use the ports of your isolated hosts. If the Server uses API-key authentication, set
+`COMPILEFLOW_E2E_SERVER_API_KEY` for direct test API requests and configure the trusted browser gateway accordingly.
+This configuration requires both URLs and does not start a Server or provision a database. Run it separately from
+the CI PROCESS/DURABLE production integration checks, which use `playwright.integration.config.ts`.
+
+To check collection only, append `--list`; this loads the configuration and reports the three test identities without
+opening a browser or making Server requests. Collection is not evidence that the preview lifecycle passed.
+
 ## Architecture Boundaries
 
-- `shared` may not depend on Learn, Build, Operate, or Shell implementation details.
+- `shared` may not depend on Home, Learn, Authoring, Operate, Settings, App, or Shell implementation details. Domain-to-domain imports are also disallowed; use shared contracts and navigation builders.
 - API contracts belong in `web/src/shared/contracts`.
 - Transport clients belong in `web/src/shared/api` or the owning domain API folder.
 - Page components should not own low-level HTTP or WebSocket details.

@@ -75,7 +75,7 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
             if (first.failure() != null) {
                 h.controller.submitAsyncInvocation(CODE, request(null));
             }
-            h.service.worker().dispatchQueuedInvocations();
+            h.worker.dispatchQueuedInvocations();
             List<AsyncInvocationSummaryResponse> completed = h.service.list(null, CODE, 1, 100).data();
             assertThat(completed).allSatisfy(row -> assertThat(row.status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED));
             assertThat(first.failure()).isNull();
@@ -94,7 +94,7 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
             ResponseEntity<AsyncInvocationResponse> replay =
                     h.controller.submitAsyncInvocation(CODE, request("inv-client-id"));
             assertThat(replay.getBody().invocationId()).isEqualTo("inv-client-id");
-            h.service.worker().dispatchQueuedInvocations();
+            h.worker.dispatchQueuedInvocations();
             assertThat(h.service.get("inv-client-id").orElseThrow().status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
             assertThat(BUSINESS_CALLS).hasValue(1);
             assertThat(first.failure()).isNull();
@@ -112,7 +112,7 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
             AsyncInvocationEntity accepted = h.repository.findById("inv-redrive").orElseThrow();
             assertThat(accepted.getStatus()).isEqualTo("queued");
             assertThat(accepted.getRedriveCount()).isEqualTo(1);
-            h.service.worker().dispatchQueuedInvocations();
+            h.worker.dispatchQueuedInvocations();
             assertThat(h.service.get("inv-redrive").orElseThrow().status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
             assertThat(BUSINESS_CALLS).hasValue(1);
             assertThat(requeue.failure()).isNull();
@@ -130,7 +130,7 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
             Outcome<ResponseEntity<AsyncInvocationDeadLetterRequeueResponse>> batch =
                     capture(() -> h.controller.requeueAsyncInvocationDeadLetters(body));
             assertThat(h.repository.findById("inv-batch-a").orElseThrow().getRedriveCount()).isEqualTo(1);
-            h.service.worker().dispatchQueuedInvocations();
+            h.worker.dispatchQueuedInvocations();
             assertThat(batch.failure()).isNull();
             assertThat(batch.value()).isNotNull();
             assertThat(h.repository.findById("inv-batch-b").orElseThrow().getRedriveCount()).isEqualTo(1);
@@ -145,7 +145,7 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
             assertThat(response.getStatusCode().value()).isEqualTo(202);
             String id = response.getBody().invocationId();
             assertThat(h.repository.findById(id).orElseThrow().getStatus()).isEqualTo("queued");
-            h.service.worker().dispatchQueuedInvocations();
+            h.worker.dispatchQueuedInvocations();
             assertThat(h.service.get(id).orElseThrow().status()).isEqualTo(AsyncInvocationStatus.SUCCEEDED);
             assertThat(BUSINESS_CALLS).hasValue(1);
         }
@@ -158,8 +158,8 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
                     capture(() -> h.controller.submitAsyncInvocation(CODE, request("inv-inline-error")));
             assertThat(outcome.failure()).isSameAs(h.claimFailure);
             assertThat(h.repository.findById("inv-inline-error").orElseThrow().getStatus()).isEqualTo("queued");
-            assertThat(h.service.worker().dispatchedCount()).isZero();
-            h.service.worker().dispatchQueuedInvocations();
+            assertThat(h.worker.dispatchedCount()).isZero();
+            h.worker.dispatchQueuedInvocations();
             assertThat(h.service.get("inv-inline-error").orElseThrow().status()).isEqualTo(
                     AsyncInvocationStatus.SUCCEEDED);
             assertThat(BUSINESS_CALLS).hasValue(1);
@@ -199,6 +199,7 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
         final AsyncInvocationRepository repository = repository();
         final ProcessEngine engine;
         final AsyncInvocationService service;
+        final AsyncInvocationWorker worker;
         final AsyncInvocationController controller;
         final AssertionError claimFailure = new AssertionError("inline infrastructure failure");
 
@@ -244,8 +245,9 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
                     return call.callRealMethod();
                 }).when(store).claim(anyString(), anyString(), anyLong());
             }
-            service = new AsyncInvocationService(repository, store, execution, versionRuntime, executor, 2,
+            worker = new AsyncInvocationWorker(repository, store, execution, versionRuntime, executor, 2,
                     Duration.ofSeconds(30));
+            service = new AsyncInvocationService(repository, store, worker, execution);
             controller = new AsyncInvocationController(service);
         }
 
@@ -269,7 +271,7 @@ public class AsyncInvocationAcceptedDispatchFailureTest {
 
         @Override
         public void close() {
-            service.worker().stop();
+            worker.stop();
             engine.close();
         }
     }

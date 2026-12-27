@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.workbench.server.monitoring;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -198,6 +199,36 @@ class ExecutionLogAggregationPersistenceTest {
         assertThat(logService.findForRouteBetween("default", "bounded.canary", "production", 1_000L, 2_000L, 0L, 1L))
             .extracting(ExecutionLogEntity::getLoggedAt)
             .containsExactly(2_000L, 1_500L, 1_000L);
+    }
+
+    @Test
+    void listExportAndPurgeRespectFractionalBoundsOnMillisecondRows() {
+        var controller = new ExecutionLogController(logService);
+        logService.persist(record("before.flow", "success", 1L, null, null, 1_000L));
+        logService.persist(record("inside.flow", "success", 1L, null, null, 1_001L));
+        logService.persist(record("after.flow", "success", 1L, null, null, 1_002L));
+        String start = "1970-01-01T00:00:01.000500Z";
+        String end = "1970-01-01T00:00:01.001999999Z";
+
+        var page = controller.listExecutionLogs(null, null, null, start, end, null, null, null, null, null, null, null,
+                null, 1, 20);
+        assertThat(page.getBody().data()).extracting(ExecutionLogResponse::processCode).containsExactly("inside.flow");
+        var csv = controller.exportExecutionLogs(
+                new ExecutionLogExportRequest(null, null, null, start, end, null, null, null, null, null, null, null,
+                        null));
+        assertThat(new String(csv.getBody(), StandardCharsets.UTF_8))
+            .contains("inside.flow")
+            .doesNotContain("before.flow", "after.flow");
+
+        String exact = "1970-01-01T00:00:01.001Z";
+        var single = controller.listExecutionLogs(null, null, null, exact, exact, null, null, null, null, null, null,
+                null, null, 1, 20);
+        assertThat(single.getBody().data()).extracting(ExecutionLogResponse::processCode).containsExactly("inside.flow");
+        assertThat(controller.purgeExecutionLogs(new PurgeExecutionLogsRequest(start)).getBody().deletedCount()).isOne();
+        assertThat(controller.purgeExecutionLogs(new PurgeExecutionLogsRequest(exact)).getBody().deletedCount()).isZero();
+        assertThat(logRepository.findAll())
+            .extracting(ExecutionLogEntity::getProcessCode)
+            .containsExactlyInAnyOrder("inside.flow", "after.flow");
     }
 
     @Test

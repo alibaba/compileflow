@@ -37,7 +37,7 @@ function executionPolicyFacts(action: Record<string, unknown>): Fact[] {
   return action.execution === 'effect'
     ? policyFacts(action.effectPolicy, [
         ['recovery', 'studio.recovery'],
-        ['maxAttempts', 'studio.maxAttempts'],
+        ['maxAttempts', 'designer.props.common.effectMaxAttempts'],
         ['maxReconcileAttempts', 'studio.maxReconcileAttempts'],
         ['recoveryDelay', 'studio.recoveryDelay'],
       ])
@@ -55,7 +55,7 @@ function describeAction(
   if (!action || typeof action !== 'object' || Array.isArray(action)) return undefined
   const entry = action as Record<string, unknown>
   const candidates: [string, unknown][] = [
-    ['studio.nodeExecution', entry.execution],
+    ['designer.props.common.execution', entry.execution],
     ['studio.component', entry.bean],
     ['studio.class', entry.className],
     ['studio.method', entry.method],
@@ -101,11 +101,11 @@ export function describeNodeBehavior(node: ProcessNode): { kind: string; facts: 
     field('studio.indexVariable', props.index)
     field('studio.maxIterations', props.maxIterations)
     field('studio.condition', props.condition)
-    field('studio.nodeExecution', props.execution)
+    field('designer.props.node.loop.execution', props.execution)
     return { kind: 'studio.loopBehavior', facts }
   }
   if (node.type === 'bpmn:ScriptTask') {
-    field('studio.nodeExecution', props.execution)
+    field('designer.props.common.execution', props.execution)
     field('studio.language', props.scriptFormat)
     return {
       kind: props.execution === 'effect' ? 'studio.effectBehavior' : 'studio.actionBehavior',
@@ -141,9 +141,14 @@ export function declaredMappings(node: ProcessNode): readonly VariableMapping[] 
     : []
 }
 
-function mappingSource(mapping: VariableMapping): { key?: string; value?: string } {
-  if (mapping.direction === 'output')
+function mappingSource(
+  mapping: VariableMapping,
+  action: boolean
+): { key?: string; value?: string } {
+  if (mapping.direction === 'output') {
+    if (action && mapping.source === undefined) return { key: 'studio.actionResult' }
     return { value: typeof mapping.source === 'string' ? mapping.source : undefined }
+  }
   if (
     mappingValueConflict(mapping) ||
     (mapping.metadata !== undefined &&
@@ -160,6 +165,7 @@ function mappingSource(mapping: VariableMapping): { key?: string; value?: string
 function MappingSummary({ node }: { node: ProcessNode }) {
   const { t } = useTranslation()
   const mappings = declaredMappings(node)
+  const action = node.type === 'bpmn:ScriptTask' || 'action' in node.properties
   if (!mappings.length) return null
   return (
     <div className="studio-mapping-summary">
@@ -167,7 +173,7 @@ function MappingSummary({ node }: { node: ProcessNode }) {
       <ul>
         {mappings.map((mapping, index) => {
           const input = mapping.direction === 'input'
-          const source = mappingSource(mapping)
+          const source = mappingSource(mapping, action)
           return (
             <li key={index}>
               <span>{t(input ? 'studio.inputMapping' : 'studio.outputMapping')}</span>

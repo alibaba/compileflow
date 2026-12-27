@@ -68,6 +68,11 @@ jobs:
               -rff "compileflow-benchmarks/target/jmh-steady-state-${runtime_mode}.json" \
               -wi 3 -i 3 -f 3 -p "runtimeMode=${runtime_mode}" \
               'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'
+            # Keep the profiler out of the historical throughput measurement.
+            java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar \
+              -rf json -rff "compileflow-benchmarks/target/jmh-allocation-${runtime_mode}.json" \
+              -wi 3 -w 1s -i 4 -r 1s -f 2 -t 1 -prof gc -p "runtimeMode=${runtime_mode}" \
+              'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'
             java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar \
               -rf json \
               -rff "compileflow-benchmarks/target/jmh-first-execution-${runtime_mode}.json" \
@@ -138,6 +143,13 @@ jobs:
               "compileflow-benchmarks/target/jmh-steady-state-${runtime_mode}.json" \
               --expected-mode thrpt --expected-threads 1 \
               --expected-forks 3 --expected-iterations 3 \
+              --expected-param "runtimeMode=${runtime_mode}" \
+              --expected-benchmark com.alibaba.compileflow.benchmarks.TbbpmExecuteBenchmark.execute \
+              --expected-benchmark com.alibaba.compileflow.benchmarks.BpmnExecuteBenchmark.execute
+            python3 scripts/verify_jmh_results.py \
+              "compileflow-benchmarks/target/jmh-allocation-${runtime_mode}.json" \
+              --expected-mode thrpt --expected-threads 1 --require-allocation \
+              --expected-forks 2 --expected-iterations 4 \
               --expected-param "runtimeMode=${runtime_mode}" \
               --expected-benchmark com.alibaba.compileflow.benchmarks.TbbpmExecuteBenchmark.execute \
               --expected-benchmark com.alibaba.compileflow.benchmarks.BpmnExecuteBenchmark.execute
@@ -237,6 +249,7 @@ jobs:
             echo "runner_image=${ImageOS:-unknown}-${ImageVersion:-unknown}"
             echo "java_baseline_command=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-java-baseline.json -wi 3 -i 3 -f 3 BaselineJavaBenchmark"
             echo "runtime_modes=COMPILED,INTERPRETED"
+            echo "allocation_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-allocation-MODE.json -wi 3 -w 1s -i 4 -r 1s -f 2 -t 1 -prof gc -p runtimeMode=MODE 'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'"
             echo "steady_state_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-steady-state-MODE.json -wi 3 -i 3 -f 3 -p runtimeMode=MODE 'TbbpmExecuteBenchmark|BpmnExecuteBenchmark'"
             echo "first_execution_command_template=java -jar compileflow-benchmarks/target/compileflow-benchmarks.jar -rf json -rff compileflow-benchmarks/target/jmh-first-execution-MODE.json -p runtimeMode=MODE CompileFlowFirstExecutionBenchmark"
             echo "process_call_depths=0,1,4"
@@ -269,6 +282,7 @@ jobs:
           path: |
             compileflow-benchmarks/target/jmh-java-baseline.json
             compileflow-benchmarks/target/jmh-steady-state-*.json
+            compileflow-benchmarks/target/jmh-allocation-*.json
             compileflow-benchmarks/target/jmh-first-execution-*.json
             compileflow-benchmarks/target/jmh-process-call-*.json
             compileflow-benchmarks/target/jmh-durable-machine-*.json

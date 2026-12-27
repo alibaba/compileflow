@@ -62,13 +62,7 @@ test.describe('All-in-one Workbench smoke', () => {
         code,
         name: 'All-in-one Smoke Draft',
         type: 'TBBPM',
-        // Local simulation supports assignment scripts; engine output mappings are verified below.
-        xml: markerProcessXml(code, 'aio')
-          .replace('<output target="version_marker" dataType="java.lang.String"/>', '')
-          .replace(
-            '<code><![CDATA["aio"]]></code>',
-            '<code><![CDATA[version_marker = "aio"]]></code>'
-          ),
+        xml: markerProcessXml(code, 'aio'),
         tags: ['aio-smoke'],
       },
       headers: { 'Content-Type': 'application/json' },
@@ -87,7 +81,7 @@ test.describe('All-in-one Workbench smoke', () => {
     await expect(
       page
         .locator('.x6-node')
-        .filter({ hasText: /^Marker$/ })
+        .filter({ has: page.getByText('Marker', { exact: true }) })
         .first()
     ).toBeVisible({
       timeout: TIMEOUT,
@@ -115,9 +109,10 @@ test.describe('All-in-one Workbench smoke', () => {
     await shot(page, '253-aio-preview')
 
     await page.getByRole('button', { name: /验证流程|Validate/i }).click()
-    await expect(page.getByText(/流程验证|Validation|验证/i).first()).toBeVisible({
+    await expect(page.getByText('流程验证', { exact: true })).toBeVisible({
       timeout: TIMEOUT,
     })
+    await expect(page.getByText('本地模型检查通过', { exact: true })).toBeVisible()
     await shot(page, '254-aio-validate')
 
     const saveResponse = page.waitForResponse(

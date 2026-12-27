@@ -12,7 +12,7 @@ Workbench Server is optional and is not required by the embedded engine.
 From the repository root, build with Java 17, 21, or 25:
 
 ```bash
-./mvnw install -pl :compileflow-workbench-server -am -DskipTests
+./mvnw package -pl :compileflow-workbench-server -am -DskipTests
 ```
 
 Start PostgreSQL 16, 17, or 18 for the default `dev` profile. The repository Compose configuration provides a suitable

@@ -229,6 +229,10 @@ class DurableHttpJsonContractTest {
                         + "\"><transition to=\"end\"/></waitTask>",
                         "<waitTask id=\"boundary\" deadlineAt=\"" + DurableScheduleTime.MAXIMUM.plusMillis(1)
                         + "\"><transition to=\"end\"/></waitTask>",
+                        "<waitTask id=\"boundary\" timeout=\"" + DurableScheduleTime.MAX_DELAY.plusMillis(1)
+                        + "\"><transition to=\"end\"/></waitTask>",
+                        "<timerTask id=\"boundary\" duration=\"" + DurableScheduleTime.MAX_DELAY.plusMillis(1)
+                        + "\"><transition to=\"end\"/></timerTask>",
                         "<timerTask id=\"boundary\" wakeAt=\"" + DurableScheduleTime.MAXIMUM.plusMillis(1)
                         + "\"><transition to=\"end\"/></timerTask>")) {
             String xml = "<bpm code=\"numbers\"><start id=\"start\"><transition to=\"boundary\"/></start>" + schedule
@@ -251,10 +255,10 @@ class DurableHttpJsonContractTest {
     }
 
     @Test
-    void invalidSharedWaitDelayKeepsGenericProblemBeforeRunAdmission() throws Exception {
-        String xml = "<bpm code=\"numbers\"><start id=\"start\"><transition to=\"boundary\"/></start>"
-                + "<waitTask id=\"boundary\" timeout=\"" + DurableScheduleTime.MAX_DELAY.plusMillis(1)
-                + "\"><transition to=\"end\"/></waitTask><end id=\"end\"/></bpm>";
+    void submillisecondWaitFailsSharedSyntaxChecksBeforeDurableAdmission() throws Exception {
+        String xml =
+                "<bpm code=\"numbers\"><start id=\"start\"><transition to=\"boundary\"/></start>"
+                + "<waitTask id=\"boundary\" timeout=\"PT0.0001S\"><transition to=\"end\"/></waitTask><end id=\"end\"/></bpm>";
         mvc
             .perform(post("/api/durable/preview-runs")
                 .contentType(MediaType.APPLICATION_JSON)

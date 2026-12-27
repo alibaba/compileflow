@@ -198,6 +198,8 @@ apply, including explicit null. Wait outputs do not declare a separate type. Sou
 the Wait, and business outputs cannot target that Wait's `outcomeVariable` or `resolvedAtVariable`.
 Durable allows at most 1,024 outputs per Wait and 256 Unicode code points per output source, matching the completion API limits.
 
+Process variable names, Wait output sources, and Effect input targets cannot use the reserved storage keys `@class`, `@type`, or `$type`. Preparation rejects these keys and Waits whose field names, JSON structure, and typed values already require more than the default 256 KiB budget at a minimum. Completion still checks the entire payload with its actual values.
+
 While the Run and completed Wait record remain queryable, resubmitting the same token and canonical typed result makes no further write; a different result conflicts. Object field order is insignificant, but list order, decimal scale, and explicit null remain significant. Completion values do not undergo implicit numeric widening or narrowing. After the process consumes the Wait result, retention cleanup can delete its completion record even while the Run is still active. The token then becomes invalid. Cancelled Waits cannot be completed, and a token cannot complete a different Wait.
 
 ### Scheduling limits and invalid values
@@ -208,10 +210,10 @@ include nanoseconds and round upward to a stored millisecond threshold within th
 non-negative, use whole milliseconds, and be no greater than `P36500D`; the resulting database-time deadline must also fit.
 Ordinary business `Instant` values are unaffected until used as scheduling values.
 
-An out-of-range absolute literal fails preparation with `DURABLE_TIME_INVALID`. Invalid evaluated scheduling values or
-out-of-range relative deadlines request normal Run failure with `INVALID_TIME_VALUE`, preserving already-consumed boundary
-results and applying the configured stop policy. They do not become endless Store retries. The same rules apply to TBBPM and
-BPMN; see the [Wait and Timer contracts](specifications/tbbpm.md#33-wait-entries).
+Durable rejects an out-of-range literal duration or absolute time on a Wait or Timer during preparation with
+`DURABLE_TIME_INVALID`. An invalid expression result or a relative delay that would exceed the range when added to database time
+requests normal Run failure with `INVALID_TIME_VALUE`. The failure commit preserves already-consumed boundary results
+and applies the configured stop policy. The same rules apply to TBBPM and BPMN. See the [Wait and Timer contracts](specifications/tbbpm.md#33-wait-entries).
 
 ### Completion and timeout outcomes
 
@@ -330,9 +332,21 @@ If different occurrences of the same Action need different recovery limits, sele
 <effectPolicy recoveryPlanVariable="recoveryPlan"/>
 ```
 
-Supply a typed `EffectRecoveryPlan.retry(3, Duration.ofSeconds(5), Duration.ofMinutes(30))` as that input, or compute the plan in a replayable Action before entering the Effect. The factory is in `com.alibaba.compileflow.durable.api.effect`; import `java.time.Duration` for its duration arguments. The machine reads and validates the current value before creating the Effect, and the Store freezes the plan with that occurrence. A later variable change does not alter its recovery policy. A missing or null plan is not a fallback to manual recovery. Do not combine the variable with static recovery attributes; if the plan can select `RECONCILE`, keep a static `reconcileAction`. See the [Effect policy reference](specifications/tbbpm.md#34-durable-timer-and-effect-actions) for limits.
+Supply a typed `EffectRecoveryPlan.retry(3, Duration.ofSeconds(5), Duration.ofMinutes(30))` as that input, or compute the plan in a replayable Action before entering the Effect. The factory is in `com.alibaba.compileflow.durable.api.effect`; import `java.time.Duration` for its duration arguments.
+
+Each time execution reaches the Effect, the engine reads and validates the current plan before evaluating the Action inputs.
+The Store saves the plan with that occurrence. Later variable changes leave the saved plan unchanged.
+Do not combine the variable with static recovery attributes.
+
+- A missing, null or incorrectly typed plan at that step requests Run failure with `INVALID_EFFECT_RECOVERY_PLAN`.
+- If the selected mode is `RECONCILE`, the Action must declare a fixed `reconcileAction`. Otherwise the engine requests Run failure with `MISSING_RECONCILE_ACTION`.
+
+Neither error creates an Effect, triggers dispatch or retries, or falls back to manual recovery. The failure commit records
+any boundary results already consumed during the turn, including a completed Wait. See the [Effect policy reference](specifications/tbbpm.md#34-durable-timer-and-effect-actions) for limits.
 
 Preparing process structure does not resolve or construct application components. Resolving a host component, constructing a Java object, evaluating a script, or invoking a method may already send a request to an external system. An exception, timeout, or lost worker after that point leaves the Effect `UNKNOWN` if its external outcome cannot be established. For a clear business rejection, return a value of the declared type and handle it in a conditional branch of the process.
+
+With `RETRY`, the transition from `UNKNOWN` to recovery and the subsequent wait for dispatch can each take one `recoveryDelay`. With a five-second delay, the next dispatch may be eligible only after ten seconds. An eight-second `maxRecoveryDuration` would require operator review first, even with attempts left. Allow extra time for polling and queueing.
 
 `unknownSince` records when the current uncertain outcome began. Claiming recovery work, queuing a RETRY, dispatching again, or releasing a claim because a required implementation is not ready does not reset it. A confirmed result or operator decision ends that period. `maxRecoveryDuration` is measured from this time and checked before another automatic dispatch or recovery step. After preparation and any row-lock wait, the Store checks its own clock again before granting the invocation permit. An expired, unbegun attempt stays `UNKNOWN` and requires review; the original uncertain operation is not declared unexecuted. Crossing this recovery deadline alone does not revoke an already granted permit or the eligibility of its later result evidence; the original fencing rules still apply. This limit does not guarantee that physical I/O starts or all recovery finishes before a wall-clock deadline.
 
@@ -486,6 +500,8 @@ The raw routing key and attributes are not saved with the Run. Ordinary Start st
 
 ## Persisted state types
 
+Use concrete type arguments for Process variables, `foreach` item types and Action inputs copied by the engine. For example, declare a list of strings as `java.util.List<String>`. For declarations containing `?`, `? extends T` or `? super T`, preparation returns `UNSUPPORTED_PROCESS` with `problemCode` set to `DURABLE_WILDCARD_TYPE_UNSUPPORTED`. Java expressions in Process calls may still use wildcards. The engine checks the inferred type against the target parameter.
+
 A persisted value must survive a stable round trip: encode it, decode those bytes, and encode the restored value to get the same canonical bytes. The codec rejects setters, constructors, defaults, or other transformations that lose or repeatedly change data. POJOs and records must both pass this check.
 
 Decimal scale, collection order, and explicit nulls are part of the saved representation. Constructors, accessors, and codecs must be deterministic and have no external side effects; save every field that influences process decisions. The round-trip check verifies the data representation. Application-code side effects still need review.
@@ -536,6 +552,8 @@ This transaction integration is specific to PostgreSQL; the `DurableProcessEngin
 ### Let the integration manage the transaction
 
 To let the integration manage the transaction, call `admission.inTransaction(work)`. It obtains a connection from the bound Store and invokes the synchronous callback at most once, without automatic retries. A setup failure may prevent the callback from running. It returns `PostgresAdmissionResult`: `Committed`, `RolledBack`, or `OutcomeUnknown`. Connection cleanup is reported separately; a cleanup failure does not undo a confirmed commit. An unknown outcome returns no candidate value and must be checked using the original request ID.
+
+Propagate SQL errors that abort the transaction out of the callback. Before committing, the integration runs a query in the same transaction to check that it can still execute statements. If the callback swallowed such an error and the check fails, the integration attempts a rollback. It returns `RolledBack` only after confirming rollback, and `OutcomeUnknown` if the outcome is uncertain.
 
 The callback must not commit or roll back, reconfigure or close the connection, or perform external I/O. Engine close waits for the entire `inTransaction` call, including transaction completion. With caller-managed `stage`, it waits only for the method call to finish.
 

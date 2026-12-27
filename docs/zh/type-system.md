@@ -65,6 +65,20 @@ ProcessCall 的 `source` 同样是 Java 表达式。引擎按被调用流程声�
 调用的 `value` 也按被调用流程的参数类型解析，因此调用映射不声明 `dataType`。对账动作的输入另有约束：
 只能引用已保存 Effect 请求的字段或定义好的 Effect 元数据，不能使用流程表达式。
 
+Action 和 ProcessCall 的输入如果只读取一个变量，快速预检会检查它在当前节点是否可见。
+给变量名加括号、空白或注释不影响这项检查。更复杂的表达式需要准备运行时才能检查其 Java 类型。
+
+普通引擎解析完整调用图时会拒绝已知不相容的参数和返回值声明。例如，`List<? extends String>`
+不能传给 `List<? extends Integer>`，即使被调流程没有读取列表，也会在首个业务动作之前失败。
+`List<? extends Number>` 与 `List<? extends Integer>` 可能相容。通过这项检查只表示声明没有已知冲突，
+应用仍需保证实际元素满足目标类型。仅预检根定义没有检查调用图。使用
+`ProcessPreflightOptions.builder().includeProcessCalls(true).build()` 检查可解析的精确依赖。
+
+Durable 的持久化类型需要具体的类型参数。进行子流程调用时，内核先转换顶层值，再检查已声明的集合元素、Map 键值和数组元素。
+例如，目标是 `List<Integer>` 时，原始列表里的字符串 `"42"` 不会被逐个转换成整数。
+无效的实参和返回值分别报告 `INVALID_PROCESS_CALL_INPUT` 和 `INVALID_PROCESS_CALL_OUTPUT`。即使子流程立即结束，检查也会执行。
+读取应用对象本身抛出异常时，Worker 仍按 Turn 故障规则处理。
+
 表达式只负责计算值，不能修改流程状态或外部系统。输入、调用参数、路由、循环、等待和定时表达式统一拒绝直接赋值、自增、自减（包括使用 Java Unicode 转义表达的这些操作）；合法的字符串、字符和 Unicode 转义仍然可用。此静态规则不能证明任意 Java 方法无副作用；不得通过方法调用修改可达对象或外部系统。需要执行操作时使用 Action；Durable 需要恢复其结果时使用 Effect。
 未提交的 Turn 重试时，表达式可能再次求值。Effect 输入表达式在保存请求之前求值，之后的派发和恢复使用已经保存、带有类型信息的输入，
 不会重新计算这些表达式。

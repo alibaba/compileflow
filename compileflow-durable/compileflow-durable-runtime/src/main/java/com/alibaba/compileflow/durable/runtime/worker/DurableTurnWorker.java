@@ -13,6 +13,7 @@
  */
 package com.alibaba.compileflow.durable.runtime.worker;
 
+import com.alibaba.compileflow.common.text.UnicodeText;
 import com.alibaba.compileflow.durable.api.wait.WaitOutcome;
 import com.alibaba.compileflow.durable.api.run.RunRetryCode;
 import com.alibaba.compileflow.durable.api.validation.DurableScheduleTime;
@@ -206,11 +207,19 @@ public final class DurableTurnWorker {
             List<DurableStore.OccurrenceResult> invocationResults =
                     storedResults.getOrDefault(invocation.invocationId(), List.of());
             List<OccurrenceResult> availableResults = availableResults(pendingReturn, invocationResults, program);
-            pendingReturn = null;
             DurableExecutionContext context = new DurableExecutionContext(program.machinePlan(), program.valueMappings(),
                     actions.withScriptPrograms(program.scriptPrograms()), waits, program.valueSerializer());
-            MachineTurnResult turn =
-                    program.program().advance(invocation.continuation(), availableResults, budget, context);
+            final MachineTurnResult turn;
+            try {
+                turn = program.program().advance(invocation.continuation(), availableResults, budget, context);
+            } catch (DurableValueSerializer.InvalidProcessCallValueException failure) {
+                if (pendingReturn == null) {
+                    throw failure;
+                }
+                return failProcessCall(claim, consumedResults, "INVALID_PROCESS_CALL_OUTPUT",
+                        pendingReturn.result().completion().boundaryId(), failure);
+            }
+            pendingReturn = null;
             collectConsumedResults(turn, invocationResults, consumedResults);
             // A turn can resume another frontier or enter a child after consuming a stored result.
             Set<OccurrenceKey> consumedThisStep = Set.copyOf(turn.consumedOccurrences());
@@ -279,8 +288,13 @@ public final class DurableTurnWorker {
                 if (!(operation instanceof ProcessCallPlan processCall)) {
                     throw new IllegalStateException("Requested boundary is not a Process call: " + call.elementId());
                 }
-                Map<String, Object> input =
-                        calledProgram.valueSerializer().normalizeProcessCallInput(processCall, call.input());
+                final Map<String, Object> input;
+                try {
+                    input = calledProgram.valueSerializer().normalizeProcessCallInput(processCall, call.input());
+                } catch (DurableValueSerializer.InvalidProcessCallValueException failure) {
+                    return failProcessCall(claim, consumedResults, "INVALID_PROCESS_CALL_INPUT", call.elementId(),
+                            failure);
+                }
                 continuation = continuation.call(advanced, calledProcessId, ContinuationSnapshot.start(input),
                         turn.frontierId(), call.elementId());
                 continue;
@@ -300,6 +314,14 @@ public final class DurableTurnWorker {
             return commitBoundary(claim, continuation, consumedResults, invocation, program, turn, turnPrograms);
         }
         return commitContinuation(claim, continuation, consumedResults, turnPrograms);
+    }
+
+    private boolean failProcessCall(DurableStore.RunClaim claim, List<DurableStore.OccurrenceKey> consumedResults,
+            String code, String elementId, DurableValueSerializer.InvalidProcessCallValueException failure) {
+        String message = "Process call '" + elementId + "': " + failure.getMessage();
+        return commitTurn(claim,
+                new DurableStore.TurnCommit(consumedResults, List.of(),
+                        new DurableStore.FailedTurn(code, UnicodeText.truncateCodePoints(message, 2048))), null);
     }
 
     private boolean commitTurn(DurableStore.RunClaim claim, DurableStore.TurnCommit commit,

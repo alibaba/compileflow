@@ -112,7 +112,7 @@ Common codes:
 | `CF_EXEC_011` | Alias route missing, target selection failed, or the route does not authorize the selected target | Inspect [Alias and local-ready state](#5-exact-version-or-alias-is-not-ready). |
 | `CF_EXEC_012` | This node cannot execute the selected Version when accepting the invocation | Inspect [version installation and artifacts](#5-exact-version-or-alias-is-not-ready). |
 | `CF_EXEC_013` | Nested process call exceeded the configured depth | Inspect the call graph and decide whether deeper nesting is intentional. |
-| `CF_EXEC_014` | Resolved call graph is invalid before action execution | Fix the target, reference, or cycle, then verify the complete graph in an integration test or deployment preparation; root preflight alone does not check child dependencies. |
+| `CF_EXEC_014` | Resolved call graph is invalid before action execution | Fix the target, mapping, or cycle. For a Direct definition, [preflight the graph](advanced-features.md#check-the-call-graph-at-startup) with `includeProcessCalls(true)`. For a published graph, repeat deployment preparation. |
 
 Failure to map the caller's input object to the root variables (`CF_EXEC_010`) occurs before process execution. Failure to convert the invocation's output to the requested Java type (`CF_EXEC_009`) does not roll back its side effects. Action-level input and output failures have their own execution contract.
 
@@ -150,7 +150,7 @@ If compilation repeats, check:
 2. Requests use the same effective class-loader scope.
 3. A reused runtime is not being released too soon.
 4. `compileflow.engine.max-resident-runtimes` fits the workload.
-5. Known root and classpath child definitions are preflighted and explicitly warmed at startup; referenced exact Versions are loaded separately. `warmUp` does not traverse child calls, and its cache entries remain evictable.
+5. At startup, load referenced exact Versions before checking the call graph. Explicitly warm the root and any frequently used classpath children. `warmUp` does not follow calls, and its cache entries remain evictable.
 
 Use the same explicit Version for repeated calls instead of generating random version IDs. Changed published content needs a new version identity.
 

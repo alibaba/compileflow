@@ -1,4 +1,5 @@
 import type { VariableMapping } from '@/shared/processes/types/action'
+import { isExactIdentity } from '@/shared/processes/types/exactIdentity'
 import { findInapplicableTbbpmNodeProperties } from '@/shared/processes/types/nodePropertyContracts'
 import {
   findEnclosingTbbpmLoop,
@@ -128,6 +129,11 @@ export class TbbpmValidator {
 
   /** Delegates to the matching node validation strategy. */
   private validateNode(node: TbbpmNode) {
+    if (!isExactIdentity(node.id, 512)) {
+      this.addError(node.id, 'node.invalidIdentity', 'error', 'property', { id: node.id })
+    } else if (node.type !== 'note' && node.id === '$root') {
+      this.addError(node.id, 'node.reservedRootId', 'error', 'property')
+    }
     findInapplicableTbbpmNodeProperties(node).forEach((property) => {
       this.addError(node.id, 'node.inapplicableProperty', 'error', 'property', {
         nodeType: node.type,
@@ -162,7 +168,7 @@ export class TbbpmValidator {
     if (outgoing.length > 1) {
       this.addError(node.id, 'node.requiresExplicitGateway', 'error', 'structure')
     }
-    if (outgoing.some((connection) => Boolean(connection.condition?.trim()))) {
+    if (outgoing.some((connection) => connection.condition !== undefined)) {
       this.addError(node.id, 'node.conditionRequiresGateway', 'error', 'property')
     }
   }
@@ -197,6 +203,9 @@ export class TbbpmValidator {
   }
 
   private validateConnection(conn: TbbpmConnection) {
+    if (conn.condition !== undefined && !conn.condition.trim()) {
+      this.addError(conn.id, 'condition.blank', 'error', 'property')
+    }
     const mutation = findDirectJavaMutation(conn.condition)
     if (mutation) {
       this.addError(

@@ -10,17 +10,15 @@ import {
 import { Alert, App, Button, Empty, Input, Space, Tabs, Typography } from 'antd'
 import { isAxiosError } from 'axios'
 import type { RefObject } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { getAllExamples, getExample } from '@/shared/api/examples'
-import { executePreview } from '@/shared/api/execution'
 import { requireObjectJson } from '@/shared/api/executionJson'
 import CodeBlock from '@/shared/components/CodeBlock'
 import { DurablePreviewSection } from '@/shared/components/DurablePreviewSection'
 import ExampleNavigation from '@/shared/components/ExampleNavigation'
-import FeedbackActions from '@/shared/components/FeedbackActions'
 import MarkdownRenderer from '@/shared/components/MarkdownRenderer'
 import { modelTypeToTagKind, levelToTagKind, SemanticTag } from '@/shared/components/page'
 import ExampleDetailSkeleton from '@/shared/components/skeletons/ExampleDetailSkeleton'
@@ -32,11 +30,13 @@ import { toError } from '@/shared/errors'
 import { localizeExample } from '@/shared/examples/localizeExample'
 import { useExecutionCapabilities } from '@/shared/hooks/useExecutionCapabilities'
 import { usePageTitle } from '@/shared/hooks/usePageTitle'
+import { useProcessPreview } from '@/shared/hooks/useProcessPreview'
 import { createLogger } from '@/shared/logging/logger'
 import { openDesignerFromExample } from '@/shared/navigation/designerNavigation'
 import { createLearnExamplesPath } from '@/shared/navigation/routes'
 
 import DifficultyRating from '../components/DifficultyRating'
+import ExampleActions from '../components/ExampleActions'
 import { LearningProgressCard } from '../components/LearningProgressCard'
 import RelatedExamples from '../components/RelatedExamples'
 import { useLearningProgress } from '../hooks/useLearningProgress'
@@ -45,6 +45,11 @@ import {
   getExampleDuration,
   getLevelLabel,
 } from '../presentation/exampleMetadata'
+import {
+  exampleXmlFilename,
+  localJavaGuide,
+  type LocalJavaGuide,
+} from '../presentation/localJavaGuide'
 
 import styles from './ExampleDetail.module.css'
 
@@ -55,10 +60,22 @@ const logger = createLogger('ExampleDetail')
 type ExampleLoadError = 'error.exampleNotFound' | 'error.networkError'
 
 interface ExampleDataState {
-  allExamples: Example[]
+  allExamples: Example[] | null
   error: ExampleLoadError | null
   example: Example | null
   loading: boolean
+  retry: () => void
+}
+
+type ExampleLoadResult = {
+  id: string
+  attempt: number
+  example: Example | null
+  error: ExampleLoadError | null
+}
+
+function hasExampleSource(example: Example | null): boolean {
+  return Boolean(example?.code?.trim())
 }
 
 interface ExecutionState {
@@ -79,13 +96,13 @@ function exampleLoadError(error: unknown): ExampleLoadError {
 }
 
 function downloadExampleXml(example: Example): void {
-  if (!example.code) return
+  if (!hasExampleSource(example)) return
 
   const blob = new Blob([example.code], { type: 'application/xml' })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = `${example.id}.${example.modelType === 'TBBPM' ? 'bpm' : 'bpmn'}`
+  anchor.download = exampleXmlFilename(example)
   anchor.click()
   URL.revokeObjectURL(url)
 }
@@ -100,21 +117,13 @@ function getExamplesPath(state: unknown): string {
     : defaultPath
 }
 
-function useExampleData(
-  exampleId: string | undefined,
-  setTotalExamples: (total: number) => void
-): ExampleDataState {
-  const setTotalExamplesRef = useRef(setTotalExamples)
+function useExampleData(exampleId: string | undefined): ExampleDataState {
   const catalogRequestRef = useRef(0)
   const loadRequestRef = useRef(0)
-  const [allExamples, setAllExamples] = useState<Example[]>([])
-  const [example, setExample] = useState<Example | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<ExampleLoadError | null>(null)
-
-  useEffect(() => {
-    setTotalExamplesRef.current = setTotalExamples
-  }, [setTotalExamples])
+  const [allExamples, setAllExamples] = useState<Example[] | null>(null)
+  const [detail, setDetail] = useState<ExampleLoadResult | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const retry = useCallback(() => setAttempt((value) => value + 1), [])
 
   const loadAllExamples = useCallback(async () => {
     const requestId = ++catalogRequestRef.current
@@ -122,29 +131,25 @@ function useExampleData(
       const data = await getAllExamples()
       if (requestId !== catalogRequestRef.current) return
       setAllExamples(data)
-      setTotalExamplesRef.current(data.length)
     } catch (error) {
       if (requestId !== catalogRequestRef.current) return
-      setAllExamples([])
+      setAllExamples(null)
       logger.error('Failed to load example catalog', toError(error))
     }
   }, [])
 
-  const loadExample = useCallback(async (id: string) => {
+  const loadExample = useCallback(async (id: string, requestedAttempt: number) => {
     const requestId = ++loadRequestRef.current
+    setDetail(null)
     try {
-      setLoading(true)
-      setError(null)
-
       const loadedExample = await getExample(id)
-      if (requestId === loadRequestRef.current) setExample(loadedExample)
+      if (requestId !== loadRequestRef.current) return
+      if (loadedExample.id !== id) throw new Error('Example response identity mismatch')
+      setDetail({ id, attempt: requestedAttempt, example: loadedExample, error: null })
     } catch (error) {
       if (requestId !== loadRequestRef.current) return
-      setExample(null)
-      setError(exampleLoadError(error))
+      setDetail({ id, attempt: requestedAttempt, example: null, error: exampleLoadError(error) })
       logger.error('Failed to load example', toError(error), { exampleId: id })
-    } finally {
-      if (requestId === loadRequestRef.current) setLoading(false)
     }
   }, [])
 
@@ -156,40 +161,33 @@ function useExampleData(
   }, [loadAllExamples])
 
   useEffect(() => {
-    if (!exampleId) {
-      loadRequestRef.current += 1
-      setLoading(false)
-      setError('error.exampleNotFound')
-      return
-    }
-
-    void loadExample(exampleId)
+    if (!exampleId) return
+    void loadExample(exampleId, attempt)
     return () => {
       loadRequestRef.current += 1
     }
-  }, [exampleId, loadExample])
+  }, [exampleId, attempt, loadExample])
 
+  // A route change or retry must not render the previous request's error or data.
+  const current = detail && detail.id === exampleId && detail.attempt === attempt ? detail : null
   return {
     allExamples,
-    error,
-    example: example?.id === exampleId ? example : null,
-    loading,
+    error: exampleId ? (current?.error ?? null) : 'error.exampleNotFound',
+    example: current?.example ?? null,
+    loading: Boolean(exampleId && !current),
+    retry,
   }
 }
 
 function useExampleExecution(example: Example | null, enabled: boolean): ExecutionState {
   const { message } = App.useApp()
   const { t } = useTranslation()
-  const [executing, setExecuting] = useState(false)
+  const { executing, startPreview } = useProcessPreview()
   const [executionParams, setExecutionParams] = useState('{}')
   const [executionResult, setExecutionResult] = useState<PreviewExecutionDocument | null>(null)
   const executionRequestRef = useRef(0)
-  const executionInFlightRef = useRef(false)
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     executionRequestRef.current += 1
-    executionInFlightRef.current = false
-    setExecuting(false)
     setExecutionParams('{}')
     setExecutionResult(null)
 
@@ -199,8 +197,8 @@ function useExampleExecution(example: Example | null, enabled: boolean): Executi
   }, [example?.id])
 
   const onExecute = useCallback(async () => {
-    if (!enabled || executionInFlightRef.current) return
-    if (!example?.code) {
+    if (!enabled) return
+    if (!example || !hasExampleSource(example)) {
       message.error(t('exec.noCode'))
       return
     }
@@ -213,17 +211,17 @@ function useExampleExecution(example: Example | null, enabled: boolean): Executi
       return
     }
 
+    const request = startPreview({
+      code: example.id,
+      modelType: example.modelType,
+      xml: example.code,
+      paramsJson: params,
+    })
+    if (!request) return
     const requestId = ++executionRequestRef.current
-    executionInFlightRef.current = true
+    setExecutionResult(null)
     try {
-      setExecuting(true)
-      setExecutionResult(null)
-      const result = await executePreview({
-        code: example.id,
-        modelType: example.modelType,
-        xml: example.code,
-        paramsJson: params,
-      })
+      const result = await request
       if (requestId !== executionRequestRef.current) return
       setExecutionResult(result)
       if (result.success) {
@@ -234,16 +232,11 @@ function useExampleExecution(example: Example | null, enabled: boolean): Executi
     } catch (error) {
       if (requestId !== executionRequestRef.current) return
       message.error(t('exec.error', { error: toError(error).message }))
-    } finally {
-      if (requestId === executionRequestRef.current) {
-        executionInFlightRef.current = false
-        setExecuting(false)
-      }
     }
-  }, [enabled, example, executionParams, message, t])
+  }, [enabled, example, executionParams, message, startPreview, t])
 
   return {
-    executing,
+    executing: enabled && executing,
     executionParams,
     executionResult,
     onExecute,
@@ -251,7 +244,15 @@ function useExampleExecution(example: Example | null, enabled: boolean): Executi
   }
 }
 
-function ExampleDetailError({ description, onBack }: { description: string; onBack: () => void }) {
+function ExampleDetailError({
+  description,
+  onBack,
+  onRetry,
+}: {
+  description: string
+  onBack: () => void
+  onRetry?: () => void
+}) {
   const { t } = useTranslation()
 
   return (
@@ -260,7 +261,16 @@ function ExampleDetailError({ description, onBack }: { description: string; onBa
       description={description}
       type="error"
       showIcon
-      action={<Button onClick={onBack}>{t('detail.back')}</Button>}
+      action={
+        <Space wrap>
+          {onRetry && (
+            <Button type="primary" onClick={onRetry}>
+              {t('common.retry')}
+            </Button>
+          )}
+          <Button onClick={onBack}>{t('detail.back')}</Button>
+        </Space>
+      }
     />
   )
 }
@@ -377,7 +387,7 @@ function OverviewTab({ example }: { example: Example }) {
 function CodeTab({ example }: { example: Example }) {
   const { t } = useTranslation()
 
-  if (!example.code) {
+  if (!hasExampleSource(example)) {
     return <Empty description={t('detail.noCode')} />
   }
 
@@ -385,9 +395,61 @@ function CodeTab({ example }: { example: Example }) {
     <CodeBlock
       code={example.code}
       language="xml"
-      filename={`${example.id}.${example.modelType === 'TBBPM' ? 'bpm' : 'bpmn'}`}
+      filename={exampleXmlFilename(example)}
       showLineNumbers
     />
+  )
+}
+
+function LocalJavaTab({ guide }: { guide: LocalJavaGuide }) {
+  const { t } = useTranslation()
+  return (
+    <>
+      <Paragraph>
+        {t('standalone.javaSetup')}{' '}
+        <Typography.Link
+          href="https://github.com/alibaba/compileflow"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t('standalone.javaSource')}
+        </Typography.Link>
+      </Paragraph>
+      <Paragraph>{t('standalone.javaDownload')}</Paragraph>
+      <section className={styles.conceptBox}>
+        <Title level={2} className={styles.conceptTitle}>
+          {t('standalone.javaCheck')}
+        </Title>
+        <Paragraph>{t('standalone.javaTrust')}</Paragraph>
+        <CodeBlock
+          code={guide.check}
+          language="bash"
+          copyLabel={t('standalone.copyCheck')}
+          showLineNumbers={false}
+          downloadable={false}
+        />
+      </section>
+      <section className={styles.conceptBox}>
+        <Title level={2} className={styles.conceptTitle}>
+          {t('standalone.javaRun')}
+        </Title>
+        <Paragraph>{t('standalone.javaRunHint')}</Paragraph>
+        <CodeBlock
+          code={guide.run}
+          language="bash"
+          copyLabel={t('standalone.copyRun')}
+          showLineNumbers={false}
+          downloadable={false}
+        />
+      </section>
+      <section className={styles.conceptBox}>
+        <Title level={2} className={styles.conceptTitle}>
+          {t('standalone.javaExpected')}
+        </Title>
+        <pre className={styles.execPre}>{guide.expected}</pre>
+        {guide.expected === '{}' && <Paragraph>{t('standalone.javaNoReturns')}</Paragraph>}
+      </section>
+    </>
   )
 }
 
@@ -395,14 +457,18 @@ function ExecuteTab({
   example,
   execution,
   capabilityState,
+  hasParallelBranches,
 }: {
   example: Example
   execution: ExecutionState
   capabilityState: ReturnType<typeof useExecutionCapabilities>
+  hasParallelBranches?: boolean
 }) {
   const { t } = useTranslation()
   const { capabilities, error, refresh } = capabilityState
   const navigate = useNavigate()
+
+  if (!hasExampleSource(example)) return <Empty description={t('detail.noCode')} />
 
   if (isStandaloneMode()) {
     return (
@@ -410,7 +476,11 @@ function ExecuteTab({
         <Alert
           type="info"
           title={t('standalone.simulationTitle')}
-          description={t('standalone.simulationDescription')}
+          description={t(
+            hasParallelBranches
+              ? 'standalone.javaSimulationLimit'
+              : 'standalone.simulationDescription'
+          )}
           showIcon
         />
         <Button
@@ -463,6 +533,7 @@ function ExecuteTab({
         showIcon
         className={styles.execAlert}
       />
+      {execution.executing && <Alert type="info" showIcon title={t('exec.previewPending')} />}
       <div>
         <Title level={2}>{t('exec.params')}</Title>
         <TextArea
@@ -479,7 +550,7 @@ function ExecuteTab({
         size="large"
         icon={<PlayCircleOutlined />}
         loading={execution.executing}
-        disabled={!capabilities.previewEnabled}
+        disabled={!capabilities.previewEnabled || execution.executing}
         onClick={execution.onExecute}
         block
         className={styles.execButton}
@@ -549,12 +620,14 @@ function ExampleTabs({
   example,
   execution,
   capabilityState,
+  guide,
   onTabChange,
 }: {
   activeTabKey: string
   example: Example
   execution: ExecutionState
   capabilityState: ReturnType<typeof useExecutionCapabilities>
+  guide?: LocalJavaGuide
   onTabChange: (key: string) => void
 }) {
   const { t } = useTranslation()
@@ -570,11 +643,25 @@ function ExampleTabs({
         label: t('detail.tab.code'),
         children: <CodeTab example={example} />,
       },
+      ...(guide
+        ? [
+            {
+              key: 'java',
+              label: t('standalone.javaTab'),
+              children: <LocalJavaTab guide={guide} />,
+            },
+          ]
+        : []),
       {
         key: 'execute',
         label: t(isStandaloneMode() ? 'designer.debug.modeSimulation' : 'detail.tab.execute'),
         children: (
-          <ExecuteTab example={example} execution={execution} capabilityState={capabilityState} />
+          <ExecuteTab
+            example={example}
+            execution={execution}
+            capabilityState={capabilityState}
+            hasParallelBranches={guide !== undefined && example.id === 'learn.tbbpm.parallel'}
+          />
         ),
       },
       {
@@ -583,7 +670,7 @@ function ExampleTabs({
         children: <DocsTab example={example} />,
       },
     ],
-    [example, execution, capabilityState, t]
+    [example, execution, capabilityState, guide, t]
   )
 
   return <Tabs activeKey={activeTabKey} onChange={onTabChange} items={items} />
@@ -593,6 +680,7 @@ function QuickActions({
   example,
   executing,
   executionDisabled,
+  preferJava,
   onDownload,
   onExecute,
   onOpenInDesigner,
@@ -600,43 +688,48 @@ function QuickActions({
   example: Example
   executing: boolean
   executionDisabled: boolean
+  preferJava?: boolean
   onDownload: () => void
   onExecute: () => void
   onOpenInDesigner: () => void
 }) {
   const { t } = useTranslation()
+  const hasSource = hasExampleSource(example)
 
   return (
-    <section className={styles.sidebarPanel}>
-      <h2 className={styles.sidebarPanelTitle}>{t('detail.quickActions')}</h2>
-      <Space vertical size="middle" className={styles.sidebarStack}>
-        <Button
-          type="primary"
-          block
-          size="large"
-          icon={<EditOutlined />}
-          onClick={onOpenInDesigner}
-        >
-          {t('detail.openInDesigner')}
-        </Button>
-        <Button
-          block
-          size="large"
-          icon={<PlayCircleOutlined />}
-          loading={executing}
-          disabled={executionDisabled}
-          onClick={onExecute}
-        >
-          {isStandaloneMode()
-            ? t('designer.debug.modeSimulation')
-            : executing
-              ? t('exec.executing')
-              : t('exec.execute')}
-        </Button>
-        <Button block size="large" icon={<DownloadOutlined />} onClick={onDownload}>
-          {example.code ? t('common.download') : t('detail.noCode')}
-        </Button>
-      </Space>
+    <section className={styles.exampleActions} aria-label={t('detail.quickActions')}>
+      <Button
+        type="primary"
+        size="large"
+        icon={<EditOutlined aria-hidden="true" />}
+        onClick={onOpenInDesigner}
+        disabled={!hasSource}
+      >
+        {t('detail.openInDesigner')}
+      </Button>
+      <Button
+        size="large"
+        icon={<PlayCircleOutlined aria-hidden="true" />}
+        loading={executing}
+        disabled={!hasSource || executionDisabled || executing}
+        title={executing ? t('exec.previewPending') : undefined}
+        onClick={onExecute}
+      >
+        {isStandaloneMode()
+          ? t(preferJava ? 'standalone.javaGuide' : 'designer.debug.modeSimulation')
+          : executing
+            ? t('exec.executing')
+            : t('exec.execute')}
+      </Button>
+      <Button
+        size="large"
+        icon={<DownloadOutlined aria-hidden="true" />}
+        onClick={onDownload}
+        disabled={!hasSource}
+      >
+        {t('common.download')}
+      </Button>
+      {!hasSource && <Text type="secondary">{t('detail.noCode')}</Text>}
     </section>
   )
 }
@@ -645,37 +738,19 @@ function ExampleSidebar({
   allExamples,
   contentRef,
   example,
-  executing,
-  executionDisabled,
   examplesPath,
   learningProgress,
-  onDownload,
-  onExecute,
-  onOpenInDesigner,
 }: {
   allExamples: Example[]
   contentRef: RefObject<HTMLDivElement | null>
   example: Example
-  executing: boolean
-  executionDisabled: boolean
   examplesPath: string
   learningProgress: ReturnType<typeof useLearningProgress>
-  onDownload: () => void
-  onExecute: () => void
-  onOpenInDesigner: () => void
 }) {
   return (
     <aside className={styles.sidebarColumn}>
       <div className={styles.sidebarStack}>
         <LearningProgressCard exampleId={example.id} learningProgress={learningProgress} />
-        <QuickActions
-          example={example}
-          executing={executing}
-          executionDisabled={executionDisabled}
-          onDownload={onDownload}
-          onExecute={onExecute}
-          onOpenInDesigner={onOpenInDesigner}
-        />
         <TableOfContents contentRef={contentRef} />
         <RelatedExamples
           currentExample={example}
@@ -705,17 +780,13 @@ function ExampleDetail() {
   const { i18n, t } = useTranslation()
   const contentRef = useRef<HTMLDivElement>(null)
   const [activeTabKey, setActiveTabKey] = useState<string>('overview')
-  const learningProgress = useLearningProgress()
-  const {
-    allExamples,
-    error,
-    example: sourceExample,
-    loading,
-  } = useExampleData(id, learningProgress.setTotalExamples)
+  const { allExamples, error, example: sourceExample, loading, retry } = useExampleData(id)
+  const catalogIds = useMemo(() => allExamples?.map((item) => item.id) ?? null, [allExamples])
+  const learningProgress = useLearningProgress(catalogIds)
   const language = i18n.resolvedLanguage || i18n.language
   const example = sourceExample ? localizeExample(sourceExample, t, language) : null
   const localizedExamples = useMemo(
-    () => allExamples.map((item) => localizeExample(item, t, language)),
+    () => (allExamples ?? []).map((item) => localizeExample(item, t, language)),
     [allExamples, language, t]
   )
   const availableExamples =
@@ -737,17 +808,16 @@ function ExampleDetail() {
   }, [examplesPath, navigate])
 
   const handleOpenInDesigner = useCallback(() => {
-    if (!example) return
+    if (!example || !hasExampleSource(example)) return
 
     openDesignerFromExample(navigate, {
       modelType: example.modelType,
       exampleId: example.id,
     })
-    message.success(t('detail.openInDesignerSuccess', { type: example.modelType }))
-  }, [example, navigate, t])
+  }, [example, navigate])
 
   const handleDownload = useCallback(() => {
-    if (!example?.code) {
+    if (!example || !hasExampleSource(example)) {
       message.warning(t('detail.noCode'))
       return
     }
@@ -758,10 +828,15 @@ function ExampleDetail() {
   if (loading) return <ExampleDetailSkeleton />
   if (error || !example) {
     return (
-      <ExampleDetailError description={t(error ?? 'error.exampleNotFound')} onBack={handleBack} />
+      <ExampleDetailError
+        description={t(error ?? 'error.exampleNotFound')}
+        onBack={handleBack}
+        onRetry={error === 'error.networkError' ? retry : undefined}
+      />
     )
   }
 
+  const guide = isStandaloneMode() ? localJavaGuide(example) : undefined
   return (
     <div className={`fade-in ${styles.detailPage}`}>
       <Button icon={<ArrowLeftOutlined />} onClick={handleBack} className={styles.backButton}>
@@ -769,6 +844,18 @@ function ExampleDetail() {
       </Button>
 
       <ExampleHeader example={example} />
+      <QuickActions
+        example={example}
+        executing={execution.executing}
+        executionDisabled={!previewEnabled}
+        preferJava={guide?.mappedScript}
+        onDownload={handleDownload}
+        onExecute={() => {
+          setActiveTabKey(guide?.mappedScript ? 'java' : 'execute')
+          if (processPreviewEnabled) void execution.onExecute()
+        }}
+        onOpenInDesigner={handleOpenInDesigner}
+      />
 
       <div className={styles.contentLayout}>
         <div className={styles.mainColumn}>
@@ -778,11 +865,12 @@ function ExampleDetail() {
               example={example}
               execution={execution}
               capabilityState={capabilityState}
+              guide={guide}
               onTabChange={setActiveTabKey}
             />
           </div>
-          <div className={styles.feedbackSection}>
-            <FeedbackActions key={example.id} exampleId={example.id} exampleTitle={example.name} />
+          <div className={styles.actionsSection}>
+            <ExampleActions key={example.id} exampleId={example.id} exampleTitle={example.name} />
           </div>
         </div>
 
@@ -790,16 +878,8 @@ function ExampleDetail() {
           allExamples={availableExamples}
           contentRef={contentRef}
           example={example}
-          executing={execution.executing}
-          executionDisabled={!previewEnabled}
           examplesPath={examplesPath}
           learningProgress={learningProgress}
-          onDownload={handleDownload}
-          onExecute={() => {
-            setActiveTabKey('execute')
-            if (processPreviewEnabled) void execution.onExecute()
-          }}
-          onOpenInDesigner={handleOpenInDesigner}
         />
       </div>
 

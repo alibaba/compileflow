@@ -1005,6 +1005,40 @@ class ActionExecutorTest {
         assertThat(first.get().getInvocationKey()).isNotEqualTo(second.get().getInvocationKey());
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {0L, 5000L})
+    void retriesAndTerminalFailureReuseTheKeyReadByTheAction(long attemptTimeoutMs) {
+        AtomicReference<FailureContext> terminal = new AtomicReference<>();
+        installContext(Map.of(), Map.of("record", context -> {
+            terminal.set(context);
+            return FailureResolution.FAIL_PROCESS;
+        }));
+        EffectiveInvocationPolicy policy =
+                EffectiveInvocationPolicy.of(0L, attemptTimeoutMs, 3, 0, 1.0, 0, RetryJitter.NONE, "always", "record");
+        List<String> keys = new ArrayList<>();
+        List<ActionExecutionContext> attempts = new ArrayList<>();
+
+        Throwable failure = catchThrowable(() -> ActionExecutor.run("payment", () -> {
+            ActionExecutionContext action = ActionExecutionContext.current();
+            attempts.add(action);
+            keys.add(action.getInvocationKey());
+            throw new IllegalStateException("retry");
+        }, policy));
+
+        assertThat(failure).isInstanceOf(CompileFlowException.class).hasRootCauseMessage("retry");
+        assertThat(attempts).extracting(ActionExecutionContext::getAttemptNumber).containsExactly(1, 2, 3);
+        assertThat(attempts).extracting(ActionExecutionContext::getInvocationOrdinal).containsOnly(1L);
+        assertThat(keys)
+            .hasSize(3)
+            .allSatisfy(key -> assertThat(key).isSameAs(keys.get(0)));
+        assertThat(terminal.get().getActionExecution()).isSameAs(attempts.get(2));
+        assertThat(terminal.get().getInvocationKey()).isSameAs(keys.get(0));
+        assertThat(((CompileFlowException) failure).getContext())
+            .containsEntry("attempts", 3)
+            .containsEntry("invocationKey", keys.get(0));
+        assertThat(ActionExecutionContext.currentOptional()).isEmpty();
+    }
+
     @Test
     void scopesInvocationKeysToTheExactProcessArtifact() {
         String first = new ActionExecutionContext("logical-process-invocation", "default", "order.process",

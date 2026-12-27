@@ -85,7 +85,7 @@ describe('useMonitoringData polling', () => {
 
   afterEach(() => vi.useRealTimers())
 
-  it('polls only common statistics for DURABLE and keeps manual operations refresh inert', async () => {
+  it('never reads Process invocation statistics or controls on a DURABLE host', async () => {
     vi.mocked(getMetrics).mockResolvedValue(metrics)
     const { result } = renderHook(() => useMonitoringData('24h', 'DURABLE'))
     await act(async () => {
@@ -96,7 +96,12 @@ describe('useMonitoringData polling', () => {
       await result.current.reloadAllData()
       await result.current.reloadOpsData()
     })
-    expect(getMetrics).toHaveBeenCalledTimes(3)
+    expect(getMetrics).not.toHaveBeenCalled()
+    expect(getExecutionTrends).not.toHaveBeenCalled()
+    expect(getTopProcesses).not.toHaveBeenCalled()
+    expect(getRecentErrors).not.toHaveBeenCalled()
+    expect(getVersionDistribution).not.toHaveBeenCalled()
+    expect(result.current.data.metrics).toBeNull()
     expect(getDeploymentControlHealth).not.toHaveBeenCalled()
     expect(getDeploymentRuntimeDiagnostics).not.toHaveBeenCalled()
     expect(getAsyncInvocationHealth).not.toHaveBeenCalled()
@@ -127,6 +132,67 @@ describe('useMonitoringData polling', () => {
     })
 
     expect(getMetrics).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears the previous window while a new range loads and keeps it absent on failure', async () => {
+    let rejectNext!: (error: Error) => void
+    const nextMetrics = new Promise<MonitoringMetrics>((_resolve, reject) => {
+      rejectNext = reject
+    })
+    vi.mocked(getMetrics).mockResolvedValueOnce(metrics).mockReturnValueOnce(nextMetrics)
+    const { result, rerender } = renderHook(({ range }) => useMonitoringData(range, 'PROCESS'), {
+      initialProps: { range: '24h' as MonitoringTimeRange },
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(result.current.data.metrics).toEqual(metrics)
+
+    rerender({ range: '7d' })
+    expect(result.current.loading).toBe(true)
+    expect(result.current.data.metrics).toBeNull()
+    expect(result.current.failedSources).toEqual([])
+
+    await act(async () => {
+      rejectNext(new Error('new window unavailable'))
+    })
+    expect(result.current.loading).toBe(false)
+    expect(result.current.data.metrics).toBeNull()
+    expect(result.current.failedSources).toContain('metrics')
+  })
+
+  it('retires a manual refresh from an earlier range even when the current range fails', async () => {
+    let resolveOld!: (value: MonitoringMetrics) => void
+    const oldRefresh = new Promise<MonitoringMetrics>((resolve) => {
+      resolveOld = resolve
+    })
+    vi.mocked(getMetrics)
+      .mockResolvedValueOnce(metrics)
+      .mockReturnValueOnce(oldRefresh)
+      .mockRejectedValueOnce(new Error('new window unavailable'))
+    const { result, rerender } = renderHook(({ range }) => useMonitoringData(range, 'PROCESS'), {
+      initialProps: { range: '24h' as MonitoringTimeRange },
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    let refresh!: Promise<void>
+    act(() => {
+      refresh = result.current.reloadAllData()
+    })
+    await act(async () => {
+      rerender({ range: '7d' })
+    })
+    expect(result.current.data.metrics).toBeNull()
+    expect(result.current.failedSources).toContain('metrics')
+
+    await act(async () => {
+      resolveOld(metrics)
+      await refresh
+    })
+    expect(result.current.data.metrics).toBeNull()
+    expect(result.current.failedSources).toContain('metrics')
+    expect(result.current.loading).toBe(false)
   })
 
   it('keeps the latest range data when an obsolete response arrives', async () => {

@@ -3,11 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { parseTbbpmXml } from '@/shared/processes/serialization/tbbpmXmlCodec'
 
 import { createSimulationEngine, ExecutionState } from '../ProcessSimulationEngine'
-import {
-  evaluateSafeExpression,
-  evaluateSafeJavaCondition,
-  SafeExpressionError,
-} from '../safeExpressionEvaluator'
+import { evaluateSafeJavaCondition, SafeExpressionError } from '../safeExpressionEvaluator'
 
 describe('Java condition lexical whitespace', () => {
   it.each([
@@ -34,13 +30,12 @@ describe('Java condition lexical whitespace', () => {
     )
   })
 
-  it('retains Unicode whitespace as string content and in script preview', () => {
+  it('retains Unicode whitespace as string content', () => {
     expect(
       evaluateSafeJavaCondition('"\u00a0".equals(value)', { value: '\u00a0' }, [
         { name: 'value', type: 'String' },
       ])
     ).toBe(true)
-    expect(evaluateSafeExpression('\u00a0true\u2028&& true\ufeff')).toBe(true)
   })
 
   it('stops a parsed gateway before selecting an edge with invalid Java whitespace', async () => {

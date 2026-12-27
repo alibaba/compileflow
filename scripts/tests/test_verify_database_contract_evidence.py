@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.verify_database_contract_evidence import verify
+from scripts.verify_database_contract_evidence import DEPLOY_CONTRACTS, verify
 
 
 def write_report(root: Path, test_class: str, outcome: str = "passed") -> None:
@@ -23,6 +23,57 @@ def write_report(root: Path, test_class: str, outcome: str = "passed") -> None:
 
 
 class VerifyDatabaseContractEvidenceTest(unittest.TestCase):
+    def test_local_mysql_cannot_replace_each_durable_suite_with_one_passing_test(self) -> None:
+        contracts = (
+            "LocalMySqlDurableStoreContractTest", "LocalMySqlDurableEffectFaultTest",
+            "LocalMySqlDurableCreationRetryTest", "LocalMySqlDurableWaitBackendTest",
+            "LocalMySqlEmissionBudgetTest",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in contracts:
+                write_report(root, name)
+            errors = "\n".join(verify(root, "MySQL", list(contracts)))
+            for name in contracts:
+                self.assertIn(f"{name}: missing required", errors)
+
+    def test_each_deploy_contract_rejects_replacement_even_at_the_same_count(self) -> None:
+        self.assertEqual(4, len(DEPLOY_CONTRACTS))
+        self.assertEqual(115, sum(map(len, DEPLOY_CONTRACTS.values())))
+        for suite, methods in DEPLOY_CONTRACTS.items():
+            name = suite.rsplit(".", 1)[1]
+            with self.subTest(suite=suite), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_report(root, name)
+                path = next(root.glob("**/TEST-*.xml"))
+                cases = "".join(
+                    f'<testcase classname="com.alibaba.compileflow.{suite}" name="{method}"/>'
+                    for method in sorted(methods)
+                )
+                report = f'<testsuite name="{name}" tests="{len(methods)}" errors="0" failures="0" skipped="0">{cases}</testsuite>'
+                path.write_text(report, encoding="utf-8")
+                self.assertEqual([], verify(root, "Deploy", [name]))
+                missing = min(methods)
+                path.write_text(report.replace(missing, "unrelated"), encoding="utf-8")
+                self.assertIn(missing, "\n".join(verify(root, "Deploy", [name])))
+
+    def test_local_mysql_checks_method_identity_even_above_the_count_floor(self) -> None:
+        name = "LocalMySqlEmissionBudgetTest"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_report(root, name)
+            path = next(root.glob("**/TEST-*.xml"))
+            cases = "".join(
+                f'<testcase classname="com.alibaba.compileflow.durable.mysql.{name}" name="unrelated{i}"/>'
+                for i in range(5)
+            )
+            path.write_text(
+                f'<testsuite name="{name}" tests="5" errors="0" failures="0" skipped="0">{cases}</testsuite>',
+                encoding="utf-8",
+            )
+            errors = "\n".join(verify(root, "MySQL", [name]))
+            self.assertIn("retrievesOnlyTheByteBoundedOrderedPrefixBeforeReadingPayloads", errors)
+
     def test_database_workflows_archive_every_selected_contract(self) -> None:
         root = Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/workbench-server-ci.yml").read_text(encoding="utf-8")
@@ -59,6 +110,41 @@ class VerifyDatabaseContractEvidenceTest(unittest.TestCase):
                 self.assertIn(test_class, selected)
                 self.assertIn(test_class, required)
                 self.assertIn(f"TEST-*{test_class}.xml", mysql_job)
+
+    def test_local_durable_mysql_runs_every_contract_with_separate_migration_credentials(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/workbench-server-ci.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  mysql-contract:", 1)[1].split("\n  runtime-compatibility:", 1)[0]
+        module = root / "compileflow-durable/storage/compileflow-durable-mysql"
+        expected = {path.stem for path in (module / "src/test/java").rglob("LocalMySql*Test.java")}
+        self.assertTrue(expected)
+        step = next((part for part in job.split("      - name: ") if "COMPILEFLOW_DURABLE_MYSQL_URL:" in part), "")
+        self.assertIn("CREATE DATABASE compileflow_durable", step)
+        self.assertIn("/compileflow_durable?", step)
+        self.assertIn("COMPILEFLOW_DURABLE_MYSQL_MIGRATION_USER: root", step)
+        self.assertIn("COMPILEFLOW_DURABLE_MYSQL_USER: cf_runtime", step)
+        self.assertIn("GRANT SELECT, INSERT, UPDATE, DELETE ON compileflow_durable.* TO 'cf_runtime'", step)
+        self.assertIn("-pl :compileflow-durable-mysql", step)
+        self.assertEqual(expected, set(re.search(r"-Dtest=(\S+)", step).group(1).split(",")))
+        self.assertEqual(expected, set(re.findall(r"--require\s+(\w+)", step)))
+
+    def test_mysql_schema_admission_evidence_is_verified_and_isolated_per_role(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/workbench-server-ci.yml").read_text(encoding="utf-8")
+        job = workflow.split("\n  mysql-contract:", 1)[1].split("\n  runtime-compatibility:", 1)[0]
+        checks, upload = job.split("- name: Upload MySQL contract evidence")
+        admin, application = checks.split("- name: Restrict the application account to DML")
+        test_class = "WorkbenchExternalSchemaAdmissionTest"
+        for phase, role in ((admin, "mysql-ddl-admin"), (application, "mysql-dml-application")):
+            with self.subTest(role=role):
+                report = f"TEST-*{test_class}.xml"
+                selected = re.search(rf"-Dtest=\S*{test_class}", phase)
+                self.assertIsNotNone(selected)
+                verified = phase.index(f"--require {test_class}")
+                moved = phase.index(f'mv "$target"/surefire-reports/{report} "$target/{role}/"')
+                self.assertLess(selected.start(), verified)
+                self.assertLess(verified, moved)
+                self.assertIn(f"compileflow-workbench/server/target/{role}/{report}", upload)
 
     def test_local_deploy_contracts_use_real_isolated_databases_and_reject_skips(self) -> None:
         root = Path(__file__).resolve().parents[2]

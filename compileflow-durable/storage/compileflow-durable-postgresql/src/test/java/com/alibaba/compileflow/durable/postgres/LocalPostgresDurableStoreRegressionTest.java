@@ -57,7 +57,7 @@ class LocalPostgresDurableStoreRegressionTest {
         dataSource = new DriverManagerDataSource(System.getenv("COMPILEFLOW_DURABLE_POSTGRES_URL"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_USER", "postgres"),
                 System.getenv().getOrDefault("COMPILEFLOW_DURABLE_POSTGRES_PASSWORD", "postgres"));
-        PostgresDurableStoreContractTest.migrate(dataSource);
+        PostgresDurableStoreContract.migrate(dataSource);
         store = new PostgresDurableStore(dataSource);
         processId = UUID.randomUUID();
         byte[] definition = "<bpm code=\"regression\"/>".getBytes(StandardCharsets.UTF_8);

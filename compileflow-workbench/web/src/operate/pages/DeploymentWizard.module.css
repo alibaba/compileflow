@@ -4,7 +4,7 @@
 }
 
 .steps {
-  margin: var(--spacing-8) 0;
+  margin: var(--spacing-5) 0;
 }
 
 .stepContent {
@@ -66,7 +66,32 @@
 }
 
 .actions {
-  margin-top: var(--spacing-8);
-  padding-top: var(--spacing-6);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--spacing-3);
+  margin-top: var(--spacing-5);
+  padding-top: var(--spacing-4);
   border-top: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 575px) {
+  .wizardPage {
+    min-width: 0;
+  }
+
+  .steps {
+    margin: var(--spacing-3) 0;
+  }
+
+  .stepContent {
+    min-height: 0;
+    padding: var(--spacing-4);
+  }
+
+  .actions {
+    margin-top: var(--spacing-4);
+    padding-top: var(--spacing-3);
+  }
 }

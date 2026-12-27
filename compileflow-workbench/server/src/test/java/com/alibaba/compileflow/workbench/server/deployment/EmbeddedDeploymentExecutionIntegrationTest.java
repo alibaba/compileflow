@@ -26,6 +26,7 @@ import com.alibaba.compileflow.engine.core.routing.LocalRoutingState;
 import com.alibaba.compileflow.deploy.api.ProcessDeploymentService;
 import com.alibaba.compileflow.deploy.api.command.PublishProcessVersionCommand;
 import com.alibaba.compileflow.deploy.api.rollout.ProcessRollout;
+import com.alibaba.compileflow.deploy.controlplane.outbox.RoutingOutboxScheduler;
 import com.alibaba.compileflow.deploy.runtime.version.ProcessArtifactRuntimeLoader;
 import com.alibaba.compileflow.workbench.server.process.CreateProcessRequest;
 import com.alibaba.compileflow.workbench.server.execution.ProcessExecutionResponse;
@@ -42,17 +43,25 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+/**
+ * Exercises synchronous embedded convergence with real stores and runtimes.
+ * Automatic outbox delivery is isolated so it cannot consume this fixture's admission capacity.
+ */
 @SpringBootTest
 @ActiveProfiles("test")
+@MockitoBean(name = "routingOutboxSchedulerLifecycle", types = SmartLifecycle.class, enforceOverride = true)
 class EmbeddedDeploymentExecutionIntegrationTest {
     @Autowired
     private ProcessController flowController;
@@ -72,6 +81,11 @@ class EmbeddedDeploymentExecutionIntegrationTest {
     private LocalRoutingState localRoutingState;
     @Autowired
     private ApplicationContext applicationContext;
+
+    @BeforeEach
+    void verifySynchronousConvergenceFixture() {
+        assertThat(applicationContext.getBean(RoutingOutboxScheduler.class).isRunning()).isFalse();
+    }
 
     private static CreateDeploymentCommand deployment(String code, String version, String strategy,
             Integer canaryWeightBps, long expectedRouteRevision) {

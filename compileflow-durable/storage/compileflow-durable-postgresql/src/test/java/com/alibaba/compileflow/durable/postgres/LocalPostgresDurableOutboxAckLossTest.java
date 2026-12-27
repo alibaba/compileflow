@@ -59,7 +59,7 @@ class LocalPostgresDurableOutboxAckLossTest {
     @Test
     void sigkillAfterDurableAcceptanceReplaysTheSameCommittedEvent() throws Exception {
         DataSource dataSource = dataSource();
-        PostgresDurableStoreContractTest.migrate(dataSource);
+        PostgresDurableStoreContract.migrate(dataSource);
         DurableStore store = new PostgresDurableStore(dataSource);
         ProcessRunId runId = commitActiveWait(store);
         Path acceptedEvent = temporary.resolve("accepted-event.txt");
@@ -97,7 +97,7 @@ class LocalPostgresDurableOutboxAckLossTest {
         UUID eventId = UUID.fromString(accepted.get(0));
         assertThat(replay.get()).isNotNull();
         assertThat(store.findOutbox(runId, eventId).orElseThrow().status()).isEqualTo(OutboxEventStatus.DELIVERED);
-        PostgresDurableStoreContractTest.assertWaitCommittedAuthoritySecretDisposed(dataSource, runId);
+        PostgresDurableStoreContract.assertWaitCommittedAuthoritySecretDisposed(dataSource, runId);
     }
 
     private static ProcessRunId commitActiveWait(DurableStore store) {

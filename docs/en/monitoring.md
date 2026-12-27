@@ -116,7 +116,8 @@ These counters record receipts observed by this runtime instance. They do not de
 unique business completions. `result_retained` does not mean the Effect completed; `result_different` and
 `result_conflict` do not mean a review gate was set. `review_required` counts operations that successfully set
 a review gate, not the current review backlog. Counters reset when the runtime instance is recreated.
-Use Durable query and operator APIs to inspect current state, canonical results, and original attempt evidence.
+Use Durable query and operator APIs to inspect current state and canonical results.
+For original Effect attempt evidence, an integration with Store access must call `DurableEffectStore.findEffectResultEvidence` with the original `EffectLease`.
 
 Exporters may transform these names for their backend. Use the names in this table for Micrometer filters and the
 exporter's names when querying the monitoring backend.

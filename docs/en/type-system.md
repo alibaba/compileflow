@@ -76,6 +76,22 @@ where the runtime conversion rules below apply. A call's `value` is parsed using
 Call mappings therefore do not declare `dataType`. Reconcile inputs retain their separate contract: they name fields
 of the saved Effect request or defined Effect metadata, rather than process expressions.
 
+When an Action or ProcessCall input reads a single variable, fast preflight checks whether that variable is visible at
+the node. Parentheses, whitespace and comments around the name do not change this check. More complex expressions need
+runtime preparation for Java type checking.
+
+When resolving the complete call graph, the ordinary engine rejects known conflicts between parameter or return types.
+For example, passing `List<? extends String>` to `List<? extends Integer>` fails before the first business action,
+even if the child never reads the list. `List<? extends Number>` and `List<? extends Integer>` can overlap.
+The application must still supply compatible elements. Root-only preflight leaves these bindings unchecked. Use
+`ProcessPreflightOptions.builder().includeProcessCalls(true).build()` to check resolvable exact dependencies.
+
+Durable requires concrete type arguments for persisted state. At a process call it converts the top-level value and
+checks declared collection elements, map keys and values, and array elements. For example, a raw list containing the
+string `"42"` fails a `List<Integer>` check. The engine does not convert individual elements. Invalid inputs and
+return values report `INVALID_PROCESS_CALL_INPUT` and `INVALID_PROCESS_CALL_OUTPUT` respectively, even when the child
+finishes immediately. Exceptions while reading an application object follow the worker's Turn fault handling rules.
+
 Expressions compute values. They must not modify process state or external systems. Input, call, condition, loop,
 Wait and Timer expressions reject direct assignments, increments and decrements, including those expressed through Java Unicode escapes. Valid strings, character literals and Unicode escapes remain supported.
 This static check does not prove method purity; authors must not mutate reachable objects or external systems through

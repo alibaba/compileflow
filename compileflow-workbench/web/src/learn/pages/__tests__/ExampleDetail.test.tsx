@@ -7,6 +7,7 @@ import { vi } from 'vitest'
 import { store } from '@/app/store'
 import { getExample } from '@/shared/api/examples'
 import type { ExecutionCapabilities } from '@/shared/api/execution'
+import type { Example } from '@/shared/contracts'
 import { renderWithApp } from '@/test/renderWithApp'
 
 import ExampleDetail from '../ExampleDetail'
@@ -39,7 +40,7 @@ vi.mock('react-i18next', () => ({
     i18n: { language: translationLanguage, resolvedLanguage: translationLanguage },
     t: (key: string, options?: Record<string, unknown>) => {
       if (useFallbackTranslation && key === 'exampleContent.example-1.name') return '中文示例'
-      if (translationLanguage === 'zh' && key === 'error.exampleNotFound') return '示例不存在'
+      if (translationLanguage === 'zh' && key === 'error.exampleNotFound') return '找不到此示例'
       if (options?.type) return `${key}:${String(options.type)}`
       if (options?.error) return `${key}:${String(options.error)}`
       return key
@@ -106,8 +107,8 @@ vi.mock('@/shared/components/ExampleNavigation', () => ({
   default: () => <div>Example Navigation</div>,
 }))
 
-vi.mock('@/shared/components/FeedbackActions', () => ({
-  default: () => <div>Feedback Actions</div>,
+vi.mock('@/learn/components/ExampleActions', () => ({
+  default: () => <div>Example Actions</div>,
 }))
 
 vi.mock('@/shared/components/MarkdownRenderer', () => ({
@@ -127,9 +128,7 @@ vi.mock('@/shared/components/TableOfContents', () => ({
 }))
 
 vi.mock('@/learn/hooks/useLearningProgress', () => ({
-  useLearningProgress: () => ({
-    setTotalExamples: vi.fn(),
-  }),
+  useLearningProgress: () => ({}),
 }))
 
 vi.mock('@/learn/components/LearningProgressCard', () => ({
@@ -154,6 +153,27 @@ function renderDetail() {
       </Provider>
     )
   )
+}
+
+function fixtureExample(id: string, code = '<definitions/>'): Example {
+  return {
+    id,
+    name: `Example ${id}`,
+    description: 'Example description',
+    category: 'basics',
+    duration: '5 minutes',
+    difficulty: 1,
+    level: 0,
+    tags: [],
+    modelType: 'BPMN',
+    code,
+    overview: '',
+    documentation: '',
+    explanation: '',
+    keyConcepts: [],
+    nextSteps: '',
+    whatYouWillLearn: [],
+  }
 }
 
 describe('ExampleDetail execution integration', () => {
@@ -219,7 +239,12 @@ describe('ExampleDetail execution integration', () => {
   })
 
   it('coalesces rapid execute clicks into one server execution', async () => {
-    executePreviewMock.mockReturnValue(new Promise(() => undefined))
+    let finish!: (value: { success: boolean; message: string; json: string }) => void
+    executePreviewMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
 
     render(
       renderWithApp(
@@ -236,8 +261,48 @@ describe('ExampleDetail execution integration', () => {
     fireEvent.click(executeButton!)
     fireEvent.click(executeButton!)
 
-    expect(executePreviewMock).toHaveBeenCalledTimes(1)
-    expect(await screen.findAllByText('exec.executing')).toHaveLength(2)
+    try {
+      expect(executePreviewMock).toHaveBeenCalledTimes(1)
+      expect(await screen.findAllByText('exec.executing')).toHaveLength(2)
+    } finally {
+      await act(async () => finish({ success: true, message: 'Completed', json: '{}' }))
+    }
+  })
+
+  it('keeps a pending preview reserved when the next example has loaded', async () => {
+    let finish!: (value: { success: boolean; message: string; json: string }) => void
+    executePreviewMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    )
+    const page = renderDetail()
+    await screen.findByText('Example Process')
+    fireEvent.click(screen.getByRole('button', { name: /exec\.execute$/ }))
+    expect(executePreviewMock).toHaveBeenCalledOnce()
+
+    useParamsMock.mockReturnValue({ id: 'example-2' })
+    page.rerender(
+      renderWithApp(
+        <Provider store={store}>
+          <ExampleDetail />
+        </Provider>
+      )
+    )
+    try {
+      await waitFor(() => expect(getExample).toHaveBeenCalledWith('example-2'))
+      await screen.findByText('Example Process')
+      const run = screen.getAllByRole('button', { name: /exec\.(execute|executing)$/ })[0]
+      fireEvent.click(run)
+      expect(executePreviewMock).toHaveBeenCalledOnce()
+      expect(run).toBeDisabled()
+    } finally {
+      await act(async () => finish({ success: true, message: 'Old preview complete', json: '{}' }))
+    }
+
+    const nextRun = await screen.findByRole('button', { name: /exec\.execute$/ })
+    expect(nextRun).toBeEnabled()
+    expect(screen.queryByText('Old preview complete')).not.toBeInTheDocument()
   })
 
   it.each([true, false])(
@@ -447,9 +512,78 @@ describe('ExampleDetail execution integration', () => {
       )
     )
 
-    expect(await screen.findByText('示例不存在')).toBeInTheDocument()
+    expect(await screen.findByText('找不到此示例')).toBeInTheDocument()
     expect(getExample).toHaveBeenCalledTimes(1)
   })
+
+  it('retries a transient detail load failure in place', async () => {
+    let complete!: (example: Example) => void
+    vi.mocked(getExample)
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Example>((resolve) => {
+            complete = resolve
+          })
+      )
+    renderDetail()
+    await screen.findByText('error.networkError')
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    expect(screen.queryByText('error.networkError')).not.toBeInTheDocument()
+    await screen.findByText('Loading...')
+    await waitFor(() => expect(getExample).toHaveBeenCalledTimes(2))
+    await act(async () => complete(fixtureExample('example-1')))
+    expect(await screen.findByRole('heading', { name: 'Example example-1' })).toBeVisible()
+    expect(navigateMock).not.toHaveBeenCalled()
+  })
+
+  it('ignores a late failed retry after opening another example', async () => {
+    let fail!: (error: Error) => void
+    vi.mocked(getExample)
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Example>((_resolve, reject) => {
+            fail = reject
+          })
+      )
+      .mockResolvedValueOnce(fixtureExample('example-2'))
+    const page = renderDetail()
+    await screen.findByText('error.networkError')
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    await waitFor(() => expect(getExample).toHaveBeenCalledTimes(2))
+    useParamsMock.mockReturnValue({ id: 'example-2' })
+    page.rerender(
+      renderWithApp(
+        <Provider store={store}>
+          <ExampleDetail />
+        </Provider>
+      )
+    )
+    expect(await screen.findByRole('heading', { name: 'Example example-2' })).toBeVisible()
+    await act(async () => fail(new Error('Obsolete network failure')))
+    expect(screen.queryByText('error.networkError')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Example example-2' })).toBeVisible()
+  })
+
+  it.each(['', '   \n\t'])(
+    'does not expose source-dependent actions for blank XML: %j',
+    async (code) => {
+      vi.mocked(getExample).mockResolvedValueOnce(fixtureExample('example-1', code))
+      renderDetail()
+      await screen.findByRole('heading', { name: 'Example example-1' })
+      expect(screen.getByRole('button', { name: 'detail.openInDesigner' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /exec\.execute$/ })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'common.download' })).toBeDisabled()
+      expect(screen.getByText('detail.noCode')).toBeVisible()
+      fireEvent.click(screen.getByRole('tab', { name: 'detail.tab.execute' }))
+      expect(screen.queryByRole('textbox', { name: 'exec.params' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'durable.startPreview' })).not.toBeInTheDocument()
+      expect(executePreviewMock).not.toHaveBeenCalled()
+      expect(startDurablePreviewMock).not.toHaveBeenCalled()
+      expect(navigateMock).not.toHaveBeenCalled()
+    }
+  )
 
   it('localizes a missing example instead of exposing the internal error message', async () => {
     useParamsMock.mockReturnValue({ id: 'missing-example' })
@@ -465,5 +599,6 @@ describe('ExampleDetail execution integration', () => {
 
     expect(await screen.findByText('error.exampleNotFound')).toBeInTheDocument()
     expect(screen.queryByText('Example not found: missing-example')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
   })
 })

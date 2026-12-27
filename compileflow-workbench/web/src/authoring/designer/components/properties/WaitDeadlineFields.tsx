@@ -1,4 +1,4 @@
-import { Form, Input, Select } from 'antd'
+import { Form, Select } from 'antd'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -9,6 +9,7 @@ import {
 
 import { ConflictingScheduleValues } from './ConflictingScheduleValues'
 import { PropertyValueGuard } from './PropertyValueGuard'
+import { XmlValueTextArea } from './XmlValueTextArea'
 
 export function WaitDeadlineFields({
   value,
@@ -70,9 +71,9 @@ export function WaitDeadlineFields({
             kind="string"
             onClear={() => onChange({ [selected]: undefined })}
           >
-            <Input
+            <XmlValueTextArea
               value={value[selected] || ''}
-              onChange={(event) => onChange({ [selected]: event.target.value })}
+              onChange={(text) => onChange({ [selected]: text })}
               aria-label={t(`designer.props.wait.${selected}`)}
             />
           </PropertyValueGuard>

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import * as api from '@/shared/api/durable'
+import * as buildConfig from '@/shared/config/buildConfig'
 import { renderWithAntd as render } from '@/test/renderWithAntd'
 
 import { DurableRunDetails } from '../DurableRunDetails'
@@ -59,6 +60,7 @@ it('displays the original result JSON without rounding numeric output', async ()
 
 it.each([
   { decision: 'CONFIRM_NOT_EXECUTED_RETRY', resultJson: '{}' },
+  { decision: 'FAIL_RUN', resultJson: '{}' },
   {
     decision: 'CONFIRM_SUCCEEDED',
     resultJson: '{"negativeZero":-0.0,"amount":1.00,"largeInteger":9007199254740993}',
@@ -102,6 +104,8 @@ it.each([
           frontierId: `i${index}:root`,
           occurrenceSequence: String(index + 1),
           status: index === 0 ? 'PENDING' : 'UNKNOWN',
+          dispatchAttempts: 1,
+          reconcileAttempts: 0,
           ...(index === 0 ? {} : { unknownSince: '2026-10-13T20:30:00Z' }),
           reviewRevision: (9007199254740992n + BigInt(index)).toString(),
           reviewRequiredAt: '2026-10-14T00:00:00Z',
@@ -136,9 +140,10 @@ it.each([
     expect(within(dialog).getByText('effect-second')).toBeVisible()
     expect(within(dialog).queryByText('effect-first')).not.toBeInTheDocument()
     expect(within(dialog).getByText('9007199254740993')).toBeVisible()
+    expect(within(dialog).queryByLabelText('durable.confirmedResult')).not.toBeInTheDocument()
     await userEvent.click(within(dialog).getByRole('combobox'))
     fireEvent.click(
-      await screen.findByText(decision, {
+      await screen.findByText(`durable.decision.${decision}`, {
         selector: '.ant-select-item-option-content',
       })
     )
@@ -146,9 +151,11 @@ it.each([
       target: { value: 'Checked external ledger' },
     })
     if (decision === 'CONFIRM_SUCCEEDED') {
-      fireEvent.change(within(dialog).getByLabelText('durable.confirmedResult'), {
+      fireEvent.change(await within(dialog).findByLabelText('durable.confirmedResult'), {
         target: { value: resultJson },
       })
+    } else {
+      expect(within(dialog).queryByLabelText('durable.confirmedResult')).not.toBeInTheDocument()
     }
     fireEvent.click(within(dialog).getByRole('button', { name: 'OK' }))
     await waitFor(() =>
@@ -287,6 +294,43 @@ function prepareReadDetails(overrides: Partial<api.DurableRun> = {}) {
   })
   vi.mocked(api.listDurableActiveWork).mockResolvedValue({ items: [], nextCursor: null })
 }
+
+it('shows the sandbox summary and expanded result before the event history', async ({
+  onTestFinished,
+}) => {
+  const mode = vi.spyOn(buildConfig, 'isStandaloneMode').mockReturnValue(true)
+  onTestFinished(() => {
+    mode.mockRestore()
+  })
+  prepareReadDetails({
+    status: 'SUCCEEDED',
+    activeWork: {
+      waits: 0,
+      timers: 0,
+      effects: 0,
+      runningEffects: 0,
+      unknownEffects: 0,
+      reviewRequiredEffects: 0,
+    },
+  })
+  const json = '{"output":{"approved":true}}'
+  vi.mocked(api.getDurableResult).mockResolvedValue({ outcome: 'SUCCEEDED', json })
+  render(
+    <DurableRunDetails
+      runId={readRunId}
+      capabilities={{ ...readCapabilities, resultsEnabled: true }}
+    />
+  )
+
+  const summary = await screen.findByText('0 Wait / 0 Timer / 0 Effect')
+  fireEvent.click(screen.getByRole('button', { name: 'durable.readResult' }))
+  const result = await screen.findByText(json, { selector: 'pre' })
+  expect(result).toBeVisible()
+  expect(screen.getByRole('region', { name: 'Simulated run' })).toAppearBefore(summary)
+  expect(summary).toAppearBefore(result)
+  expect(result).toAppearBefore(screen.getByRole('region', { name: 'durable.timeline' }))
+  expect(screen.queryByRole('region', { name: 'durable.active' })).not.toBeInTheDocument()
+})
 
 it.each([
   ['TURN_EXECUTION_FAULT', 'durable.retryTurnFault', 'ACTIVE'],
@@ -436,7 +480,17 @@ it.each([
       value: string,
       nextCursor: string | null
     ): Awaited<ReturnType<typeof api.listDurableActiveWork>> => ({
-      items: [{ kind: 'WAIT', waitOccurrence: { elementId: value, occurrenceSequence: '1' } }],
+      items: [
+        {
+          kind: 'WAIT',
+          waitOccurrence: {
+            elementId: value,
+            occurrenceSequence: '1',
+            frontierId: 'root',
+            createdAt: '2026-11-15T00:00:00Z',
+          },
+        },
+      ],
       nextCursor,
     })
     const read = kind === 'timeline' ? api.listDurableTimelineEvents : api.listDurableActiveWork
@@ -504,7 +558,17 @@ it.each([
       value: string,
       nextCursor: string | null
     ): Awaited<ReturnType<typeof api.listDurableActiveWork>> => ({
-      items: [{ kind: 'WAIT', waitOccurrence: { elementId: value, occurrenceSequence: '1' } }],
+      items: [
+        {
+          kind: 'WAIT',
+          waitOccurrence: {
+            elementId: value,
+            occurrenceSequence: '1',
+            frontierId: 'root',
+            createdAt: '2026-11-15T00:00:00Z',
+          },
+        },
+      ],
       nextCursor,
     })
     if (kind === 'work') {

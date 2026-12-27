@@ -140,6 +140,9 @@ export class BpmnValidator {
       })
     })
     this.validateId(node.id)
+    if (XML_NC_NAME.test(node.id) && !isExactIdentity(node.id, 512)) {
+      this.addError(node.id, 'node.invalidIdentity', 'error', 'property', { id: node.id })
+    }
     this.validateStartEvent(node)
     this.validateEndEvent(node)
     this.validateServiceTask(node)
@@ -231,8 +234,7 @@ export class BpmnValidator {
     const join = incoming.length > 1 && outgoing.length === 1
     this.validateGatewayShape(node, incoming.length, outgoing.length, split, join)
 
-    const defaultConnectionId =
-      typeof node.properties.default === 'string' ? node.properties.default.trim() : ''
+    const defaultConnectionId = node.properties.default
     if (node.type === 'bpmn:ParallelGateway') {
       this.validateParallelGateway(node, outgoing, defaultConnectionId)
       return
@@ -266,9 +268,9 @@ export class BpmnValidator {
   private validateParallelGateway(
     node: BpmnNode,
     outgoing: BpmnConnection[],
-    defaultConnectionId: string
+    defaultConnectionId: string | undefined
   ): void {
-    if (defaultConnectionId) {
+    if (defaultConnectionId !== undefined) {
       this.addError(node.id, 'bpmn.gateway.defaultUnsupported', 'error', 'property')
     }
     if (outgoing.some(hasCondition)) {
@@ -285,12 +287,12 @@ export class BpmnValidator {
   private validateDefaultConnection(
     node: BpmnNode,
     outgoing: BpmnConnection[],
-    defaultConnectionId: string
+    defaultConnectionId: string | undefined
   ): BpmnConnection | undefined {
     const defaultConnection = defaultConnectionId
       ? outgoing.find((connection) => connection.id === defaultConnectionId)
       : undefined
-    if (defaultConnectionId && !defaultConnection) {
+    if (defaultConnectionId !== undefined && !defaultConnection) {
       this.addError(node.id, 'bpmn.gateway.invalidDefault', 'error', 'property', {
         connectionId: defaultConnectionId,
       })
@@ -329,7 +331,7 @@ export class BpmnValidator {
   }
 
   private validateId(id: string): void {
-    if (id && !XML_NC_NAME.test(id)) {
+    if (!XML_NC_NAME.test(id)) {
       this.addError(id, 'bpmn.invalidId', 'error', 'property', { id })
     }
   }
@@ -362,7 +364,7 @@ export class BpmnValidator {
       this.addError(node.id, 'wait.deadline.invalid', 'error', 'property')
     }
     const messageRef =
-      typeof node.properties.messageRef === 'string' ? node.properties.messageRef.trim() : ''
+      typeof node.properties.messageRef === 'string' ? node.properties.messageRef : ''
     try {
       validateOutcomeVariable(node.properties.outcomeVariable, this.processVariables)
     } catch {
@@ -563,6 +565,9 @@ export class BpmnValidator {
   }
 
   private validateConnection(conn: BpmnConnection) {
+    if (conn.condition !== undefined && !conn.condition.trim()) {
+      this.addError(conn.id, 'condition.blank', 'error', 'property')
+    }
     this.validateConditionExpression(`conn_${conn.id}`, conn.condition)
     const source = this.nodeById.get(conn.sourceId)
     const target = this.nodeById.get(conn.targetId)
@@ -626,7 +631,7 @@ function isGateway(node: BpmnNode): boolean {
 }
 
 function hasCondition(connection: BpmnConnection): boolean {
-  return Boolean(connection.condition?.trim())
+  return connection.condition !== undefined
 }
 
 function errorMessage(error: unknown): string {

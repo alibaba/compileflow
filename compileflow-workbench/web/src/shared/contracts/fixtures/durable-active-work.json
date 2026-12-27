@@ -1,0 +1,37 @@
+{
+  "items": [
+    {
+      "kind": "WAIT",
+      "waitOccurrence": {
+        "frontierId": "wait-frontier",
+        "elementId": "approval",
+        "occurrenceSequence": "9223372036854775807",
+        "createdAt": "2026-11-09T00:00:00Z"
+      }
+    },
+    {
+      "kind": "TIMER",
+      "timer": {
+        "frontierId": "timer-frontier",
+        "elementId": "delay",
+        "occurrenceSequence": "9223372036854775807",
+        "createdAt": "2026-11-09T00:00:00Z",
+        "dueAt": "2026-11-09T00:00:01Z"
+      }
+    },
+    {
+      "kind": "EFFECT",
+      "effect": {
+        "effectId": "123e4567-e89b-42d3-a456-426614174001",
+        "frontierId": "effect-frontier",
+        "elementId": "charge",
+        "status": "PENDING",
+        "occurrenceSequence": "9223372036854775807",
+        "dispatchAttempts": 0,
+        "reconcileAttempts": 0,
+        "reviewRevision": "9223372036854775807"
+      }
+    }
+  ],
+  "nextCursor": null
+}

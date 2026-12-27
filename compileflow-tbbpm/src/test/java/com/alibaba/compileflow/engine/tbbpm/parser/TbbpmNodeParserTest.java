@@ -609,8 +609,24 @@ class TbbpmNodeParserTest {
         }
 
         @Test
+        void countsEventSelectorCodePointsWithSchemaValidation() {
+            String event = "🚚".repeat(512);
+            String xml = namedWaitFlow().replace("payment.completed", event);
+            var parser = TbbpmXmlParser.getInstance();
+            for (SchemaValidation validation : SchemaValidation.values()) {
+                var model =
+                        parser.parse(FlowSource.of("test.waitevent", xml.getBytes(StandardCharsets.UTF_8)), validation);
+                assertThat(((WaitTaskNode) model.getNode("waitEvent")).getEvent()).isEqualTo(event);
+            }
+            var invalid =
+                    FlowSource.of("test.waitevent", xml.replace(event, event + "x").getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> parser.parse(invalid, SchemaValidation.STRICT)).isInstanceOf(
+                    CompileFlowException.class);
+        }
+
+        @Test
         void preservesExactUnicodeNodeIdentifiersWithOrWithoutSchemaValidation() {
-            String target = "结束 节点";
+            String target = "结束 节点" + "🚚".repeat(507);
             String xml =
                     minimalFlow()
                 .replace("to=\"end\"", "to=\"" + target + "\"")

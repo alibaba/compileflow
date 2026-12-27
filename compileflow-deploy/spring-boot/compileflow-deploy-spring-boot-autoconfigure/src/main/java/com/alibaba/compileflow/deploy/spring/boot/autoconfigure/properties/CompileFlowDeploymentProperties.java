@@ -44,6 +44,10 @@ public final class CompileFlowDeploymentProperties {
      */
     private final boolean controlPlaneEnabled;
     /**
+     * Require one host ReleasePolicy bean on the control plane. A single supplied policy always applies.
+     */
+    private final boolean requireReleasePolicy;
+    /**
      * Whether this process hosts a runtime worker that reads or subscribes to committed routes.
      */
     private final boolean runtimeWorkerEnabled;
@@ -97,6 +101,7 @@ public final class CompileFlowDeploymentProperties {
      * @param enabled              whether deployment is enabled
      * @param topology             deployment process topology
      * @param controlPlaneEnabled  whether this process hosts the control plane
+     * @param requireReleasePolicy whether the control plane must have a host release policy
      * @param runtimeWorkerEnabled whether this distributed process hosts a runtime worker
      * @param database             optional first-party persistence Provider selection
      * @param artifact             artifact transport and integrity policy
@@ -107,13 +112,14 @@ public final class CompileFlowDeploymentProperties {
      */
     public CompileFlowDeploymentProperties(@DefaultValue("false") boolean enabled,
             @DefaultValue("EMBEDDED") Topology topology, @DefaultValue("true") boolean controlPlaneEnabled,
-            @DefaultValue("false") boolean runtimeWorkerEnabled, @DefaultValue Database database,
-            @DefaultValue DeploymentArtifactProperties artifact, @DefaultValue DeploymentRuntimeProperties runtime,
-            @DefaultValue DeploymentRoutingProperties routing, @DefaultValue RoutingOutboxProperties outbox,
-            @DefaultValue ReconciliationProperties reconciliation) {
+            @DefaultValue("false") boolean requireReleasePolicy, @DefaultValue("false") boolean runtimeWorkerEnabled,
+            @DefaultValue Database database, @DefaultValue DeploymentArtifactProperties artifact,
+            @DefaultValue DeploymentRuntimeProperties runtime, @DefaultValue DeploymentRoutingProperties routing,
+            @DefaultValue RoutingOutboxProperties outbox, @DefaultValue ReconciliationProperties reconciliation) {
         this.enabled = enabled;
         this.topology = topology;
         this.controlPlaneEnabled = controlPlaneEnabled;
+        this.requireReleasePolicy = requireReleasePolicy;
         this.runtimeWorkerEnabled = runtimeWorkerEnabled;
         this.database = database;
         this.artifact = artifact;
@@ -181,6 +187,10 @@ public final class CompileFlowDeploymentProperties {
 
     public boolean isControlPlaneEnabled() {
         return controlPlaneEnabled;
+    }
+
+    public boolean isRequireReleasePolicy() {
+        return requireReleasePolicy;
     }
 
     public boolean isRuntimeWorkerEnabled() {
