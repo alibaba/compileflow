@@ -19,8 +19,8 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "astro": "7.5.1",
-    "@astrojs/starlight": "0.43.3",
+    "astro": "7.5.4",
+    "@astrojs/starlight": "0.43.4",
     "@astrojs/sitemap": "3.7.8"
   },
   "devDependencies": {
@@ -33,7 +33,7 @@
     "unist-util-visit": "5.2.0",
     "github-slugger": "2.0.0",
     "@mermaid-js/mermaid-cli": "12.2.0",
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "parse5": "8.1.1"
   }
 }
