@@ -138,11 +138,11 @@
         <test.jvm.args/>
 
         <!-- Dependency versions -->
-        <spring-boot.version>4.2.0</spring-boot.version>
+        <spring-boot.version>4.2.1</spring-boot.version>
         <tomcat.version>11.0.30</tomcat.version>
         <mysql.version>26.10.0</mysql.version>
-        <jackson-bom.version>3.3.0</jackson-bom.version>
-        <springdoc-openapi.version>3.2.1</springdoc-openapi.version>
+        <jackson-bom.version>3.3.1</jackson-bom.version>
+        <springdoc-openapi.version>3.3.0</springdoc-openapi.version>
         <swagger-annotations.version>2.2.56</swagger-annotations.version>
         <commons-collections4.version>4.6.0</commons-collections4.version>
         <commons-text.version>1.15.0</commons-text.version>
@@ -174,7 +174,7 @@
         <spotbugs-maven-plugin.version>4.10.5.0</spotbugs-maven-plugin.version>
         <spotless-maven-plugin.version>3.12.0</spotless-maven-plugin.version>
         <prince-of-space.version>2.3.1</prince-of-space.version>
-        <dependency-check-maven-plugin.version>13.0.0</dependency-check-maven-plugin.version>
+        <dependency-check-maven-plugin.version>13.1.0</dependency-check-maven-plugin.version>
         <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
         <central-publishing-maven-plugin.version>0.12.0</central-publishing-maven-plugin.version>
     </properties>
