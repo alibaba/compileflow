@@ -62,6 +62,12 @@ Compare preparation and repeated execution separately. For a measured workload, 
 exists only when one mode costs more on first execution but less on subsequent calls. These arithmetic
 flows include a QL script, so they do not isolate class method dispatch or establish a general application threshold.
 
+Engine execution benchmarks use the normal runtime load timeout. To diagnose timeouts on a busy host, pass
+`-jvmArgsAppend '-Dcompileflow.benchmarks.runtimeLoadTimeout=PT2M'` to JMH. This optional ISO-8601 duration changes
+only how long the benchmark engine waits for runtime loading. First-execution measurements still include loading,
+and failed loads still invalidate the sample. Record the override with the JVM arguments and compare only runs with
+matching settings. The scheduled workflow keeps the engine default.
+
 ### Allocation per warm execution
 
 Build each revision separately. Run this command once per JAR, keeping each JSON file with the source revision,

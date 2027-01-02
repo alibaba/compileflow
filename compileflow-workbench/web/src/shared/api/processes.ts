@@ -319,14 +319,12 @@ export async function importProcessXml(file: File): Promise<ProcessDefinition> {
   if (isOperateMockMode()) {
     const xml = await readUtf8File(file)
     const imported = parseImportedProcessXml(xml)
+    imported.description = imported.description?.trim() || undefined
+    if (imported.description && [...imported.description].length > 1024) {
+      throw new Error('Process description cannot exceed 1024 characters')
+    }
     const { createMockProcess } = await import('./mockProcessData')
-    return createMockProcess({
-      code: imported.code,
-      name: imported.name,
-      type: imported.type,
-      xml,
-      description: 'Imported from XML',
-    })
+    return createMockProcess({ ...imported, xml })
   }
   const formData = new FormData()
   formData.append('file', file)
@@ -339,6 +337,7 @@ function parseImportedProcessXml(xml: string): {
   code: string
   name: string
   type: ProcessModelType
+  description?: string
 } {
   const validation = validateXmlInput(xml)
   if (!validation.success) throw new Error(validation.error.message)
@@ -352,6 +351,7 @@ function parseImportedProcessXml(xml: string): {
     return {
       code,
       name: root.getAttribute('name')?.trim() || code,
+      description: root.getAttribute('description') ?? undefined,
       type: 'TBBPM',
     }
   }
@@ -367,12 +367,26 @@ function parseImportedProcessXml(xml: string): {
     return {
       code,
       name: processes[0].getAttribute('name')?.trim() || code,
+      description: importedBpmnDescription(processes[0]),
       type: 'BPMN',
     }
   }
   throw new Error(
     'Imported XML must be a TBBPM <bpm> document or a BPMN 2.0 <definitions> document'
   )
+}
+
+function importedBpmnDescription(process: Element): string | undefined {
+  const documentation = Array.from(process.children).filter(
+    (child) => child.namespaceURI === process.namespaceURI && child.localName === 'documentation'
+  )
+  if (documentation.length > 1) {
+    throw new Error('Imported BPMN process has multiple documentation elements')
+  }
+  if (documentation[0]?.childElementCount) {
+    throw new Error('Imported BPMN process documentation must contain text only')
+  }
+  return documentation[0]?.textContent ?? undefined
 }
 
 function requiredXmlAttribute(element: Element, name: string): string {

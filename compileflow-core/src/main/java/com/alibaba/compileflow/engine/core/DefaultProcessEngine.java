@@ -137,7 +137,6 @@ public final class DefaultProcessEngine
     private final Cache<ProcessRef.Version, CachedProcessCallGraph> processCallGraphs;
     private final Object processCallGraphMutationLock = new Object();
     private long processCallGraphGeneration;
-    private final int runtimeLoadMaxConcurrency;
     private final int maxProcessCallDepth;
     private final ClassLoader classLoader;
     private final ProcessObservabilityConfig observabilityConfig;
@@ -172,7 +171,6 @@ public final class DefaultProcessEngine
         try {
             this.configuration = Objects.requireNonNull(config, "config");
             this.semanticCompilers = new ProcessSemanticCompilerRegistry(config.getClassLoader());
-            this.runtimeLoadMaxConcurrency = config.getExecutorConfig().getRuntimeLoadMaxConcurrency();
             this.maxProcessCallDepth = config.getMaxCallDepth();
             this.classLoader = config.getClassLoader();
             JavaDiagnosticsConfig javaDiagnostics = config.getJavaDiagnostics();
@@ -200,7 +198,8 @@ public final class DefaultProcessEngine
             ProcessEventPublisher createdEventPublisher = new ProcessEventPublisher(config.getObservabilityConfig(),
                     extensions.getExtensions(ProcessEventListener.EXT_CODE, ProcessEventListener.class),
                     createdExecutors.event());
-            createdRuntimeCache = new DefaultProcessRuntimeCache(config.getMaxResidentRuntimes());
+            createdRuntimeCache = new DefaultProcessRuntimeCache(config.getMaxResidentRuntimes(),
+                    this::invalidateProcessCallGraphs);
             ProcessRuntimeFactory runtimeFactory = config.getRuntimeMode() == ProcessRuntimeMode.INTERPRETED
                     ? new InterpretedProcessRuntimeFactory(dependencies.javaCompiler(), javaDiagnostics,
                             dependencies.componentResolver(), dependencies.scriptExecutors())
@@ -792,12 +791,10 @@ public final class DefaultProcessEngine
             BestEffortLogging.run(() -> LOGGER.info("Warming {} exact process runtimes: codes={}", requests.length,
                     Arrays.stream(requests).map(ProcessRuntimeRequest::getCode).collect(Collectors.joining(", "))));
             long startedAtNanos = System.nanoTime();
-            if (runtimeLoadMaxConcurrency > 1 && requests.length > 1) {
-                runtimeLoader.loadExactBatch(classLoader, requests);
+            if (requests.length == 1) {
+                runtimeLoader.loadExactSync(requests[0], classLoader);
             } else {
-                for (ProcessRuntimeRequest request : requests) {
-                    runtimeLoader.loadExactSync(request, classLoader);
-                }
+                runtimeLoader.loadExactBatch(classLoader, requests);
             }
             BestEffortLogging.run(() -> LOGGER.info("Warmed {} exact process runtimes in {}ms", requests.length,
                     elapsedMillis(startedAtNanos)));
@@ -1048,8 +1045,6 @@ public final class DefaultProcessEngine
         localRoutingState
             .getInstalledVersionState()
             .markUninstalledIf(ref.namespace(), ref.code(), ref.version(), () -> {
-                // Retire graph snapshots before a released binding can be replaced.
-                invalidateProcessCallGraphs();
                 ProcessRuntimeCache.ReleaseResult result = runtimeCache.release(key, ownerId);
                 released[0] = result;
                 return result == ProcessRuntimeCache.ReleaseResult.INVALIDATED;

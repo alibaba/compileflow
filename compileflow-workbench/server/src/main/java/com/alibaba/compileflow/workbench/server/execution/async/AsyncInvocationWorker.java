@@ -86,6 +86,8 @@ class AsyncInvocationWorker
     private static final String RUNTIME_LOAD_ERROR_CODE = "RUNTIME_LOAD_FAILED";
     private static final String UNEXPECTED_EXECUTION_ERROR = "Async invocation failed unexpectedly";
     private static final String UNEXPECTED_EXECUTION_ERROR_CODE = "ASYNC_INVOCATION_FAILED";
+    private static final String INVALID_RESULT_ERROR_CODE = "ASYNC_RESULT_ENCODING_FAILED";
+    private static final String INVALID_RESULT_ERROR = "Execution finished but its result could not be stored as JSON";
     private static final String INVALID_PAYLOAD_ERROR_CODE = "INVALID_ASYNC_INVOCATION_PAYLOAD";
     private static final Sort DISPATCH_ORDER =
             Sort.by(Sort.Order.asc("availableAt"), Sort.Order.asc("createdAt"), Sort.Order.asc("invocationId"));
@@ -302,11 +304,11 @@ class AsyncInvocationWorker
             if (dispatch(invocationId)) {
                 accepted++;
                 if (accepted == capacity) {
-                    break;
+                    return true;
                 }
             }
         }
-        return accepted > 0 && invocationIds.size() >= capacity;
+        return accepted > 0 && invocationIds.size() == concurrency;
     }
 
     public void renewLocalRunningLeases() {
@@ -654,11 +656,20 @@ class AsyncInvocationWorker
             ProcessExecutionResponse response) {
         AsyncInvocationEntity invocation = claim.invocation();
         ProcessExecutionResponse publicResponse = payloadCodec.withRoutingSnapshot(requestedRouting, response);
-        String routingJson =
-                payloadCodec.routingJsonForExecutedVersion(invocation.getRoutingJson(), requestedRouting, publicResponse);
-        String resultJson = payloadCodec.write(publicResponse);
         String traceId = publicResponse.traceId();
         long durationMs = publicResponse.durationMs();
+        String routingJson = invocation.getRoutingJson();
+        String resultJson;
+        try {
+            routingJson = payloadCodec.routingJsonForExecutedVersion(routingJson, requestedRouting, publicResponse);
+            resultJson = payloadCodec.write(publicResponse);
+        } catch (IllegalArgumentException | IllegalStateException invalidResult) {
+            // Re-executing the business process cannot make an unencodable result safe to persist.
+            int failed = store.fail(claim, routingJson, null, INVALID_RESULT_ERROR_CODE, INVALID_RESULT_ERROR, traceId,
+                    durationMs, true);
+            logDiscardedTransition(invocation.getInvocationId(), failed);
+            return;
+        }
         int transitioned;
         if (publicResponse.success()) {
             transitioned = store.complete(claim, routingJson, resultJson, traceId, durationMs);

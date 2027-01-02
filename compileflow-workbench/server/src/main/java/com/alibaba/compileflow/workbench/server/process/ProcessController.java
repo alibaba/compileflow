@@ -471,7 +471,7 @@ public class ProcessController {
         try {
             String name = imported.name() == null ? imported.code() : imported.name();
             createRequest = new CreateProcessRequest(imported.code(), name, imported.type(), content,
-                    "Imported from XML", List.of());
+                    imported.description(), List.of());
         } catch (IllegalArgumentException failure) {
             throw ApiProblemException.invalidRequest(failure.getMessage());
         }

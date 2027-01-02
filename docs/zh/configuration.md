@@ -120,7 +120,8 @@ Workbench Server 会持久化派生的 SHA-256 指纹，用于异步请求的幂
 | ------------------------------------------ | ------ | ---------------------------------------------------------- |
 | `compileflow.engine.max-resident-runtimes` | `2048` | 缓存中的运行时，以及 `load` 或 Deploy 保留的运行时，合计不得超过此值；必须为正数。 |
 
-新运行时需要名额时，缓存可以淘汰没有显式保留者的运行时。如果没有可淘汰的运行时，加载会以
+新运行时需要名额时，缓存优先淘汰最早加入的未绑定运行时。命中缓存不改变这个顺序。
+同一绑定的最后一个持有者释放后才移除绑定。其他绑定仍可独立保留同一个运行时。如果没有可淘汰的运行时，加载会以
 `CF_RUNTIME_001`（`cause=CAPACITY`）失败；增加超时时间不会释放容量。应释放不再使用的保留运行时，
 或在测量内存占用后调整容量上限。
 正在执行的调用可以继续持有已被缓存淘汰的运行时，直到调用结束。该缓存上限不限制所有存活运行时或 JVM 内存总量。
@@ -182,8 +183,10 @@ Durable 生成类名包含标准化后的完整流程 code 和 program digest �
 共享的运行时加载任务只尝试一次 Java 编译，任务内部不会自动重试。修复流程定义或运行环境后，后续调用可以发起新的加载尝试。
 部署组件安装版本、更新路由，以及 Workbench 执行持久化异步调用时，各自使用独立、有上限的重试策略。
 
-`runtime-load-timeout` 只限制同步调用方的等待时间。某个调用方超时不会取消共享加载任务；
-任务继续执行，成功后将运行时放入节点本地缓存，供后续调用复用。
+`runtime-load-timeout` 限制同步调用方的等待时间。批量预热先解析来源、按运行时身份去重，再对整批使用一次等待时限。
+即使 `max-pending=0`，预热也会由不超过加载并发上限的工作线程分批处理。没有线程能接收新任务时，执行器报告 `CF_EXEC_005`。
+调用方超时后，其他调用方仍可等待正在进行的编译。接收到成功结果的调用方可以写入本地缓存。
+若所有调用方都在编译完成前离开，后续请求可能重新编译。尚未启动且已无人等待的预热项会被跳过。
 JDK 编译器无法可靠地被强制停止，需要通过定义大小、运行时加载并发数和等待任务数限制资源占用。
 
 ```yaml
@@ -303,10 +306,14 @@ Store 在同一事务中提交别名变更、Rollout 状态和审计记录；`EM
 Workbench Server 将 `runtime.installation-concurrency` 设为 `2`，使默认 `EMBEDDED` 拓扑中的一次前台发布
 和一次路由 Outbox 投递可以同时收敛。两种操作共用这一并发上限。
 
-在嵌入式拓扑中，版本安装和路由更新由运行时管理的有界执行器完成。调用方超时或被中断不会取消共享任务，
-也不会释放其占用的并发名额；只有后台操作完成后才会释放。容量耗尽时立即返回 `CONVERGENCE_FAILED`。
-`runtime.convergence-timeout` 只限制调用方的等待时间，不会强制终止外部组件的 I/O 或编译。阻塞的调用会持续占用容量，
-直到返回，因此应另行配置 I/O 超时。执行器关闭后不再接收新任务，但允许已提交的任务完成。
+嵌入式拓扑使用有界执行器完成路由收敛。命令与 Outbox 同时处理同一 Alias 的同一已提交修订号时，
+共用正在进行的权威查询和安装。每个调用方的等待时限由 `runtime.convergence-timeout` 控制，涵盖等待名额、权威查询和安装。
+容量耗尽时，其他已提交修订号或 Alias 的调用会等待名额，取得名额后再读取最新权威状态。
+操作完成后再次投递也会重新读取权威状态。未指定已提交修订号的查询在容量耗尽时仍立即返回 `CONVERGENCE_FAILED`。
+
+调用方在取得名额前超时或被中断，不会留下待执行的任务。已取得名额的任务会一直占用名额直到完成，
+即使调用方已停止等待。请另行配置外部组件的 I/O 超时，避免阻塞调用长期占用名额。
+执行器关闭时会唤醒仍在等待名额的调用方，并允许已提交的任务完成。
 
 全部 Deploy `Duration` 配置都使用毫秒精度，因此必须是能以 Java `long` 表示的整毫秒值；
 `runtime.failure-backoff` 还必须能以 `long` 表示纳秒值，以支持单调时钟截止时间。正时长至少为 `1ms`；只有明确标注为非负的属性（例如
@@ -339,7 +346,7 @@ Spring 在 `ApplicationContext` 刷新完成后，通过 `SmartLifecycle` 启动
 | `compileflow.deploy.routing.namespaces`         | `[default]`               | 用于派生键的非空、唯一、规范命名空间列表。                                                                                                                                                                                            |
 | `compileflow.deploy.routing.codes`              | `[]`                      | 用于派生键的唯一规范流程编码。                                                                                                                                                                                                        |
 | `compileflow.deploy.routing.aliases`            | `[production]`            | 用于派生路由键的唯一规范别名；运行时工作节点要求至少一个别名。                                                                                                                                                                              |
-| `compileflow.deploy.routing.operation-timeout`  | `5s`                      | 每次读取路由投影、CAS 操作或建立订阅的超时，至少 `1ms`；不设置 JDBC 超时。                                                                                                                                                                    |
+| `compileflow.deploy.routing.operation-timeout`  | `5s`                      | 一次路由投递的读取、CAS 及其重试共用一个时限。单独读取或建立订阅各有自己的时限。至少 `1ms`，JDBC 超时另行设置。                                                                                                                                                                    |
 | `compileflow.deploy.routing.poll-interval` | `5s` | AUTHORITY 执行节点每轮读取完成后的等待时间，正整数毫秒；JDBC I/O 超时在连接池或驱动中配置。 |
 | `compileflow.deploy.outbox.dispatch-interval`   | `1s`                      | 至少 `1ms`。                                                                                                                                                                                                                          |
 | `compileflow.deploy.outbox.dispatch-batch-size` | `50`                      | 每批最多投递的记录数，范围 `1..1000`；一批取满后，运行时会短暂让出执行机会，再自动处理下一批，因此该值不限制持续吞吐量。                                                                                                                            |
@@ -354,7 +361,7 @@ Spring 在 `ApplicationContext` 刷新完成后，通过 `SmartLifecycle` 启动
 维护或事故处理需要停止路由投递时，应停止整个控制面进程。`EMBEDDED` 与 `DISTRIBUTED` 不提供独立的 Outbox
 启停开关或动态暂停状态：别名变更和路由事件在同一事务中提交，只接收变更而不投递，会让执行节点继续使用旧路由。
 
-`EMBEDDED` 将已提交事件应用到 `LocalRoutingState`；`DISTRIBUTED` 通过精确内容的原子 CAS 更新
+`EMBEDDED` 读取权威库中的当前 Alias，将 `LocalRoutingState` 更新到至少事件指定的修订号；`DISTRIBUTED` 通过精确内容的原子 CAS 更新
 `DeploymentProjectionStore`。相同路由状态的重复投递和迟到的低修订号都按成功处理，不改变已有投影；同一修订号对应不同状态时，投递失败。
 通知可能乱序，消费者也会检查修订号。自定义投影存储必须由存储服务原子地执行 CAS 操作，不能在客户端先读后写。
 
@@ -588,7 +595,9 @@ Spring Boot 随后停止接收新的 HTTP 请求，并在标准 `spring.lifecycl
 配置多次尝试后，同一请求可能执行一次或多次，不保证外部操作只发生一次。包含外部操作的动作必须使用流程参数中的稳定业务键实现幂等。HTTP 字段及取值边界由
 [Workbench Server OpenAPI 契约](specifications/workbench-server-openapi.md)定义。
 
-异步调用的积压保留在数据库。`async-invocation.concurrency` 限制全部本地执行尝试；投递查询按空闲执行槽位取数，满载时停止查询。执行器的有界交接缓冲不增加准入容量。分布式 Deploy 同样由 `VersionRuntimeManager` 保留等待需求，以 `runtime.installation-concurrency` 限制准入，不另设可配置执行器队列。
+异步调用的积压保留在数据库。`async-invocation.concurrency` 限制本地并发执行的尝试数。
+满载时停止查询。有空闲槽位时，每轮最多按配置的并发数读取候选任务，以便跳过租约恢复后仍占用本地槽位的任务。
+实际投递数不超过本轮开始时的空闲槽位数。执行器的有界交接缓冲不增加准入容量。分布式 Deploy 同样由 `VersionRuntimeManager` 保留等待需求，以 `runtime.installation-concurrency` 限制准入，不另设可配置执行器队列。
 
 `compileflow.workbench.server.async-invocation.*` 下的时长配置必须是正整数毫秒值，且转换为纳秒后仍能以 Java `long` 表示。租约时长至少为 `2ms`，
 续租节拍固定为 `max(1ms, floor(leaseMillis / 3) ms)`，没有独立配置项。

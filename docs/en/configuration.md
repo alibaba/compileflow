@@ -135,7 +135,8 @@ Pooling virtual threads does not provide this isolation; see [OpenJDK's guidance
 | ------------------------------------------ | ------- | -------------------------------------------------------------------------- |
 | `compileflow.engine.max-resident-runtimes` | `2048`  | Maximum combined number of cached runtimes and runtimes retained by `load` or Deploy in this engine; positive. |
 
-When a new runtime needs a slot, the cache can evict runtimes that have no explicit retention owner. If no eligible
+When a new runtime needs a slot, the cache evicts the oldest unbound entry first. Cache hits do not change this order.
+A binding keeps its runtime resident until its final owner releases it. Other bindings of the same runtime keep their own owners. If no eligible
 runtime can be evicted, loading fails with `CF_RUNTIME_001` (`cause=CAPACITY`); increasing the timeout does not free capacity.
 Release unused retained runtimes or adjust the resident limit after measuring memory use.
 In-flight invocations can retain evicted runtimes until they finish. This cache limit does not bound all live runtimes
@@ -207,8 +208,12 @@ A shared runtime-load task attempts Java compilation once, without retrying with
 After correcting the definition or runtime environment, a later call can start a new load attempt. Deployment convergence and
 Workbench persisted asynchronous invocations use their own bounded retry policies.
 
-`runtime-load-timeout` limits how long a synchronous caller waits. A caller timing out does not cancel a shared load.
-The task continues and, if successful, places the runtime in the node-local cache for later calls.
+`runtime-load-timeout` limits how long a synchronous caller waits. Multi-definition warm-up deduplicates identities and
+uses one wait window for the batch after resolving sources. At most the configured number of load workers drain that
+batch, even with `max-pending=0`. If no worker can accept new work, the executor reports `CF_EXEC_005`.
+A timeout leaves running compilations available to other callers. A caller that receives a successful result can cache it.
+If every caller leaves before completion, a later request can compile again. Workers skip unstarted warm-up items
+that have no remaining callers.
 The JDK compiler cannot reliably be stopped forcibly. Limit its resource use through definition size, concurrent
 runtime loads, and the number of pending loads.
 
@@ -341,11 +346,15 @@ serialized artifact payloads also have separate limits. Raising this setting doe
 Workbench Server sets `runtime.installation-concurrency` to `2` so a foreground rollout and a routing outbox delivery
 can converge at the same time in the default `EMBEDDED` topology. Both operations share the same limit.
 
-Embedded convergence runs on a runtime-owned bounded executor. Timed-out or interrupted callers do not cancel shared
-work or release its admission slot; background completion releases the slot. Full capacity fails immediately with
-`CONVERGENCE_FAILED`. The `runtime.convergence-timeout` setting limits the caller's wait, not the duration of provider I/O
-or compilation: a stuck provider retains capacity until it returns. Configure provider I/O timeouts separately. Executor shutdown stops new admission
-and lets submitted work finish.
+Embedded convergence runs on a bounded executor. A command and Outbox delivery for the same Alias and committed
+revision share an active lookup and installation. Each caller has one `runtime.convergence-timeout` budget for
+admission, authoritative lookup and installation. At capacity, a different committed revision or Alias waits for a slot,
+then reads the latest authority. A later replay also reads the authority again. Lookups without a committed revision
+still fail immediately with `CONVERGENCE_FAILED` at capacity.
+
+A caller that times out or is interrupted before admission leaves no queued work. Once admitted, the operation retains
+its slot until completion, even if the caller stops waiting. Configure provider I/O timeouts separately because a blocked
+provider can retain a slot. Shutdown wakes waiting callers and lets submitted work finish.
 
 Every deployment `Duration` property is consumed with millisecond precision and must therefore be an exact
 whole-millisecond value representable as a Java `long`. `runtime.failure-backoff` additionally has to fit a `long`
@@ -384,7 +393,7 @@ Outbox dispatcher or projection reconciler. Bean construction never starts worke
 | `compileflow.deploy.routing.namespaces`         | `[default]`               | Non-empty unique canonical namespace list used to derive keys.                                                                                                                                                                                                                                                             |
 | `compileflow.deploy.routing.codes`              | `[]`                      | Unique canonical process codes used to derive keys.                                                                                                                                                                                                                                                                        |
 | `compileflow.deploy.routing.aliases`            | `[production]`            | Unique canonical aliases used to derive route keys; runtime workers require at least one alias.                                                                                                                                                                                                                   |
-| `compileflow.deploy.routing.operation-timeout`  | `5s`                      | Deadline for each routing projection-store read, atomic compare-and-set, or subscription setup; at least `1ms`. Does not set JDBC timeouts.                                                                                                                                                                                                                       |
+| `compileflow.deploy.routing.operation-timeout`  | `5s`                      | One delivery shares a deadline across projection reads, compare-and-set calls and retries. A standalone read or subscription setup gets its own deadline. Minimum `1ms`. JDBC timeouts are separate.                                                                                                                                                                                                                       |
 | `compileflow.deploy.routing.poll-interval` | `5s` | Positive whole-millisecond delay after each completed AUTHORITY worker poll; JDBC I/O deadlines are configured in the pool/driver. |
 | `compileflow.deploy.outbox.dispatch-interval`   | `1s`                      | At least `1ms`.                                                                                                                                                                                                                                                                                                            |
 | `compileflow.deploy.outbox.dispatch-batch-size` | `50`                      | Maximum records per delivery batch, `1..1000`; after a full batch, processing briefly yields before continuing with the next batch. This does not limit sustained throughput.                                                                                                                                                      |
@@ -400,7 +409,7 @@ To stop routing delivery for maintenance or an incident, stop the whole control-
 `DISTRIBUTED` do not provide a separate Outbox dispatch switch: Alias changes and routing events commit together,
 and accepting changes without delivering them would leave execution nodes using stale routes.
 
-In `EMBEDDED`, dispatch applies committed events to `LocalRoutingState`. In `DISTRIBUTED`, it updates
+In `EMBEDDED`, dispatch reads the current authoritative Alias and converges `LocalRoutingState` to at least the event revision. In `DISTRIBUTED`, it updates
 `DeploymentProjectionStore` through atomic comparison of exact content. Duplicate deliveries of the same routing state and late lower revisions
 succeed without changing the stored projection. Conflicting states at the same revision fail delivery. Consumers also check revisions because notifications may arrive out of
 order. Custom projection stores must perform compare-and-set atomically on the server; a client-side read followed by
@@ -663,9 +672,10 @@ When more than one attempt is configured, a request may execute more than once; 
 actions must be idempotent using a stable business key in process parameters. The HTTP fields and bounds are defined by
 the [Workbench Server OpenAPI contract](specifications/workbench-server-openapi.md).
 
-Async invocation backlog stays in the database. `async-invocation.concurrency` bounds all locally admitted attempts;
-dispatch queries are sized from free execution slots and stop while full. The executor's bounded handoff buffer adds no
-extra admission capacity. Distributed Deploy similarly keeps waiting demand in `VersionRuntimeManager`, with admission
+Async invocation backlog stays in the database. `async-invocation.concurrency` limits the number of local attempts.
+When all slots are busy, dispatch stops querying. Otherwise, it reads up to the configured concurrency to skip
+recovered attempts that still occupy local slots. Each round admits at most as many attempts as there were free
+slots at its start. The executor's bounded handoff buffer adds no extra admission capacity. Distributed Deploy similarly keeps waiting demand in `VersionRuntimeManager`, with admission
 bounded by `runtime.installation-concurrency`, not an independently configured executor queue.
 
 All duration properties under `compileflow.workbench.server.async-invocation.*` are positive whole-millisecond values that must also fit a Java `long` when expressed in nanoseconds.

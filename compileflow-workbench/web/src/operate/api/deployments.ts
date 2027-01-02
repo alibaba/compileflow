@@ -120,13 +120,16 @@ export async function getDeploymentRoute(
 ): Promise<DeploymentRoute | undefined> {
   if (isOperateMockMode()) return getMockDeploymentRoute(processCode, alias)
   try {
-    return requireRouteIdentity(
+    const route = requireRouteIdentity(
       await apiClient.get<DeploymentRoute>('/api/deployment-routes', {
         params: { processCode, alias },
       }),
       processCode,
       alias
     )
+    // Only an actual 404 can supply revision zero. A malformed successful response must fail closed.
+    positiveRevisionSchema.parse(route.revision)
+    return route
   } catch (error) {
     if (axios.isAxiosError(error) && error.response?.status === 404) return undefined
     throw error

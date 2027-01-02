@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -66,6 +68,23 @@ class VerifyWorkbenchIntegrationEvidenceTest(unittest.TestCase):
 
     def test_accepts_complete_clean_evidence(self) -> None:
         self.assertEqual([], self.verify(report_xml(sorted(REQUIRED_CASES))))
+
+    def test_rejects_reports_without_recovery_and_import_scenarios(self) -> None:
+        missing = {
+            (
+                "workbench-deployment-lifecycle.spec.ts",
+                "the wizard requires a new review after a concurrent deployment and can recover a lost receipt",
+            ),
+        }
+        for model in ("TBBPM", "BPMN"):
+            missing.add((
+                "workbench-import-roundtrip.spec.ts",
+                f"{model} keeps its process description from browser import through designer save and publication",
+            ))
+        errors = self.verify(report_xml(sorted(REQUIRED_CASES - missing)))
+        self.assertCountEqual(
+            errors, [f"missing required testcase: {file} :: {name}" for file, name in missing]
+        )
 
     def test_rejects_each_missing_required_case(self) -> None:
         for required_cases in (REQUIRED_CASES, DURABLE_REQUIRED_CASES):

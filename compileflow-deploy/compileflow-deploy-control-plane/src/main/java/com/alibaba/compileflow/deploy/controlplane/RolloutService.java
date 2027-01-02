@@ -317,10 +317,7 @@ public final class RolloutService {
     }
 
     private ProcessVersionRecord readArtifact(ProcessRef.Version version) {
-        return DeploymentStoreResults
-            .version(versionStore, version)
-            .orElseThrow(() -> DeploymentException.fromRef(DeploymentErrorCode.VERSION_NOT_FOUND,
-                    "Target version is not published", version));
+        return DeploymentStoreResults.requireVersion(versionStore, version);
     }
 
     private <T> T executeOperation(Operation operation, Supplier<T> action) {

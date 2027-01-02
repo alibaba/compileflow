@@ -17,7 +17,6 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
-import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.ProcessRef;
 import java.util.HashMap;
 import java.util.Map;
@@ -77,7 +76,7 @@ public class CompileFlowConcurrentExecuteBenchmark {
      */
     @Setup
     public void setup() {
-        this.engine = ProcessEngineFactory.create(ProcessEngineConfig.builder().build());
+        this.engine = ProcessEngineFactory.create(BenchmarkEngineConfig.builder().build());
         try {
             ProcessDefinition definition =
                     ProcessDefinition.classpath(ProcessModelType.TBBPM, "bpm.sample.hello", "flows/hello.bpm");

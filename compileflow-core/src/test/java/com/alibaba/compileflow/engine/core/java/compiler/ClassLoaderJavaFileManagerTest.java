@@ -15,6 +15,7 @@ package com.alibaba.compileflow.engine.core.java.compiler;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;
@@ -25,6 +26,7 @@ import java.net.URLConnection;
 import java.net.URLStreamHandler;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -39,6 +41,33 @@ import org.junit.jupiter.api.io.TempDir;
 class ClassLoaderJavaFileManagerTest {
     @TempDir
     private Path directory;
+
+    @Test
+    void listingAPackageDoesNotReadUnreferencedClassFiles() throws Exception {
+        String unused = LaterDependency.class.getName();
+        String entry = unused.replace('.', '/') + ".class";
+        URL unreadable = directory.resolve("missing.class").toUri().toURL();
+        ClassLoader parent = new ClassLoader(getClass().getClassLoader()) {
+            @Override
+            public URL getResource(String name) {
+                return entry.equals(name) ? unreadable : super.getResource(name);
+            }
+        };
+        try (StandardJavaFileManager standard =
+                ToolProvider.getSystemJavaCompiler().getStandardFileManager(null, null, null)) {
+            ClassLoaderJavaFileManager files = new ClassLoaderJavaFileManager(standard, parent);
+            var listed = files.list(StandardLocation.CLASS_PATH, getClass().getPackageName(),
+                    Set.of(JavaFileObject.Kind.CLASS), false);
+            assertThat(listed)
+                .extracting(file -> files.inferBinaryName(StandardLocation.CLASS_PATH, file))
+                .contains(unused, FirstDependency.class.getName());
+            JavaFileObject selected =
+                    files.getJavaFileForInput(StandardLocation.CLASS_PATH, unused, JavaFileObject.Kind.CLASS);
+            assertThatThrownBy(selected::openInputStream)
+                .isInstanceOf(FileNotFoundException.class)
+                .hasMessageContaining("missing.class");
+        }
+    }
 
     @Test
     void closesItsArchiveConnectionWithoutClosingTheApplicationLoader() throws Exception {
@@ -66,11 +95,17 @@ class ClassLoaderJavaFileManagerTest {
             ClassLoaderJavaFileManager files = new ClassLoaderJavaFileManager(standard, parent);
             JavaFileObject selected =
                     files.getJavaFileForInput(StandardLocation.CLASS_PATH, laterName, JavaFileObject.Kind.CLASS);
+            assertThat(connectionArchive.get()).isNull();
             try (InputStream input = selected.openInputStream()) {
                 assertThat(input.readAllBytes()).isNotEmpty();
             }
 
             assertThat(connectionArchive.get()).isNotNull();
+            JarFile firstRead = connectionArchive.get();
+            try (InputStream input = selected.openInputStream()) {
+                assertThat(input.readAllBytes()).isNotEmpty();
+            }
+            assertThat(connectionArchive.get()).isSameAs(firstRead);
             assertThatThrownBy(() -> connectionArchive.get().getJarEntry(laterEntry)).isInstanceOf(
                     IllegalStateException.class);
             // This class has not been loaded yet, so a cached Class cannot conceal a closed parent archive.

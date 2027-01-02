@@ -22,6 +22,8 @@ import com.alibaba.compileflow.engine.ProcessExecutionOptions;
 import com.alibaba.compileflow.engine.ProcessRef;
 import com.alibaba.compileflow.engine.ProcessResult;
 import com.alibaba.compileflow.engine.ProcessTrigger;
+import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
+import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import com.alibaba.compileflow.engine.test.support.helpers.ProcessEngineTestFactory;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -69,6 +71,32 @@ class ProcessVariableBoundaryIntegrationTest {
                     new SupersetInput(15, 25, 999), TypedOutput.class, ProcessExecutionOptions.defaults());
 
             assertRejected(result);
+        }
+    }
+
+    @Test
+    void triggerConvertsFloatingPointStateWithoutChangingIntegralValuesInEitherMode() {
+        ProcessDefinition definition = ProcessDefinition.inline(ProcessModelType.TBBPM, "trigger.exact",
+                """
+                <bpm code="trigger.exact">
+                  <var name="value" dataType="java.lang.Long" inOutType="return"/>
+                  <start id="start"><transition to="resume"/></start>
+                  <waitTask id="resume"><transition to="end"/></waitTask>
+                  <end id="end"/>
+                </bpm>
+                """);
+        for (ProcessRuntimeMode mode : ProcessRuntimeMode.values()) {
+            ProcessEngineConfig config = ProcessEngineConfig.builder().runtimeMode(mode).build();
+            try (ProcessEngine engine = ProcessEngineTestFactory.create(config)) {
+                Map<Number, Long> cases = Map.of(1_000_000_128f, 1_000_000_128L, 1_000_000_000_000_000_128d,
+                        1_000_000_000_000_000_128L, (double) Long.MIN_VALUE, Long.MIN_VALUE);
+                cases.forEach((value, expected) -> {
+                    ProcessResult<Map<String, Object>> result =
+                            engine.trigger(definition, ProcessTrigger.at("resume"), Map.of("value", value));
+                    assertThat(result.isSuccess()).as("%s: %s", mode, value).isTrue();
+                    assertThat(result.getOutput()).containsEntry("value", expected);
+                });
+            }
         }
     }
 

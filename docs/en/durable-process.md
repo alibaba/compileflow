@@ -151,6 +151,10 @@ Reading a committed result needs only the declared return types. It does not loa
 
 ## Wait and complete
 
+A Run can hold up to 4,096 outstanding occurrences, including completed results awaiting consumption. At the limit
+the worker first consumes the available result with the lowest occurrence sequence. If none is ready, the Run waits for a wake-up. The Store
+rechecks capacity in the same transaction that consumes results and creates new occurrences.
+
 To deliver Wait notifications, at least one running worker sharing the Store needs a declared `DurableOutboxSink` implementation.
 Declare a public implementation with a public no-argument constructor using `@ExtensionRealization`, and list its class name in
 `META-INF/services/com.alibaba.compileflow.common.extension.Extension`.
@@ -198,7 +202,9 @@ apply, including explicit null. Wait outputs do not declare a separate type. Sou
 the Wait, and business outputs cannot target that Wait's `outcomeVariable` or `resolvedAtVariable`.
 Durable allows at most 1,024 outputs per Wait and 256 Unicode code points per output source, matching the completion API limits.
 
-Process variable names, Wait output sources, and Effect input targets cannot use the reserved storage keys `@class`, `@type`, or `$type`. Preparation rejects these keys and Waits whose field names, JSON structure, and typed values already require more than the default 256 KiB budget at a minimum. Completion still checks the entire payload with its actual values.
+Process variable names, Wait output sources, and Effect input targets cannot use the reserved storage keys `@class`, `@type`, or `$type`. Registration reports `DURABLE_RESERVED_JSON_FIELD` for these keys. Rename the fields before registering the definition.
+
+Preparation also rejects Waits whose field names, JSON structure, and typed values require more than the default 256 KiB budget even at their minimum size. Completion still checks the entire payload with its actual values.
 
 While the Run and completed Wait record remain queryable, resubmitting the same token and canonical typed result makes no further write; a different result conflicts. Object field order is insignificant, but list order, decimal scale, and explicit null remain significant. Completion values do not undergo implicit numeric widening or narrowing. After the process consumes the Wait result, retention cleanup can delete its completion record even while the Run is still active. The token then becomes invalid. Cancelled Waits cannot be completed, and a token cannot complete a different Wait.
 
@@ -343,6 +349,8 @@ Do not combine the variable with static recovery attributes.
 
 Neither error creates an Effect, triggers dispatch or retries, or falls back to manual recovery. The failure commit records
 any boundary results already consumed during the turn, including a completed Wait. See the [Effect policy reference](specifications/tbbpm.md#34-durable-timer-and-effect-actions) for limits.
+
+Correct the plan or its input before starting a new Run.
 
 Preparing process structure does not resolve or construct application components. Resolving a host component, constructing a Java object, evaluating a script, or invoking a method may already send a request to an external system. An exception, timeout, or lost worker after that point leaves the Effect `UNKNOWN` if its external outcome cannot be established. For a clear business rejection, return a value of the declared type and handle it in a conditional branch of the process.
 

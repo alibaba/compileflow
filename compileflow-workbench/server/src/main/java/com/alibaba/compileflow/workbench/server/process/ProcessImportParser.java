@@ -89,8 +89,9 @@ final class ProcessImportParser {
     private static ImportedProcess tbbpm(XMLStreamReader reader) throws XMLStreamException {
         String code = attribute(reader, "code");
         String name = optionalAttribute(reader, "name");
+        String description = reader.getAttributeValue(XMLConstants.NULL_NS_URI, "description");
         consumeElement(reader);
-        return new ImportedProcess(code, name, ProcessModelType.TBBPM);
+        return new ImportedProcess(code, name, ProcessModelType.TBBPM, description);
     }
 
     private static void consumeElement(XMLStreamReader reader) throws XMLStreamException {
@@ -110,30 +111,51 @@ final class ProcessImportParser {
 
     private static ImportedProcess bpmn(XMLStreamReader reader) throws XMLStreamException {
         ImportedProcess imported = null;
-        int depth = 1;
         while (reader.hasNext()) {
             int event = reader.next();
+            if (event == XMLStreamConstants.END_ELEMENT) {
+                break;
+            }
             if (event == XMLStreamConstants.START_ELEMENT) {
-                depth++;
-                if (depth == 2 && "process".equals(reader.getLocalName())
-                        && BPMN_MODEL_NAMESPACE.equals(reader.getNamespaceURI())) {
-                    if (imported != null) {
-                        throw new IllegalArgumentException("Imported BPMN must contain exactly one process");
-                    }
-                    imported = new ImportedProcess(attribute(reader, "id"), optionalAttribute(reader, "name"),
-                            ProcessModelType.BPMN);
+                if (!"process".equals(reader.getLocalName()) || !BPMN_MODEL_NAMESPACE.equals(reader.getNamespaceURI())) {
+                    consumeElement(reader);
+                    continue;
                 }
-            } else if (event == XMLStreamConstants.END_ELEMENT) {
-                depth--;
-                if (depth == 0) {
-                    break;
+                if (imported != null) {
+                    throw new IllegalArgumentException("Imported BPMN must contain exactly one process");
                 }
+                imported = bpmnProcess(reader);
             }
         }
         if (imported == null) {
             throw new IllegalArgumentException("Imported BPMN must contain exactly one process");
         }
         return imported;
+    }
+
+    private static ImportedProcess bpmnProcess(XMLStreamReader reader) throws XMLStreamException {
+        String code = attribute(reader, "id");
+        String name = optionalAttribute(reader, "name");
+        String description = null;
+        while (reader.hasNext()) {
+            int event = reader.next();
+            if (event == XMLStreamConstants.END_ELEMENT) {
+                break;
+            }
+            if (event == XMLStreamConstants.START_ELEMENT) {
+                if ("documentation".equals(reader.getLocalName())
+                        && BPMN_MODEL_NAMESPACE.equals(reader.getNamespaceURI())) {
+                    if (description != null) {
+                        throw new IllegalArgumentException("Imported BPMN process has multiple documentation elements");
+                    }
+                    description = reader.getElementText();
+                } else {
+                    // Nested nodes may have their own documentation.
+                    consumeElement(reader);
+                }
+            }
+        }
+        return new ImportedProcess(code, name, ProcessModelType.BPMN, description);
     }
 
     private static String attribute(XMLStreamReader reader, String name) {
@@ -308,7 +330,7 @@ final class ProcessImportParser {
         }
     }
 
-    record ImportedProcess(String code, String name, ProcessModelType type) {}
+    record ImportedProcess(String code, String name, ProcessModelType type, String description) {}
 
     record ImportedDocument(ImportedProcess process, String xml) {}
 }

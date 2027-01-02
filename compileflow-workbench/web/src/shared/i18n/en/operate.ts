@@ -451,6 +451,13 @@ const enOperate = {
   'process.projectionPending': 'Version saved. Artifact projection is incomplete.',
   'process.projectionRetry':
     'Retry publication of this draft revision on this page to reuse the saved version. Wait for projection to complete before changing the route.',
+  'process.publishCommitted': 'Version saved. Check runtime readiness.',
+  'process.publishUnknown': 'Publication could not be confirmed.',
+  'process.publishRecovery':
+    'Check published versions. Publishing the same draft revision again retries the original request.',
+  'process.discardPending': 'Forget request',
+  'process.discardPendingWarning':
+    'This does not cancel a saved version. Publishing this revision again may create another version.',
   'process.publishError': 'Publication failed. Review the diagnostics.',
 
   'process.preflightNextSteps':
@@ -651,6 +658,9 @@ const enOperate = {
 
   'deployment.canaryPromoted': 'Full-traffic route committed for the candidate',
 
+  'deployment.commitPending': 'Route saved. Check the current route and runtime readiness.',
+  'deployment.commitUnknown':
+    'Route change unconfirmed. Check deployment history and the current route before retrying.',
   'deployment.canaryPromoteError': 'Could not promote the candidate.',
 
   'deployment.promoteConfirm': 'Confirm full rollout',
@@ -756,12 +766,17 @@ const enOperate = {
   'deployment.wizard.canaryNeedsStable':
     'Canary rollout requires a stable version. For the first deployment to this alias, choose All at once.',
 
+  'deployment.wizard.notCommitted':
+    'This attempt did not commit. Check earlier requests before retrying.',
+  'deployment.wizard.originalRoute': 'Original request revision {{revision}}',
+  'deployment.wizard.retryReceipt': 'Retrieve deployment',
+  'deployment.wizard.alreadyStable': 'This version already receives all traffic for this alias.',
   'deployment.wizard.routeConflict': 'The active route changed',
   'deployment.wizard.routeConflictDescription':
     'The route changed, so this deployment was not committed. Load and review the latest route before deploying.',
   'deployment.wizard.reloadRoute': 'Refresh route',
   'deployment.wizard.routeReloadFailed':
-    'Could not load the route. The original request is retained. Retry before confirming deployment.',
+    'Could not read the route. No new deployment was submitted. Retry reading before confirming.',
   'deployment.wizard.refreshedRouteRevision': 'Current route revision: {{revision}}',
   'deployment.wizard.reviewRefreshedRoute':
     'Review the latest route below. The change is submitted only when you click Deploy.',

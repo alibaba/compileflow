@@ -553,6 +553,45 @@ class DefaultProcessRuntimeLoaderTest {
     }
 
     @Test
+    void abandonedWarmUpSkipsUnstartedWorkAndDoesNotPublishLateResults() throws Exception {
+        AtomicInteger compilations = new AtomicInteger();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ProcessRuntimeFactory factory =
+                (source, classLoader) -> {
+            compilations.incrementAndGet();
+            started.countDown();
+            await(release);
+            return TEST_RUNTIME;
+        };
+        try (TestHarness harness = TestHarness.create(factory, Duration.ofSeconds(1), 1)) {
+            ClassLoader loader = getClass().getClassLoader();
+            ProcessRuntimeRequest first = inline("first", "<process/>");
+            ProcessRuntimeRequest second = inline("second", "<process/>");
+            var batch = callers.submit(() -> harness.service.loadExactBatch(loader, first, second));
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> batch.get(5, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOfSatisfying(CompileFlowException.class, failure -> assertThat(failure.getContext())
+                        .containsEntry("cause", "TIMEOUT"));
+            } finally {
+                release.countDown();
+            }
+            // The single worker must finish draining the abandoned batch before this barrier.
+            harness.executors
+                .runtimeLoad()
+                .submit(() -> {})
+                .get(5, TimeUnit.SECONDS);
+            assertThat(compilations).hasValue(1);
+            assertThat(harness.cache.size()).isZero();
+            harness.service.loadExactBatch(loader, first, second);
+            assertThat(compilations).hasValue(3);
+            assertThat(harness.cache.size()).isEqualTo(2);
+        }
+    }
+
+    @Test
     void synchronousWaitTimeoutDoesNotCancelSharedCompilation() throws Exception {
         AtomicInteger compilations = new AtomicInteger();
         CountDownLatch releaseCompilation = new CountDownLatch(1);
@@ -917,6 +956,104 @@ class DefaultProcessRuntimeLoaderTest {
         assertThat(compilations).hasValue(2);
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void exactBatchDoesNotQueueOneTaskPerDefinition(int concurrency) throws Exception {
+        CountDownLatch active = new CountDownLatch(concurrency);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger compilations = new AtomicInteger();
+        ProcessRuntimeFactory factory =
+                (compiled, loader) -> {
+            compilations.incrementAndGet();
+            active.countDown();
+            await(release);
+            return TEST_RUNTIME;
+        };
+        try (TestHarness harness = TestHarness.create(DefaultProcessRuntimeLoaderTest::compilation, factory,
+                Duration.ofSeconds(10), concurrency, 0)) {
+            ProcessRuntimeRequest first = inline("first", "<process/>");
+            ProcessRuntimeRequest second = inline("second", "<process/>");
+            ProcessRuntimeRequest third = inline("third", "<process/>");
+            ClassLoader loader = getClass().getClassLoader();
+            var batch = callers.submit(() -> harness.service.loadExactBatch(loader, first, second, first, third));
+            try {
+                assertThat(active.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(compilations).hasValue(concurrency);
+            } finally {
+                release.countDown();
+            }
+            batch.get(5, TimeUnit.SECONDS);
+            assertThat(harness.executors.runtimeLoadMetrics().rejectedCount()).isZero();
+            assertThat(harness.cache.size()).isEqualTo(3);
+            assertThat(compilations).hasValue(3);
+        }
+    }
+
+    @Test
+    void saturatedRuntimeExecutorReportsCapacityInsteadOfInvalidSource() {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        try (TestHarness harness = TestHarness.create(DefaultProcessRuntimeLoaderTest::compilation,
+                (compiled, loader) -> TEST_RUNTIME, TEST_TIMEOUT, 1, 0)) {
+            harness.executors.runtimeLoad().execute(() -> {
+                started.countDown();
+                await(release);
+            });
+            try {
+                await(started);
+                ClassLoader loader = getClass().getClassLoader();
+                ProcessRuntimeRequest first = inline("first", "<process/>");
+                ProcessRuntimeRequest second = inline("second", "<process/>");
+                assertThatThrownBy(() -> harness.service.loadExactBatch(loader, first, second))
+                    .isInstanceOfSatisfying(CompileFlowException.class, failure -> assertThat(failure.getErrorCode())
+                        .isEqualTo(ErrorCode.CF_EXEC_005));
+                assertThatThrownBy(() -> harness.service.loadExactSync(first, loader))
+                    .isInstanceOfSatisfying(CompileFlowException.class, failure -> assertThat(failure.getErrorCode())
+                        .isEqualTo(ErrorCode.CF_EXEC_005));
+                assertThat(harness.cache.size()).isZero();
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void rejectedWarmUpDoesNotWaitForOrCancelJoinedCompilation() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ProcessRuntimeFactory factory =
+                (compiled, loader) -> {
+            started.countDown();
+            await(release);
+            return TEST_RUNTIME;
+        };
+        try (TestHarness harness =
+                TestHarness.create(DefaultProcessRuntimeLoaderTest::compilation, factory, Duration.ofSeconds(30), 1, 0)) {
+            ClassLoader loader = getClass().getClassLoader();
+            ProcessRuntimeRequest shared = inline("shared", "<process/>");
+            ProcessRuntimeRequest rejected = inline("rejected", "<process/>");
+            var original = callers.submit(() -> harness.service.loadExactSync(shared, loader));
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                var batch = callers.submit(() -> harness.service.loadExactBatch(loader, shared, rejected));
+                assertThatThrownBy(() -> batch.get(5, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOfSatisfying(CompileFlowException.class, failure -> {
+                        assertThat(failure.getErrorCode()).isEqualTo(ErrorCode.CF_EXEC_005);
+                        assertThat(failure).hasMessageContaining("[rejected]");
+                        assertThat(failure.getSuppressed()).singleElement().isInstanceOf(
+                                RejectedExecutionException.class);
+                    });
+                assertThat(original.isDone()).isFalse();
+            } finally {
+                release.countDown();
+            }
+            ProcessRuntimeEntry compiled = original.get(5, TimeUnit.SECONDS);
+            assertThat(harness.cache.getIfPresent(compiled.getRuntimeIdentity())).isSameAs(compiled);
+            assertThat(harness.cache.size()).isOne();
+        }
+    }
+
     @Test
     void exactBatchWarmsRuntimesWithoutCreatingBindings() {
         ProcessRuntimeRequest first = inline("order.checkout", "<process id='first'/>");
@@ -1061,12 +1198,17 @@ class DefaultProcessRuntimeLoaderTest {
 
         private static TestHarness create(Function<ProcessDefinitionSnapshot, ProcessSemanticCompilation> frontend,
                 ProcessRuntimeFactory runtimeFactory, Duration timeout, int runtimeLoadMaxConcurrency) {
+            return create(frontend, runtimeFactory, timeout, runtimeLoadMaxConcurrency, 4);
+        }
+
+        private static TestHarness create(Function<ProcessDefinitionSnapshot, ProcessSemanticCompilation> frontend,
+                ProcessRuntimeFactory runtimeFactory, Duration timeout, int runtimeLoadMaxConcurrency, int maxPending) {
             DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
             ProcessEngineExecutors executors = ProcessEngineExecutors.create("compilation-service-test",
                     ProcessExecutorConfig
                         .builder()
                         .runtimeLoadMaxConcurrency(runtimeLoadMaxConcurrency)
-                        .runtimeLoadMaxPending(4)
+                        .runtimeLoadMaxPending(maxPending)
                         .actionTimeoutMaxConcurrency(1)
                         .build());
             DefaultProcessRuntimeLoader service = new DefaultProcessRuntimeLoader(cache,

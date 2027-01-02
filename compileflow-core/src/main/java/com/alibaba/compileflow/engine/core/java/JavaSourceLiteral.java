@@ -14,6 +14,7 @@
 package com.alibaba.compileflow.engine.core.java;
 
 import java.util.Objects;
+import java.util.StringJoiner;
 import org.apache.commons.text.StringEscapeUtils;
 
 /**
@@ -24,6 +25,7 @@ import org.apache.commons.text.StringEscapeUtils;
  */
 public final class JavaSourceLiteral {
     private static final int MAX_CHARS_PER_LITERAL = 16_000;
+    private static final int MAX_ESCAPED_LINE_CHARS = 96;
 
     private JavaSourceLiteral() {
     }
@@ -39,22 +41,48 @@ public final class JavaSourceLiteral {
      * @return Java source expression
      */
     public static String stringExpression(String value) {
-        String source = Objects.requireNonNull(value, "value");
-        if (source.length() <= MAX_CHARS_PER_LITERAL) {
-            return literal(source);
-        }
-        return builderExpression(source);
+        return expression(value, "");
     }
 
-    private static String builderExpression(String source) {
-        StringBuilder expression = new StringBuilder(source.length() + source.length() / MAX_CHARS_PER_LITERAL * 24);
+    /**
+     * Wraps long script literals across source lines at the given indentation.
+     *
+     * @param value source string
+     * @param continuationIndent number of four-space indentation levels
+     * @return Java source expression
+     */
+    public static String readableStringExpression(String value, int continuationIndent) {
+        return expression(value, "\n" + "    ".repeat(continuationIndent));
+    }
+
+    private static String expression(String source, String lineBreak) {
+        Objects.requireNonNull(source, "value");
+        if (source.length() <= MAX_CHARS_PER_LITERAL) {
+            return literal(source, lineBreak);
+        }
+        // Let javac fold the display lines of each safe constant. One append per
+        // line would make the compiler recurse through the entire fluent chain.
+        StringBuilder expression = new StringBuilder(source.length());
         expression.append("new StringBuilder(").append(source.length()).append(')');
+        String continuation = lineBreak.isEmpty() ? "" : lineBreak + "    ";
         for (int from = 0; from < source.length(); ) {
-            int to = Math.min(from + MAX_CHARS_PER_LITERAL, source.length());
-            expression.append(".append(").append(literal(source.substring(from, to))).append(')');
+            int to = chunkEnd(source, from, MAX_CHARS_PER_LITERAL);
+            expression
+                .append(lineBreak)
+                .append(".append(")
+                .append(literal(source.substring(from, to), continuation))
+                .append(')');
             from = to;
         }
-        return expression.append(".toString()").toString();
+        return expression.append(lineBreak).append(".toString()").toString();
+    }
+
+    private static int chunkEnd(String value, int from, int size) {
+        int to = from + Math.min(size, value.length() - from);
+        if (to < value.length() && Character.isSurrogatePair(value.charAt(to - 1), value.charAt(to))) {
+            to--;
+        }
+        return to;
     }
 
     /**
@@ -73,7 +101,21 @@ public final class JavaSourceLiteral {
         return "'" + escaped + "'";
     }
 
-    private static String literal(String value) {
-        return "\"" + StringEscapeUtils.escapeJava(value) + "\"";
+    private static String literal(String value, String lineBreak) {
+        if (lineBreak.isEmpty() || value.isEmpty()) {
+            return "\"" + StringEscapeUtils.escapeJava(value) + "\"";
+        }
+        StringJoiner lines = new StringJoiner("\"" + lineBreak + "+ \"", "\"", "\"");
+        for (int from = 0; from < value.length(); ) {
+            int to = chunkEnd(value, from, MAX_ESCAPED_LINE_CHARS);
+            String escaped = StringEscapeUtils.escapeJava(value.substring(from, to));
+            while (escaped.length() > MAX_ESCAPED_LINE_CHARS) {
+                to = chunkEnd(value, from, (to - from) / 2);
+                escaped = StringEscapeUtils.escapeJava(value.substring(from, to));
+            }
+            lines.add(escaped);
+            from = to;
+        }
+        return lines.toString();
     }
 }

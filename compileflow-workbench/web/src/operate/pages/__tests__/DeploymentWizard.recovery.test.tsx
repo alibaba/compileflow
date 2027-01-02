@@ -115,6 +115,7 @@ async function reachDeploymentConfirmation(renderPage = renderWizard, waitForRou
   await waitFor(() => expect(wizardButton('common.next')).toBeEnabled())
   fireEvent.click(wizardButton('common.next'))
   if (waitForRoute) await waitFor(() => expect(wizardButton('deployment.deploy')).toBeEnabled())
+  else await screen.findByText(i18n.t('deployment.wizard.confirmTitle'))
   return rendered
 }
 
@@ -621,6 +622,86 @@ describe('DeploymentWizard recovery', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('submits the reviewed revision even when the route changes before confirmation', async () => {
+    let authority = { ...initialRoute, revision: '9007199254740993' }
+    vi.mocked(getDeploymentRoute).mockImplementation(async () => authority)
+    vi.mocked(createDeployment).mockRejectedValue(deploymentProblem(409, 'CONCURRENT_MODIFICATION'))
+    await reachDeploymentConfirmation()
+    expect(screen.getByText('v1')).toBeVisible()
+    expect(
+      screen.getByText(
+        i18n.t('deployment.wizard.refreshedRouteRevision', { revision: authority.revision })
+      )
+    ).toBeVisible()
+    authority = { ...initialRoute, stableVersion: 'v3', revision: '9007199254740994' }
+    fireEvent.click(wizardButton('deployment.deploy'))
+    await screen.findByText(i18n.t('deployment.wizard.routeConflict'))
+    expect(getDeploymentRoute).toHaveBeenCalledOnce()
+    expect(createDeployment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRouteRevision: '9007199254740993',
+        version: 'v2',
+      })
+    )
+  })
+
+  it('blocks deployment until an initial route read succeeds and preserves retirement revisions', async () => {
+    vi.mocked(getDeploymentRoute)
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce({ ...initialRoute, stableVersion: undefined, revision: '4' })
+    vi.mocked(createDeployment).mockRejectedValue(deploymentProblem(409, 'CONCURRENT_MODIFICATION'))
+    await reachDeploymentConfirmation(renderWizard, false)
+    await screen.findByText(i18n.t('deployment.wizard.initialRouteFailed'))
+    expect(wizardButton('deployment.deploy')).toBeDisabled()
+    expect(createDeployment).not.toHaveBeenCalled()
+    fireEvent.click(wizardButton('deployment.wizard.reloadRoute'))
+    await screen.findByText(i18n.t('deployment.retiredAlias'))
+    fireEvent.click(wizardButton('deployment.deploy'))
+    await screen.findByText(i18n.t('deployment.wizard.routeConflict'))
+    expect(createDeployment).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedRouteRevision: '4' })
+    )
+  })
+
+  it('displays the active candidate and weight and refuses to replace it', async () => {
+    vi.mocked(getDeploymentRoute).mockResolvedValue({
+      ...initialRoute,
+      candidateVersion: 'v4',
+      candidateWeightBps: 1250,
+    })
+    await reachDeploymentConfirmation(renderWizard, false)
+    await screen.findByText(i18n.t('deployment.activeCanary'))
+    expect(screen.getByText('v4')).toBeVisible()
+    expect(screen.getByText(/1250 bps/)).toBeVisible()
+    expect(wizardButton('deployment.deploy')).toBeDisabled()
+    expect(createDeployment).not.toHaveBeenCalled()
+  })
+
+  it('offers the same receipt when local preparation failed after a commit', async () => {
+    vi.mocked(getDeploymentRoute).mockResolvedValue(initialRoute)
+    vi.mocked(createDeployment).mockRejectedValue({
+      isAxiosError: true,
+      response: {
+        status: 503,
+        data: {
+          title: 'Convergence',
+          detail: 'Runtime not ready',
+          code: 'CONVERGENCE_FAILED',
+          commitOutcome: 'COMMITTED',
+        },
+      },
+    })
+    await reachDeploymentConfirmation()
+    fireEvent.click(wizardButton('deployment.deploy'))
+    await screen.findByText(i18n.t('deployment.commitPending'))
+    expect(message.error).not.toHaveBeenCalled()
+    fireEvent.click(wizardButton('deployment.wizard.retryReceipt'))
+    await waitFor(() => expect(createDeployment).toHaveBeenCalledTimes(2))
+    const [first, retry] = vi.mocked(createDeployment).mock.calls
+    expect(retry).toEqual(first)
+    expect(getDeploymentRoute).toHaveBeenCalledOnce()
+  })
+
   it('advances only one step when Next is clicked twice during validation', async () => {
     const process = processes.data[0]
     vi.mocked(listPublishedProcesses).mockResolvedValue(catalog)
@@ -727,7 +808,7 @@ describe('DeploymentWizard recovery', () => {
     async (routeState) => {
       const latest =
         routeState === 'changed'
-          ? { ...initialRoute, stableVersion: 'v3', candidateVersion: 'v4', revision: '2' }
+          ? { ...initialRoute, stableVersion: 'v3', revision: '2' }
           : undefined
       vi.mocked(getDeploymentRoute)
         .mockResolvedValueOnce(initialRoute)
@@ -738,6 +819,7 @@ describe('DeploymentWizard recovery', () => {
       await reachDeploymentConfirmation()
       fireEvent.click(wizardButton('deployment.deploy'))
       await waitFor(() => expect(message.error).toHaveBeenCalledTimes(1))
+      expect(message.error).toHaveBeenCalledWith(i18n.t('deployment.wizard.routeConflict'))
       expect(getDeploymentRoute).toHaveBeenCalledTimes(1)
       expect(createDeployment).toHaveBeenCalledTimes(1)
 
@@ -756,7 +838,9 @@ describe('DeploymentWizard recovery', () => {
       )
       if (latest) {
         expect(screen.getByText('v3')).toBeVisible()
-        expect(screen.getByText('v4')).toBeVisible()
+        const candidates = screen.getAllByText(i18n.t('deployment.wizard.noCandidate'))
+        expect(candidates).toHaveLength(2)
+        for (const candidate of candidates) expect(candidate).toBeVisible()
       } else {
         expect(screen.getByText(i18n.t('deployment.wizard.routeAbsent'))).toBeVisible()
       }
@@ -837,6 +921,9 @@ describe('DeploymentWizard recovery', () => {
     await reachDeploymentConfirmation()
     fireEvent.click(wizardButton('deployment.deploy'))
     await waitFor(() => expect(message.error).toHaveBeenCalledTimes(1))
+    expect(message.error).toHaveBeenCalledWith(
+      i18n.t(status === 503 ? 'deployment.wizard.deployFailed' : 'deployment.wizard.notCommitted')
+    )
     expect(
       screen.queryByRole('button', { name: i18n.t('deployment.wizard.reloadRoute') })
     ).not.toBeInTheDocument()

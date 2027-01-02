@@ -19,6 +19,7 @@ import {
   Button,
   Dropdown,
   Input,
+  Popconfirm,
   Select,
   Space,
   Spin,
@@ -31,6 +32,11 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
+import {
+  commandIntent,
+  commitOutcome,
+  publicationPreviewIntent,
+} from '@/operate/api/commandRecovery'
 import {
   createProcess,
   deleteProcess,
@@ -65,7 +71,7 @@ import { DEFAULT_TBBPM_XML, TBBPM_STARTER_XML } from '@/shared/processes/tbbpmTe
 import {
   PublicationDiagnostics,
   publicationFailureFor,
-  type PublicationFailure,
+  type PublicationFailure as PublicationDiagnostic,
 } from './PublicationDiagnostics'
 import { PublicationHistory, latestPublicationVersion } from './PublicationHistory'
 import { usePublicationPreview } from './PublicationPreview'
@@ -100,6 +106,10 @@ const PROCESS_FILTER_PARSERS: FilterParsers<ProcessFilterState> = {
   },
 }
 
+interface PublicationFailure extends PublicationDiagnostic {
+  pending?: { title: string; discard: () => void }
+}
+
 interface Review {
   code: string
   version?: string
@@ -117,7 +127,7 @@ interface ProcessManagementState {
   handleDuplicate: (code: string, name: string) => Promise<void>
   handleImportXml: (file: File) => Promise<boolean>
   handlePublish: (code: string, revision: string) => Promise<void>
-  publicationIntent: (code: string, revision: string) => { intent: string; idempotencyKey: string }
+  publicationIntent: (code: string, revision: string) => { idempotencyKey: string }
   keywordInput: string
   loadError: boolean
   loading: boolean
@@ -293,6 +303,66 @@ function useProcessImport(
   )
 }
 
+function useProcessPublication(
+  beginMutation: () => boolean,
+  endMutation: () => void,
+  activeReload: { current: (() => Promise<void>) | null },
+  message: ReturnType<typeof App.useApp>['message'],
+  t: TFunction,
+  onReview?: ReviewPublication
+) {
+  const [publicationFailure, setPublicationFailure] = useState<PublicationFailure | null>(null)
+  const handlePublish = useCallback(
+    async (code: string, revision: string) => {
+      if (!beginMutation()) return
+      const intent = commandIntent(['publish', code, revision])
+      setPublicationFailure(null)
+      try {
+        const release = await publishProcess(code, revision, intent.key)
+        intent.release()
+        if (!activeReload.current) return
+        message.success(t('process.publishSuccess'))
+        if (isOperateMockMode()) onReview?.({ code, version: release.version })
+        void activeReload.current()
+      } catch (error) {
+        if (!activeReload.current) return
+        const failure = publicationFailureFor(error, code, revision, t)
+        const outcome = commitOutcome(error)
+        if (failure.projectionPending || outcome !== 'NOT_COMMITTED') {
+          const title = failure.projectionPending
+            ? 'process.projectionPending'
+            : outcome === 'COMMITTED'
+              ? 'process.publishCommitted'
+              : 'process.publishUnknown'
+          message.warning(t(title))
+          setPublicationFailure({
+            ...(failure.projectionPending
+              ? failure
+              : { processCode: code, messages: [t('process.publishRecovery')] }),
+            pending: {
+              title,
+              discard: () => {
+                intent.release()
+                setPublicationFailure(null)
+              },
+            },
+          })
+          void activeReload.current()
+          return
+        }
+        logger.error('Failed to publish process', toError(error), { code })
+        setPublicationFailure(failure)
+        message.error(t('process.publishError'))
+      } finally {
+        endMutation()
+      }
+    },
+    [activeReload, beginMutation, endMutation, message, t, onReview]
+  )
+
+  return { handlePublish, publicationFailure }
+}
+
 export function useProcessManagementData(
   t: TFunction,
   navigate: Navigate,
@@ -302,9 +372,15 @@ export function useProcessManagementData(
   const filters = useProcessFilters()
   const { processes, loading, loadError, total, loadProcesses, activeReload } =
     useProcessListData(filters)
-  const publicationIntents = useRef(new Map<string, string>())
-  const [publicationFailure, setPublicationFailure] = useState<PublicationFailure | null>(null)
   const { beginMutation, endMutation, mutating } = useProcessMutationLock(activeReload)
+  const { handlePublish, publicationFailure } = useProcessPublication(
+    beginMutation,
+    endMutation,
+    activeReload,
+    message,
+    t,
+    onReview
+  )
   const handleImportXml = useProcessImport(beginMutation, endMutation, activeReload, message, t)
   const handleDelete = useCallback(
     async (code: string, revision: string) => {
@@ -389,38 +465,6 @@ export function useProcessManagementData(
     [beginMutation, endMutation, navigate, t]
   )
 
-  const publicationIntent = useCallback((code: string, revision: string) => {
-    const intent = `${code}\u0000${revision}`
-    const idempotencyKey = publicationIntents.current.get(intent) ?? createUniqueId()
-    publicationIntents.current.set(intent, idempotencyKey)
-    return { intent, idempotencyKey }
-  }, [])
-  const handlePublish = useCallback(
-    async (code: string, revision: string) => {
-      if (!beginMutation()) return
-      const { intent, idempotencyKey } = publicationIntent(code, revision)
-      setPublicationFailure(null)
-      try {
-        const release = await publishProcess(code, revision, idempotencyKey)
-        publicationIntents.current.delete(intent)
-        if (!activeReload.current) return
-        message.success(t('process.publishSuccess'))
-        if (isOperateMockMode()) onReview?.({ code, version: release.version })
-        void activeReload.current()
-      } catch (error) {
-        if (!activeReload.current) return
-        logger.error('Failed to publish process', toError(error), { code })
-        const failure = publicationFailureFor(error, code, revision, t)
-        setPublicationFailure(failure)
-        if (failure.projectionPending) message.warning(t('process.projectionPending'))
-        else message.error(t('process.publishError'))
-      } finally {
-        endMutation()
-      }
-    },
-    [beginMutation, endMutation, message, publicationIntent, t, onReview]
-  )
-
   return {
     activeFilters: filters.activeFilters,
     clearFilters: filters.clearFilters,
@@ -431,7 +475,7 @@ export function useProcessManagementData(
     handleDuplicate,
     handleImportXml,
     handlePublish,
-    publicationIntent,
+    publicationIntent: publicationPreviewIntent,
     publicationFailure,
     keywordInput: filters.keywordInput,
     loadError,
@@ -827,9 +871,19 @@ function ProcessManagement() {
       {dialog}
       {state.publicationFailure && (
         <Alert
-          type={state.publicationFailure.projectionPending ? 'warning' : 'error'}
+          type={state.publicationFailure.pending ? 'warning' : 'error'}
           showIcon
-          title={`${t(state.publicationFailure.projectionPending ? 'process.projectionPending' : 'process.publishError')} (${state.publicationFailure.processCode})`}
+          title={`${t(state.publicationFailure.pending?.title ?? 'process.publishError')} (${state.publicationFailure.processCode})`}
+          action={
+            state.publicationFailure.pending && (
+              <Popconfirm
+                title={t('process.discardPendingWarning')}
+                onConfirm={state.publicationFailure.pending.discard}
+              >
+                <Button disabled={state.loading}>{t('process.discardPending')}</Button>
+              </Popconfirm>
+            )
+          }
           description={
             <PublicationDiagnostics
               failure={state.publicationFailure}

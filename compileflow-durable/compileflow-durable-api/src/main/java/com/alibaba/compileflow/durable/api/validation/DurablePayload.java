@@ -34,11 +34,22 @@ import java.util.Set;
 public final class DurablePayload {
     public static final int MAX_INPUT_ENTRIES = 1_024;
     public static final int MAX_KEY_CHARACTERS = 256;
+    private static final Set<String> RESERVED_KEYS = Set.of("@class", "@type", "$type");
     private static final int DEFAULT_MAX_ENCODED_BYTES = 256 * 1024;
     private static final int MAX_DEPTH = 64;
     private static final int MAX_COLLECTION_ENTRIES = 100_000;
 
     private DurablePayload() {
+    }
+
+    /**
+     * Checks the same type metadata names at definition admission and on persisted JSON objects.
+     *
+     * @param key object field name
+     * @return whether a Durable codec rejects this field name
+     */
+    public static boolean isReservedKey(String key) {
+        return RESERVED_KEYS.contains(key);
     }
 
     /**

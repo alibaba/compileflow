@@ -417,6 +417,11 @@ const zhOperate = {
   'process.projectionPending': '版本已保存，制品投影尚未完成。',
   'process.projectionRetry':
     '请在当前页面对同一草稿修订重试发布，系统会沿用已保存的版本。确认投影完成后再调整路由。',
+  'process.publishCommitted': '版本已保存，请核对运行时就绪状态。',
+  'process.publishUnknown': '发布结果尚未确认。',
+  'process.publishRecovery': '请先查看已发布版本。再次发布同一草稿修订时，将重试原请求。',
+  'process.discardPending': '忘记本次请求',
+  'process.discardPendingWarning': '已保存的版本不会撤销。再次发布同一草稿修订可能创建另一个版本。',
   'process.publishError': '发布失败，请查看诊断信息。',
 
   'process.preflightNextSteps':
@@ -611,6 +616,8 @@ const zhOperate = {
 
   'deployment.canaryPromoted': '候选版本的全量路由已提交',
 
+  'deployment.commitPending': '路由已保存，请核对当前路由与运行时就绪状态。',
+  'deployment.commitUnknown': '路由变更尚未确认。请先核对部署历史与当前路由，再决定是否重试。',
   'deployment.canaryPromoteError': '候选版本全量发布失败。',
 
   'deployment.promoteConfirm': '确认全量发布',
@@ -705,11 +712,15 @@ const zhOperate = {
   'deployment.wizard.targetCandidateWeight': '变更后候选权重',
   'deployment.wizard.canaryNeedsStable': '灰度发布需要稳定版本。首次部署此别名时，请选择全量切换。',
 
+  'deployment.wizard.notCommitted': '本次请求未提交。请先核对之前的部署记录，再决定是否重试。',
+  'deployment.wizard.originalRoute': '原请求的路由修订号为 {{revision}}',
+  'deployment.wizard.retryReceipt': '查询已提交的部署',
+  'deployment.wizard.alreadyStable': '该版本已接收此别名的全部流量。',
   'deployment.wizard.routeConflict': '当前路由已变更',
   'deployment.wizard.routeConflictDescription':
     '路由已经变化，本次部署未提交。读取并核对最新路由后再部署。',
-  'deployment.wizard.reloadRoute': '刷新路由',
-  'deployment.wizard.routeReloadFailed': '无法读取路由，原请求已保留。请重试读取后再确认部署。',
+  'deployment.wizard.reloadRoute': '重新读取当前路由',
+  'deployment.wizard.routeReloadFailed': '读取路由失败，本次未发起新部署。请重试读取，再确认部署。',
   'deployment.wizard.refreshedRouteRevision': '当前路由修订号：{{revision}}',
   'deployment.wizard.reviewRefreshedRoute': '核对下方最新路由。点击「部署」后才会提交变更。',
   'deployment.wizard.currentStableVersion': '当前稳定版本',

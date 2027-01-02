@@ -18,233 +18,194 @@ import com.alibaba.compileflow.engine.ErrorCode;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeEntry;
 import com.alibaba.compileflow.engine.core.runtime.ProcessRuntimeIdentity;
 import com.alibaba.compileflow.engine.core.semantic.rules.SemanticText;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
-import com.google.common.cache.RemovalNotification;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /**
- * Default concurrent cache of engine-local process runtimes.
+ * Engine-local runtimes with lock-free lookups and serialized ownership changes.
+ *
+ * <p>Each resident identity is either unbound and eligible for eviction, or held by one or more
+ * version bindings. Each binding has its own independent set of owners. Only the final binding
+ * release removes a bound identity.</p>
  *
  * @author yusu
  */
 public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     private final Object mutationLock = new Object();
     private final int maxResidentRuntimes;
-    private final Cache<ProcessRuntimeIdentity, ProcessRuntimeEntry> runtimes;
-    private final Map<String, ProcessRuntimeIdentity> activeBindings = new ConcurrentHashMap<>();
-    private final Map<ProcessRuntimeIdentity, Set<String>> runtimeBindings = new HashMap<>();
-    private final Map<Retention, ProcessRuntimeIdentity> retainedBindings = new HashMap<>();
-    private final Map<String, Set<Retention>> bindingRetainers = new HashMap<>();
-    private final Map<ProcessRuntimeIdentity, ProcessRuntimeEntry> retainedRuntimes = new ConcurrentHashMap<>();
-    private final Map<ProcessRuntimeIdentity, Set<Retention>> runtimeRetainers = new HashMap<>();
+    private final Runnable beforeBindingRemoval;
+    private final Map<ProcessRuntimeIdentity, ProcessRuntimeEntry> runtimes = new ConcurrentHashMap<>();
+    private final Map<String, Binding> bindings = new ConcurrentHashMap<>();
+    // Mutation-only indexes. Exact lookups never acquire the lock or reorder the eviction list.
+    private final Set<ProcessRuntimeIdentity> evictable = new LinkedHashSet<>();
+    private final Map<ProcessRuntimeIdentity, Integer> bindingCounts = new HashMap<>();
 
     public DefaultProcessRuntimeCache(int maxResidentRuntimes) {
+        this(maxResidentRuntimes, () -> {});
+    }
+
+    public DefaultProcessRuntimeCache(int maxResidentRuntimes, Runnable beforeBindingRemoval) {
         if (maxResidentRuntimes <= 0) {
             throw new IllegalArgumentException("maxResidentRuntimes must be positive");
         }
         this.maxResidentRuntimes = maxResidentRuntimes;
-        this.runtimes = CacheBuilder
-            .newBuilder()
-            .maximumSize(maxResidentRuntimes)
-            .removalListener(this::onRuntimeRemoved)
-            .build();
+        this.beforeBindingRemoval = Objects.requireNonNull(beforeBindingRemoval, "beforeBindingRemoval");
     }
 
     @Override
     public ProcessRuntimeEntry getIfPresent(String bindingKey) {
-        Objects.requireNonNull(bindingKey, "bindingKey");
-        ProcessRuntimeIdentity runtimeIdentity = activeBindings.get(bindingKey);
-        if (runtimeIdentity == null) {
-            return null;
-        }
-        ProcessRuntimeEntry runtime = getRuntime(runtimeIdentity);
-        if (runtime == null) {
-            synchronized (mutationLock) {
-                if (getRuntime(runtimeIdentity) == null) {
-                    removeRuntimeMappings(runtimeIdentity);
-                }
-            }
-        }
-        return runtime;
+        Binding binding = bindings.get(Objects.requireNonNull(bindingKey, "bindingKey"));
+        return binding == null ? null : binding.runtime;
     }
 
     @Override
     public ProcessRuntimeEntry getIfPresent(ProcessRuntimeIdentity runtimeIdentity) {
-        return getRuntime(Objects.requireNonNull(runtimeIdentity, "runtimeIdentity"));
+        return runtimes.get(Objects.requireNonNull(runtimeIdentity, "runtimeIdentity"));
     }
 
     @Override
     public ProcessRuntimeEntry cacheExact(ProcessRuntimeEntry runtime) {
-        ProcessRuntimeEntry candidate = Objects.requireNonNull(runtime, "runtime");
-        ProcessRuntimeIdentity candidateIdentity = candidate.getRuntimeIdentity();
+        ProcessRuntimeIdentity identity = Objects.requireNonNull(runtime, "runtime").getRuntimeIdentity();
         synchronized (mutationLock) {
-            ProcessRuntimeEntry current = getRuntime(candidateIdentity);
+            ProcessRuntimeEntry current = runtimes.get(identity);
             if (current != null) {
                 return current;
             }
-            ensureCapacityFor(Set.of(candidateIdentity));
-            runtimes.put(candidateIdentity, candidate);
-            return candidate;
+            if (runtimes.size() == maxResidentRuntimes) {
+                evict(1, Set.of());
+            }
+            runtimes.put(identity, runtime);
+            evictable.add(identity);
+            return runtime;
         }
     }
 
     @Override
     public boolean conflictsWithImmutableBinding(String bindingKey, ProcessRuntimeIdentity runtimeIdentity) {
-        Objects.requireNonNull(bindingKey, "bindingKey");
         Objects.requireNonNull(runtimeIdentity, "runtimeIdentity");
-        synchronized (mutationLock) {
-            ProcessRuntimeIdentity currentIdentity = activeRuntimeIdentity(bindingKey);
-            return currentIdentity != null && !currentIdentity.equals(runtimeIdentity);
-        }
+        ProcessRuntimeEntry current = getIfPresent(bindingKey);
+        return current != null && !current.getRuntimeIdentity().equals(runtimeIdentity);
     }
 
     @Override
     public InstallResult installAndRetainBatch(List<Installation> installations, String ownerId) {
         List<Installation> requested = List.copyOf(Objects.requireNonNull(installations, "installations"));
         String owner = SemanticText.requireIdentity(ownerId, "ownerId");
-        if (requested.isEmpty()) {
-            return InstallResult.ALREADY_INSTALLED;
-        }
         synchronized (mutationLock) {
-            Set<String> bindingKeys = new HashSet<>();
-            List<ValidatedInstallation> validated = new ArrayList<>(requested.size());
-            boolean changed = false;
-            for (Installation installation : requested) {
-                if (!bindingKeys.add(installation.bindingKey())) {
-                    throw new IllegalArgumentException("Duplicate batch bindingKey: " + installation.bindingKey());
+            Set<String> keys = new HashSet<>();
+            Set<ProcessRuntimeIdentity> candidates = new HashSet<>();
+            int newlyRetainedIdentities = 0;
+            int missing = 0;
+            for (Installation item : requested) {
+                if (!keys.add(item.bindingKey())) {
+                    throw new IllegalArgumentException("Duplicate batch bindingKey: " + item.bindingKey());
                 }
-                ProcessRuntimeIdentity currentIdentity = activeRuntimeIdentity(installation.bindingKey());
-                ProcessRuntimeIdentity candidateIdentity = installation.runtime().getRuntimeIdentity();
-                if (currentIdentity != null && !currentIdentity.equals(candidateIdentity)) {
+                ProcessRuntimeIdentity identity = item.runtime().getRuntimeIdentity();
+                if (conflictsWithImmutableBinding(item.bindingKey(), identity)) {
                     return InstallResult.VERSION_CONFLICT;
                 }
-                validated.add(new ValidatedInstallation(installation, currentIdentity));
-                changed |= currentIdentity == null;
+                if (candidates.add(identity) && !bindingCounts.containsKey(identity)) {
+                    newlyRetainedIdentities++;
+                    if (!runtimes.containsKey(identity)) {
+                        missing++;
+                    }
+                }
             }
-            ensureRetainedBatchCapacity(validated);
+            // Validate the complete request before evicting anything, including already cached candidates.
+            if (newlyRetainedIdentities > maxResidentRuntimes - bindingCounts.size()) {
+                throw capacityExceeded();
+            }
+            evict(missing - (maxResidentRuntimes - runtimes.size()), candidates);
 
-            for (ValidatedInstallation item : validated) {
-                Installation installation = item.installation();
-                ProcessRuntimeEntry candidate = installation.runtime();
-                ProcessRuntimeIdentity candidateIdentity = candidate.getRuntimeIdentity();
-                ProcessRuntimeIdentity currentIdentity = item.currentIdentity();
-                if (currentIdentity == null && activeBindings.containsKey(installation.bindingKey())) {
-                    ProcessRuntimeIdentity staleIdentity = activeBindings.get(installation.bindingKey());
-                    removeRuntimeMappings(staleIdentity);
+            boolean changed = false;
+            for (Installation item : requested) {
+                Binding binding = bindings.get(item.bindingKey());
+                if (binding != null) {
+                    binding.owners.add(owner);
+                    continue;
                 }
-                ProcessRuntimeEntry canonical = getRuntime(candidateIdentity);
-                if (canonical == null) {
-                    canonical = candidate;
-                    runtimes.put(candidateIdentity, canonical);
-                }
-                activeBindings.put(installation.bindingKey(), candidateIdentity);
-                addRuntimeBinding(installation.bindingKey(), candidateIdentity);
-                retain(installation.bindingKey(), owner);
+                ProcessRuntimeIdentity identity = item.runtime().getRuntimeIdentity();
+                ProcessRuntimeEntry canonical = runtimes.computeIfAbsent(identity, ignored -> item.runtime());
+                evictable.remove(identity);
+                bindingCounts.merge(identity, 1, Integer::sum);
+                bindings.put(item.bindingKey(), new Binding(canonical, owner));
+                changed = true;
             }
             return changed ? InstallResult.INSTALLED : InstallResult.ALREADY_INSTALLED;
         }
     }
 
-    @Override
-    public boolean retain(String bindingKey, String ownerId) {
-        Retention retention = new Retention(bindingKey, ownerId);
-        synchronized (mutationLock) {
-            ProcessRuntimeIdentity runtimeIdentity = activeBindings.get(bindingKey);
-            ProcessRuntimeEntry runtime = runtimeIdentity == null ? null : getRuntime(runtimeIdentity);
-            if (runtime == null) {
-                return false;
-            }
-
-            if (retainedBindings.putIfAbsent(retention, runtimeIdentity) != null) {
-                return true;
-            }
-            retainedRuntimes.put(runtimeIdentity, runtime);
-            bindingRetainers
-                .computeIfAbsent(bindingKey, ignored -> new HashSet<>())
-                .add(retention);
-            runtimeRetainers
-                .computeIfAbsent(runtimeIdentity, ignored -> new HashSet<>())
-                .add(retention);
-            return true;
+    private void evict(int count, Set<ProcessRuntimeIdentity> protectedIdentities) {
+        if (count <= 0) {
+            return;
         }
-    }
-
-    private ProcessRuntimeIdentity activeRuntimeIdentity(String bindingKey) {
-        ProcessRuntimeIdentity runtimeIdentity = activeBindings.get(bindingKey);
-        return runtimeIdentity != null && getRuntime(runtimeIdentity) != null ? runtimeIdentity : null;
-    }
-
-    private void ensureRetainedBatchCapacity(List<ValidatedInstallation> installations) {
-        Set<ProcessRuntimeIdentity> candidates = installations
-            .stream()
-            .map(item -> item.installation().runtime().getRuntimeIdentity())
-            .collect(Collectors.toSet());
-        long newlyRetained = candidates
-            .stream()
-            .filter(candidate -> !retainedRuntimes.containsKey(candidate))
-            .count();
-        if (retainedRuntimes.size() + newlyRetained > maxResidentRuntimes) {
+        Iterator<ProcessRuntimeIdentity> entries = evictable.iterator();
+        while (count > 0 && entries.hasNext()) {
+            ProcessRuntimeIdentity identity = entries.next();
+            if (!protectedIdentities.contains(identity)) {
+                entries.remove();
+                runtimes.remove(identity);
+                count--;
+            }
+        }
+        if (count > 0) {
             throw capacityExceeded();
         }
-        ensureCapacityFor(candidates);
-    }
-
-    private void ensureCapacityFor(Set<ProcessRuntimeIdentity> candidates) {
-        long missing = candidates
-            .stream()
-            .filter(candidate -> getRuntime(candidate) == null)
-            .count();
-        long capacity = maxResidentRuntimes;
-        while (residentRuntimeCount() + missing > capacity) {
-            ProcessRuntimeIdentity evictable = runtimes
-                .asMap()
-                .keySet()
-                .stream()
-                .filter(runtime -> !retainedRuntimes.containsKey(runtime))
-                .filter(runtime -> !candidates.contains(runtime))
-                .findFirst()
-                .orElseThrow(this::capacityExceeded);
-            runtimes.invalidate(evictable);
-            runtimes.cleanUp();
-        }
-    }
-
-    private long residentRuntimeCount() {
-        Set<ProcessRuntimeIdentity> identities = new HashSet<>(runtimes.asMap().keySet());
-        identities.addAll(retainedRuntimes.keySet());
-        return identities.size();
     }
 
     private CompileFlowException capacityExceeded() {
         return new CompileFlowException(ErrorCode.CF_RUNTIME_001, "Process runtime resident capacity is exhausted")
             .withContext("cause", "CAPACITY")
             .withContext("maxResidentRuntimes", maxResidentRuntimes)
-            .withContext("residentRuntimes", residentRuntimeCount())
-            .withContext("retainedRuntimes", retainedRuntimes.size());
+            .withContext("residentRuntimes", (long) runtimes.size())
+            .withContext("retainedRuntimes", bindingCounts.size());
+    }
+
+    @Override
+    public boolean retain(String bindingKey, String ownerId) {
+        String key = SemanticText.requireIdentity(bindingKey, "bindingKey");
+        String owner = SemanticText.requireIdentity(ownerId, "ownerId");
+        synchronized (mutationLock) {
+            Binding binding = bindings.get(key);
+            if (binding == null) {
+                return false;
+            }
+            binding.owners.add(owner);
+            return true;
+        }
     }
 
     @Override
     public ReleaseResult release(String bindingKey, String ownerId) {
-        Retention retention = new Retention(bindingKey, ownerId);
+        String key = SemanticText.requireIdentity(bindingKey, "bindingKey");
+        String owner = SemanticText.requireIdentity(ownerId, "ownerId");
         synchronized (mutationLock) {
-            ProcessRuntimeIdentity retained = retainedBindings.remove(retention);
-            if (retained == null) {
+            Binding binding = bindings.get(key);
+            if (binding == null || !binding.owners.contains(owner)) {
                 return ReleaseResult.NOT_RETAINED;
             }
-            removeRetainer(retention, retained);
-            if (bindingRetainers.containsKey(bindingKey)) {
+            if (binding.owners.size() > 1) {
+                binding.owners.remove(owner);
                 return ReleaseResult.RETAINED;
             }
-            invalidateBinding(bindingKey);
+            // Retire graphs before this key can be rebound to a different definition.
+            beforeBindingRemoval.run();
+            bindings.remove(key);
+            ProcessRuntimeIdentity identity = binding.runtime.getRuntimeIdentity();
+            int count = bindingCounts.get(identity);
+            if (count == 1) {
+                bindingCounts.remove(identity);
+                runtimes.remove(identity);
+            } else {
+                bindingCounts.put(identity, count - 1);
+            }
             return ReleaseResult.INVALIDATED;
         }
     }
@@ -252,110 +213,29 @@ public class DefaultProcessRuntimeCache implements ProcessRuntimeCache {
     @Override
     public void invalidateAll() {
         synchronized (mutationLock) {
-            activeBindings.clear();
-            runtimeBindings.clear();
-            retainedBindings.clear();
-            bindingRetainers.clear();
-            retainedRuntimes.clear();
-            runtimeRetainers.clear();
-            runtimes.invalidateAll();
+            bindings.clear();
+            bindingCounts.clear();
+            evictable.clear();
+            runtimes.clear();
         }
     }
 
     @Override
     public long size() {
-        synchronized (mutationLock) {
-            return residentRuntimeCount();
-        }
-    }
-
-    private void addRuntimeBinding(String bindingKey, ProcessRuntimeIdentity runtimeIdentity) {
-        runtimeBindings
-            .computeIfAbsent(runtimeIdentity, ignored -> new HashSet<>())
-            .add(bindingKey);
-    }
-
-    private void onRuntimeRemoved(RemovalNotification<ProcessRuntimeIdentity, ProcessRuntimeEntry> notification) {
-        ProcessRuntimeIdentity runtimeIdentity = notification.getKey();
-        if (runtimeIdentity == null) {
-            return;
-        }
-        synchronized (mutationLock) {
-            if (retainedRuntimes.containsKey(runtimeIdentity)) {
-                return;
-            }
-            removeRuntimeMappings(runtimeIdentity);
-        }
-    }
-
-    private ProcessRuntimeEntry getRuntime(ProcessRuntimeIdentity runtimeIdentity) {
-        ProcessRuntimeEntry retained = retainedRuntimes.get(runtimeIdentity);
-        return retained == null ? runtimes.getIfPresent(runtimeIdentity) : retained;
-    }
-
-    private void invalidateBinding(String bindingKey) {
-        ProcessRuntimeIdentity runtimeIdentity = activeBindings.remove(bindingKey);
-        if (runtimeIdentity == null) {
-            return;
-        }
-        Set<String> owners = runtimeBindings.get(runtimeIdentity);
-        if (owners == null) {
-            return;
-        }
-        owners.remove(bindingKey);
-        if (owners.isEmpty()) {
-            runtimeBindings.remove(runtimeIdentity);
-            runtimes.invalidate(runtimeIdentity);
-        }
-    }
-
-    private void removeRetainer(Retention retention, ProcessRuntimeIdentity runtimeIdentity) {
-        Set<Retention> bindingOwners = bindingRetainers.get(retention.bindingKey());
-        if (bindingOwners != null) {
-            bindingOwners.remove(retention);
-            if (bindingOwners.isEmpty()) {
-                bindingRetainers.remove(retention.bindingKey());
-            }
-        }
-        Set<Retention> retainers = runtimeRetainers.get(runtimeIdentity);
-        if (retainers == null) {
-            return;
-        }
-        retainers.remove(retention);
-        if (!retainers.isEmpty()) {
-            return;
-        }
-        runtimeRetainers.remove(runtimeIdentity);
-        retainedRuntimes.remove(runtimeIdentity);
-        if (runtimes.getIfPresent(runtimeIdentity) == null) {
-            removeRuntimeMappings(runtimeIdentity);
-        }
-    }
-
-    private void removeRuntimeMappings(ProcessRuntimeIdentity runtimeIdentity) {
-        Set<String> bindings = runtimeBindings.remove(runtimeIdentity);
-        if (bindings == null) {
-            return;
-        }
-        for (String bindingKey : bindings) {
-            activeBindings.computeIfPresent(bindingKey, (key, activeIdentity) -> activeIdentity.equals(runtimeIdentity)
-                    ? null
-                    : activeIdentity);
-        }
+        return runtimes.size();
     }
 
     int bindingCount() {
-        synchronized (mutationLock) {
-            return activeBindings.size();
-        }
+        return bindings.size();
     }
 
-    private record Retention(String bindingKey, String ownerId) {
-        private Retention {
-            bindingKey = SemanticText.requireIdentity(bindingKey, "bindingKey");
-            ownerId = SemanticText.requireIdentity(ownerId, "ownerId");
+    private static final class Binding {
+        private final ProcessRuntimeEntry runtime;
+        private final Set<String> owners = new HashSet<>();
+
+        private Binding(ProcessRuntimeEntry runtime, String owner) {
+            this.runtime = runtime;
+            owners.add(owner);
         }
     }
-
-    private record ValidatedInstallation(Installation installation, ProcessRuntimeIdentity currentIdentity) {}
 }

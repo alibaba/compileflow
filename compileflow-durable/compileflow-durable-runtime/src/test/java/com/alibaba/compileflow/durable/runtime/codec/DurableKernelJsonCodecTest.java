@@ -212,8 +212,10 @@ class DurableKernelJsonCodecTest {
         assertThatThrownBy(() -> codec.encode(Map.of(("" + (char) 0x00a0 + "key"), "value")))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("Kernel JSON key is invalid or reserved");
-        assertThatThrownBy(() -> codec.encode(Map.of("@type", "value")))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessage("Kernel JSON key is invalid or reserved");
+        for (String key : List.of("@class", "@type", "$type")) {
+            assertThatThrownBy(() -> codec.encode(Map.of(key, "value")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Kernel JSON key is invalid or reserved");
+        }
     }
 }

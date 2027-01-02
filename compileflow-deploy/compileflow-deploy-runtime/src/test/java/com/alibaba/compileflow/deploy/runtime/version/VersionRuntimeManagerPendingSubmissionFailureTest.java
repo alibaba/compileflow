@@ -40,6 +40,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -151,9 +152,13 @@ class VersionRuntimeManagerPendingSubmissionFailureTest {
         VersionRuntimeManager manager =
                 new VersionRuntimeManager(resolver, loader, executor, scheduler, routing, Duration.ofMillis(1), 1);
         try {
-            CompletableFuture<Void> first = manager.ensureInstalled(demand("first", sharedKey), published::countDown);
+            BooleanSupplier publish = () -> {
+                published.countDown();
+                return true;
+            };
+            CompletableFuture<Void> first = manager.ensureInstalled(demand("first", sharedKey), publish);
             assertThat(firstResolution.await(5, TimeUnit.SECONDS)).isTrue();
-            CompletableFuture<Void> second = manager.ensureInstalled(demand("second", sharedKey), published::countDown);
+            CompletableFuture<Void> second = manager.ensureInstalled(demand("second", sharedKey), publish);
             failFirst.countDown();
             assertThat(first
                 .handle((ignored, caught) -> caught)

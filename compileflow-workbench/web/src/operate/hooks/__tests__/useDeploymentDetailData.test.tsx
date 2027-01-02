@@ -146,6 +146,40 @@ describe('useDeploymentDetailData', () => {
     vi.mocked(getDeploymentRoute).mockResolvedValue(route)
   })
 
+  it.each([
+    ['COMMITTED', 'deployment.commitPending'],
+    ['UNKNOWN', 'deployment.commitUnknown'],
+    ['NOT_COMMITTED', 'deployment.canaryPromoteError'],
+  ] as const)(
+    'reports %s after a promotion and reloads authoritative state',
+    async (outcome, key) => {
+      vi.mocked(promoteCanary).mockRejectedValue({
+        isAxiosError: true,
+        response: {
+          status: 503,
+          data: {
+            title: 'Convergence',
+            detail: 'Runtime not ready',
+            commitOutcome: outcome,
+          },
+        },
+      })
+      const { result } = renderDetail()
+      await waitFor(() => expect(result.current.deployment).toEqual(canary))
+      await act(async () => {
+        await result.current.promote()
+      })
+      expect(getDeploymentRoute).toHaveBeenCalledTimes(2)
+      expect(listDeploymentEvents).toHaveBeenCalledTimes(2)
+      expect(promoteCanary).toHaveBeenCalledOnce()
+      if (outcome === 'NOT_COMMITTED') expect(message.error).toHaveBeenCalledWith(translate(key))
+      else {
+        expect(message.warning).toHaveBeenCalledWith(translate(key))
+        expect(message.error).not.toHaveBeenCalled()
+      }
+    }
+  )
+
   it('retires only the observed stable Alias and retains its request key across an uncertain response', async () => {
     const revision = '9007199254740993'
     const stable: Deployment = {

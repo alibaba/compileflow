@@ -165,7 +165,7 @@ public final class DurableExecutionContext {
             Object value = lexicalBindings.containsKey(source) ? lexicalBindings.get(source) : state.get(source);
             if (!(value instanceof EffectRecoveryPlan plan)) {
                 return Preparation.failed("INVALID_EFFECT_RECOVERY_PLAN",
-                        "Effect '" + elementId + "' requires a non-null EffectRecoveryPlan in recoveryPlanVariable");
+                        "Effect '" + elementId + "': recoveryPlanVariable '" + source + "' must supply an EffectRecoveryPlan");
             }
             if (plan.mode() == EffectRecoveryPlan.Mode.RECONCILE && policy.reconcileAction() == null) {
                 return Preparation.failed("MISSING_RECONCILE_ACTION",

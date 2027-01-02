@@ -4,6 +4,11 @@ import { expect, type Page, test } from '@playwright/test'
 
 export const TIMEOUT = 25_000
 
+// A canvas node also renders its action kind (for example, qlexpress) beside its label.
+export function namedCanvasNode(page: Page, name: string) {
+  return page.locator('.x6-node').filter({ has: page.getByText(name, { exact: true }) })
+}
+
 export async function exportDesignerXml(page: Page): Promise<string> {
   const trigger = page.locator('.header-more-btn')
   const compact = (await trigger.getAttribute('aria-haspopup')) === 'dialog'

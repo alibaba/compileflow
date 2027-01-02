@@ -79,7 +79,7 @@ public class CompileFlowAliasExecuteBenchmark {
      */
     @Setup
     public void setup() {
-        ProcessEngineConfig config = ProcessEngineConfig.builder().build();
+        ProcessEngineConfig config = BenchmarkEngineConfig.builder().build();
         LocalRoutingState localRoutingState = new LocalRoutingState();
         this.engine = EngineAssembly.create(config, EngineAssembly.assemble(config, localRoutingState));
         try {

@@ -361,3 +361,109 @@ test('publishes, canaries, promotes, rolls back, and executes the effective vers
   expect(browserApi.failedRequests).toEqual([])
   expect(browserApi.failedResponses).toEqual([])
 })
+
+test('the wizard requires a new review after a concurrent deployment and can recover a lost receipt', async ({
+  page,
+  request,
+}) => {
+  test.skip(!browserUrl, 'COMPILEFLOW_E2E_BROWSER_URL is required for browser integration')
+  test.setTimeout(120_000)
+
+  const code = `workbench.review.${crypto.randomUUID()}`
+  const draft = await postJson<ProcessDraft>(request, '/api/processes', {
+    code,
+    name: code,
+    type: 'TBBPM',
+    xml: markerProcessXml(code, 'reviewed'),
+    tags: [],
+  })
+  const publish = (expectedRevision: string) =>
+    postJson<PublishedVersion>(
+      request,
+      `/api/processes/${code}/publish`,
+      { expectedRevision },
+      { 'Idempotency-Key': crypto.randomUUID() }
+    )
+  const reviewed = await publish(draft.revision)
+  const replacement = await expectJson<ProcessDraft>(
+    await request.put(`${serverUrl}/api/processes/${code}`, {
+      headers: apiHeaders(),
+      data: {
+        name: code,
+        xml: markerProcessXml(code, 'concurrent'),
+        tags: [],
+        expectedRevision: draft.revision,
+      },
+    })
+  )
+  const concurrent = await publish(replacement.revision)
+
+  await page.goto(
+    `${browserUrl}/operate/deploy-wizard?processCode=${code}&version=${reviewed.version}`
+  )
+  await page.getByRole('button', { name: '下一步' }).click()
+  await page.getByLabel('别名').click()
+  await chooseOpenSelectOption(page, '生产（PRODUCTION）')
+  await page.getByRole('button', { name: '下一步' }).click()
+  await expect(page.getByText('当前路由修订号：0')).toBeVisible()
+  const deploy = page.locator('main').getByRole('button', { name: /^(rocket\s*)?部署$/i })
+
+  const first = await postJson<DeploymentResult>(
+    request,
+    '/api/deployments',
+    {
+      processCode: code,
+      version: concurrent.version,
+      alias: 'production',
+      expectedRouteRevision: '0',
+      strategy: 'all_at_once',
+    } satisfies CreateDeploymentRequest,
+    { 'Idempotency-Key': crypto.randomUUID() }
+  )
+  const submission = () =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/deployments'
+    )
+  const conflict = submission()
+  await deploy.click()
+  const rejected = await conflict
+  expect(rejected.request().postDataJSON()).toMatchObject({ expectedRouteRevision: '0' })
+  expect(rejected.status()).toBe(409)
+  await expect(deploy).toBeDisabled()
+  await page.getByRole('button', { name: '重新读取当前路由' }).click()
+  await expect(page.getByText(`当前路由修订号：${first.routeRevision}`)).toBeVisible()
+  expect(await executeAlias(request, code, 'before-reconfirmation')).toMatchObject({
+    result: { version_marker: 'concurrent' },
+  })
+
+  // Commit on the real server, then drop just the response on its way to the browser.
+  let receipt: DeploymentResult | undefined
+  let key: string | undefined
+  await page.route(
+    '**/api/deployments',
+    async (route) => {
+      key = route.request().headers()['idempotency-key']
+      receipt = await expectJson<DeploymentResult>(await route.fetch())
+      await route.abort('connectionreset')
+    },
+    { times: 1 }
+  )
+  await deploy.click()
+  await expect(page.getByText(/路由变更尚未确认/)).toBeVisible()
+  expect(key).toBeTruthy()
+  expect(receipt).toMatchObject({ routeRevision: '2', version: reviewed.version })
+  const replay = submission()
+  await deploy.click()
+  const recovered = await replay
+  expect(recovered.request().headers()['idempotency-key']).toBe(key)
+  expect(await expectJson<DeploymentResult>(recovered)).toMatchObject({
+    id: receipt?.id,
+    routeRevision: '2',
+  })
+  expect(await executeAlias(request, code, 'after-reconfirmation')).toMatchObject({
+    result: { version_marker: 'reviewed' },
+    routing: { routeRevision: '2' },
+  })
+})

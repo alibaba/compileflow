@@ -27,7 +27,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 class ProjectionStoreRoutingStateDeliveryTargetTest {
@@ -103,6 +105,38 @@ class ProjectionStoreRoutingStateDeliveryTargetTest {
             projectionStore.allowOlderCompareAndSet.countDown();
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void readAndContendedWriteShareOneDeadlineWithoutRenewingTheBudget() {
+        AtomicLong clock = new AtomicLong();
+        AtomicInteger reads = new AtomicInteger();
+        DeploymentProjectionStore slowStore = new DeploymentProjectionStore() {
+            @Override
+            public String read(String key, Duration timeout) {
+                assertThat(timeout).isEqualTo(Duration.ofMillis(500));
+                reads.incrementAndGet();
+                clock.addAndGet(Duration.ofMillis(360).toNanos());
+                return null;
+            }
+
+            @Override
+            public boolean compareAndSet(String key, String expectedContent, String content, String contentType,
+                    Duration timeout) {
+                assertThat(timeout).isEqualTo(Duration.ofMillis(140));
+                clock.addAndGet(timeout.toNanos());
+                return false;
+            }
+
+            @Override
+            public Subscription subscribe(String key, UpdateCallback callback, Duration timeout) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        var target = new ProjectionStoreRoutingStateDeliveryTarget(slowStore, Duration.ofMillis(500), clock::get);
+
+        assertThatThrownBy(() -> target.deliver(KEY, payload("v1", 1L))).isInstanceOf(TimeoutException.class);
+        assertThat(reads).hasValue(1);
     }
 
     @Test

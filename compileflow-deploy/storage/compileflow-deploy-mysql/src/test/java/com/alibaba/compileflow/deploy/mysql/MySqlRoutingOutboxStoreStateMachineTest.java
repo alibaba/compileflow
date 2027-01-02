@@ -58,6 +58,21 @@ class MySqlRoutingOutboxStoreStateMachineTest {
     }
 
     @Test
+    void canContinuePastAnExpiredClaimWithoutLosingItsRetry() throws SQLException {
+        long slow = insertRecord();
+        long ready = repository.appendPending("default", "order.flow", "other", "other.key", "{}");
+
+        assertThat(repository.claimPending(1, "worker", 30_000L)).extracting(RoutingOutboxRecord::getId).containsExactly(
+                slow);
+        expireLease(slow);
+        assertThat(repository.claimPendingAfter(slow, 1, "worker", 30_000L))
+            .extracting(RoutingOutboxRecord::getId)
+            .containsExactly(ready);
+        assertThat(repository.claimPending(1, "worker", 30_000L)).extracting(RoutingOutboxRecord::getId).containsExactly(
+                slow);
+    }
+
+    @Test
     void expiredClaimCanBeReclaimedAndOldOwnerIsFenced() throws SQLException {
         long id = insertRecord();
         RoutingOutboxRecord oldClaim = repository.claimPending(1, "worker-old", 30000L).get(0);

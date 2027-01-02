@@ -146,6 +146,40 @@ class DefaultProcessRuntimeCacheTest {
     }
 
     @Test
+    void batchPromotionProtectsCachedCandidatesAndEvictsOnlyUnboundRuntimes() {
+        DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(3);
+        ClassLoader loader = getClass().getClassLoader();
+        ProcessRuntimeEntry first =
+                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(inline("first", "<process/>"), loader));
+        ProcessRuntimeEntry second =
+                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(inline("second", "<process/>"), loader));
+        ProcessRuntimeEntry third =
+                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(inline("third", "<process/>"), loader));
+        ProcessRuntimeEntry fourth =
+                new ProcessRuntimeEntry(TEST_RUNTIME, runtimeIdentity(inline("fourth", "<process/>"), loader));
+        cache.cacheExact(first);
+        cache.cacheExact(second);
+        cache.cacheExact(third);
+
+        cache.installAndRetainBatch(List.of(new Installation("a", first), new Installation("b", first),
+                        new Installation("c", fourth)), "owner");
+        assertThat(cache.size()).isEqualTo(3);
+        assertThat(cache.getIfPresent(first.getRuntimeIdentity())).isSameAs(first);
+        assertThat(cache.getIfPresent(second.getRuntimeIdentity())).isNull();
+        assertThat(cache.getIfPresent(third.getRuntimeIdentity())).isSameAs(third);
+        assertThat(cache.getIfPresent("c")).isSameAs(fourth);
+
+        cache.release("a", "owner");
+        cache.cacheExact(second);
+        assertThat(cache.getIfPresent("b")).isSameAs(first);
+        assertThat(cache.getIfPresent(third.getRuntimeIdentity())).isNull();
+        cache.invalidateAll();
+        assertThat(cache.bindingCount()).isZero();
+        assertThat(cache.size()).isZero();
+        assertThat(cache.cacheExact(first)).isSameAs(first);
+    }
+
+    @Test
     void rejectsRebindingOneVersionToAnotherRuntimeIdentity() {
         DefaultProcessRuntimeCache cache = new DefaultProcessRuntimeCache(2048);
         ProcessRuntimeRequest source = versioned("default", "order.checkout", "7", "<process/>");

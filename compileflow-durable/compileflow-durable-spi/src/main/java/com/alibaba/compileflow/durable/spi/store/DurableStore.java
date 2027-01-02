@@ -64,6 +64,11 @@ public interface DurableStore
         DurableOutboxDeliveryStore, DurableLeaseStore, DurableMaintenanceStore {
     int MAX_DEFINITION_BYTES = 4 * 1024 * 1024;
     int MAX_ENVELOPE_BYTES = 4 * 1024 * 1024;
+    /**
+     * Per-Run limit across Waits, Timers and Effects, including resolved results until consumed.
+     * A Turn consumes existing results before reserving capacity for its new occurrences.
+     */
+    int MAX_OUTSTANDING_OCCURRENCES = 4_096;
 
     /**
      * Providers must explicitly support tagged admission and exact claim selection.

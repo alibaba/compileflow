@@ -7,6 +7,7 @@ import {
 } from '@/authoring/designer/integration/operateProcessBridge'
 import type { ProcessDefinition } from '@/shared/contracts'
 import { DEFAULT_BPMN_WITH_EVENTS_XML } from '@/shared/processes/bpmnTemplates'
+import { generateProcessXml } from '@/shared/processes/serialization/flowXml'
 import { DEFAULT_TBBPM_WITH_NODES_XML } from '@/shared/processes/tbbpmTemplates'
 
 describe('operateProcessBridge', () => {
@@ -52,6 +53,48 @@ describe('operateProcessBridge', () => {
     expect(update).not.toHaveProperty('status')
     expect(update).not.toHaveProperty('version')
   })
+
+  it.each(['TBBPM', 'BPMN'] as const)(
+    'round-trips %s documentation and explicit clears',
+    (type) => {
+      function fromXml(value?: string) {
+        const xml =
+          type === 'TBBPM'
+            ? `<bpm code="draft" name="Draft" ${value === undefined ? '' : `description="${value}"`}><start id="s"><transition to="e"/></start><end id="e"/></bpm>`
+            : `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" targetNamespace="urn:test">
+            <process id="draft" name="Draft" isExecutable="true">
+              ${value === undefined ? '' : `<documentation>${value}</documentation>`}
+              <startEvent id="s"/><endEvent id="e"/><sequenceFlow id="edge" sourceRef="s" targetRef="e"/>
+            </process></definitions>`
+        return mapOperateDefinitionToUnified({
+          ...sampleTbbpmProcess,
+          code: 'draft',
+          type,
+          xml,
+          description: 'Draft metadata',
+        }).flow
+      }
+
+      expect(fromXml().description).toBe('Draft metadata')
+      for (const text of ['Check inventory before charging', '']) {
+        const flow = fromXml(text)
+        const request = mapDesignerToOperateUpdate(
+          flow,
+          generateProcessXml(flow),
+          sampleTbbpmProcess.revision
+        )
+        expect(request.description).toBe(text)
+        const reopened = mapOperateDefinitionToUnified({
+          ...sampleTbbpmProcess,
+          code: 'draft',
+          type,
+          xml: request.xml,
+          description: 'Draft metadata',
+        })
+        expect(reopened.flow.description).toBe(text)
+      }
+    }
+  )
 
   it('rejects empty xml', () => {
     expect(() => mapOperateDefinitionToUnified({ ...sampleTbbpmProcess, xml: '  ' })).toThrow(

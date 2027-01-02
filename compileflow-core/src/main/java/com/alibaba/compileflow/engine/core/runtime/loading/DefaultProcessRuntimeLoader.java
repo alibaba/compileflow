@@ -36,13 +36,18 @@ import com.alibaba.compileflow.engine.core.semantic.ProcessSemanticCompiler.Proc
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -123,7 +128,23 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
     private static String failureCode(Throwable failure) {
         return failure instanceof CompileFlowException compileFlowException
                 ? compileFlowException.getErrorCode().getCode()
-                : ErrorCode.CF_COMPILE_001.getCode();
+                : loadError(failure).getCode();
+    }
+
+    private static ErrorCode loadError(Throwable failure) {
+        return failure instanceof RejectedExecutionException ? ErrorCode.CF_EXEC_005 : ErrorCode.CF_COMPILE_001;
+    }
+
+    private static CompileFlowException batchFailure(String message, List<RuntimeLoadFailure> failures) {
+        String failedCodes = failures.stream().map(RuntimeLoadFailure::code).collect(Collectors.joining(", "));
+        boolean rejected = failures
+            .stream()
+            .allMatch(item -> item.cause() instanceof RejectedExecutionException);
+        CompileFlowException aggregate = new CompileFlowException(rejected
+                ? ErrorCode.CF_EXEC_005
+                : ErrorCode.CF_COMPILE_001, message + " [" + failedCodes + "]", null);
+        failures.forEach(failure -> aggregate.addSuppressed(failure.cause()));
+        return aggregate;
     }
 
     private static String failureType(Throwable failure) {
@@ -387,11 +408,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         }
 
         if (!failures.isEmpty()) {
-            String failedCodes = failures.stream().map(RuntimeLoadFailure::code).collect(Collectors.joining(", "));
-            CompileFlowException aggregate = new CompileFlowException(ErrorCode.CF_COMPILE_001,
-                    "Batch runtime load failed for codes: [" + failedCodes + "]", null);
-            failures.forEach(failure -> aggregate.addSuppressed(failure.cause()));
-            throw aggregate;
+            throw batchFailure("Batch runtime load failed for codes:", failures);
         }
 
         synchronized (cacheLifecycleMonitor) {
@@ -407,23 +424,79 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
     private List<PendingExactRuntimeLoad> startExactLoadBatch(ClassLoader classLoader, List<Registration> loads,
             ProcessRuntimeRequest... requests) {
         Objects.requireNonNull(requests, "requests");
-        List<PendingExactRuntimeLoad> pending = new ArrayList<>(requests.length);
-        Set<ProcessRuntimeIdentity> requestedIdentities = new HashSet<>();
-        for (int index = 0; index < requests.length; index++) {
-            ProcessRuntimeRequest request = Objects.requireNonNull(requests[index], "requests[" + index + "]");
+        // Validate the whole batch before registering owners. A malformed later definition
+        // must never fail an unrelated caller that joins a valid identity.
+        Map<ProcessRuntimeIdentity, ProcessDefinitionSnapshot> plans = new LinkedHashMap<>();
+        for (ProcessRuntimeRequest request : requests) {
             ProcessDefinitionSnapshot source = resolveSource(request, classLoader);
             requireUnversioned(source);
-            ProcessRuntimeIdentity runtimeIdentity = runtimeIdentity(source, classLoader);
-            if (!requestedIdentities.add(runtimeIdentity)) {
-                continue;
-            }
-            ProcessRuntimeEntry cached = runtimeCache.getIfPresent(runtimeIdentity);
-            CompletableFuture<ProcessRuntimeEntry> future = cached == null
-                    ? registerBatchLoad(source, classLoader, runtimeIdentity, loads)
-                    : CompletableFuture.completedFuture(cached);
-            pending.add(new PendingExactRuntimeLoad(source, runtimeIdentity, future));
+            plans.putIfAbsent(runtimeIdentity(source, classLoader), source);
         }
+
+        List<PendingExactRuntimeLoad> pending = new ArrayList<>(plans.size());
+        ConcurrentLinkedQueue<WarmUpLoad> owners = new ConcurrentLinkedQueue<>();
+        try {
+            for (var plan : plans.entrySet()) {
+                ProcessRuntimeIdentity identity = plan.getKey();
+                ProcessDefinitionSnapshot source = plan.getValue();
+                ProcessRuntimeEntry cached = runtimeCache.getIfPresent(identity);
+                if (cached != null) {
+                    pending.add(
+                            new PendingExactRuntimeLoad(source, identity, CompletableFuture.completedFuture(cached)));
+                    continue;
+                }
+                Registration load = inflightRuntimeLoadRegistry.register(identity);
+                loads.add(load);
+                if (load.owner()) {
+                    owners.add(new WarmUpLoad(source, identity, load));
+                }
+                pending.add(new PendingExactRuntimeLoad(source, identity, load.future()));
+            }
+        } catch (RuntimeException | Error invalidBatch) {
+            owners.forEach(item -> item.fail(invalidBatch));
+            throw invalidBatch;
+        }
+        startWarmUpWorkers(classLoader, owners);
         return pending;
+    }
+
+    private void startWarmUpWorkers(ClassLoader classLoader, ConcurrentLinkedQueue<WarmUpLoad> owners) {
+        // Submit a bounded number of workers. A completed future does not imply that the executor
+        // thread is already waiting at its next SynchronousQueue handoff.
+        int parallelism = runtimeLoadExecutor instanceof ThreadPoolExecutor pool ? pool.getMaximumPoolSize() : 1;
+        int workers = Math.min(parallelism, owners.size());
+        Runnable drain =
+                () -> {
+            WarmUpLoad item;
+            while (!closed.get() && (item = owners.poll()) != null) {
+                if (item.load().tryStartWarmUp()) {
+                    runRuntimeLoad(item.source(), classLoader, item.identity(), item.load(), null);
+                }
+            }
+        };
+        for (int i = 0; i < workers && !owners.isEmpty(); i++) {
+            try {
+                runtimeLoadExecutor.execute(drain);
+            } catch (RejectedExecutionException busy) {
+                // Any accepted worker can finish the batch. A fully occupied pool must fail fast.
+                if (i > 0) {
+                    return;
+                }
+                // Waiting for joined loads here could mask the rejection with an unrelated timeout.
+                List<RuntimeLoadFailure> failures = new ArrayList<>();
+                for (WarmUpLoad item : owners) {
+                    item.fail(busy);
+                    failures.add(new RuntimeLoadFailure(item.source().getCode(), busy));
+                }
+                throw batchFailure("Runtime warm-up failed for codes:", failures);
+            } catch (RuntimeException | Error failure) {
+                WarmUpLoad item;
+                while ((item = owners.poll()) != null) {
+                    item.fail(failure);
+                }
+                throw failure;
+            }
+        }
     }
 
     private void awaitExactLoadBatch(List<PendingExactRuntimeLoad> pending) {
@@ -472,11 +545,7 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
         }
         cacheExactIfOpen(successful);
         if (!failures.isEmpty()) {
-            String failedCodes = failures.stream().map(RuntimeLoadFailure::code).collect(Collectors.joining(", "));
-            CompileFlowException aggregate = new CompileFlowException(ErrorCode.CF_COMPILE_001,
-                    "Runtime warm-up failed for codes: [" + failedCodes + "]", null);
-            failures.forEach(failure -> aggregate.addSuppressed(failure.cause()));
-            throw aggregate;
+            throw batchFailure("Runtime warm-up failed for codes:", failures);
         }
     }
 
@@ -526,8 +595,8 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
             if (cause instanceof CompileFlowException compileFlowException) {
                 throw compileFlowException;
             }
-            throw new CompileFlowException(ErrorCode.CF_COMPILE_001,
-                    "Runtime load failed for code '" + source.getCode() + "'", cause);
+            throw new CompileFlowException(loadError(cause), "Runtime load failed for code '" + source.getCode() + "'",
+                    cause);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new CompileFlowException(ErrorCode.CF_RUNTIME_001,
@@ -568,6 +637,13 @@ public final class DefaultProcessRuntimeLoader implements ProcessRuntimeLoader {
 
     private record PendingExactRuntimeLoad(ProcessDefinitionSnapshot source, ProcessRuntimeIdentity runtimeIdentity,
             CompletableFuture<ProcessRuntimeEntry> future) {}
+
+    private record WarmUpLoad(ProcessDefinitionSnapshot source, ProcessRuntimeIdentity identity, Registration load) {
+        void fail(Throwable cause) {
+            load.finish(false);
+            load.future().completeExceptionally(cause);
+        }
+    }
 
     private record RuntimeLoadFailure(String code, Throwable cause) {}
 }

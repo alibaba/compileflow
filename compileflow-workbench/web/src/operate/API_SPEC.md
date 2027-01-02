@@ -96,6 +96,8 @@ A process resource is an editable draft. Publishing creates an immutable Version
 
 Import accepts one TBBPM `<bpm>` document or one BPMN 2.0 `<definitions>` document containing exactly one top-level process. The process code and display name come from the XML, not the filename.
 
+The optional TBBPM root `description` or the BPMN process's direct `documentation` supplies the draft description. The same 1,024 code point limit applies as for a new draft. When loading a draft, Designer preserves any description in the XML, including explicitly empty text. It falls back to draft metadata when the document omits that field.
+
 DTD processing and external resource resolution are disabled. Malformed XML, ambiguous definitions, and unsupported root formats are rejected. Import creates a draft; source validation and runtime preparation checks occur on publication.
 
 ### Check a draft before publication
@@ -125,6 +127,10 @@ Publish freezes one draft revision, checks source semantics and the configured e
 Publish requires `Idempotency-Key`. Retry with the original key, snapshot token, and changelog on a Server using the
 same execution target. That request returns the same Version even after the draft changes or is deleted. Changing the
 snapshot token, changelog, or execution target while reusing the key returns a conflict.
+
+On a matching replay, the server checks the configured artifact transport using the persisted Version before returning
+success. A projection failure after publication has commit outcome `COMMITTED`. Retry the same request to repair delivery
+without reading the latest draft or publishing another Version.
 
 A Version is published by definition in this API. Its response has no separate lifecycle status.
 
@@ -214,6 +220,14 @@ The response does not expose a total history count or silently truncate an unbou
 was read appear on a later request after its cursor without shifting previously read events. Workbench loads another
 history page only after an explicit Load More action and retains previously read pages when a continuation fails.
 
+### Confirming and recovering changes
+
+Before enabling Deploy, the wizard reads the Alias and displays the route revision, stable Version and any candidate with its weight. An absent Alias has revision zero. A retired Alias retains its positive revision. Confirmation submits the reviewed revision unchanged. A concurrent modification requires a fresh read and another explicit confirmation.
+
+Workbench keeps the 128 most recent unacknowledged publish, deploy, rollback and retirement request identities in memory for the current application session. The same operation and request fields, including the original revision, reuse the key after navigating between pages. Acknowledging a request releases its key. Choosing **Forget request** after a publication problem permits another publication of the same snapshot and does not undo an earlier commit.
+
+A full browser reload, opening another tab or leaving the application can lose those keys. Check published versions, deployment history and the current Alias before creating a new request. Clients that need recovery across sessions should retain their own original keys and request bodies.
+
 ### Deployment Response Recovery
 
 An error response does not always mean the route change failed. Deployment domain errors include a `commitOutcome` Problem Detail property: `COMMITTED`, `NOT_COMMITTED`, or `UNKNOWN`. `COMMITTED` confirms the authoritative mutation, not projection or local readiness. `NOT_COMMITTED` concerns this attempt only; an earlier attempt may already have succeeded. When the outcome is unknown or no response was received, inspect authoritative state before retrying. In `EMBEDDED` mode, the Server first saves the deployment, Alias, audit event, and routing Outbox record in one transaction. It then waits for the selected version to become executable locally. If no runtime installation slot is available or that wait times out, the response can be `503 CONVERGENCE_FAILED` even though the route was saved.
@@ -281,6 +295,8 @@ Workers save the time of the next retry rather than sleeping between attempts. C
 A worker can renew a lease or submit a result only while the lease is unexpired and its fencing token still matches. Results arriving from a former lease holder are discarded.
 
 If saved `paramsJson` or `routingJson` is malformed, retrying will not repair it. The Server moves the invocation to `dead_letter` without spending its transient retry budget. Detail reads still work when saved routing or result JSON cannot be read; `payloadErrors` names the affected fields without returning their contents. List summaries decode routing metadata only, so their diagnostics do not inspect or report business-result JSON.
+
+If the engine has returned but the worker cannot encode its response, the Server moves the invocation directly to `dead_letter` with `ASYNC_RESULT_ENCODING_FAILED`, preserving its trace ID and duration. The worker does not automatically repeat the business call. Check for external changes before manually requeueing it.
 
 Requeueing a dead letter starts a new redrive generation with a fresh retry budget. It increments `redriveCount` and preserves `totalAttemptCount` and earlier attempt records. An external action may run more than once, so use stable business keys from the process parameters to detect and handle duplicates.
 

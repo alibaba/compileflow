@@ -21,6 +21,7 @@ import com.alibaba.compileflow.deploy.api.command.PublishProcessVersionCommand;
 import com.alibaba.compileflow.deploy.api.command.RollbackRolloutCommand;
 import com.alibaba.compileflow.deploy.api.command.RetireAliasCommand;
 import com.alibaba.compileflow.deploy.api.command.UpdateCanaryWeightCommand;
+import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
 import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.api.rollout.ProcessRollout;
 import com.alibaba.compileflow.deploy.api.rollout.RolloutEventPage;
@@ -85,6 +86,27 @@ public interface ProcessDeploymentService {
      */
     default void ensureArtifactProjected(ProcessRef.Version ref) {
         java.util.Objects.requireNonNull(ref, "ref");
+    }
+
+    /**
+     * Ensures the configured artifact transport contains the exact persisted version. Use this
+     * after verifying a publication replay when the original source may no longer be available.
+     * The default verifies the immutable version before calling {@link #ensureArtifactProjected}.
+     * This operation neither publishes a new version nor changes any Alias.
+     *
+     * @param ref exact published-version reference
+     * @throws DeploymentException if the version is missing or its projection cannot be confirmed
+     */
+    default void ensurePublishedArtifact(ProcessRef.Version ref) {
+        java.util.Objects.requireNonNull(ref, "ref");
+        var published = getVersion(ref)
+            .orElseThrow(() -> DeploymentException.fromRef(DeploymentErrorCode.VERSION_NOT_FOUND,
+                    "Target version is not published", ref));
+        if (!ref.equals(published.getRef())) {
+            throw DeploymentException.fromRef(DeploymentErrorCode.STORAGE_ERROR,
+                    "Store returned a different Version identity", ref);
+        }
+        ensureArtifactProjected(ref);
     }
 
     /**

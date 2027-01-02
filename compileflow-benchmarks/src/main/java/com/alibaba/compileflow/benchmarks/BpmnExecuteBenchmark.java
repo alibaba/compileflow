@@ -18,7 +18,6 @@ import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
 import com.alibaba.compileflow.engine.ProcessRef;
-import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import java.util.HashMap;
 import java.util.Map;
@@ -79,7 +78,7 @@ public class BpmnExecuteBenchmark {
      */
     @Setup
     public void setup() {
-        this.engine = ProcessEngineFactory.create(ProcessEngineConfig.builder().runtimeMode(runtimeMode).build());
+        this.engine = ProcessEngineFactory.create(BenchmarkEngineConfig.builder().runtimeMode(runtimeMode).build());
         try {
             ProcessDefinition definition =
                     ProcessDefinition.classpath(ProcessModelType.BPMN, "bpmn20.bench.hello", "flows/hello.bpmn");

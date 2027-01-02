@@ -183,10 +183,15 @@ class BpmnReferenceContractTest {
             for (String references : List.of("", "<outgoing>tns:vip</outgoing><outgoing>normal</outgoing>")) {
                 var definition =
                         ProcessDefinition.inline(ProcessModelType.BPMN, "reference-test", exclusiveFlow(references));
-                assertThat(engine
-                    .tooling()
-                    .preflight(definition, ProcessPreflightOptions.strict())
-                    .getOverallStatus())
+                var report = engine.tooling().preflight(definition, ProcessPreflightOptions.strict());
+                assertThat(report.getOverallStatus())
+                    .as("mode=%s, references=%s, checks=%s", mode, references,
+                            report
+                                .getItems()
+                                .stream()
+                                .map(item -> item.getType() + "=" + item.getStatus() + " (" + item.getDurationMs()
+                                + "ms) " + item.getMessage())
+                                .toList())
                     .isEqualTo(OverallStatus.PASS);
                 assertThat(engine.execute(definition, Map.of("amount", 101)).orElseThrow()).containsEntry("result",
                         "VIP");

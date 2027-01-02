@@ -34,9 +34,12 @@ import static org.mockito.Mockito.when;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.alibaba.compileflow.deploy.api.error.DeploymentErrorCode;
+import com.alibaba.compileflow.deploy.api.error.DeploymentException;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxRecord;
 import com.alibaba.compileflow.deploy.spi.store.RoutingOutboxStore;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -44,6 +47,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -109,6 +113,27 @@ class RoutingOutboxDispatcherTest {
         verify(outboxRepository).markDelivered(2L, "lease-2");
         verify(outboxRepository, times(1))
             .markFailed(eq(1L), eq("lease-1"), eq("Delivery failed: java.lang.RuntimeException"), eq(10), anyLong());
+    }
+
+    @Test
+    void deploymentFailureRecordsOnlyItsCategoryAndCauseType() throws Exception {
+        claimInOrder(List.of(List.of(pendingRecord(1L, "key1", "{}")), List.of()));
+        when(outboxRepository.markFailed(anyLong(), anyString(), anyString(), anyInt(), anyLong())).thenReturn(1);
+        var failure = DeploymentException
+            .builder(DeploymentErrorCode.CONVERGENCE_FAILED, "private payload",
+                    new TimeoutException("private connection settings"))
+            .build();
+        doThrow(failure).when(deliveryTarget).deliver("key1", "{}");
+
+        assertThat(dispatcher.dispatch()).isEqualTo(new RoutingOutboxDispatcher.DispatchResult(1, 0, false));
+
+        verify(outboxRepository)
+            .markFailed(eq(1L), eq("lease-1"),
+                    eq(
+                            "Delivery failed: " + DeploymentException.class.getName()
+                            + " errorCode=CONVERGENCE_FAILED causeType=java.util.concurrent.TimeoutException"), eq(10),
+                    anyLong());
+        verify(outboxRepository, never()).markDelivered(anyLong(), anyString());
     }
 
     @Test
@@ -265,6 +290,53 @@ class RoutingOutboxDispatcherTest {
     void policyThrowsOnNonPositiveBatchSize() {
         assertThatIllegalArgumentException().isThrownBy(() -> policy(0));
         assertThatIllegalArgumentException().isThrownBy(() -> policy(-1));
+    }
+
+    @Test
+    void failedDeliveryAdvancesAcrossSingleRecordCyclesAndThenRetriesTheOldestRow() throws Exception {
+        RoutingOutboxDispatcher single = new RoutingOutboxDispatcher(outboxRepository, deliveryTarget, policy(1));
+        RoutingOutboxRecord slow = pendingRecord(1L, "slow", "{}");
+        RoutingOutboxRecord ready = pendingRecord(2L, "ready", "{}");
+        when(outboxRepository.claimPending(eq(1), anyString(), anyLong())).thenReturn(List.of(slow));
+        when(outboxRepository.claimPendingAfter(eq(1L), eq(1), anyString(), anyLong())).thenReturn(List.of(ready));
+        doThrow(new IllegalStateException("slow projection")).when(deliveryTarget).deliver("slow", "{}");
+        when(outboxRepository.markDelivered(2L, "lease-2")).thenReturn(1);
+
+        assertThat(single.dispatch().delivered()).isZero();
+        assertThat(single.dispatch().delivered()).isOne();
+        assertThat(single.dispatch().delivered()).isZero();
+        verify(deliveryTarget, times(2)).deliver("slow", "{}");
+        verify(deliveryTarget).deliver("ready", "{}");
+    }
+
+    @Test
+    void consecutiveFailuresAlternateOldestRetriesWithForwardProgressAcrossSingleRecordCycles() throws Exception {
+        var single = new RoutingOutboxDispatcher(outboxRepository, deliveryTarget, policy(1));
+        var attempted = new ArrayList<Long>();
+        // The first row is eligible again at every poll, and newer rows keep failing too.
+        when(outboxRepository.claimPending(eq(1), anyString(), anyLong())).thenReturn(List.of(
+                pendingRecord(1L, "key1", "{}")));
+        when(outboxRepository.claimPendingAfter(anyLong(), eq(1), anyString(), anyLong())).thenAnswer(call -> {
+            long next = call.<Long>getArgument(0) + 1L;
+            return next <= 4L ? List.of(pendingRecord(next, "key" + next, "{}")) : List.of();
+        });
+        doThrow(new IllegalStateException("projection offline")).when(deliveryTarget).deliver(anyString(), anyString());
+        when(outboxRepository.markFailed(anyLong(), anyString(), anyString(), anyInt(), anyLong())).thenAnswer(call -> {
+            attempted.add(call.getArgument(0));
+            return 1;
+        });
+
+        for (int cycle = 0; cycle < 6; cycle++) {
+            assertThat(single.dispatch()).isEqualTo(new RoutingOutboxDispatcher.DispatchResult(1, 0, true));
+        }
+        assertThat(attempted).containsExactly(1L, 2L, 1L, 3L, 1L, 4L);
+        // The next forward scan runs out of rows. Wrap to the oldest and advance from it again.
+        attempted.clear();
+        for (int cycle = 0; cycle < 3; cycle++) {
+            single.dispatch();
+        }
+        assertThat(attempted).containsExactly(1L, 1L, 2L);
+        verify(outboxRepository, never()).markDelivered(anyLong(), anyString());
     }
 
     @Test

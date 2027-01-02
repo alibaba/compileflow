@@ -56,7 +56,8 @@ export function mapOperateDefinitionToUnified(def: ProcessDefinition): {
       id: buildOperateProcessId(def.code),
       code: def.code,
       name: def.name,
-      description: def.description,
+      // The XML is the editable document. An explicitly empty description clears it.
+      description: parseResult.data.description ?? def.description,
       tags: [...def.tags],
       createdAt: parsedCreatedAt,
       updatedAt: parsedUpdatedAt,

@@ -48,6 +48,7 @@ class DeploymentShutdownOwnershipTest {
     @CsvSource({"false, false", "false, true", "true, false", "true, true"})
     void contextDestructionWaitsForBorrowedStoreUseToFinish(boolean reconciliation, boolean interruptClose) {
         ShutdownFixture fixture = new ShutdownFixture(reconciliation);
+        long beforeStartup = System.nanoTime();
         new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(CompileFlowDeployPropertiesAutoConfiguration.class,
                     CompileFlowDeployOutboxAutoConfiguration.class, CompileFlowDeployControlPlaneAutoConfiguration.class))
@@ -92,7 +93,15 @@ class DeploymentShutdownOwnershipTest {
                 }, "deployment-concurrent-closer");
                 try {
                     assertThat(fixture.projection.entered.await(2, TimeUnit.SECONDS)).isTrue();
-                    assertThat(fixture.projection.observedTimeout.get()).isEqualTo(Duration.ofSeconds(30));
+                    Duration configured = Duration.ofSeconds(30);
+                    Duration observed = fixture.projection.observedTimeout.get();
+                    if (reconciliation) {
+                        assertThat(observed).isEqualTo(configured);
+                    } else {
+                        // Outbox delivery charges payload validation to the same budget as the read.
+                        Duration elapsed = Duration.ofNanos(System.nanoTime() - beforeStartup);
+                        assertThat(observed).isPositive().isBetween(configured.minus(elapsed), configured);
+                    }
                     closer.start();
                     assertThat(fixture.projection.interrupted.await(25, TimeUnit.SECONDS)).isTrue();
                     if (interruptClose) {

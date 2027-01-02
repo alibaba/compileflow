@@ -113,6 +113,23 @@ public record RunContinuation(long nextInvocationId, List<ProcessInvocation> inv
             .orElseThrow(() -> new IllegalArgumentException("Process invocation is absent: " + invocationId));
     }
 
+    /**
+     * Counts live and resolved-but-unconsumed external boundaries in a committed snapshot.
+     * Each non-root invocation owns one distinct AFTER_ELEMENT on its caller. Those call
+     * checkpoints have no backing Store occurrence. Joins and loop controllers have none either.
+     */
+    public int outstandingOccurrenceCount() {
+        int afterElements = 0;
+        for (ProcessInvocation invocation : invocations) {
+            for (FrontierSnapshot frontier : invocation.continuation().frontiers()) {
+                if (frontier.resumePoint().isAfterElement()) {
+                    afterElements++;
+                }
+            }
+        }
+        return afterElements - (invocations.size() - 1);
+    }
+
     public boolean hasRunnableInvocation(int maxActiveIterations) {
         return invocations
             .stream()

@@ -150,6 +150,10 @@ conversions are listed below. The finite-number rule applies when conversion is 
 
 The `Date`-to-`Instant` and `Date`-to-`Timestamp` conversions do not accept JDBC `Date` or `Time`, because these types do not support `toInstant()`.
 
+For a `Float` or `Double` input, integral targets use the exact value already represented in binary. A fractional,
+non-finite or out-of-range value fails conversion. To preserve digits that a floating-point input cannot represent,
+supply an integer or decimal text at the input boundary.
+
 Runtime integral conversion accepts decimal text such as `"42.0"` when the value is exactly integral.
 Declared integral literals and defaults use integer syntax instead: write `value="42"`, not `value="42.0"`.
 Floating-point text uses `Float.parseFloat` / `Double.parseDouble`, including decimal and hexadecimal forms.

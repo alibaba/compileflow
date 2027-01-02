@@ -237,8 +237,8 @@ public abstract class JdbcDeployStore implements DeployStore {
     }
 
     @Override
-    public List<RoutingOutboxRecord> claimPending(int limit, String claimantId, long leaseDurationMs) {
-        return outbox.claimPending(limit, claimantId, leaseDurationMs);
+    public List<RoutingOutboxRecord> claimPendingAfter(long afterId, int limit, String claimantId, long leaseDurationMs) {
+        return outbox.claimPendingAfter(afterId, limit, claimantId, leaseDurationMs);
     }
 
     @Override

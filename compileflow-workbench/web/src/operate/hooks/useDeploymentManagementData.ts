@@ -2,6 +2,7 @@ import { App } from 'antd'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { notifyMutationProblem, withCommandIntent } from '@/operate/api/commandRecovery'
 import {
   abortCanary,
   getDeploymentRoute,
@@ -9,7 +10,6 @@ import {
   rollbackDeployment,
 } from '@/operate/api/deployments'
 import type { Deployment, DeploymentListParams } from '@/shared/contracts'
-import { createUniqueId } from '@/shared/identifiers'
 
 export interface UseDeploymentManagementDataResult {
   deployments: Deployment[]
@@ -42,7 +42,6 @@ function useRestoreBaselineAction(
 ): (id: string) => void {
   const { message, modal } = App.useApp()
   const { t } = useTranslation()
-  const rollbackIntents = useRef(new Map<string, string>())
   const actionGeneration = useRef(0)
   const mutationInFlight = useRef(false)
   const mounted = useRef(true)
@@ -116,20 +115,24 @@ function useRestoreBaselineAction(
                 if (isCanaryInProgress) {
                   await abortCanary(id, deployment.revision, 'Operator restored the stable version')
                 } else {
-                  const intent = `${id}\u0000${deployment.routeRevision}`
-                  const idempotencyKey = rollbackIntents.current.get(intent) ?? createUniqueId()
-                  rollbackIntents.current.set(intent, idempotencyKey)
-                  await rollbackDeployment(id, deployment.routeRevision, idempotencyKey)
-                  rollbackIntents.current.delete(intent)
+                  await withCommandIntent(['rollback', id, deployment.routeRevision], (key) =>
+                    rollbackDeployment(id, deployment.routeRevision, key)
+                  )
                 }
                 if (!mounted.current || mutationGeneration !== actionGeneration.current) return
                 message.success(
                   t(isCanaryInProgress ? 'deployment.abortSuccess' : 'deployment.rollbackSuccess')
                 )
                 await reloadRef.current()
-              } catch {
+              } catch (error) {
                 if (!mounted.current || mutationGeneration !== actionGeneration.current) return
-                message.error(t(isCanaryInProgress ? 'error.abortFailed' : 'error.rollbackFailed'))
+                notifyMutationProblem(
+                  error,
+                  message,
+                  t,
+                  isCanaryInProgress ? 'error.abortFailed' : 'error.rollbackFailed'
+                )
+                await reloadRef.current()
               } finally {
                 mutationInFlight.current = false
                 if (mounted.current && mutationGeneration === actionGeneration.current) {

@@ -53,7 +53,7 @@ public final class DeploymentRoutingProperties {
      */
     private final List<String> aliases;
     /**
-     * Timeout for one routing projection store operation.
+     * Shared deadline for one routing projection delivery, or timeout for a standalone read or subscription setup.
      */
     @NotNull
     private final Duration operationTimeout;

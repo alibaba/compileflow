@@ -17,26 +17,23 @@ import com.alibaba.compileflow.deploy.protocol.RoutingStateKeys;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateCodec;
 import com.alibaba.compileflow.deploy.protocol.RoutingStateUpdate;
 import com.alibaba.compileflow.deploy.controlplane.outbox.RoutingStateDeliveryTarget;
-import com.alibaba.compileflow.deploy.runtime.routing.LocalRoutingConvergence;
-import com.alibaba.compileflow.deploy.runtime.routing.DesiredRoutingState;
-import java.time.Duration;
+import com.alibaba.compileflow.deploy.controlplane.RoutingStatePropagator;
+import com.alibaba.compileflow.engine.ProcessRef;
 import java.util.Objects;
 
 /**
- * Delivers committed embedded routes through runtime loading before publication.
+ * Converges an embedded Alias to the latest committed state on every outbox delivery.
+ *
+ * <p>After a restart, a delayed event may predate an already acknowledged retirement.
+ * Only its identity and minimum revision are authoritative for this delivery.</p>
  *
  * @author yusu
  */
 public final class LocalReadyRoutingStateDeliveryTarget implements RoutingStateDeliveryTarget {
-    private final LocalRoutingConvergence convergence;
-    private final Duration convergenceTimeout;
+    private final RoutingStatePropagator propagator;
 
-    public LocalReadyRoutingStateDeliveryTarget(LocalRoutingConvergence convergence, Duration convergenceTimeout) {
-        this.convergence = Objects.requireNonNull(convergence, "convergence");
-        this.convergenceTimeout = Objects.requireNonNull(convergenceTimeout, "convergenceTimeout");
-        if (convergenceTimeout.isNegative() || convergenceTimeout.isZero()) {
-            throw new IllegalArgumentException("convergenceTimeout must be positive");
-        }
+    public LocalReadyRoutingStateDeliveryTarget(RoutingStatePropagator propagator) {
+        this.propagator = Objects.requireNonNull(propagator, "propagator");
     }
 
     @Override
@@ -49,6 +46,7 @@ public final class LocalReadyRoutingStateDeliveryTarget implements RoutingStateD
         if (!RoutingStateKeys.matchesAliasState(key, update.getNamespace(), update.getCode(), update.getAlias())) {
             throw new IllegalArgumentException("Routing key and payload identity do not match: key=" + key);
         }
-        convergence.applyAndAwait(DesiredRoutingState.from(update), convergenceTimeout);
+        ProcessRef.Alias alias = ProcessRef.alias(update.getNamespace(), update.getCode(), update.getAlias());
+        propagator.propagate(alias, update.getAliasRevision());
     }
 }

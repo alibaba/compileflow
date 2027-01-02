@@ -323,7 +323,6 @@ class ProcessControllerTest {
                 .isEqualTo(DeploymentErrorCode.ARTIFACT_PROJECTION_FAILED));
         ResponseEntity<ProcessVersionResponse> replay =
                 controller.publishProcess("order.approve", "publish-request-1", body);
-        verify(deploymentService, times(2)).ensureArtifactProjected(stored.get().getRef());
 
         assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(first.getBody().version()).isEqualTo(replay.getBody().version());
@@ -332,6 +331,7 @@ class ProcessControllerTest {
         ArgumentCaptor<PublishProcessVersionCommand> captor =
                 ArgumentCaptor.forClass(PublishProcessVersionCommand.class);
         verify(deploymentService).publish(captor.capture());
+        verify(deploymentService, times(2)).ensureArtifactProjected(captor.getValue().getRef());
         verify(flowDraftService).getProcess("order.approve");
         verifyNoMoreInteractions(flowDraftService);
         verify(preflightService).preflight("order.approve", ProcessModelType.TBBPM, flow("order.approve").xml());
@@ -373,6 +373,7 @@ class ProcessControllerTest {
         verify(deploymentService).publish(any(PublishProcessVersionCommand.class));
         verify(deploymentService, never()).ensureArtifactProjected(any(ProcessRef.Version.class));
         verify(flowDraftService).getProcess("order.approve");
+        verify(deploymentService, never()).ensurePublishedArtifact(any());
     }
 
     @Test
@@ -498,7 +499,8 @@ class ProcessControllerTest {
         ProcessController controller = controller(mock(PublishedProcessExecutionService.class), flowDraftService);
         MockMultipartFile file = new MockMultipartFile("file", "ignored-name.xml", "application/xml",
                 ("<?xml version=\"1.0\"?>" + "<definitions xmlns=\"http://www.omg.org/spec/BPMN/20100524/MODEL\">"
-                + "<process id=\"order.imported\" name=\"Imported Order\"/>" + "</definitions>")
+                + "<process id=\"order.imported\" name=\"Imported Order\">"
+                + "<documentation>Stock &amp; payment</documentation></process></definitions>")
                     .getBytes(StandardCharsets.UTF_8));
         ArgumentCaptor<ProcessDraftService.ProcessCreate> command =
                 ArgumentCaptor.forClass(ProcessDraftService.ProcessCreate.class);
@@ -510,6 +512,7 @@ class ProcessControllerTest {
         assertThat(command.getValue().code()).isEqualTo("order.imported");
         assertThat(command.getValue().name()).isEqualTo("Imported Order");
         assertThat(command.getValue().type()).isEqualTo(ProcessModelType.BPMN);
+        assertThat(command.getValue().description()).isEqualTo("Stock & payment");
     }
 
     @Test
@@ -548,7 +551,7 @@ class ProcessControllerTest {
         when(flowDraftService.createProcess(any(ProcessDraftService.ProcessCreate.class))).thenReturn(
                 flow("order.imported"));
         ProcessController controller = controller(mock(PublishedProcessExecutionService.class), flowDraftService);
-        String xml = "<bpm code=\"order.imported\" name=\" Imported Order \"/>";
+        String xml = "<bpm code=\"order.imported\" name=\" Imported Order \" description=\" Check stock \"/>";
         MockMultipartFile file =
                 new MockMultipartFile("file", "import.xml", "application/xml", xml.getBytes(StandardCharsets.UTF_8));
         ArgumentCaptor<ProcessDraftService.ProcessCreate> command =
@@ -559,6 +562,7 @@ class ProcessControllerTest {
         verify(flowDraftService).createProcess(command.capture());
         assertThat(command.getValue().code()).isEqualTo("order.imported");
         assertThat(command.getValue().name()).isEqualTo("Imported Order");
+        assertThat(command.getValue().description()).isEqualTo("Check stock");
         assertThat(command.getValue().xml()).isEqualTo(xml);
     }
 

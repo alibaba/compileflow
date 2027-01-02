@@ -43,6 +43,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.slf4j.LoggerFactory;
@@ -64,7 +65,7 @@ class VersionRuntimeManagerLoggingTest {
         ScheduledFuture<?> scheduled = mock(ScheduledFuture.class);
         when(scheduler.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenAnswer(ignored -> scheduled);
         ProcessArtifactResolver resolver = ignored -> artifact();
-        Runnable publication = () -> {};
+        BooleanSupplier publication = () -> true;
         switch (point) {
             case RESOLUTION, INSTALLATION_RETRY_SCHEDULING -> resolver = ignored -> {
                 throw failure;

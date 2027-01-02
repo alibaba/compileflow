@@ -219,7 +219,7 @@ final class JdbcRoutingOutboxStore implements RoutingOutboxStore {
     }
 
     @Override
-    public List<RoutingOutboxRecord> claimPending(int limit, String claimantId, long leaseDurationMs) {
+    public List<RoutingOutboxRecord> claimPendingAfter(long afterId, int limit, String claimantId, long leaseDurationMs) {
         if (limit <= 0) {
             throw new IllegalArgumentException("limit must be positive");
         }
@@ -229,10 +229,14 @@ final class JdbcRoutingOutboxStore implements RoutingOutboxStore {
         if (leaseDurationMs <= 0) {
             throw new IllegalArgumentException("leaseDurationMs must be positive");
         }
+        if (afterId < 0) {
+            throw new IllegalArgumentException("afterId must not be negative");
+        }
         final String selectSql = "SELECT id, namespace, code, alias, routing_key, payload, status, "
                 + "attempt_count, next_attempt_at, last_error, lease_token, lease_until, created_at, updated_at FROM "
-                + OUTBOX_TABLE + " WHERE (status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) "
-                + "OR (status = 'PROCESSING' AND lease_until <= ?) ORDER BY id ASC LIMIT ? FOR UPDATE SKIP LOCKED";
+                + OUTBOX_TABLE
+                + " WHERE id > ? AND ((status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) "
+                + "OR (status = 'PROCESSING' AND lease_until <= ?)) ORDER BY id ASC LIMIT ? FOR UPDATE SKIP LOCKED";
         final String claimSql = "UPDATE " + OUTBOX_TABLE
                 + " SET status = 'PROCESSING', next_attempt_at = NULL, lease_token = ?, lease_until = ?, updated_at = ? "
                 + "WHERE id = ? AND ((status = 'PENDING' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) "
@@ -240,7 +244,7 @@ final class JdbcRoutingOutboxStore implements RoutingOutboxStore {
         try {
             return JdbcTransactionExecutor.execute(dataSource, connection -> {
                 long now = currentTimeMillis(connection);
-                List<RoutingOutboxRecord> candidates = selectCandidates(connection, selectSql, now, limit);
+                List<RoutingOutboxRecord> candidates = selectCandidates(connection, selectSql, afterId, now, limit);
                 now = currentTimeMillis(connection);
                 long leaseUntil = addSaturated(now, leaseDurationMs);
                 List<RoutingOutboxRecord> claimed = new ArrayList<>();
@@ -491,12 +495,13 @@ final class JdbcRoutingOutboxStore implements RoutingOutboxStore {
                 rs.getLong("created_at"), rs.getLong("updated_at"));
     }
 
-    private List<RoutingOutboxRecord> selectCandidates(Connection connection, String sql, long now, int limit)
-            throws SQLException {
+    private List<RoutingOutboxRecord> selectCandidates(Connection connection, String sql, long afterId, long now,
+            int limit) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            statement.setLong(1, now);
+            statement.setLong(1, afterId);
             statement.setLong(2, now);
-            statement.setInt(3, limit);
+            statement.setLong(3, now);
+            statement.setInt(4, limit);
             try (ResultSet result = statement.executeQuery()) {
                 List<RoutingOutboxRecord> candidates = new ArrayList<>();
                 while (result.next()) {

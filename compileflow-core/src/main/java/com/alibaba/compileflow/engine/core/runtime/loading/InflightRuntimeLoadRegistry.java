@@ -48,6 +48,15 @@ final class InflightRuntimeLoadRegistry implements AutoCloseable {
         return new Registration(identity, slot, existing == null);
     }
 
+    // A timed-out warm-up may leave work which no other caller has joined.
+    private synchronized boolean tryStartWarmUp(Registration registration) {
+        if (registration.slot.callers != 0 && !closed) {
+            return true;
+        }
+        inflight.remove(registration.identity, registration.slot);
+        return false;
+    }
+
     private synchronized void finish(Registration registration, boolean successful) {
         Slot slot = registration.slot;
         slot.finished = true;
@@ -116,6 +125,10 @@ final class InflightRuntimeLoadRegistry implements AutoCloseable {
 
         boolean owner() {
             return owner;
+        }
+
+        boolean tryStartWarmUp() {
+            return InflightRuntimeLoadRegistry.this.tryStartWarmUp(this);
         }
 
         void finish(boolean successful) {

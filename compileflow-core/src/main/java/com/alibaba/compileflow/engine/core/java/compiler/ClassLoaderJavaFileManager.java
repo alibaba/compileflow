@@ -96,13 +96,12 @@ public final class ClassLoaderJavaFileManager extends ForwardingJavaFileManager<
             boolean recurse, Set<String> visitedResources, Set<String> names) throws IOException {
         while (resources.hasMoreElements()) {
             URL resource = resources.nextElement();
-            if (!visitedResources.add(resource.toExternalForm())) {
-                continue;
-            }
             if ("file".equalsIgnoreCase(resource.getProtocol())) {
-                collectDirectoryClasses(resource, packageName, recurse, names);
+                if (visitedResources.add(resource.toExternalForm())) {
+                    collectDirectoryClasses(resource, packageName, recurse, names);
+                }
             } else {
-                collectArchiveClasses(resource, packagePath, recurse, names);
+                collectArchiveClasses(resource, packagePath, recurse, visitedResources, names);
             }
         }
     }
@@ -139,8 +138,8 @@ public final class ClassLoaderJavaFileManager extends ForwardingJavaFileManager<
         }
     }
 
-    private static void collectArchiveClasses(URL resource, String packagePath, boolean recurse, Set<String> names)
-            throws IOException {
+    private static void collectArchiveClasses(URL resource, String packagePath, boolean recurse,
+            Set<String> visitedResources, Set<String> names) throws IOException {
         URLConnection connection = resource.openConnection();
         if (!(connection instanceof JarURLConnection archiveConnection)) {
             return;
@@ -150,6 +149,10 @@ public final class ClassLoaderJavaFileManager extends ForwardingJavaFileManager<
             prefix += '/';
         }
         URL archiveRoot = independentArchiveRoot(archiveConnection);
+        // The same archive can answer for the package, its directory and package-info.class.
+        if (!visitedResources.add(archiveRoot.toExternalForm())) {
+            return;
+        }
         URLConnection rootConnection = archiveRoot.openConnection();
         if (!(rootConnection instanceof JarURLConnection ownedConnection)) {
             return;
@@ -227,7 +230,7 @@ public final class ClassLoaderJavaFileManager extends ForwardingJavaFileManager<
         return List.copyOf(filesByName.values());
     }
 
-    private ClassLoaderFileObject selectedClass(String binaryName) throws IOException {
+    private ClassLoaderFileObject selectedClass(String binaryName) {
         URL resource = parentClassLoader.getResource(classResourceName(binaryName));
         return resource == null ? null : new ClassLoaderFileObject(binaryName, resource);
     }
@@ -293,16 +296,13 @@ public final class ClassLoaderJavaFileManager extends ForwardingJavaFileManager<
 
     private static final class ClassLoaderFileObject extends SimpleJavaFileObject {
         private final String binaryName;
-        private final byte[] bytes;
+        private final URL resource;
+        private byte[] bytes;
 
-        private ClassLoaderFileObject(String binaryName, URL resource) throws IOException {
-            this(binaryName, readResource(resource));
-        }
-
-        private ClassLoaderFileObject(String binaryName, byte[] bytes) {
+        private ClassLoaderFileObject(String binaryName, URL resource) {
             super(memoryUri(binaryName, Kind.CLASS), Kind.CLASS);
             this.binaryName = binaryName;
-            this.bytes = bytes;
+            this.resource = resource;
         }
 
         private static byte[] readResource(URL resource) throws IOException {
@@ -314,7 +314,11 @@ public final class ClassLoaderJavaFileManager extends ForwardingJavaFileManager<
         }
 
         @Override
-        public InputStream openInputStream() {
+        public synchronized InputStream openInputStream() throws IOException {
+            // Javac lists entire packages but only reads the symbols referenced by the source.
+            if (bytes == null) {
+                bytes = readResource(resource);
+            }
             return new ByteArrayInputStream(bytes);
         }
     }

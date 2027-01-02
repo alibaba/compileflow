@@ -17,7 +17,6 @@ import com.alibaba.compileflow.engine.ProcessDefinition;
 import com.alibaba.compileflow.engine.ProcessEngine;
 import com.alibaba.compileflow.engine.ProcessEngineFactory;
 import com.alibaba.compileflow.engine.ProcessModelType;
-import com.alibaba.compileflow.engine.config.ProcessEngineConfig;
 import com.alibaba.compileflow.engine.config.ProcessRuntimeMode;
 import java.util.HashMap;
 import java.util.Map;
@@ -70,7 +69,7 @@ public class CompileFlowFirstExecutionBenchmark {
      */
     @Setup
     public void setup() {
-        this.engine = ProcessEngineFactory.create(ProcessEngineConfig.builder().runtimeMode(runtimeMode).build());
+        this.engine = ProcessEngineFactory.create(BenchmarkEngineConfig.builder().runtimeMode(runtimeMode).build());
         this.source = ProcessDefinition.classpath(ProcessModelType.TBBPM, "bpm.sample.hello", "flows/hello.bpm");
     }
 
